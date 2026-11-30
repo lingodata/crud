@@ -44,9 +44,16 @@ function integer(value: unknown, min: number, rule: string, name: string): numbe
  *   Warning. Without `limit` the default limit applies (no Warning: the Client sent none).
  * - A Parameter the provider does not support fails with UNSUPPORTED.
  *
+ * Order (D28): PAGINATION_EXCLUSIVE, the value of each Parameter (INVALID_INPUT), the capabilities (UNSUPPORTED), the
+ * resolved page (INVALID_INPUT for `page`); the LIMIT_REDUCED Warning is reported only once nothing can fail, so a
+ * failed request never carries a Warning.
+ *
  * Decisions (the spec leaves them open): `limit` 0 is INVALID_INPUT; `maxLimit` also bounds a request with no
  * `limit` and no default (silently, nothing was reduced); with no Parameter and no cursor support the page is
- * offset 0, and with cursor support only it is the first cursor page (`cursor: null`).
+ * offset 0, and with cursor support only it is the first cursor page (`cursor: null`). A provider with neither
+ * offset nor cursor support still gets `{ kind: "offset", offset: 0, limit }` for a bare `limit`: the first page is
+ * exact (offset 0 is always accepted, D41), so nothing is approximated (principle 5); only `page`, `offset` and
+ * `cursor` need the capabilities.
  */
 export function normalizePagination(input: PaginationInput, caps: PaginationCaps, warn: (warning: Warning) => void): Page {
   const present = [input.page, input.offset, input.cursor].filter((value) => value !== undefined).length;
@@ -69,37 +76,36 @@ export function normalizePagination(input: PaginationInput, caps: PaginationCaps
   }
   if (input.limit !== undefined) requested = integer(input.limit, 1, "PAGINATION_LIMIT_MAX", "limit");
 
-  // PAGINATION_LIMIT_MAX: cap, default.
+  // Capabilities before any Warning (D28).
+  if (page !== undefined && !caps.offset) throw new CrudError("UNSUPPORTED", "`page` is not supported", { rule: "PAGINATION_PAGE" });
+  if (offset !== undefined && !caps.offset) throw new CrudError("UNSUPPORTED", "`offset` is not supported", { rule: "PAGINATION_OFFSET" });
+  if (cursor !== undefined && !caps.cursor) throw new CrudError("UNSUPPORTED", "`cursor` is not supported", { rule: "PAGINATION_CURSOR" });
+
+  // PAGINATION_LIMIT_MAX: cap, default. The Warning waits until the page is resolved.
   let limit: number | null;
+  let reduced = false;
   if (requested !== undefined) {
-    if (caps.maxLimit !== undefined && requested > caps.maxLimit) {
-      limit = caps.maxLimit;
-      warn({ code: "LIMIT_REDUCED", message: `limit reduced from ${requested} to ${caps.maxLimit}`, parameter: "limit" });
-    } else {
-      limit = requested;
-    }
+    reduced = caps.maxLimit !== undefined && requested > caps.maxLimit;
+    limit = reduced ? (caps.maxLimit as number) : requested;
   } else {
     limit = caps.defaultLimit ?? caps.maxLimit ?? null;
     if (limit !== null && caps.maxLimit !== undefined) limit = Math.min(limit, caps.maxLimit);
   }
+  const done = (result: Page): Page => {
+    if (reduced) warn({ code: "LIMIT_REDUCED", message: `limit reduced from ${requested} to ${limit}`, parameter: "limit" });
+    return result;
+  };
 
   if (page !== undefined) {
-    if (!caps.offset) throw new CrudError("UNSUPPORTED", "`page` is not supported", { rule: "PAGINATION_PAGE" });
     if (limit === null) {
       throw new CrudError("INVALID_INPUT", "`page` needs a `limit` or a default limit", { rule: "PAGINATION_PAGE" });
     }
     const start = (page - 1) * limit;
     if (!Number.isSafeInteger(start)) throw new CrudError("INVALID_INPUT", "`page` is too large", { rule: "PAGINATION_PAGE" });
-    return { kind: "offset", offset: start, limit };
+    return done({ kind: "offset", offset: start, limit });
   }
-  if (offset !== undefined) {
-    if (!caps.offset) throw new CrudError("UNSUPPORTED", "`offset` is not supported", { rule: "PAGINATION_OFFSET" });
-    return { kind: "offset", offset, limit };
-  }
-  if (cursor !== undefined) {
-    if (!caps.cursor) throw new CrudError("UNSUPPORTED", "`cursor` is not supported", { rule: "PAGINATION_CURSOR" });
-    return { kind: "cursor", cursor, limit };
-  }
-  if (!caps.offset && caps.cursor) return { kind: "cursor", cursor: null, limit };
-  return { kind: "offset", offset: 0, limit };
+  if (offset !== undefined) return done({ kind: "offset", offset, limit });
+  if (cursor !== undefined) return done({ kind: "cursor", cursor, limit });
+  if (!caps.offset && caps.cursor) return done({ kind: "cursor", cursor: null, limit });
+  return done({ kind: "offset", offset: 0, limit });
 }

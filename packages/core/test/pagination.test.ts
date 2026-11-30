@@ -166,6 +166,33 @@ describe("PAGINATION_LIMIT_MAX", () => {
     }
   });
 
+  test("D28: capabilities are checked before the LIMIT_REDUCED Warning, so a failed request reports none", () => {
+    const caps = { offset: false, cursor: true, maxLimit: 10 };
+    const warnings: Warning[] = [];
+    assert.throws(() => normalizePagination({ offset: 1, limit: 500 }, caps, (w) => warnings.push(w)), (e: unknown) => e instanceof CrudError && e.code === "UNSUPPORTED" && e.rule === "PAGINATION_OFFSET");
+    assert.equal(warnings.length, 0);
+    assert.throws(() => normalizePagination({ page: 2, limit: 500 }, caps, (w) => warnings.push(w)), (e: unknown) => e instanceof CrudError && e.code === "UNSUPPORTED");
+    assert.throws(() => normalizePagination({ cursor: "c", limit: 500 }, { offset: true, cursor: false, maxLimit: 10 }, (w) => warnings.push(w)), (e: unknown) => e instanceof CrudError && e.code === "UNSUPPORTED");
+    assert.deepEqual(warnings, []);
+  });
+
+  test("D28: a page too large fails before the LIMIT_REDUCED Warning", () => {
+    const warnings: Warning[] = [];
+    assert.throws(() => normalizePagination({ page: Number.MAX_SAFE_INTEGER, limit: 500 }, { ...both, maxLimit: 10 }, (w) => warnings.push(w)), (e: unknown) => e instanceof CrudError && e.code === "INVALID_INPUT" && e.rule === "PAGINATION_PAGE");
+    assert.deepEqual(warnings, []);
+  });
+
+  test("a reduced limit on a successful page still reports LIMIT_REDUCED", () => {
+    const { page, warnings } = run({ page: 3, limit: 500 }, { ...both, maxLimit: 10 });
+    assert.deepEqual(page, { kind: "offset", offset: 20, limit: 10 });
+    assert.deepEqual(warnings.map((w) => w.code), ["LIMIT_REDUCED"]);
+  });
+
+  test("principle 5: without offset or cursor support a bare limit is the first page, offset 0 (D41)", () => {
+    assert.deepEqual(run({ limit: 5 }, { offset: false, cursor: false }), { page: { kind: "offset", offset: 0, limit: 5 }, warnings: [] });
+    assert.deepEqual(run({}, { offset: false, cursor: false }).page, { kind: "offset", offset: 0, limit: null });
+  });
+
   test("isPaginationRequested", () => {
     assert.equal(isPaginationRequested({}), false);
     assert.equal(isPaginationRequested({ limit: 1 }), true);
