@@ -1,5 +1,6 @@
 import type { OperationHandler } from "../registry.ts";
 import { errorWarningOps } from "./errors-warnings.ts";
+import { executeOps } from "./execute.ts";
 import { fieldListOps } from "./field-lists.ts";
 import { idOps } from "./ids.ts";
 import { negotiationOps } from "./negotiation.ts";
@@ -21,4 +22,5 @@ export const ops: Record<string, OperationHandler> = {
   ...idOps,
   ...paginationOps,
   ...searchQueryOps,
+  ...executeOps,
 };
