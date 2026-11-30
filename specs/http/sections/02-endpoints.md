@@ -197,3 +197,40 @@ Content-Type: application/schema+json
 { "type": "object", "properties": { "month": { "type": "string" } } }
 ```
 :::
+
+## 2.6 Success status codes
+
+```yaml rule
+code: HTTP_SUCCESS_STATUS
+requirement: MUST
+text: >
+  Operations that succeed synchronously MUST respond with the status code
+  in the table below ([RFC 9110, section 15.3](https://www.rfc-editor.org/rfc/rfc9110#section-15.3)).
+  A write responds `200 OK` when the response carries Resources and
+  `204 No Content` when it carries none, as with the `minimal` return
+  preference (Base `META_PREFER_STATUS`) and with deletes without the
+  `representation` preference (Base `RES_EMPTY`). Asynchronous operations
+  respond as specified in section 6, and conditional reads as in section 4.6.
+```
+
+| Operation | Status |
+|---|---|
+| `get`, `list`, `listByView` | `200 OK` |
+| `create`, `clone` | `201 Created` |
+| `replaceById` that creates the Resource (upsert) | `201 Created` (`HTTP_UPSERTED`) |
+| `patchById`, `patchByQuery`, `replaceById` that replaces, `replaceByQuery`, `deleteById`, `deleteByQuery` | `200 OK` with Resources, `204 No Content` without |
+
+```yaml rule
+code: HTTP_UPSERTED
+requirement: MUST
+text: >
+  The "Upserted" Metadata (Base `META_UPSERTED`) MUST be sent as the status
+  `201 Created` of `PUT /:collection/:id`. A `PUT` that replaces an existing
+  Resource MUST respond `200 OK` or `204 No Content`, as
+  [RFC 9110, section 9.3.4](https://www.rfc-editor.org/rfc/rfc9110#section-9.3.4)
+  defines for `PUT`.
+```
+
+:::note
+`201 Created` with no body is valid HTTP: with the `minimal` return preference, `create` and `clone` respond `201` without Resources, and the `Location` header field carries the URL (`HTTP_LOCATION`, `HTTP_CLONE`).
+:::

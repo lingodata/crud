@@ -27,6 +27,7 @@ text: >
 | `dev.lingodata/crud.async` | request | `prefer` or `require` | Async (section 5) |
 | `dev.lingodata/crud.matchedCount` | result | integer | Base `META_MATCHED_COUNT` |
 | `dev.lingodata/crud.modifiedCount` | result | integer | Base `META_MODIFIED_COUNT` |
+| `dev.lingodata/crud.upserted` | result | `true` when `crud.replace` with `id` created the Resource instead of replacing it | Base `META_UPSERTED` |
 | `dev.lingodata/crud.warnings` | result | array of Warning objects: `code`, `message` and the other members of Base `WARN_DATA` | Base `META_WARN` |
 | `dev.lingodata/crud.nextCursor` | result | the cursor of the next page | Base `PAGINATION_CURSOR` |
 | `dev.lingodata/crud.schema` | result | `{ "collection", "version" }` of the schema | Schema (section 6) |
