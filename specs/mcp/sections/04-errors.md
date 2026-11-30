@@ -31,6 +31,17 @@ text: >
 ```
 
 ```yaml rule
+code: MCP_STRICT_WARNINGS
+requirement: MUST
+text: >
+  The Warnings that make an operation fail with the `STRICT_WARNINGS` error
+  (Base `META_WARN_PREFERENCE`) MUST be sent in a `warnings` member of the
+  Problem Details object in `structuredContent` (`MCP_ERROR_TOOL_RESULT`),
+  as an array of Warning objects in the format of the
+  `dev.lingodata/crud.warnings` key, and not in that key of `_meta`.
+```
+
+```yaml rule
 code: MCP_ERROR_PROTOCOL
 requirement: MUST
 text: >

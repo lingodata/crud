@@ -302,7 +302,8 @@ text: >
   field as a Structured Field List of Strings, each String being a Warning
   code with a `message` parameter. Several Warnings MAY be sent in one
   field value, separated by commas, or in several `Warning` field lines,
-  which are equivalent.
+  which are equivalent. The Warnings of a `STRICT_WARNINGS` error are sent
+  in the body instead (`HTTP_STRICT_WARNINGS`).
 ```
 
 ```yaml rule

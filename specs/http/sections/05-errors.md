@@ -41,6 +41,30 @@ text: >
   Base `ERROR_PROBLEM_DETAILS`.
 ```
 
+```yaml rule
+code: HTTP_STRICT_WARNINGS
+requirement: MUST
+text: >
+  The Warnings that make an operation fail with the `STRICT_WARNINGS` error
+  (Base `META_WARN_PREFERENCE`) MUST be sent in a `warnings` member of the
+  Problem Details object: an array of Warning objects with the `code`, the
+  `message` and the other members of Base `WARN_DATA`, in the format of
+  the MCP `dev.lingodata/crud.warnings` key. The error response MUST NOT
+  carry them in the `Warning` header field.
+```
+
+:::tip[Example]
+```http
+HTTP/1.1 422 Unprocessable Content
+Content-Type: application/problem+json
+
+{ "type": "about:blank", "title": "Unprocessable Content", "status": 422,
+  "detail": "The operation produced Warnings under the strict preference",
+  "code": "STRICT_WARNINGS",
+  "warnings": [ { "code": "LIMIT_REDUCED", "message": "limit reduced to 100", "parameter": "@limit" } ] }
+```
+:::
+
 :::tip[Example]
 ```http
 HTTP/1.1 404 Not Found
