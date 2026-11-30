@@ -1,0 +1,98 @@
+// Writes by Search Query: `patchByQuery`, `replaceByQuery`, `deleteByQuery` (Base 4.4.2, 4.5.2, 4.6.2, 4.7; design
+// 6.7, 6.8). One logical `find` collects the exact matched set; each matched Resource is then changed and written
+// by ID, never by re-running the filter (principle 5).
+import { CrudError } from "../errors.ts";
+import { idOf, setKey } from "../ids.ts";
+import { assertKeyUnchanged, cloneValue } from "../patch.ts";
+import { checkFieldNames, dropReservedFields } from "../subject.ts";
+import type { Resource, ResourceId } from "../types.ts";
+import { atomicity, decideWriteMode } from "../write-policy.ts";
+import {
+  applyPatch,
+  checkStrict,
+  executeWrites,
+  findAll,
+  inWriteScope,
+  unit,
+  warnOf,
+  type OpContext,
+  type PatchInput,
+  type ParsedQuery,
+  type WriteUnit,
+} from "./context.ts";
+
+type Change =
+  | { readonly kind: "patch"; readonly patch: PatchInput }
+  | { readonly kind: "replace"; readonly replacement: Resource }
+  | { readonly kind: "delete" };
+
+async function byQuery(ctx: OpContext, change: Change): Promise<Resource[]> {
+  ctx.counters.modifiedCount = 0;
+  const key = ctx.info.key;
+  const operation = ctx.operation;
+  // D42: a Collection declared atomic writes atomically only in one primitive call (`remove` with every ID).
+  const atom = atomicity(ctx.server.provider, ctx.caps, ctx.info, change.kind === "delete");
+  return inWriteScope(ctx, atom, async () => {
+    const matched = await findAll(ctx, ctx.query as ParsedQuery);
+    ctx.counters.matchedCount = matched.length; // META_MATCHED_COUNT: the exact set that will be written
+    const expected = ctx.params.expectMatch;
+    if (expected !== undefined && expected !== matched.length) {
+      // PARAM_EXPECT_MATCH: checked before writing anything.
+      throw new CrudError("EXPECT_MISMATCH", `the Search Query matched ${matched.length} Resource(s), ${expected} expected`, {
+        rule: "PARAM_EXPECT_MATCH",
+        data: { matchedCount: matched.length, expectMatch: expected },
+      });
+    }
+    const mode = decideWriteMode({ strict: ctx.strict, several: matched.length > 1, atomicity: atom, lateWarnings: ctx.caps.lateWarnings === true });
+    if (matched.length === 0) {
+      checkStrict(ctx);
+      return []; // RES_NO_RESULTS: nothing modified, Modified Count 0
+    }
+    const ids = matched.map((r) => idOf(r, key) as ResourceId);
+
+    let units: WriteUnit[];
+    if (change.kind === "delete") {
+      const remove = (batch: readonly ResourceId[]) => ({ kind: "remove" as const, collection: ctx.info.slug, key, ids: batch });
+      units = mode === "partial" ? ids.map((id) => unit(ctx, remove([id]), [id])) : [unit(ctx, remove(ids), ids)];
+    } else {
+      // Every new version is computed before the first write: a patch that cannot be applied to one matched
+      // Resource fails the whole operation with nothing written (D51).
+      const next: Resource[] = [];
+      for (const [i, current] of matched.entries()) {
+        let resource: Resource;
+        if (change.kind === "patch") {
+          resource = applyPatch(current, change.patch);
+          assertKeyUnchanged(current, resource, key); // PATCH_NO_ID
+          checkFieldNames(resource, "INVALID_PATCH");
+          resource = dropReservedFields(resource, ctx.server.extensions.handledFields, warnOf(ctx));
+        } else {
+          resource = setKey(cloneValue(change.replacement), key, ids[i] as ResourceId); // REPLACE_QUERY_EACH: keeps each ID
+        }
+        resource = await ctx.server.extensions.beforeWrite({ operation, collection: ctx.info.slug, previous: current, next: resource }, { warn: warnOf(ctx) });
+        next.push(resource);
+      }
+      units = next.map((resource, i) => unit(ctx, { kind: "replace", collection: ctx.info.slug, key, id: ids[i] as ResourceId, resource }, [ids[i]]));
+    }
+    checkStrict(ctx); // step 11
+    const outcomes = await executeWrites(ctx, units, mode);
+    checkStrict(ctx); // late Warnings (WRITE_STRICT_LATE_WARNINGS)
+    if (change.kind === "delete") {
+      const removed = new Set(outcomes.filter((o) => o.error === undefined).flatMap((o) => o.unit.ids));
+      return matched.filter((_, i) => removed.has(ids[i]));
+    }
+    return outcomes.flatMap((o) => (o.result?.kind === "replace" ? [o.result.resource] : [])); // RES_RESOURCES_WRITTEN
+  });
+}
+
+export function patchByQuery(ctx: OpContext, patch: PatchInput): Promise<Resource[]> {
+  return byQuery(ctx, { kind: "patch", patch });
+}
+
+/** The replacement has no Resource ID any more (SUB_NO_ID, removed with ID_IGNORED in step 7). */
+export function replaceByQuery(ctx: OpContext, replacement: Resource): Promise<Resource[]> {
+  return byQuery(ctx, { kind: "replace", replacement });
+}
+
+export function deleteByQuery(ctx: OpContext): Promise<Resource[]> {
+  return byQuery(ctx, { kind: "delete" });
+}

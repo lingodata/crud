@@ -1,0 +1,407 @@
+// The protocol-neutral operation: request, result and the pipeline of design 6.3.
+import { CrudError } from "./errors.ts";
+import { parseFieldList } from "./field-list.ts";
+import { isSlug, idOf, setKey, stripKey } from "./ids.ts";
+import { negotiateQueryFormat, negotiateRepresentation, negotiateSpecs, type Accepted } from "./negotiation.ts";
+import { normalizePagination } from "./pagination.ts";
+import { isPlainObject, validateJsonPatch, validateMergePatch } from "./patch.ts";
+import { applyProjection, normalizeProjection } from "./projection.ts";
+import type { Provider } from "./provider.ts";
+import { assertOperators, parseSearchQuery, UNQUERY_JSON, UNQUERY_SQL } from "./query.ts";
+import { sortKeys } from "./sorting.ts";
+import { assertClientId, assertNoStrayId, assertResource, assertSubjectId, canonicalId, checkFieldNames, dropReservedFields } from "./subject.ts";
+import { ID_KEY, OPERATIONS, type OperationName, type Projection, type Representation, type Resource, type ResourceId } from "./types.ts";
+import { LENIENT, WarningSink, type StrictPreference, type Warning } from "./warnings.ts";
+import { toCrudError, warnOf, type Counters, type OpContext, type ParsedParams, type ParsedQuery, type PatchInput, type ServerState } from "./operations/context.ts";
+import { get, list } from "./operations/read.ts";
+import { clone, create } from "./operations/create.ts";
+import { deleteById, patchById, replaceById } from "./operations/by-id.ts";
+import { deleteByQuery, patchByQuery, replaceByQuery } from "./operations/by-query.ts";
+
+/** One operation of a Client, as a Protocol adapter builds it (protocol-neutral). */
+export interface OperationRequest {
+  operation: OperationName;
+  collection: string;
+  /** Resource ID of the Subject: get, clone (the source), the ById operations (SUB_ID). */
+  id?: ResourceId;
+  /** Subject of `create`: one Resource or a list (SUB_RESOURCES_CREATE). */
+  resources?: Resource | Resource[];
+  /** Replacement of replaceById and replaceByQuery (SUB_RESOURCE_REPLACE). */
+  resource?: Resource;
+  /** Patch of the patch operations and of `clone` (SUB_JSON_PATCH, SUB_MERGE_PATCH, SUB_CLONE). */
+  patch?: { type: "json-patch"; ops: unknown } | { type: "merge-patch"; doc: unknown };
+  /** Resource ID of the copy made by `clone`, "as the Protocol defines" (SUB_CLONE). */
+  newId?: ResourceId;
+  /** Search Query of `list` and the ByQuery operations; absent or null means none (SUB_EMPTY). */
+  query?: { format?: string; text: string } | null;
+  params?: {
+    fields?: string | string[];
+    sort?: string | string[];
+    page?: number;
+    offset?: number;
+    cursor?: string;
+    limit?: number;
+    expectMatch?: number;
+    denyUpsert?: boolean;
+    custom?: Record<string, unknown>;
+  };
+  meta?: {
+    accept?: Accepted[];
+    returnPreference?: "minimal" | "representation";
+    strict?: StrictPreference;
+    require?: Record<string, string>;
+    correlationId?: string;
+    principal?: unknown;
+  };
+}
+
+/** Operation Metadata of the Output (section 3.4). */
+export interface ResultMeta {
+  representation: Representation;
+  specs: Record<string, string>;
+  correlationId: string;
+  warnings: Warning[];
+  matchedCount?: number;
+  modifiedCount?: number;
+  upserted?: boolean;
+  nextCursor?: string | null;
+  hasNext?: boolean;
+  returnApplied?: "minimal" | "representation";
+}
+
+/** The Output: the Resources (get: one Resource; list and writes: a list; null when none is returned) or an error. */
+export type OperationResult =
+  | { ok: true; resources: Resource[] | Resource | null; meta: ResultMeta }
+  | { ok: false; error: CrudError; meta: ResultMeta };
+
+const WRITES: ReadonlySet<OperationName> = new Set(["create", "clone", "patchById", "patchByQuery", "replaceById", "replaceByQuery", "deleteById", "deleteByQuery"]);
+const BY_QUERY: ReadonlySet<OperationName> = new Set(["patchByQuery", "replaceByQuery", "deleteByQuery"]);
+const DELETES: ReadonlySet<OperationName> = new Set(["deleteById", "deleteByQuery"]);
+
+/**
+ * Parameters each operation recognizes (step 6): Projection (PARAM_PROJECTION, PARAM_PROJECTION_WRITE), Sorting
+ * and Pagination for `list` (PARAM_SORTING, PARAM_PAGINATION), Expect Match (PARAM_EXPECT_MATCH), Deny Upsert
+ * (PARAM_DENY_UPSERT). The Base defines no Projection for deletes, so `fields` is ignored there (D52).
+ */
+const RECOGNIZED: Readonly<Record<OperationName, readonly string[]>> = {
+  get: ["fields"],
+  list: ["fields", "sort", "page", "offset", "cursor", "limit"],
+  create: ["fields"],
+  clone: ["fields"],
+  patchById: ["fields"],
+  patchByQuery: ["fields", "expectMatch"],
+  replaceById: ["fields", "denyUpsert"],
+  replaceByQuery: ["fields", "expectMatch"],
+  deleteById: [],
+  deleteByQuery: ["expectMatch"],
+};
+
+const ignored = (parameter: string): Warning => ({ code: "PARAM_IGNORED", message: `the Parameter ${parameter} is not recognized and was ignored`, parameter });
+
+/** Step 6: Parameters (PARAM_CUSTOM_UNKNOWN, field lists, sorting, pagination). */
+function parseParams(server: ServerState, ctx: { operation: OperationName; key: OpContext["info"]["key"]; caps: OpContext["caps"]; warn: (w: Warning) => void }, params: OperationRequest["params"]): ParsedParams {
+  const input = params ?? {};
+  const recognized = RECOGNIZED[ctx.operation];
+  for (const [name, value] of Object.entries(input)) {
+    if (value === undefined) continue;
+    if (name === "custom") {
+      // PARAM_CUSTOM: Custom Parameters listed in `customParams` are recognized; the others are ignored (D53).
+      for (const [custom, v] of Object.entries((value ?? {}) as Record<string, unknown>)) {
+        if (v !== undefined && !server.customParams.has(custom)) ctx.warn(ignored(custom));
+      }
+    } else if (!recognized.includes(name)) ctx.warn(ignored(name)); // PARAM_CUSTOM_UNKNOWN
+  }
+  const has = (name: string): boolean => recognized.includes(name) && (input as Record<string, unknown>)[name] !== undefined;
+
+  let projection: Projection | null = null;
+  if (has("fields")) projection = normalizeProjection(parseFieldList(input.fields as string | string[], { target: "fields" }), ctx.key);
+
+  let sort = sortKeys(null, ctx.key);
+  let page: ParsedParams["page"] = null;
+  if (ctx.operation === "list") {
+    const items = has("sort") ? parseFieldList(input.sort as string | string[], { target: "sort" }) : null;
+    // SORTING_NULLS (design 6.5): a provider that cannot order null and missing lowest cannot sort at all.
+    if (items !== null && items.length > 0 && (!ctx.caps.sort.fields || !ctx.caps.sort.nullsLowest)) {
+      throw new CrudError("UNSUPPORTED", "this Collection cannot be sorted by Fields", { rule: "SORTING_NULLS" });
+    }
+    sort = sortKeys(items, ctx.key); // SORTING_DEFAULT
+    const p = ctx.caps.pagination;
+    const maxes = [server.limits.maxLimit, p.maxLimit].filter((n): n is number => n !== undefined);
+    const maxLimit = maxes.length > 0 ? Math.min(...maxes) : undefined;
+    const defaultLimit = server.limits.defaultLimit ?? p.defaultLimit;
+    page = normalizePagination(
+      { page: input.page, offset: input.offset, cursor: input.cursor, limit: input.limit },
+      { offset: p.offset, cursor: p.cursor, ...(maxLimit !== undefined ? { maxLimit } : {}), ...(defaultLimit !== undefined ? { defaultLimit } : {}) },
+      ctx.warn,
+    );
+  }
+
+  let expectMatch: number | undefined;
+  if (has("expectMatch")) {
+    const value = input.expectMatch;
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+      throw new CrudError("INVALID_INPUT", "`expectMatch` must be an integer >= 0", { rule: "PARAM_EXPECT_MATCH" });
+    }
+    expectMatch = value;
+  }
+  let denyUpsert = false;
+  if (has("denyUpsert")) {
+    if (typeof input.denyUpsert !== "boolean") throw new CrudError("INVALID_INPUT", "`denyUpsert` must be a boolean", { rule: "PARAM_DENY_UPSERT" });
+    denyUpsert = input.denyUpsert;
+  }
+  return { projection, sort, page, expectMatch, denyUpsert };
+}
+
+/** SUB_JSON_PATCH, SUB_MERGE_PATCH: the patch is well formed, checked before anything is read. */
+function checkPatch(patch: unknown, required: boolean): PatchInput | undefined {
+  if (patch === undefined || patch === null) {
+    if (!required) return undefined;
+    throw new CrudError("INVALID_PATCH", "the operation needs a patch", { rule: "SUB_JSON_PATCH" });
+  }
+  const p = patch as { type?: unknown; ops?: unknown; doc?: unknown };
+  if (p.type === "json-patch") validateJsonPatch(p.ops);
+  else if (p.type === "merge-patch") validateMergePatch(p.doc);
+  else throw new CrudError("INVALID_PATCH", "the patch must be a JSON Patch or a JSON Merge Patch", { rule: "SUB_JSON_PATCH" });
+  return p as PatchInput;
+}
+
+/** Step 7 for a Resource of the Subject: Field names, reserved Fields, `_id` meaning. */
+function checkResource(ctx: OpContext, value: unknown, rule: string): Resource {
+  assertResource(value, rule);
+  checkFieldNames(value); // FIELDS_NAMES, FIELDS_NO_PREFIXES
+  const resource = dropReservedFields(value, ctx.server.extensions.handledFields, warnOf(ctx)); // FIELDS_RESERVED_UNSUPPORTED
+  assertNoStrayId(resource, ctx.info.key); // FIELDS_RESERVED
+  return resource;
+}
+
+function keyPresent(resource: Resource, key: OpContext["info"]["key"]): boolean {
+  if (key.kind === "id") return Object.hasOwn(resource, "_id") && resource._id !== undefined;
+  return key.paths.some((path) => {
+    let node: unknown = resource;
+    for (const segment of path) {
+      if (!isPlainObject(node) || !Object.hasOwn(node, segment)) return false;
+      node = node[segment];
+    }
+    return node !== undefined;
+  });
+}
+
+type Subject =
+  | { kind: "id"; id: ResourceId }
+  | { kind: "create"; resources: Resource[] }
+  | { kind: "clone"; id: ResourceId; patch: PatchInput | undefined; newId: ResourceId | undefined }
+  | { kind: "patch"; id?: ResourceId; patch: PatchInput }
+  | { kind: "replace"; id?: ResourceId; resource: Resource }
+  | { kind: "none" };
+
+/** Step 7: the Subject (design 6.3). */
+function checkSubject(ctx: OpContext): Subject {
+  const { request, info } = ctx;
+  const key = info.key;
+  switch (ctx.operation) {
+    case "get":
+    case "deleteById":
+      assertSubjectId(request.id, key);
+      return { kind: "id", id: canonicalId(request.id, key) };
+    case "create": {
+      const input = request.resources;
+      // SUB_RESOURCES_CREATE: one Resource or a list.
+      const list = Array.isArray(input) ? input : [input];
+      const resources = list.map((value) => checkResource(ctx, value, "SUB_RESOURCES_CREATE"));
+      for (const resource of resources) {
+        if (key.kind === "id") {
+          if (keyPresent(resource, key)) assertClientId(resource._id, info, ctx.caps); // SUB_WITH_IDS, RES_NO_IDS
+        } else if (idOf(resource, key) === undefined) {
+          throw new CrudError("INVALID_INPUT", "every Field of the composite key must have a value", { rule: "ID_COMP_KEY" });
+        }
+      }
+      return { kind: "create", resources };
+    }
+    case "clone": {
+      assertSubjectId(request.id, key);
+      const patch = checkPatch(request.patch, false);
+      if (request.newId !== undefined) assertSubjectId(request.newId, key);
+      const newId = request.newId === undefined ? undefined : canonicalId(request.newId, key);
+      return { kind: "clone", id: canonicalId(request.id, key), patch, newId };
+    }
+    case "patchById":
+      assertSubjectId(request.id, key);
+      return { kind: "patch", id: canonicalId(request.id, key), patch: checkPatch(request.patch, true) as PatchInput };
+    case "patchByQuery":
+      return { kind: "patch", patch: checkPatch(request.patch, true) as PatchInput };
+    case "replaceById": {
+      let resource = checkResource(ctx, request.resource, "SUB_RESOURCE_REPLACE");
+      // SUB_ID_REPLACE: the Resource ID inside the replacement or separately; both present and different fail.
+      if (key.kind === "id" && keyPresent(resource, key) && typeof resource._id !== "string") {
+        throw new CrudError("INVALID_INPUT", "`_id` must be a Resource ID", { rule: "ID_SLUG" });
+      }
+      const inside = idOf(resource, key);
+      if (inside === undefined && keyPresent(resource, key)) {
+        throw new CrudError("INVALID_INPUT", "the replacement has only part of the composite key", { rule: "SUB_ID_REPLACE" });
+      }
+      if (inside !== undefined) assertSubjectId(inside, key);
+      if (request.id !== undefined) assertSubjectId(request.id, key);
+      if (inside !== undefined && request.id !== undefined && canonicalId(inside, key) !== canonicalId(request.id, key)) {
+        throw new CrudError("INVALID_INPUT", `the replacement has the Resource ID ${inside}, the Subject ${request.id}`, { rule: "SUB_ID_REPLACE" });
+      }
+      const given = request.id ?? inside;
+      if (given === undefined) throw new CrudError("INVALID_INPUT", "the Subject needs the Resource ID of the Resource to replace", { rule: "SUB_ID_REPLACE" });
+      const id = canonicalId(given, key);
+      if (inside === undefined) resource = setKey(resource, key, id);
+      return { kind: "replace", id, resource };
+    }
+    case "replaceByQuery": {
+      let resource = checkResource(ctx, request.resource, "SUB_RESOURCE_REPLACE");
+      if (keyPresent(resource, key)) {
+        // SUB_NO_ID: the Resource ID of the replacement is ignored, with ID_IGNORED (reported once, D54).
+        const id = idOf(resource, key) ?? (key.kind === "id" ? String(resource._id) : "");
+        resource = stripKey(resource, key);
+        ctx.sink.warn({ code: "ID_IGNORED", message: "the Resource ID of the replacement was ignored: each matched Resource keeps its own", id });
+      }
+      return { kind: "replace", resource };
+    }
+    default:
+      return { kind: "none" };
+  }
+}
+
+/** Step 8: the Search Query (SUB_SEARCH_QUERY, SUB_SEARCH_QUERY_WRITE, SEARCH_QUERY_FORMATS). */
+function parseQuery(ctx: OpContext, format: string | undefined): ParsedQuery | null {
+  const query = ctx.request.query;
+  if (query === undefined || query === null) {
+    if (BY_QUERY.has(ctx.operation)) {
+      throw new CrudError("INVALID_INPUT", `${ctx.operation} needs a Search Query`, { rule: "SUB_SEARCH_QUERY_WRITE" });
+    }
+    return null; // SUB_EMPTY
+  }
+  const chosen = format as string;
+  if (chosen === UNQUERY_JSON || chosen === UNQUERY_SQL) {
+    const limits = ctx.server.limits.query;
+    const filter = parseSearchQuery({ format: chosen, text: query.text }, limits !== undefined ? { limits } : {});
+    assertOperators(filter, ctx.caps.operators); // UnQuery OPS_UNSUPPORTED_FAIL
+    return { filter };
+  }
+  if (typeof query.text !== "string") throw new CrudError("INVALID_INPUT", "the Search Query text must be a string", { rule: "SUB_SEARCH_QUERY" });
+  return { filter: null, native: { format: chosen, text: query.text } }; // SEARCH_QUERY_FORMATS
+}
+
+/** Defaults of the Output metadata when negotiation itself fails. */
+export interface MetaDefaults {
+  readonly specs: Record<string, string>;
+  readonly representation: Representation;
+}
+
+/** Runs one operation through the pipeline of design 6.3, then its composition (6.7) and the write policy (6.8). */
+export async function executeOperation(server: ServerState, defaults: MetaDefaults, request: OperationRequest): Promise<OperationResult> {
+  const sink = new WarningSink(server.codes);
+  const meta: ResultMeta = {
+    representation: defaults.representation,
+    specs: { ...defaults.specs },
+    // META_CORRELATION_ID: echoed, or a new UUIDv7.
+    correlationId: typeof request.meta?.correlationId === "string" ? request.meta.correlationId : server.newUuid(),
+    warnings: [],
+  };
+  const counters: Counters = {};
+  const operation = request.operation;
+  const isWrite = WRITES.has(operation);
+  try {
+    // 1. Specification versions (META_CRUD_RANGE_MATCH, META_CRUD_SPECS).
+    meta.specs = negotiateSpecs(server.specs, request.meta?.require);
+    // 2. Output representation and Search Query format (META_RES_PREFERENCE, META_RES_FALLBACK, META_RES_TIE).
+    meta.representation = negotiateRepresentation(request.meta?.accept, server.representations);
+    const provider: Provider = server.provider;
+    const caps = provider.capabilities();
+    const takesQuery = operation === "list" || BY_QUERY.has(operation);
+    const hasQuery = request.query !== undefined && request.query !== null;
+    const format = takesQuery && hasQuery ? negotiateQueryFormat(request.query?.format, [UNQUERY_JSON, UNQUERY_SQL, ...caps.queryFormats]) : undefined;
+    // 3. Authorization.
+    if (server.authorize !== undefined && !(await server.authorize(request))) {
+      throw new CrudError("ACCESS_DENIED", "the Client is not allowed to perform this operation");
+    }
+    // 4. Collection (COLLECTION_SLUG, COLLECTION_NOT_FOUND, COLLECTION_CREATE_IMPLICIT).
+    const slug = request.collection;
+    if (typeof slug !== "string" || !isSlug(slug)) {
+      const claimant = typeof slug === "string" ? server.extensions.claimant(slug) : undefined;
+      if (claimant !== undefined) {
+        // Phase 2 has no handler for reserved Collections (D55).
+        throw new CrudError("UNSUPPORTED", `the Collection ${slug} of the ${claimant.name} extension cannot be used through this operation`, { rule: "COLLECTION_SLUG" });
+      }
+      throw new CrudError("NOT_FOUND", `Collection ${String(slug)} not found`, { rule: "COLLECTION_SLUG", target: "collection" });
+    }
+    let info = await provider.collection(slug, {});
+    let pendingCreate = false;
+    if (info === null) {
+      if (operation === "create" && caps.implicitCollections && provider.createCollection !== undefined) {
+        info = { slug, key: ID_KEY }; // COLLECTION_CREATE_IMPLICIT, created right before the first write (D44)
+        pendingCreate = true;
+      } else {
+        throw new CrudError("NOT_FOUND", `Collection ${slug} not found`, { rule: "COLLECTION_NOT_FOUND", target: "collection" });
+      }
+    }
+    // 5. Operation.
+    if (!OPERATIONS.includes(operation)) throw new CrudError("UNSUPPORTED", `the operation ${String(operation)} is not supported`);
+    // 6. Parameters.
+    const warn = (w: Warning): void => sink.warn(w);
+    const params = parseParams(server, { operation, key: info.key, caps, warn }, request.params);
+    const ctx: OpContext = {
+      server,
+      request,
+      operation,
+      info,
+      caps,
+      pendingCreate,
+      strict: request.meta?.strict ?? LENIENT,
+      sink,
+      params,
+      query: null,
+      counters,
+      io: provider,
+    };
+    // 7. Subject.
+    const subject = checkSubject(ctx);
+    // 8. Search Query.
+    const query = takesQuery ? parseQuery(ctx, format) : null;
+    ctx.query = query;
+    // 9 to 11 and the execution: each composition runs the hooks, the write policy, `prepare` and the strict policy.
+    let resources: Resource[] | Resource;
+    switch (subject.kind) {
+      case "id":
+        resources = operation === "get" ? await get(ctx, subject.id) : await deleteById(ctx, subject.id);
+        break;
+      case "create":
+        resources = await create(ctx, subject.resources);
+        break;
+      case "clone":
+        resources = await clone(ctx, subject.id, subject.patch, subject.newId);
+        break;
+      case "patch":
+        resources = subject.id !== undefined ? await patchById(ctx, subject.id, subject.patch) : await patchByQuery(ctx, subject.patch);
+        break;
+      case "replace":
+        resources = subject.id !== undefined ? await replaceById(ctx, subject.id, subject.resource) : await replaceByQuery(ctx, subject.resource);
+        break;
+      default:
+        resources = operation === "list" ? await list(ctx) : await deleteByQuery(ctx);
+    }
+    Object.assign(meta, counters);
+    meta.warnings = [...sink.list];
+    if (!isWrite) return { ok: true, resources, meta };
+    // META_RES_DEFAULT, RES_EMPTY, META_PREFER_STATUS: deletes default to minimal, other writes to representation.
+    const preference = request.meta?.returnPreference ?? (DELETES.has(operation) ? "minimal" : "representation");
+    meta.returnApplied = preference;
+    if (preference === "minimal") return { ok: true, resources: null, meta };
+    const projection = params.projection;
+    const written = resources as Resource[];
+    // PARAM_PROJECTION_WRITE: the Projection applies to the returned Resources only (none for deletes, D52).
+    return { ok: true, resources: projection === null || DELETES.has(operation) ? written : written.map((r) => applyProjection(r, projection)), meta };
+  } catch (error) {
+    const failure = toCrudError(server, error);
+    Object.assign(meta, counters);
+    if (isWrite) meta.modifiedCount = counters.modifiedCount ?? 0; // META_MODIFIED_COUNT, WRITE_MODIFIED_COUNT
+    delete meta.upserted; // META_UPSERTED describes a Resource that was written
+    // The failing Warnings of STRICT_WARNINGS travel in `data.warnings`; the others stay in `meta.warnings`.
+    const failing = failure.code === "STRICT_WARNINGS" ? new Set((failure.data.warnings as Warning[] | undefined ?? []).map((w) => JSON.stringify(w))) : new Set<string>();
+    meta.warnings = sink.list.filter((w) => !failing.has(JSON.stringify(w)));
+    return { ok: false, error: failure, meta };
+  }
+}

@@ -1,0 +1,301 @@
+// What every operation shares: the state of the server, the context of one operation and the I/O helpers that
+// compose provider primitives (design 6.7) under the write policy (design 6.8).
+import type { Filter, Limits } from "@unquery/core";
+import { CrudError } from "../errors.ts";
+import type { ExtensionRegistry } from "../extensions.ts";
+import { idOf } from "../ids.ts";
+import { applyJsonPatch, applyMergePatch } from "../patch.ts";
+import type { OperationRequest } from "../operation.ts";
+import type { CollectionInfo, ExecCtx, Prepared, PrepareCtx, PrimitiveRequest, PrimitiveResult, Provider, ProviderCapabilities } from "../provider.ts";
+import { sortKeys } from "../sorting.ts";
+import { canonicalId } from "../subject.ts";
+import type { OperationName, Page, Projection, Representation, Resource, ResourceId, SortKey } from "../types.ts";
+import { strictPolicy, type CodeRegistry, type StrictPreference, type Warning, type WarningSink } from "../warnings.ts";
+import type { Atomicity, WriteMode } from "../write-policy.ts";
+
+/** What a server keeps after construction. */
+export interface ServerState {
+  readonly provider: Provider;
+  readonly extensions: ExtensionRegistry;
+  readonly codes: CodeRegistry;
+  readonly specs: Readonly<Record<string, readonly string[]>>;
+  readonly representations: readonly Representation[];
+  readonly limits: { readonly maxLimit?: number; readonly defaultLimit?: number; readonly query?: Limits };
+  readonly customParams: ReadonlySet<string>;
+  /** UUIDv7 in `uuid-hex` from the injected clock and random source (ID_UUID, META_CORRELATION_ID). */
+  readonly newUuid: () => string;
+  /** New Resource IDs: `generateId` or `newUuid`. */
+  readonly newId: () => ResourceId;
+  readonly authorize: ((request: OperationRequest) => boolean | Promise<boolean>) | undefined;
+  readonly onError: ((error: unknown) => void) | undefined;
+}
+
+/** The primitives the engine calls: the provider itself, or the `ProviderTx` of a transaction. */
+export interface Io {
+  prepare(request: PrimitiveRequest, ctx: PrepareCtx): Prepared;
+  execute(prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult>;
+}
+
+/** Parameters after step 6 of design 6.3. */
+export interface ParsedParams {
+  /** Normalized Projection Parameter, or null when none was sent. */
+  readonly projection: Projection | null;
+  /** Sort keys of `list` (SORTING_DEFAULT always applied). */
+  readonly sort: readonly SortKey[];
+  /** The page of `list`. */
+  readonly page: Page | null;
+  readonly expectMatch: number | undefined;
+  readonly denyUpsert: boolean;
+}
+
+/** The Search Query after step 8: an UnQuery model, or the text of a native format the provider declared. */
+export interface ParsedQuery {
+  readonly filter: Filter | null;
+  readonly native?: { readonly format: string; readonly text: string };
+}
+
+/** Counts and flags of the Result metadata, filled while the operation runs. */
+export interface Counters {
+  matchedCount?: number;
+  modifiedCount?: number;
+  upserted?: boolean;
+  nextCursor?: string | null;
+  hasNext?: boolean;
+}
+
+export interface OpContext {
+  readonly server: ServerState;
+  readonly request: OperationRequest;
+  readonly operation: OperationName;
+  info: CollectionInfo;
+  readonly caps: ProviderCapabilities;
+  /** COLLECTION_CREATE_IMPLICIT: the Collection is created right before the first write (D44). */
+  pendingCreate: boolean;
+  readonly strict: StrictPreference;
+  readonly sink: WarningSink;
+  readonly params: ParsedParams;
+  query: ParsedQuery | null;
+  readonly counters: Counters;
+  io: Io;
+}
+
+export const warnOf = (ctx: OpContext) => (warning: Warning): void => ctx.sink.warn(warning);
+
+const prepareCtx = (ctx: OpContext): PrepareCtx => ({ warn: warnOf(ctx) });
+const SILENT: PrepareCtx = { warn: () => {} };
+
+/** Prepares one primitive with the current I/O, collecting its Warnings. */
+export function prepare(ctx: OpContext, request: PrimitiveRequest): Prepared {
+  return ctx.io.prepare(request, prepareCtx(ctx));
+}
+
+/** Prepares and executes a read (reads write nothing, so they may run before the strict policy of the writes). */
+export async function read(ctx: OpContext, request: PrimitiveRequest): Promise<PrimitiveResult> {
+  const prepared = prepare(ctx, request);
+  return ctx.io.execute(prepared, { warn: warnOf(ctx) });
+}
+
+function expectKind<K extends PrimitiveResult["kind"]>(result: PrimitiveResult, kind: K): Extract<PrimitiveResult, { kind: K }> {
+  if (result.kind !== kind) throw new Error(`the provider answered a ${kind} primitive with a ${result.kind} result`);
+  return result as Extract<PrimitiveResult, { kind: K }>;
+}
+
+/** The Resources with the given IDs, by canonical ID (no projection: the caller needs whole Resources). */
+export async function readByIds(ctx: OpContext, ids: readonly ResourceId[]): Promise<Map<ResourceId, Resource>> {
+  const found = new Map<ResourceId, Resource>();
+  if (ids.length === 0) return found;
+  const key = ctx.info.key;
+  const result = expectKind(await read(ctx, { kind: "findByIds", collection: ctx.info.slug, key, ids, projection: null }), "findByIds");
+  for (const resource of result.resources) {
+    const id = idOf(resource, key);
+    if (id !== undefined) found.set(canonicalId(id, key), resource);
+  }
+  return found;
+}
+
+/** One Resource by ID, or null (RES_MATCHING_REQUIRED is the caller's). */
+export async function readOne(ctx: OpContext, id: ResourceId): Promise<Resource | null> {
+  return (await readByIds(ctx, [id])).get(canonicalId(id, ctx.info.key)) ?? null;
+}
+
+export function notFound(id: ResourceId): CrudError {
+  return new CrudError("NOT_FOUND", `Resource ${id} not found`, { rule: "RES_MATCHING_REQUIRED", target: "resource" });
+}
+
+/**
+ * Design 6.7, ByQuery operations: one logical `find` over every page (offset or cursor, whichever the provider
+ * supports), sorted by the Resource ID so that pages are stable (SORTING_DEFAULT), with the provider's maximum
+ * page size or no limit. Returns the exact matched set, deduplicated by Resource ID; the writes act on it and never
+ * re-run the filter (principle 5).
+ */
+export async function findAll(ctx: OpContext, query: ParsedQuery): Promise<Resource[]> {
+  const key = ctx.info.key;
+  const { offset: canOffset, cursor: canCursor, maxLimit } = ctx.caps.pagination;
+  const limit = maxLimit ?? null;
+  const base = { kind: "find" as const, collection: ctx.info.slug, key, filter: query.filter, sort: sortKeys(null, key), projection: null, count: false };
+  const native = query.native !== undefined ? { native: query.native } : {};
+  const seen = new Set<ResourceId>();
+  const matched: Resource[] = [];
+  const collect = (resources: readonly Resource[]): number => {
+    let added = 0;
+    for (const resource of resources) {
+      const id = idOf(resource, key);
+      const canonical = id === undefined ? undefined : canonicalId(id, key);
+      if (canonical !== undefined && seen.has(canonical)) continue;
+      if (canonical !== undefined) seen.add(canonical);
+      matched.push(resource);
+      added++;
+    }
+    return added;
+  };
+  if (canOffset || !canCursor) {
+    let offset = 0;
+    for (;;) {
+      const page: Page = { kind: "offset", offset, limit };
+      const result = expectKind(await read(ctx, { ...base, ...native, page }), "find");
+      collect(result.resources);
+      if (limit === null || result.resources.length < limit || result.resources.length === 0) break;
+      offset += result.resources.length;
+    }
+  } else {
+    let cursor: string | null = null;
+    const cursors = new Set<string>();
+    for (;;) {
+      const page: Page = { kind: "cursor", cursor, limit };
+      const result: Extract<PrimitiveResult, { kind: "find" }> = expectKind(await read(ctx, { ...base, ...native, page }), "find");
+      collect(result.resources);
+      const next: string | null = result.nextCursor ?? null;
+      if (next === null || cursors.has(next) || result.resources.length === 0) break;
+      cursors.add(next);
+      cursor = next;
+    }
+  }
+  return matched;
+}
+
+/** META_WARN_PREFERENCE: fails with STRICT_WARNINGS, the failing Warnings in `data.warnings` (design S6). */
+export function checkStrict(ctx: OpContext): void {
+  const { fail, failing } = strictPolicy(ctx.sink.list, ctx.strict);
+  if (fail) {
+    throw new CrudError("STRICT_WARNINGS", `the operation produced ${failing.length} Warning(s) and the Client declared the strict preference`, {
+      rule: "META_WARN_PREFERENCE",
+      data: { warnings: failing.map((w) => ({ ...w })) },
+    });
+  }
+}
+
+/** A provider failure as a CrudError: its own code, or INTERNAL with a generic detail (design 6.9). */
+export function toCrudError(server: ServerState, error: unknown): CrudError {
+  if (error instanceof CrudError && server.codes.isKnownError(error.code)) return error;
+  server.onError?.(error);
+  return new CrudError("INTERNAL", "the Server or the Data source failed", { cause: error });
+}
+
+/** One write primitive and the Resources it writes. */
+export interface WriteUnit {
+  readonly request: PrimitiveRequest;
+  /** Resource IDs written by the unit, for WRITE_FAILED (`undefined` when the provider generates it). */
+  readonly ids: readonly (ResourceId | undefined)[];
+  readonly prepared: Prepared;
+  readonly preparedBy: Io;
+}
+
+export function unit(ctx: OpContext, request: PrimitiveRequest, ids: readonly (ResourceId | undefined)[]): WriteUnit {
+  return { request, ids, prepared: prepare(ctx, request), preparedBy: ctx.io };
+}
+
+export interface WriteOutcome {
+  readonly unit: WriteUnit;
+  readonly result?: PrimitiveResult;
+  readonly error?: CrudError;
+}
+
+function modifiedBy(result: PrimitiveResult): number {
+  switch (result.kind) {
+    case "insert":
+      return result.resources.length;
+    case "replace":
+      return 1;
+    case "remove":
+      return result.removed;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * Executes the prepared writes in order. `atomic` and `single`: the first failure is thrown (inside a transaction it
+ * rolls everything back, WRITE_ATOMIC_TRANSACTIONAL). `partial` (WRITE_PARTIAL): each failure becomes a
+ * `WRITE_FAILED` Warning with the error code and the Resource ID when known, and the other units still run.
+ * `counters.modifiedCount` follows every successful unit (WRITE_MODIFIED_COUNT).
+ */
+export async function executeWrites(ctx: OpContext, units: readonly WriteUnit[], mode: WriteMode): Promise<WriteOutcome[]> {
+  const outcomes: WriteOutcome[] = [];
+  const io = ctx.io;
+  for (const u of units) {
+    // `prepare` is pure, so preparing again with the transaction's primitives gives the same result; its Warnings
+    // were already collected (D45).
+    const prepared = u.preparedBy === io ? u.prepared : io.prepare(u.request, SILENT);
+    try {
+      const result = await io.execute(prepared, { warn: warnOf(ctx) });
+      ctx.counters.modifiedCount = (ctx.counters.modifiedCount ?? 0) + modifiedBy(result);
+      outcomes.push({ unit: u, result });
+    } catch (error) {
+      if (mode !== "partial") throw error;
+      const failure = toCrudError(ctx.server, error);
+      for (const id of u.ids) {
+        ctx.sink.warn({
+          code: "WRITE_FAILED",
+          message: `${id === undefined ? "a Resource" : `the Resource ${id}`} was not written: ${failure.message}`,
+          error: failure.code,
+          ...(id !== undefined ? { id } : {}),
+        });
+      }
+      outcomes.push({ unit: u, error: failure });
+    }
+  }
+  return outcomes;
+}
+
+/**
+ * Runs `body` inside `provider.transaction()` when the write is transactional (design 6.8), with `ctx.io` switched
+ * to the transaction's primitives; a failure rolls back and sets the Modified Count to 0. Otherwise runs `body`
+ * with the provider itself.
+ */
+export async function inWriteScope<T>(ctx: OpContext, atomicity: Atomicity, body: () => Promise<T>): Promise<T> {
+  const provider = ctx.server.provider;
+  if (!atomicity.transaction || provider.transaction === undefined) return body();
+  const outer = ctx.io;
+  try {
+    return await provider.transaction(async (tx) => {
+      ctx.io = tx;
+      try {
+        return await body();
+      } finally {
+        ctx.io = outer;
+      }
+    }, {});
+  } catch (error) {
+    ctx.counters.modifiedCount = 0; // rolled back: nothing was written
+    throw error;
+  }
+}
+
+/** COLLECTION_CREATE_IMPLICIT: creates the Collection right before the first write, after every check passed (D44). */
+export async function ensureCollection(ctx: OpContext): Promise<void> {
+  if (!ctx.pendingCreate) return;
+  const create = ctx.server.provider.createCollection;
+  if (create === undefined) throw new Error("implicit creation needs provider.createCollection");
+  const info = await create.call(ctx.server.provider, ctx.info.slug, {});
+  if (info.key.kind !== ctx.info.key.kind) throw new Error(`createCollection returned a ${info.key.kind} key; implicit Collections use _id`);
+  ctx.info = info;
+  ctx.pendingCreate = false;
+}
+
+/** The patch of an operation (SUB_JSON_PATCH, SUB_MERGE_PATCH). */
+export type PatchInput = NonNullable<OperationRequest["patch"]>;
+
+/** Applies a patch in memory to a copy of the Resource; failures are INVALID_PATCH. */
+export function applyPatch(resource: Resource, patch: PatchInput): Resource {
+  return patch.type === "json-patch" ? applyJsonPatch(resource, patch.ops) : applyMergePatch(resource, patch.doc);
+}

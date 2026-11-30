@@ -1,0 +1,111 @@
+// Writes on one Resource by ID: `patchById`, `replaceById`, `deleteById` (Base 4.4.1, 4.5.1, 4.6.1; design 6.7).
+import { CrudError } from "../errors.ts";
+import { idOf } from "../ids.ts";
+import { assertKeyUnchanged } from "../patch.ts";
+import { assertClientId, checkFieldNames, dropReservedFields } from "../subject.ts";
+import type { Resource, ResourceId } from "../types.ts";
+import { atomicity, decideWriteMode, type WriteMode } from "../write-policy.ts";
+import {
+  applyPatch,
+  checkStrict,
+  executeWrites,
+  inWriteScope,
+  notFound,
+  readOne,
+  unit,
+  warnOf,
+  type OpContext,
+  type PatchInput,
+  type WriteUnit,
+} from "./context.ts";
+
+/** Runs one single-Resource write: policy, then (in a transaction when available) read, change, prepare, write. */
+async function single(ctx: OpContext, body: (mode: WriteMode) => Promise<Resource[]>): Promise<Resource[]> {
+  ctx.counters.modifiedCount = 0;
+  const atom = atomicity(ctx.server.provider, ctx.caps, ctx.info, false);
+  const mode = decideWriteMode({ strict: ctx.strict, several: false, atomicity: atom, lateWarnings: ctx.caps.lateWarnings === true });
+  return inWriteScope(ctx, atom, () => body(mode));
+}
+
+async function write(ctx: OpContext, units: readonly WriteUnit[], mode: WriteMode) {
+  checkStrict(ctx); // step 11, before the write
+  const outcomes = await executeWrites(ctx, units, mode);
+  checkStrict(ctx); // late Warnings: undone inside a transaction (WRITE_STRICT_LATE_WARNINGS)
+  return outcomes;
+}
+
+function stored(result: unknown): Resource[] {
+  const r = result as { kind?: string; resource?: Resource; resources?: Resource[] } | undefined;
+  if (r?.kind === "replace" && r.resource !== undefined) return [r.resource];
+  if (r?.kind === "insert" && r.resources !== undefined) return r.resources;
+  return [];
+}
+
+/**
+ * `patchById`: reads the Resource (RES_MATCHING_REQUIRED), applies the patch in memory (SUB_JSON_PATCH,
+ * SUB_MERGE_PATCH), checks that the Resource ID did not change (PATCH_NO_ID) and that the Field names are valid
+ * (D47), drops reserved Fields of extensions not enabled (FIELDS_RESERVED_UNSUPPORTED), runs the hooks and replaces
+ * the Resource by ID.
+ */
+export async function patchById(ctx: OpContext, id: ResourceId, patch: PatchInput): Promise<Resource[]> {
+  const key = ctx.info.key;
+  return single(ctx, async (mode) => {
+    const current = await readOne(ctx, id);
+    if (current === null) throw notFound(id);
+    let next = applyPatch(current, patch);
+    assertKeyUnchanged(current, next, key);
+    checkFieldNames(next, "INVALID_PATCH");
+    next = dropReservedFields(next, ctx.server.extensions.handledFields, warnOf(ctx));
+    next = await ctx.server.extensions.beforeWrite({ operation: "patchById", collection: ctx.info.slug, previous: current, next }, { warn: warnOf(ctx) });
+    const target = idOf(current, key) ?? id;
+    const outcomes = await write(ctx, [unit(ctx, { kind: "replace", collection: ctx.info.slug, key, id: target, resource: next }, [target])], mode);
+    return stored(outcomes[0]?.result); // RES_RESOURCES_WRITTEN
+  });
+}
+
+/**
+ * `replaceById`: the replacement already carries the Resource ID (SUB_ID_REPLACE, checked in step 7). An existing
+ * Resource is replaced; a missing one is created (META_UPSERTED) unless the Client denied upserts
+ * (RES_UPSERT_PREVENTED). The created Resource uses a Client ID, so it is checked as in `create` (RES_NO_IDS, D49).
+ */
+export async function replaceById(ctx: OpContext, id: ResourceId, replacement: Resource): Promise<Resource[]> {
+  const key = ctx.info.key;
+  ctx.counters.upserted = false; // META_UPSERTED: always present for replaceById (D50)
+  return single(ctx, async (mode) => {
+    const current = await readOne(ctx, id);
+    let units: WriteUnit[];
+    if (current !== null) {
+      const next = await ctx.server.extensions.beforeWrite(
+        { operation: "replaceById", collection: ctx.info.slug, previous: current, next: replacement },
+        { warn: warnOf(ctx) },
+      );
+      const target = idOf(current, key) ?? id;
+      units = [unit(ctx, { kind: "replace", collection: ctx.info.slug, key, id: target, resource: next }, [target])];
+    } else {
+      if (ctx.params.denyUpsert) {
+        throw new CrudError("UPSERT_DENIED", `Resource ${id} does not exist and the Client denied its creation`, { rule: "RES_UPSERT_PREVENTED" });
+      }
+      assertClientId(key.kind === "id" ? replacement._id : id, ctx.info, ctx.caps);
+      const next = await ctx.server.extensions.beforeWrite(
+        { operation: "replaceById", collection: ctx.info.slug, previous: null, next: replacement },
+        { warn: warnOf(ctx) },
+      );
+      units = [unit(ctx, { kind: "insert", collection: ctx.info.slug, key, resources: [next] }, [id])];
+    }
+    const outcomes = await write(ctx, units, mode);
+    if (current === null) ctx.counters.upserted = true;
+    return stored(outcomes[0]?.result);
+  });
+}
+
+/** `deleteById`: reads the Resource (RES_MATCHING_REQUIRED, and for the `representation` preference, RES_EMPTY), removes it. */
+export async function deleteById(ctx: OpContext, id: ResourceId): Promise<Resource[]> {
+  const key = ctx.info.key;
+  return single(ctx, async (mode) => {
+    const current = await readOne(ctx, id);
+    if (current === null) throw notFound(id);
+    const target = idOf(current, key) ?? id;
+    await write(ctx, [unit(ctx, { kind: "remove", collection: ctx.info.slug, key, ids: [target] }, [target])], mode);
+    return [current];
+  });
+}
