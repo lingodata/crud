@@ -1,7 +1,7 @@
 // JSON Patch (RFC 6902 + RFC 6901) and JSON Merge Patch (RFC 7396) engines over ECSON host values
 // (Base 4.4). Plain objects and arrays are traversed; every other object (Date, Map, Set, RegExp,
 // bytes, UnknownTag, Temporal, ...) is a leaf value: a pointer cannot go inside it.
-import { valuesEqual } from "@unquery/core";
+import { formatPath, valuesEqual } from "@unquery/core";
 import { CrudError } from "./errors.ts";
 import type { KeySpec, Path, Resource } from "./types.ts";
 
@@ -40,6 +40,10 @@ function cloneAny(value: unknown): unknown {
   if (ArrayBuffer.isView(value)) {
     const bytes = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
     if (value instanceof DataView) return new DataView(bytes as ArrayBuffer);
+    // A Node `Buffer` (a Uint8Array subclass) through `Buffer.from`: `new Buffer(...)` is deprecated (DEP0005). Found
+    // through `globalThis`, so the library never imports `node:buffer`.
+    const host = (globalThis as { Buffer?: { isBuffer(v: unknown): boolean; from(v: ArrayBufferLike): unknown } }).Buffer;
+    if (host !== undefined && host.isBuffer(value)) return host.from(bytes);
     const Ctor = value.constructor as new (buffer: ArrayBufferLike) => unknown;
     return new Ctor(bytes);
   }
@@ -284,7 +288,7 @@ export function assertKeyUnchanged(before: Resource, after: Resource, key: KeySp
     // Both missing counts as unchanged (nothing to protect); present on one side only is a change.
     if (a === MISSING && b === MISSING) continue;
     if (a === MISSING || b === MISSING || !valuesEqual(a, b)) {
-      throw new CrudError("INVALID_PATCH", `the patch changes the Resource ID (${path.join(".")})`, { rule: "PATCH_NO_ID" });
+      throw new CrudError("INVALID_PATCH", `the patch changes the Resource ID (${formatPath(path)})`, { rule: "PATCH_NO_ID" });
     }
   }
 }

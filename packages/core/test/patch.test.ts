@@ -1,6 +1,7 @@
 import { assert, harness } from "../../../test-support/harness.ts";
 
 const { describe, test } = harness(import.meta.url);
+import { Buffer } from "node:buffer";
 import { OpaqueTemporal, UnknownTag } from "@ecson/core";
 import { applyJsonPatch, applyMergePatch, assertKeyUnchanged, cloneValue, validateJsonPatch, validateMergePatch } from "../src/patch.ts";
 import { CrudError } from "../src/errors.ts";
@@ -277,6 +278,19 @@ describe("PATCH_NO_ID, ID_COMP_KEY_FIELDS", () => {
     noId(before, applyJsonPatch(before, [{ op: "replace", path: "/_id", value: "b" }]), id);
     noId(before, applyMergePatch(before, { _id: null }), id);
   });
+  test("PATCH_NO_ID: the message names the key path with UnQuery formatPath", () => {
+    const key = { kind: "composite", paths: [["_id", "a.b"], ["_id", "n"]] } as const;
+    const error = (() => {
+      try {
+        assertKeyUnchanged({ _id: { "a.b": 1, n: 2 } }, { _id: { "a.b": 2, n: 2 } }, key);
+      } catch (e) {
+        return e as CrudError;
+      }
+      throw new assert.AssertionError({ message: "expected PATCH_NO_ID" });
+    })();
+    assert.equal(error.rule, "PATCH_NO_ID");
+    assert.ok(error.message.includes('_id."a.b"'), error.message);
+  });
 });
 
 describe("cloneValue", () => {
@@ -326,6 +340,26 @@ describe("cloneValue", () => {
     assert.equal(copy.foo, foo);
     assert.equal(copy.n, 1n);
     assert.equal(copy.nil, null);
+  });
+  test("a Node Buffer is copied as a Buffer, without the deprecated Buffer constructor (DEP0005)", async () => {
+    const node = typeof process !== "undefined" && process.release?.name === "node" && !("Bun" in globalThis) && !("Deno" in globalThis);
+    const seen: string[] = [];
+    const listen = (warning: Error & { code?: string }) => seen.push(warning.code ?? warning.name);
+    if (node) process.on("warning", listen);
+    try {
+      const source = Buffer.from(new Uint8Array([0, 1, 2, 3, 4]).buffer, 1, 3);
+      const copy = cloneValue(source);
+      assert.ok(Buffer.isBuffer(copy));
+      assert.deepEqual([...copy], [1, 2, 3]);
+      assert.equal(copy.byteOffset, 0);
+      assert.equal(copy.buffer.byteLength, 3);
+      copy[0] = 9;
+      assert.equal(source[0], 1);
+      await new Promise((resolve) => setTimeout(resolve, 0)); // process warnings are emitted on a later tick
+    } finally {
+      if (node) process.off("warning", listen);
+    }
+    assert.ok(!seen.includes("DEP0005"), `deprecation warnings: ${seen.join(", ")}`);
   });
   test("__proto__ stays an own data property", () => {
     const source = JSON.parse('{"__proto__":{"a":1}}');
