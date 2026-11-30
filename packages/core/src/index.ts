@@ -1,1 +1,20 @@
 export { conformance } from "./conformance.ts";
+export { ID_KEY, OPERATIONS } from "./types.ts";
+export type { IdKind, KeySpec, OperationName, Page, Path, Projection, Representation, Resource, ResourceId, SortKey } from "./types.ts";
+export { BASE_ERROR_CODES, CrudError, isNamespacedCode, toProblemDetails } from "./errors.ts";
+export type { CrudErrorOptions, ErrorData, ProblemDetails } from "./errors.ts";
+export { allows, BASE_WARNING_CODES, CodeRegistry, LENIENT, strictPolicy, WarningSink } from "./warnings.ts";
+export type { StrictPreference, Warning } from "./warnings.ts";
+export type {
+  CollectionInfo,
+  Ctx,
+  ExecCtx,
+  Prepared,
+  PrepareCtx,
+  PrimitiveRequest,
+  PrimitiveResult,
+  Provider,
+  ProviderCapabilities,
+  ProviderTx,
+  TestHarness,
+} from "./provider.ts";
