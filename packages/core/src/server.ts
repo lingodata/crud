@@ -85,7 +85,12 @@ export function createCrudServer(options: CrudServerOptions): CrudServer {
     representation: negotiateRepresentation(undefined, representations),
   };
   const clock = options.clock ?? (() => Date.now());
-  const random = options.random ?? ((bytes: Uint8Array) => crypto.getRandomValues(bytes));
+  const random =
+    options.random ??
+    ((bytes: Uint8Array) => {
+      crypto.getRandomValues(bytes as Uint8Array<ArrayBuffer>);
+      return bytes;
+    });
   const newUuid = createUuidV7(clock, random); // ID_UUID
   const state: ServerState = {
     provider,
