@@ -8,7 +8,7 @@ import { allows, type StrictPreference } from "./warnings.ts";
  * - `transaction`: the provider runs the whole operation in `transaction()` (WRITE_ATOMIC_TRANSACTIONAL); writes can
  *   be undone, also after a late Warning (WRITE_STRICT_LATE_WARNINGS).
  * - `atomic`: writes on several Resources are all-or-nothing, through a transaction or because the Collection is
- *   declared atomic and the operation writes in one primitive call (`create`, `deleteByQuery`; D42).
+ *   declared atomic and the operation writes in one primitive call (`create`, `deleteByQuery`; D49).
  */
 export interface Atomicity {
   readonly transaction: boolean;

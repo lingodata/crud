@@ -25,7 +25,7 @@ export interface CrudServerOptions {
   clock?: () => number;
   /** Fills the given bytes with random values; default `crypto.getRandomValues`. */
   random?: (bytes: Uint8Array) => Uint8Array;
-  /** New Resource IDs, overriding the UUIDv7 generator (conformance vectors, `options.ids`; D56). */
+  /** New Resource IDs, overriding the UUIDv7 generator (conformance vectors, `options.ids`; D63). */
   generateId?: () => ResourceId;
   /** Returns false to refuse an operation (ACCESS_DENIED). */
   authorize?: (request: OperationRequest) => boolean | Promise<boolean>;

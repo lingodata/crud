@@ -16,7 +16,7 @@ export function assertResource(value: unknown, rule: string): asserts value is R
 /**
  * FIELDS_NAMES, FIELDS_NO_PREFIXES: every Field name, at every depth of plain objects (also inside arrays), is
  * non-empty and does not start with `$` or `@`. Host values (Map, Set, Date, ...) are values, not Fields, and are
- * not entered (D40). `code` is INVALID_INPUT for a Subject Resource and INVALID_PATCH for the result of a patch.
+ * not entered (D47). `code` is INVALID_INPUT for a Subject Resource and INVALID_PATCH for the result of a patch.
  */
 export function checkFieldNames(value: unknown, code: "INVALID_INPUT" | "INVALID_PATCH" = "INVALID_INPUT", at: string[] = []): void {
   if (Array.isArray(value)) {
@@ -86,7 +86,7 @@ export function canonicalId(id: ResourceId, key: KeySpec): ResourceId {
 /**
  * SUB_WITH_IDS, RES_NO_IDS: a Client `_id` must be a string Slug of a kind the Collection accepts
  * (`info.idKinds ?? capabilities.ids.kinds`), and the provider must accept Client IDs; otherwise NEGOTIATION.
- * Composite keys are data the Client always sends, so they are not subject to `clientIds` (D41).
+ * Composite keys are data the Client always sends, so they are not subject to `clientIds` (D48).
  */
 export function assertClientId(id: unknown, info: CollectionInfo, caps: ProviderCapabilities): void {
   if (info.key.kind !== "id") return;

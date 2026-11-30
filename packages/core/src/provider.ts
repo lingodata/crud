@@ -34,7 +34,7 @@ export interface ProviderCapabilities {
   readonly systemCollections: boolean;
   /**
    * `execute` may report Warnings known only after writing (WRITE_STRICT_LATE_WARNINGS). Default false: the provider
-   * reports every input-dependent Warning in `prepare` (D43).
+   * reports every input-dependent Warning in `prepare` (D50).
    */
   readonly lateWarnings?: boolean;
 }

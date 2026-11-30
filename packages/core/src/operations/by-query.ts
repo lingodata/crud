@@ -30,7 +30,7 @@ async function byQuery(ctx: OpContext, change: Change): Promise<Resource[]> {
   ctx.counters.modifiedCount = 0;
   const key = ctx.info.key;
   const operation = ctx.operation;
-  // D42: a Collection declared atomic writes atomically only in one primitive call (`remove` with every ID).
+  // D49: a Collection declared atomic writes atomically only in one primitive call (`remove` with every ID).
   const atom = atomicity(ctx.server.provider, ctx.caps, ctx.info, change.kind === "delete");
   return inWriteScope(ctx, atom, async () => {
     const matched = await findAll(ctx, ctx.query as ParsedQuery);
@@ -56,7 +56,7 @@ async function byQuery(ctx: OpContext, change: Change): Promise<Resource[]> {
       units = mode === "partial" ? ids.map((id) => unit(ctx, remove([id]), [id])) : [unit(ctx, remove(ids), ids)];
     } else {
       // Every new version is computed before the first write: a patch that cannot be applied to one matched
-      // Resource fails the whole operation with nothing written (D51).
+      // Resource fails the whole operation with nothing written (D58).
       const next: Resource[] = [];
       for (const [i, current] of matched.entries()) {
         let resource: Resource;

@@ -81,7 +81,7 @@ const DELETES: ReadonlySet<OperationName> = new Set(["deleteById", "deleteByQuer
 /**
  * Parameters each operation recognizes (step 6): Projection (PARAM_PROJECTION, PARAM_PROJECTION_WRITE), Sorting
  * and Pagination for `list` (PARAM_SORTING, PARAM_PAGINATION), Expect Match (PARAM_EXPECT_MATCH), Deny Upsert
- * (PARAM_DENY_UPSERT). The Base defines no Projection for deletes, so `fields` is ignored there (D52).
+ * (PARAM_DENY_UPSERT). The Base defines no Projection for deletes, so `fields` is ignored there (D59).
  */
 const RECOGNIZED: Readonly<Record<OperationName, readonly string[]>> = {
   get: ["fields"],
@@ -105,7 +105,7 @@ function parseParams(server: ServerState, ctx: { operation: OperationName; key: 
   for (const [name, value] of Object.entries(input)) {
     if (value === undefined) continue;
     if (name === "custom") {
-      // PARAM_CUSTOM: Custom Parameters listed in `customParams` are recognized; the others are ignored (D53).
+      // PARAM_CUSTOM: Custom Parameters listed in `customParams` are recognized; the others are ignored (D60).
       for (const [custom, v] of Object.entries((value ?? {}) as Record<string, unknown>)) {
         if (v !== undefined && !server.customParams.has(custom)) ctx.warn(ignored(custom));
       }
@@ -253,7 +253,7 @@ function checkSubject(ctx: OpContext): Subject {
     case "replaceByQuery": {
       let resource = checkResource(ctx, request.resource, "SUB_RESOURCE_REPLACE");
       if (keyPresent(resource, key)) {
-        // SUB_NO_ID: the Resource ID of the replacement is ignored, with ID_IGNORED (reported once, D54).
+        // SUB_NO_ID: the Resource ID of the replacement is ignored, with ID_IGNORED (reported once, D61).
         const id = idOf(resource, key) ?? (key.kind === "id" ? String(resource._id) : "");
         resource = stripKey(resource, key);
         ctx.sink.warn({ code: "ID_IGNORED", message: "the Resource ID of the replacement was ignored: each matched Resource keeps its own", id });
@@ -323,7 +323,7 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     if (typeof slug !== "string" || !isSlug(slug)) {
       const claimant = typeof slug === "string" ? server.extensions.claimant(slug) : undefined;
       if (claimant !== undefined) {
-        // Phase 2 has no handler for reserved Collections (D55).
+        // Phase 2 has no handler for reserved Collections (D62).
         throw new CrudError("UNSUPPORTED", `the Collection ${slug} of the ${claimant.name} extension cannot be used through this operation`, { rule: "COLLECTION_SLUG" });
       }
       throw new CrudError("NOT_FOUND", `Collection ${String(slug)} not found`, { rule: "COLLECTION_SLUG", target: "collection" });
@@ -332,7 +332,7 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     let pendingCreate = false;
     if (info === null) {
       if (operation === "create" && caps.implicitCollections && provider.createCollection !== undefined) {
-        info = { slug, key: ID_KEY }; // COLLECTION_CREATE_IMPLICIT, created right before the first write (D44)
+        info = { slug, key: ID_KEY }; // COLLECTION_CREATE_IMPLICIT, created right before the first write (D51)
         pendingCreate = true;
       } else {
         throw new CrudError("NOT_FOUND", `Collection ${slug} not found`, { rule: "COLLECTION_NOT_FOUND", target: "collection" });
@@ -392,7 +392,7 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     if (preference === "minimal") return { ok: true, resources: null, meta };
     const projection = params.projection;
     const written = resources as Resource[];
-    // PARAM_PROJECTION_WRITE: the Projection applies to the returned Resources only (none for deletes, D52).
+    // PARAM_PROJECTION_WRITE: the Projection applies to the returned Resources only (none for deletes, D59).
     return { ok: true, resources: projection === null || DELETES.has(operation) ? written : written.map((r) => applyProjection(r, projection)), meta };
   } catch (error) {
     const failure = toCrudError(server, error);

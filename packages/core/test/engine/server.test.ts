@@ -72,7 +72,7 @@ describe("defaults", () => {
     assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     assert.equal(Number.parseInt(id.replaceAll("-", "").slice(0, 12), 16), NOW);
   });
-  test("generateId overrides the generator (D56)", async () => {
+  test("generateId overrides the generator (D63)", async () => {
     let n = 0;
     const { exec } = setup({ server: { generateId: () => `gen-${++n}` } });
     const created = okList(await exec({ operation: "create", collection: "items", resources: [{ a: 1 }, { a: 2 }] }));

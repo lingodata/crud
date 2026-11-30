@@ -65,7 +65,7 @@ export async function create(ctx: OpContext, subject: readonly Resource[]): Prom
   ctx.counters.modifiedCount = 0;
   if (subject.length === 0) {
     checkStrict(ctx);
-    return []; // D46: an empty list creates nothing
+    return []; // D53: an empty list creates nothing
   }
   const key = ctx.info.key;
   const several = subject.length > 1;
@@ -134,7 +134,7 @@ export async function clone(ctx: OpContext, sourceId: ResourceId, patch: PatchIn
     if (source === null) throw notFound(sourceId);
     const copy = cloneValue(source);
     let next = patch === undefined ? copy : applyPatch(copy, patch);
-    checkFieldNames(next, "INVALID_PATCH"); // D47
+    checkFieldNames(next, "INVALID_PATCH"); // D54
     next = dropReservedFields(next, ctx.server.extensions.handledFields, warnOf(ctx));
     assertNoStrayId(next, key);
 
@@ -158,7 +158,7 @@ export async function clone(ctx: OpContext, sourceId: ResourceId, patch: PatchIn
     } else if (key.kind === "id") {
       // RES_CLONE: a new Resource ID, generated as in `create`.
       next = ctx.caps.ids.generator === "core" ? setKey(next, key, ctx.server.newId()) : stripKey(next, key);
-    } // D48: a composite key cannot be generated; the copy keeps the source's key and fails with CONFLICT below.
+    } // D55: a composite key cannot be generated; the copy keeps the source's key and fails with CONFLICT below.
 
     next = await ctx.server.extensions.beforeWrite({ operation: "clone", collection: ctx.info.slug, previous: null, next }, { warn: warnOf(ctx) });
     const id = idOf(next, key);

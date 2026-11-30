@@ -54,7 +54,7 @@ export async function list(ctx: OpContext): Promise<Resource[]> {
     count: withCount,
   });
   // One more Resource than the limit tells whether a next page exists, when no count is available and the provider
-  // serves pages that large (D57).
+  // serves pages that large (D64).
   const probe = page.kind === "offset" && page.limit !== null && !count && (providerMax === undefined || page.limit < providerMax);
   const asked: Page = probe ? { ...page, limit: (page.limit as number) + 1 } : page;
   const prepared = prepare(ctx, request(asked, count));

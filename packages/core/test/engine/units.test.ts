@@ -28,7 +28,7 @@ describe("subject: Field names", () => {
   test("INVALID_PATCH variant for patch results", () => {
     crud(() => checkFieldNames({ $a: 1 }, "INVALID_PATCH"), "INVALID_PATCH", "FIELDS_NO_PREFIXES");
   });
-  test("host values are not entered (D40)", () => {
+  test("host values are not entered (D47)", () => {
     checkFieldNames({ m: new Map([["$x", 1]]), d: new Date(0) });
   });
 });
@@ -63,7 +63,7 @@ describe("subject: Resource IDs", () => {
     assertClientId("0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90", info, caps({ kinds: ["uuid-hex"] }));
     crud(() => assertClientId("order_1", { ...info, idKinds: ["uuid-base64url"] }, caps()), "NEGOTIATION", "RES_NO_IDS");
   });
-  test("composite keys are not Client IDs (D41)", () => {
+  test("composite keys are not Client IDs (D48)", () => {
     assertClientId("a=1", { slug: "x", key: { kind: "composite", paths: [["a"]] } }, caps({ clientIds: false }));
   });
   test("canonicalId: composite IDs compare by canonical text (D30)", () => {

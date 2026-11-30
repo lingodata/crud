@@ -69,7 +69,7 @@ export interface OpContext {
   readonly operation: OperationName;
   info: CollectionInfo;
   readonly caps: ProviderCapabilities;
-  /** COLLECTION_CREATE_IMPLICIT: the Collection is created right before the first write (D44). */
+  /** COLLECTION_CREATE_IMPLICIT: the Collection is created right before the first write (D51). */
   pendingCreate: boolean;
   readonly strict: StrictPreference;
   readonly sink: WarningSink;
@@ -234,7 +234,7 @@ export async function executeWrites(ctx: OpContext, units: readonly WriteUnit[],
   const io = ctx.io;
   for (const u of units) {
     // `prepare` is pure, so preparing again with the transaction's primitives gives the same result; its Warnings
-    // were already collected (D45).
+    // were already collected (D52).
     const prepared = u.preparedBy === io ? u.prepared : io.prepare(u.request, SILENT);
     try {
       const result = await io.execute(prepared, { warn: warnOf(ctx) });
@@ -281,7 +281,7 @@ export async function inWriteScope<T>(ctx: OpContext, atomicity: Atomicity, body
   }
 }
 
-/** COLLECTION_CREATE_IMPLICIT: creates the Collection right before the first write, after every check passed (D44). */
+/** COLLECTION_CREATE_IMPLICIT: creates the Collection right before the first write, after every check passed (D51). */
 export async function ensureCollection(ctx: OpContext): Promise<void> {
   if (!ctx.pendingCreate) return;
   const create = ctx.server.provider.createCollection;

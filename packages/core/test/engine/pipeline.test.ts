@@ -80,7 +80,7 @@ describe("step 4: Collection", () => {
       assert.equal(r.error.target, "collection");
     }
   });
-  test("design 6.3 step 4: a reserved Collection claimed by an extension is routed to it (phase 2: UNSUPPORTED, D55)", async () => {
+  test("design 6.3 step 4: a reserved Collection claimed by an extension is routed to it (phase 2: UNSUPPORTED, D62)", async () => {
     const ext: Extension = { name: "schema", spec: "schema", versions: ["0.1.0"], reservedCollections: ["@schema"] };
     const { exec } = setup({ seed, server: { extensions: [ext] } });
     failed(await exec({ operation: "list", collection: "@schema" }), "UNSUPPORTED");
@@ -91,7 +91,7 @@ describe("step 4: Collection", () => {
     assert.deepEqual(provider.testing.snapshot("fresh"), [{ _id: "x" }]);
     failed(await exec({ operation: "list", collection: "other" }), "NOT_FOUND", "COLLECTION_NOT_FOUND");
   });
-  test("COLLECTION_CREATE_IMPLICIT: a create that fails its checks creates no Collection (D44)", async () => {
+  test("COLLECTION_CREATE_IMPLICIT: a create that fails its checks creates no Collection (D51)", async () => {
     const { exec, provider } = setup({ seed, memory: { implicitCollections: true } });
     failed(await exec({ operation: "create", collection: "fresh", resources: { $bad: 1 } }), "INVALID_INPUT");
     failed(await exec({ operation: "create", collection: "fresh", resources: { a: 1 }, params: { custom: { x: 1 } }, meta: { strict: { strict: true } } }), "STRICT_WARNINGS");
@@ -133,7 +133,7 @@ describe("step 6: Parameters", () => {
     const r = ok(await exec({ operation: "get", collection: "items", id: "a", params: { custom: { x: 1 } }, meta: { strict: { strict: true, allow: ["PARAM_IGNORED"] } } }));
     assert.deepEqual(codes(r.meta.warnings), ["PARAM_IGNORED:x"]);
   });
-  test("D52: fields on a delete is ignored with PARAM_IGNORED", async () => {
+  test("D59: fields on a delete is ignored with PARAM_IGNORED", async () => {
     const { exec } = setup({ seed });
     const r = ok(await exec({ operation: "deleteById", collection: "items", id: "a", params: { fields: "n" } }));
     assert.deepEqual(codes(r.meta.warnings), ["PARAM_IGNORED:fields"]);
@@ -257,7 +257,7 @@ describe("step 8: Search Query", () => {
     assert.equal(typeof r.error.data.unqueryCode, "string");
   });
   test("UnQuery OPS_UNSUPPORTED_FAIL: operators outside the provider's declaration are UNSUPPORTED", async () => {
-    const { exec } = setup({ seed, memory: { operators: ["eq", "and", "or", "not"] } });
+    const { exec } = setup({ seed, memory: { operators: ["eq"] } });
     const r = failed(await exec({ operation: "list", collection: "items", query: json('{"n":{"@gt":1}}') }), "UNSUPPORTED");
     assert.equal(r.error.data.unqueryCode, "OPS_UNSUPPORTED_FAIL");
   });

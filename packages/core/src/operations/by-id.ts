@@ -44,7 +44,7 @@ function stored(result: unknown): Resource[] {
 /**
  * `patchById`: reads the Resource (RES_MATCHING_REQUIRED), applies the patch in memory (SUB_JSON_PATCH,
  * SUB_MERGE_PATCH), checks that the Resource ID did not change (PATCH_NO_ID) and that the Field names are valid
- * (D47), drops reserved Fields of extensions not enabled (FIELDS_RESERVED_UNSUPPORTED), runs the hooks and replaces
+ * (D54), drops reserved Fields of extensions not enabled (FIELDS_RESERVED_UNSUPPORTED), runs the hooks and replaces
  * the Resource by ID.
  */
 export async function patchById(ctx: OpContext, id: ResourceId, patch: PatchInput): Promise<Resource[]> {
@@ -66,11 +66,11 @@ export async function patchById(ctx: OpContext, id: ResourceId, patch: PatchInpu
 /**
  * `replaceById`: the replacement already carries the Resource ID (SUB_ID_REPLACE, checked in step 7). An existing
  * Resource is replaced; a missing one is created (META_UPSERTED) unless the Client denied upserts
- * (RES_UPSERT_PREVENTED). The created Resource uses a Client ID, so it is checked as in `create` (RES_NO_IDS, D49).
+ * (RES_UPSERT_PREVENTED). The created Resource uses a Client ID, so it is checked as in `create` (RES_NO_IDS, D56).
  */
 export async function replaceById(ctx: OpContext, id: ResourceId, replacement: Resource): Promise<Resource[]> {
   const key = ctx.info.key;
-  ctx.counters.upserted = false; // META_UPSERTED: always present for replaceById (D50)
+  ctx.counters.upserted = false; // META_UPSERTED: always present for replaceById (D57)
   return single(ctx, async (mode) => {
     const current = await readOne(ctx, id);
     let units: WriteUnit[];
