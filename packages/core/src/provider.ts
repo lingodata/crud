@@ -32,6 +32,11 @@ export interface ProviderCapabilities {
   readonly implicitCollections: boolean;
   /** Accepts the system Collections `@schema`, `@operations` and `<slug>/@views` (design 6.10). */
   readonly systemCollections: boolean;
+  /**
+   * `execute` may report Warnings known only after writing (WRITE_STRICT_LATE_WARNINGS). Default false: the provider
+   * reports every input-dependent Warning in `prepare` (D43).
+   */
+  readonly lateWarnings?: boolean;
 }
 
 /** What varies per Collection (design 6.2). */

@@ -2,7 +2,7 @@ import { assert, harness } from "../../../test-support/harness.ts";
 
 const { describe, test } = harness(import.meta.url);
 import { OpaqueTemporal, UnknownTag } from "@ecson/core";
-import { applyJsonPatch, applyMergePatch, assertKeyUnchanged, cloneValue } from "../src/patch.ts";
+import { applyJsonPatch, applyMergePatch, assertKeyUnchanged, cloneValue, validateJsonPatch, validateMergePatch } from "../src/patch.ts";
 import { CrudError } from "../src/errors.ts";
 import type { Resource } from "../src/types.ts";
 
@@ -183,6 +183,24 @@ describe("SUB_JSON_PATCH: host values", () => {
     const out = applyJsonPatch({ m: new Map([["k", [1]]]) }, [{ op: "copy", from: "/m", path: "/m2" }]);
     assert.notEqual(out["m"], out["m2"]);
     assert.deepEqual(out["m2"], out["m"]);
+  });
+});
+
+describe("SUB_JSON_PATCH, SUB_MERGE_PATCH: well-formedness without a document", () => {
+  const invalid = (fn: () => void, rule: string) =>
+    assert.throws(fn, (e: unknown) => e instanceof CrudError && e.code === "INVALID_PATCH" && e.rule === rule);
+  test("validateJsonPatch accepts a well-formed document that might not apply", () => {
+    validateJsonPatch([{ op: "remove", path: "/missing" }, { op: "test", path: "/a", value: 1 }]);
+  });
+  test("validateJsonPatch rejects malformed documents", () => {
+    invalid(() => validateJsonPatch({ op: "add" }), "SUB_JSON_PATCH");
+    invalid(() => validateJsonPatch([{ op: "add", path: "/b" }]), "SUB_JSON_PATCH");
+    invalid(() => validateJsonPatch([{ op: "nope", path: "/b" }]), "SUB_JSON_PATCH");
+  });
+  test("validateMergePatch needs an object", () => {
+    validateMergePatch({ a: null });
+    invalid(() => validateMergePatch(["c"]), "SUB_MERGE_PATCH");
+    invalid(() => validateMergePatch(null), "SUB_MERGE_PATCH");
   });
 });
 

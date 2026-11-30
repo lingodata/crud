@@ -213,7 +213,20 @@ export function applyJsonPatch(doc: Resource, ops: unknown): Resource {
   return root.doc as Resource;
 }
 
+/**
+ * SUB_JSON_PATCH: checks that `ops` is a well-formed RFC 6902 document (operations, pointers, required members)
+ * without applying it, so that the engine can fail with `INVALID_PATCH` before reading anything.
+ */
+export function validateJsonPatch(ops: unknown): void {
+  validate(ops);
+}
+
 // ---- JSON Merge Patch (RFC 7396) ----
+
+/** SUB_MERGE_PATCH: a Merge Patch for a Resource must be an object (S03); `INVALID_PATCH` otherwise. */
+export function validateMergePatch(patch: unknown): void {
+  if (!isPlainObject(patch)) fail("a JSON Merge Patch for a Resource must be an object", "SUB_MERGE_PATCH");
+}
 
 function mergeInto(target: Obj, patch: Obj): void {
   for (const key of Object.keys(patch)) {
