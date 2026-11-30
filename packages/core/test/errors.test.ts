@@ -31,6 +31,17 @@ describe("toProblemDetails (ERROR_PROBLEM_DETAILS, RES_ERROR_DATA)", () => {
     assert.equal(problem.code, "UNSUPPORTED");
     assert.equal(problem.unqueryCode, "OPS_UNSUPPORTED_FAIL");
   });
+
+  test("ERROR_PROBLEM_DETAILS: a data member named __proto__ is an own member, never the prototype", () => {
+    const data = JSON.parse('{"__proto__":{"polluted":true},"other":1}') as Record<string, unknown>;
+    const problem = toProblemDetails(new CrudError("INVALID_INPUT", "x", { data }));
+    assert.equal(Object.getPrototypeOf(problem), Object.prototype);
+    assert.ok(Object.hasOwn(problem, "__proto__"));
+    assert.deepEqual(Object.getOwnPropertyDescriptor(problem, "__proto__")?.value, { polluted: true });
+    assert.equal((problem as Record<string, unknown>).polluted, undefined);
+    assert.equal(problem.other, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(problem)).__proto__, { polluted: true });
+  });
 });
 
 describe("isNamespacedCode (ERROR_CUSTOM_CODES)", () => {

@@ -87,7 +87,8 @@ export function toProblemDetails(error: CrudError, options: { status?: number } 
   if (error.target !== undefined) problem.target = error.target;
   if (options.status !== undefined) problem.status = options.status;
   for (const [member, value] of Object.entries(error.data)) {
-    if (!RESERVED_MEMBERS.has(member)) problem[member] = value;
+    // Own data property, so a member named `__proto__` is a member and never replaces the prototype.
+    if (!RESERVED_MEMBERS.has(member)) Object.defineProperty(problem, member, { value, writable: true, enumerable: true, configurable: true });
   }
   return problem;
 }
