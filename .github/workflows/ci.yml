@@ -1,0 +1,41 @@
+# Runs the same checks as `release.ts verify` on Node, Bun and Deno for every pull request and push to main.
+# Runtime independence is a stated principle of the design, and only running the tests on each runtime proves it.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.19
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run typecheck
+      - name: Tests on Node
+        run: bun run test:node
+      - name: Tests on Bun
+        run: bun run test:bun
+      - name: Tests on Deno
+        run: bun run test:deno
+      - name: Conformance coverage
+        run: bun run coverage:check
