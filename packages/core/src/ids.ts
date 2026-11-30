@@ -1,6 +1,6 @@
 // Resource IDs (Base section 3.1.3; terminology of section 2.6).
 
-import { stringify } from "@ecson/core";
+import { createCodec, type Codec } from "@ecson/core";
 import { formatPath, parseQueryString, type Filter } from "@unquery/core";
 import { CrudError } from "./errors.ts";
 import type { IdKind, KeySpec, Path, Resource, ResourceId } from "./types.ts";
@@ -161,6 +161,17 @@ export function createUuidV7(clock: () => number, random: (bytes: Uint8Array) =>
 // ---------------------------------------------------------------------------------------------------------------
 // Composite keys (ID_COMP_KEY, ID_COMP_KEY_URLENCODED, ID_COMP_KEY_FIELDS)
 
+/**
+ * Options of the composite key functions. `codec` is the ECSON codec of the Server, built with `createCodec` from the
+ * type sets of the enabled extensions (design 6.4): key values of extension types (`Rel` of `@ecson/references`,
+ * `ObjectId` of `@ecson/bson`) are written and read with it (ID_COMP_KEY_URLENCODED). Default: the core ECSON type set.
+ */
+export interface IdOptions {
+  codec?: Codec;
+}
+
+const CORE_CODEC: Codec = createCodec();
+
 const PROBE_KEY = "v";
 
 /** QS_VALUE_ORDER, form (1): the text is JSON (RFC 8259), as UnQuery's `tryJson` decides with `JSON.parse`. */
@@ -171,6 +182,17 @@ function isJsonText(text: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether the text is JSON for an object with a key starting with `@` (UnQuery JSON_OPERATOR_OBJECT). */
+function isOperatorObjectText(text: string): boolean {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  return typeof json === "object" && json !== null && !Array.isArray(json) && Object.keys(json).some((key) => key.startsWith("@"));
 }
 
 /** The value one urlencoded pair reads as under UnQuery QS_VALUE_ORDER, or `undefined` when it is not an equality. */
@@ -204,27 +226,29 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => {
 };
 
 /** ID_COMP_KEY_URLENCODED: the text of one key value that reads back as the same value under QS_VALUE_ORDER. */
-function formatValue(value: unknown, path: Path): string {
+function formatValue(value: unknown, path: Path, codec: Codec): string {
   if (typeof value === "string") return readsAsItself(value) ? value : JSON.stringify(value);
   if (value === undefined) throw invalid(`the composite key part ${formatPath(path)} has no value`, "ID_COMP_KEY_URLENCODED");
   // An object whose keys start with "@" would read back as an operator object (UnQuery JSON_OPERATOR_OBJECT).
   if (isPlainObject(value) && Object.keys(value).some((key) => key.startsWith("@"))) {
     throw invalid(`the composite key part ${formatPath(path)} cannot be written as a value`, "ID_COMP_KEY_URLENCODED");
   }
-  // Numbers, booleans, null and ECSON values (dates, bigint, ...) as JSON / ECSON text.
-  return stringify(value);
+  // Numbers, booleans, null and ECSON values (dates, bigint, extension types of the codec...) as JSON / ECSON text.
+  return codec.stringify(value);
 }
 
 /**
  * ID_COMP_KEY_URLENCODED: the composite Resource ID text, the `application/x-www-form-urlencoded` serialization of
  * the pairs `formatPath(path)=value` in key order, such as `country=BR&city=SP` or `_id.country=BR&_id.city=SP`.
+ * Values of types outside the core ECSON type set need `options.codec` (see `IdOptions`).
  */
-export function formatCompositeId(values: readonly unknown[], paths: readonly Path[]): ResourceId {
+export function formatCompositeId(values: readonly unknown[], paths: readonly Path[], options: IdOptions = {}): ResourceId {
+  const codec = options.codec ?? CORE_CODEC;
   if (values.length !== paths.length) {
     throw new RangeError(`a composite key of ${paths.length} paths needs ${paths.length} values, got ${values.length}`);
   }
   const params = new URLSearchParams();
-  paths.forEach((path, i) => params.append(formatPath(path), formatValue(values[i], path)));
+  paths.forEach((path, i) => params.append(formatPath(path), formatValue(values[i], path, codec)));
   return params.toString(); // spaces as "+", the urlencoded serializer of the WHATWG URL Standard
 }
 
@@ -233,9 +257,11 @@ const samePath = (a: readonly (string | number)[], b: Path): boolean => a.length
 /**
  * ID_COMP_KEY_URLENCODED: the key values of a composite Resource ID text, read pair by pair with UnQuery
  * `parseQueryString` (QS_DECODE, QS_VALUE_ORDER). Fails with INVALID_INPUT unless the pairs are exactly the key
- * paths in key order (none missing, extra, reordered or repeated) and each value is a value (an `eq` condition).
+ * paths in key order (none missing, extra, reordered or repeated) and each value is a value (an `eq` condition, and
+ * not written as an operator object). Values are decoded with `options.codec` (see `IdOptions`).
  */
-export function parseCompositeId(text: ResourceId, paths: readonly Path[]): unknown[] {
+export function parseCompositeId(text: ResourceId, paths: readonly Path[], options: IdOptions = {}): unknown[] {
+  const codec = options.codec ?? CORE_CODEC;
   const fail = (reason: string, cause?: unknown): never => {
     throw new CrudError("INVALID_INPUT", `"${text}" is not a Resource ID of this Collection: ${reason}`, {
       rule: "ID_COMP_KEY_URLENCODED",
@@ -249,9 +275,12 @@ export function parseCompositeId(text: ResourceId, paths: readonly Path[]): unkn
   return pairs.map(([key, value], i) => {
     const expected = paths[i] as Path;
     if (key.startsWith("@")) fail(`"${key}" is not a field path`); // QS_CONTROL_PREFIX: never a field condition
+    // ID_COMP_KEY_URLENCODED (D30): an operator object (`{"@eq":"BR"}`) is a condition even when UnQuery reads it as
+    // `eq`; formatCompositeId never writes one, so a value written as a JSON object with an `@` key is refused.
+    if (isOperatorObjectText(value)) fail(`the value of ${key} is an operator object, not a value`);
     let filter: Filter;
     try {
-      filter = parseQueryString(new URLSearchParams([[key, value]])).filter;
+      filter = parseQueryString(new URLSearchParams([[key, value]]), { ecson: codec }).filter;
     } catch (error) {
       return fail(`the pair ${key} is invalid`, error);
     }
@@ -279,9 +308,9 @@ function getPath(resource: Resource, path: Path): unknown {
 /**
  * ID_KEY, ID_COMP_KEY: the Resource ID of a Resource. `_id` when it is a string; for a composite key, each key path
  * (top level or inside `_id`, through plain objects) formatted as in ID_COMP_KEY_URLENCODED; `undefined` when the
- * Resource has no Resource ID or misses any part of it.
+ * Resource has no Resource ID or misses any part of it. `options.codec` as in `formatCompositeId`.
  */
-export function idOf(resource: Resource, key: KeySpec): ResourceId | undefined {
+export function idOf(resource: Resource, key: KeySpec, options: IdOptions = {}): ResourceId | undefined {
   if (key.kind === "id") return typeof resource._id === "string" ? resource._id : undefined;
   const values: unknown[] = [];
   for (const path of key.paths) {
@@ -289,14 +318,19 @@ export function idOf(resource: Resource, key: KeySpec): ResourceId | undefined {
     if (value === MISSING) return undefined;
     values.push(value);
   }
-  return formatCompositeId(values, key.paths);
+  return formatCompositeId(values, key.paths, options);
+}
+
+// Own data property, so a `__proto__` key never reaches the prototype setter (as `define` of patch.ts).
+function define(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
 }
 
 function setPath(node: Record<string, unknown>, path: Path, value: unknown, at: number): Record<string, unknown> {
   const copy = { ...node };
   const segment = path[at] as string;
   if (at === path.length - 1) {
-    copy[segment] = value;
+    define(copy, segment, value);
     return copy;
   }
   const child = Object.hasOwn(node, segment) ? node[segment] : undefined;
@@ -304,21 +338,22 @@ function setPath(node: Record<string, unknown>, path: Path, value: unknown, at: 
     // ID_COMP_KEY: a key path goes through objects; any other value in the way cannot hold the key.
     throw invalid(`the Field ${formatPath(path.slice(0, at + 1))} is not an object and cannot hold the composite key`, "ID_COMP_KEY");
   }
-  copy[segment] = setPath(child ?? {}, path, value, at + 1);
+  define(copy, segment, setPath(child ?? {}, path, value, at + 1));
   return copy;
 }
 
 /**
  * ID_KEY, ID_COMP_KEY: a new Resource with the given Resource ID: `_id` set (first), or every key path set from the
  * parsed composite ID (parent objects created when missing). Fails with INVALID_INPUT when the ID is not valid.
+ * `options.codec` as in `parseCompositeId`.
  */
-export function setKey(resource: Resource, key: KeySpec, id: ResourceId): Resource {
+export function setKey(resource: Resource, key: KeySpec, id: ResourceId, options: IdOptions = {}): Resource {
   if (key.kind === "id") {
     assertValidId(id, key);
     const { _id: _, ...rest } = resource;
     return { _id: id, ...rest };
   }
-  const values = parseCompositeId(id, key.paths);
+  const values = parseCompositeId(id, key.paths, options);
   let result: Record<string, unknown> = resource;
   key.paths.forEach((path, i) => {
     result = setPath(result, path, values[i], 0);
@@ -340,7 +375,7 @@ function deletePath(node: Record<string, unknown>, path: Path, at: number): Reco
   const copy = { ...node };
   // ID_COMP_KEY_FIELDS: an object left empty by removing key Fields held only the key (`_id` in MongoDB); it goes too.
   if (Object.keys(stripped).length === 0) delete copy[segment];
-  else copy[segment] = stripped;
+  else define(copy, segment, stripped);
   return copy;
 }
 
@@ -360,13 +395,13 @@ export function stripKey(resource: Resource, key: KeySpec): Resource {
 
 /**
  * ID_SLUG: a Resource ID of the `_id` key must be a Slug; ID_COMP_KEY_URLENCODED: a composite Resource ID must be
- * the urlencoded pairs of the key paths. Fails with INVALID_INPUT otherwise.
+ * the urlencoded pairs of the key paths. Fails with INVALID_INPUT otherwise. `options.codec` as in `parseCompositeId`.
  */
-export function assertValidId(id: ResourceId, key: KeySpec): void {
+export function assertValidId(id: ResourceId, key: KeySpec, options: IdOptions = {}): void {
   if (key.kind === "id") {
     if (typeof id !== "string" || !isSlug(id)) throw invalid(`"${String(id)}" is not a Slug`, "ID_SLUG");
     return;
   }
   if (typeof id !== "string") throw invalid(`"${String(id)}" is not a composite Resource ID`, "ID_COMP_KEY_URLENCODED");
-  parseCompositeId(id, key.paths);
+  parseCompositeId(id, key.paths, options);
 }

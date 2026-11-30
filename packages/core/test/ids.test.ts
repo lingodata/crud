@@ -2,6 +2,8 @@ import { assert, harness } from "../../../test-support/harness.ts";
 
 const { describe, test } = harness(import.meta.url);
 import { Buffer } from "node:buffer";
+import { createCodec, UnknownTag } from "@ecson/core";
+import { references, Rel } from "@ecson/references";
 import { CrudError } from "../src/errors.ts";
 import {
   assertValidId,
@@ -275,6 +277,16 @@ describe("ID_COMP_KEY_URLENCODED", () => {
     }
   });
 
+  test("D30: a value written as an operator object fails, even an `@eq` UnQuery reads as an equality", () => {
+    for (const text of ['country={"@eq":"BR"}', "country=%7B%22%40eq%22%3A%22BR%22%7D", 'country={"@eq":"BR","x":1}', 'country={"@in":["BR"]}']) {
+      assert.throws(() => parseCompositeId(text, [["country"]]), invalidInput("ID_COMP_KEY_URLENCODED"), text);
+    }
+    // An object value without `@` keys, or with `@` only in nested keys, is a value (as formatCompositeId writes it).
+    assert.deepEqual(parseCompositeId('country={"code":"BR"}', [["country"]]), [{ code: "BR" }]);
+    assert.deepEqual(parseCompositeId(formatCompositeId([{ a: { "@x": 1 } }], [["k"]]), [["k"]]), [{ a: { "@x": 1 } }]);
+    assert.deepEqual(parseCompositeId('country="{\\"@eq\\":1}"', [["country"]]), ['{"@eq":1}']);
+  });
+
   test("an equality written as an SQL tail or a quoted key reads as the same value", () => {
     assert.deepEqual(parseCompositeId("%22country%22=BR&city=%3D+%27SP%27", TOP.paths), ["BR", "SP"]);
   });
@@ -289,6 +301,40 @@ describe("ID_COMP_KEY_URLENCODED", () => {
     assertValidId("country=BR&city=SP", TOP);
     assert.throws(() => assertValidId("city=SP&country=BR", TOP), invalidInput("ID_COMP_KEY_URLENCODED"));
     assert.throws(() => assertValidId("order_1", TOP), invalidInput("ID_COMP_KEY_URLENCODED"));
+  });
+});
+
+describe("ID_COMP_KEY_URLENCODED with the Server's ECSON codec (design 6.4)", () => {
+  const codec = createCodec({ types: [references] });
+  const KEY: KeySpec = { kind: "composite", paths: [["country"], ["owner"]] };
+  const rel = new Rel({ collection: "users", id: "u1" });
+
+  test("a key value of an extension type round-trips with the codec", () => {
+    const text = formatCompositeId(["BR", rel], KEY.paths, { codec });
+    assert.equal(text, new URLSearchParams([["country", "BR"], ["owner", '{"$rel":{"collection":"users","id":"u1"}}']]).toString());
+    const [country, owner] = parseCompositeId(text, KEY.paths, { codec });
+    assert.equal(country, "BR");
+    assert.ok(owner instanceof Rel);
+    assert.deepEqual(owner.value, rel.value);
+    assert.equal(formatCompositeId(parseCompositeId(text, KEY.paths, { codec }), KEY.paths, { codec }), text);
+  });
+
+  test("idOf, setKey and assertValidId take the codec", () => {
+    const id = idOf({ country: "BR", owner: rel }, KEY, { codec });
+    assert.equal(id, formatCompositeId(["BR", rel], KEY.paths, { codec }));
+    const resource = setKey({}, KEY, id as string, { codec });
+    assert.ok(resource.owner instanceof Rel);
+    assert.equal(idOf(resource, KEY, { codec }), id);
+    assertValidId(id as string, KEY, { codec });
+  });
+
+  test("without the codec the core type set applies: no `$rel` tag is written, an unknown tag is read", () => {
+    // The core codec writes a class instance it does not know as its own Fields, not as `$rel`.
+    const [, plain] = parseCompositeId(formatCompositeId(["BR", rel], KEY.paths), KEY.paths);
+    assert.ok(!(plain instanceof Rel));
+    const text = formatCompositeId(["BR", rel], KEY.paths, { codec });
+    const [, owner] = parseCompositeId(text, KEY.paths);
+    assert.ok(owner instanceof UnknownTag && owner.tag === "$rel");
   });
 });
 
@@ -332,6 +378,26 @@ describe("ID_KEY, ID_COMP_KEY_FIELDS: setKey and stripKey", () => {
     assert.deepEqual(setKey({}, TOP, "country=BR&city=SP"), { country: "BR", city: "SP" });
     assert.throws(() => setKey({ _id: "x" }, NESTED, "_id.country=BR&_id.city=SP"), invalidInput("ID_COMP_KEY"));
     assert.throws(() => setKey({}, TOP, "city=SP"), invalidInput("ID_COMP_KEY_URLENCODED"));
+  });
+
+  test("setKey and stripKey keep a __proto__ key as an own Field", () => {
+    const KEY: KeySpec = { kind: "composite", paths: [["__proto__"], ["n"]] };
+    const top = setKey({}, KEY, formatCompositeId([{ a: 1 }, 2], KEY.paths));
+    assert.equal(Object.getPrototypeOf(top), Object.prototype);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(top, "__proto__")?.value, { a: 1 });
+    assert.equal((top as Record<string, unknown>).a, undefined);
+    assert.equal(idOf(top, KEY), formatCompositeId([{ a: 1 }, 2], KEY.paths));
+
+    const INSIDE: KeySpec = { kind: "composite", paths: [["__proto__", "x"]] };
+    const nested = setKey({}, INSIDE, "__proto__.x=1");
+    assert.equal(Object.getPrototypeOf(nested), Object.prototype);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(nested, "__proto__")?.value, { x: 1 });
+
+    const source = JSON.parse('{"__proto__":{"x":1,"y":2},"n":1}') as Record<string, unknown>;
+    const stripped = stripKey(source, INSIDE);
+    assert.equal(Object.getPrototypeOf(stripped), Object.prototype);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(stripped, "__proto__")?.value, { y: 2 });
+    assert.equal(stripped.n, 1);
   });
 
   test("idOf reads back what setKey wrote", () => {

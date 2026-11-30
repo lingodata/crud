@@ -1,9 +1,21 @@
 // Sorting Parameter (Base section 4.2.3): sort keys and the total order of values.
-import { encode, isTypedValue, stringify, UnknownTag } from "@ecson/core";
+import { createCodec, isTypedValue, UnknownTag, type Codec } from "@ecson/core";
 import { compareValues, MISSING, parseDecimal, typeOf, type Decimal } from "@unquery/core";
 import type { FieldListItem } from "./field-list.ts";
 import { keyPaths, samePath } from "./projection.ts";
 import type { KeySpec, Path, Resource, SortKey } from "./types.ts";
+
+/**
+ * Options of the comparators. `codec` is the ECSON codec of the Server, built with `createCodec` from the type sets of
+ * the enabled extensions (design 6.4), so extension host values (`Rel` of `@ecson/references`, `ObjectId` of
+ * `@ecson/bson`) get their ECSON tag (SORTING_TYPES) and canonical serialization (SORTING_SAME_TYPE). Default: the
+ * core ECSON type set alone.
+ */
+export interface SortOptions {
+  codec?: Codec;
+}
+
+const CORE_CODEC: Codec = createCodec();
 
 /**
  * Sort keys of a `list` operation (SORTING_FIELD_LIST: the `-` modifier means descending). SORTING_DEFAULT: the
@@ -82,22 +94,22 @@ interface Classified {
 }
 
 // The ECSON tag of a host value the UnQuery types do not rank: the tag of an UnknownTag, or the single key of the
-// typed value the core codec encodes it to. Undefined outside the ECSON model.
-function tagOf(value: unknown): string | undefined {
+// typed value the codec encodes it to (SORTING_TYPES). Undefined outside the ECSON model of the codec.
+function tagOf(value: unknown, codec: Codec): string | undefined {
   if (value instanceof UnknownTag) return value.tag;
   try {
-    const tree = encode(value);
+    const tree = codec.encode(value);
     return isTypedValue(tree) ? Object.keys(tree)[0] : undefined;
   } catch {
     return undefined;
   }
 }
 
-function classify(value: unknown): Classified {
+function classify(value: unknown, codec: Codec): Classified {
   const rank = RANK_BY_TYPE[typeOf(value)];
   if (rank !== undefined) return { rank, tag: "" };
   // UnknownTag (including an invalid `$numberDecimal`), `$regexp`, `$set`, `$map`, `$plainmonthday`, `$symbol`...
-  const tag = tagOf(value);
+  const tag = tagOf(value, codec);
   if (tag === undefined) return { rank: OUT_OF_MODEL, tag: "" };
   // An UnknownTag with a listed tag (an invalid `$numberDecimal`, an `$oid` without @ecson/bson...) keeps the rank
   // of its tag; it has no UnQuery order, so it is unorderable within its type.
@@ -109,23 +121,29 @@ const sign = (n: number): number => (n < 0 ? -1 : n > 0 ? 1 : 0);
 // ORDER_STRINGS: by Unicode code point (UnQuery compares code points, not UTF-16 code units).
 const compareText = (a: string, b: string): number => compareValues(a, b) as number;
 
-// SORTING_SAME_TYPE: ECSON canonical serialization (CANONICAL_JCS), by code point.
-function canonical(value: unknown): string {
+// SORTING_SAME_TYPE: ECSON canonical serialization (CANONICAL_JCS) with the codec's types, by code point.
+function canonical(value: unknown, codec: Codec): string {
   try {
-    return stringify(value, { canonical: true });
+    return codec.stringify(value, { canonical: true });
   } catch {
     return ""; // a value the codec cannot write at all (for example, cyclic): equal to any other such value
   }
 }
 
-const compareCanonical = (a: unknown, b: unknown): number => compareText(canonical(a), canonical(b));
+const compareCanonical = (a: unknown, b: unknown, codec: Codec): number => compareText(canonical(a, codec), canonical(b, codec));
 
 // Unorderable values (ORDER_UNORDERABLE) first within their type, compared among themselves by canonical
 // serialization (SORTING_SAME_TYPE).
-function compareWithUnorderable(a: unknown, b: unknown, ordered: (x: unknown) => boolean, compare: (x: unknown, y: unknown) => number): number {
+function compareWithUnorderable(
+  a: unknown,
+  b: unknown,
+  codec: Codec,
+  ordered: (x: unknown) => boolean,
+  compare: (x: unknown, y: unknown) => number,
+): number {
   const oa = ordered(a);
   const ob = ordered(b);
-  if (!oa && !ob) return compareCanonical(a, b);
+  if (!oa && !ob) return compareCanonical(a, b, codec);
   if (!oa) return -1;
   if (!ob) return 1;
   return compare(a, b);
@@ -183,11 +201,11 @@ function compareExact(a: Exact, b: Exact): number {
 // SORTING_TYPES: numbers of every type compared by numeric value, equal values equal for sorting (`1`, `1n`,
 // `1.0` decimal and `-0` vs `0`). A double is compared by its exact binary value: `0.1` is greater than the
 // decimal `0.1`.
-function compareNumbers(a: unknown, b: unknown): number {
+function compareNumbers(a: unknown, b: unknown, codec: Codec): number {
   const x = numericOf(a);
   const y = numericOf(b);
   if (x === undefined || y === undefined) {
-    if (x === undefined && y === undefined) return compareCanonical(a, b);
+    if (x === undefined && y === undefined) return compareCanonical(a, b, codec);
     return x === undefined ? -1 : 1; // SORTING_SAME_TYPE: NaN and invalid decimals first
   }
   if ((typeof x === "number" || typeof x === "bigint") && (typeof y === "number" || typeof y === "bigint")) {
@@ -201,10 +219,10 @@ function compareNumbers(a: unknown, b: unknown): number {
 
 const orderable = (value: unknown): boolean => compareValues(value, value) !== undefined;
 
-function compareArrays(a: readonly unknown[], b: readonly unknown[]): number {
+function compareArrays(a: readonly unknown[], b: readonly unknown[], codec: Codec): number {
   const n = Math.min(a.length, b.length);
   for (let i = 0; i < n; i++) {
-    const c = compareSortValues(a[i], b[i]);
+    const c = compareWith(a[i], b[i], codec);
     if (c !== 0) return c;
   }
   return sign(a.length - b.length); // SORTING_SAME_TYPE: a prefix comes first
@@ -213,37 +231,42 @@ function compareArrays(a: readonly unknown[], b: readonly unknown[]): number {
 /**
  * The total order of sorted values (SORTING_NULLS, SORTING_TYPES, SORTING_SAME_TYPE): -1, 0 or 1. `null`, missing
  * (`MISSING`) and `undefined` are the lowest and equal among themselves; then numbers, strings, objects, arrays,
- * `$bytes`, `$oid`, booleans, `$date`, the ordered Temporal types, `$duration`, other ECSON types by tag.
+ * `$bytes`, `$oid`, booleans, `$date`, the ordered Temporal types, `$duration`, other ECSON types by tag. Tags and
+ * canonical serializations come from `options.codec` (see `SortOptions`).
  */
-export function compareSortValues(a: unknown, b: unknown): number {
-  const ca = classify(a);
-  const cb = classify(b);
+export function compareSortValues(a: unknown, b: unknown, options: SortOptions = {}): number {
+  return compareWith(a, b, options.codec ?? CORE_CODEC);
+}
+
+function compareWith(a: unknown, b: unknown, codec: Codec): number {
+  const ca = classify(a, codec);
+  const cb = classify(b, codec);
   if (ca.rank !== cb.rank) return ca.rank < cb.rank ? -1 : 1;
   switch (ca.rank) {
     case NULLS:
       return 0;
     case NUMBERS:
-      return compareNumbers(a, b);
+      return compareNumbers(a, b, codec);
     case STRINGS:
       return compareText(a as string, b as string);
     case ARRAYS:
-      return compareArrays(a as unknown[], b as unknown[]);
+      return compareArrays(a as unknown[], b as unknown[], codec);
     case BOOLEANS:
       return a === b ? 0 : a === false ? -1 : 1; // SORTING_SAME_TYPE: false before true
     case OTHER_TAGS: {
       const byTag = compareText(ca.tag, cb.tag); // SORTING_TYPES: other ECSON types ordered by tag
-      return byTag !== 0 ? byTag : compareCanonical(a, b);
+      return byTag !== 0 ? byTag : compareCanonical(a, b, codec);
     }
     case OBJECTS: // SORTING_SAME_TYPE: objects by canonical serialization
     case BYTES: // UnQuery does not order `$bytes` or `$oid` (ORDER_TYPES)
     case OIDS:
     case OUT_OF_MODEL:
-      return compareCanonical(a, b);
+      return compareCanonical(a, b, codec);
     default: {
       // `$date`, Temporal types and `$duration`: the UnQuery order (ORDER_TEMPORAL), unorderable values first
       // (ORDER_UNORDERABLE: invalid `$date`, `$duration` with calendar units, annotated calendars...).
       const ordered = (x: unknown): boolean => !(x instanceof UnknownTag) && orderable(x);
-      return compareWithUnorderable(a, b, ordered, (x, y) => compareValues(x, y) ?? compareCanonical(x, y));
+      return compareWithUnorderable(a, b, codec, ordered, (x, y) => compareValues(x, y) ?? compareCanonical(x, y, codec));
     }
   }
 }
@@ -265,11 +288,13 @@ export function getPath(resource: Resource, path: Path): unknown {
 /**
  * A comparator for `Array.prototype.sort` (SORTING_FIELD_LIST): each key in order, descending keys reversed, so
  * that `null` and missing values come first in ascending order and last in descending order (SORTING_NULLS).
+ * `options.codec` as in `compareSortValues`.
  */
-export function compareResources(keys: readonly SortKey[]): (a: Resource, b: Resource) => number {
+export function compareResources(keys: readonly SortKey[], options: SortOptions = {}): (a: Resource, b: Resource) => number {
+  const codec = options.codec ?? CORE_CODEC;
   return (a, b) => {
     for (const key of keys) {
-      const c = compareSortValues(getPath(a, key.path), getPath(b, key.path));
+      const c = compareWith(getPath(a, key.path), getPath(b, key.path), codec);
       if (c !== 0) return key.direction === "desc" ? -c : c;
     }
     return 0;

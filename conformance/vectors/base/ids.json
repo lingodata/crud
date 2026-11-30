@@ -107,6 +107,7 @@
     {"name":"an empty text is not a composite Resource ID","rule":"ID_COMP_KEY_URLENCODED","op":"parseCompositeId","input":{"text":"","key":["store","number"]},"error":{"rule":"ID_COMP_KEY_URLENCODED","code":"INVALID_INPUT"}},
     {"name":"a query string is not a Resource ID","rule":"ID_COMP_KEY_URLENCODED","op":"parseCompositeId","input":{"text":"?store=12&number=345","key":["store","number"]},"error":{"rule":"ID_COMP_KEY_URLENCODED","code":"INVALID_INPUT"}},
     {"name":"a condition is not a value","rule":"ID_COMP_KEY_URLENCODED","op":"parseCompositeId","input":{"text":"store=12&number=%3E5","key":["store","number"]},"error":{"rule":"ID_COMP_KEY_URLENCODED","code":"INVALID_INPUT"}},
+    {"name":"an operator object is not a value, even an equality","rule":"ID_COMP_KEY_URLENCODED","op":"parseCompositeId","input":{"text":"store=12&number=%7B%22%40eq%22%3A345%7D","key":["store","number"]},"error":{"rule":"ID_COMP_KEY_URLENCODED","code":"INVALID_INPUT"},"note":"the second pair is number={\"@eq\":345}; formatCompositeId never writes an operator object"},
     {"name":"a control parameter is not a field path","rule":"ID_COMP_KEY_URLENCODED","op":"parseCompositeId","input":{"text":"@limit=1&number=345","key":["store","number"]},"error":{"rule":"ID_COMP_KEY_URLENCODED","code":"INVALID_INPUT"}}
   ]
 }

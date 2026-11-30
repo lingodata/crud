@@ -3,6 +3,8 @@ import { assert, harness } from "../../../test-support/harness.ts";
 const { describe, test } = harness(import.meta.url);
 import { OpaqueTemporal, UnknownTag } from "@ecson/core";
 import { MISSING } from "@unquery/core";
+import { createCodec } from "@ecson/core";
+import { references, Rel } from "@ecson/references";
 import { parseFieldList } from "../src/field-list.ts";
 import { compareResources, compareSortValues, getPath, sortKeys } from "../src/sorting.ts";
 import type { KeySpec, Resource } from "../src/types.ts";
@@ -423,5 +425,51 @@ describe("compareResources (SORTING_FIELD_LIST, SORTING_NULLS)", () => {
     const compare = compareResources(sortKeys(parseFieldList("age"), { kind: "composite", paths: [["age"]] }));
     assert.equal(compare({ age: 1 }, { age: 1n }), 0);
     assert.equal(compare({ age: null }, {}), 0);
+  });
+});
+
+describe("SORTING_TYPES, SORTING_SAME_TYPE with the Server's ECSON codec (design 6.4)", () => {
+  const codec = createCodec({ types: [references] });
+  const a = new Rel({ collection: "users", id: "a" });
+  const b = new Rel({ collection: "users", id: "b" });
+  class Point {
+    readonly x = 1;
+  }
+
+  test("SORTING_TYPES: a Rel sorts by its tag $rel among the other ECSON types", () => {
+    const options = { codec };
+    // Other types by tag, by code point: `$map` < `$rel` < `$set`; after `$duration`; before values outside the model.
+    const ascending = [t("Duration", "PT1S"), new Map([["k", 1]]), a, new Set([1]), new Point()];
+    for (let i = 0; i < ascending.length; i++) {
+      for (let j = i + 1; j < ascending.length; j++) {
+        assert.equal(compareSortValues(ascending[i], ascending[j], options), -1, `${i} < ${j}`);
+        assert.equal(compareSortValues(ascending[j], ascending[i], options), 1, `${j} > ${i}`);
+      }
+    }
+    // The same tag as an UnknownTag read without the extension: equal for sorting when the canonical text is equal.
+    assert.equal(compareSortValues(a, new UnknownTag("$rel", { collection: "users", id: "a" }), options), 0);
+  });
+
+  test("SORTING_SAME_TYPE: Rels compare by their canonical ECSON serialization", () => {
+    assert.equal(compareSortValues(a, b, { codec }), -1);
+    assert.equal(compareSortValues(b, a, { codec }), 1);
+    assert.equal(compareSortValues(a, new Rel({ id: "a", collection: "users" }), { codec }), 0);
+    assert.equal(compareSortValues([a], [b], { codec }), -1); // inside arrays too
+  });
+
+  test("without the codec a Rel is outside the core ECSON model: after every ECSON type", () => {
+    assert.equal(compareSortValues(a, new Set([1])), 1);
+    assert.equal(compareSortValues(a, new Set([1]), { codec }), -1);
+  });
+
+  test("compareResources passes the codec to every key", () => {
+    const docs: Resource[] = [
+      { _id: "x", owner: b },
+      { _id: "y", owner: new Set([1]) },
+      { _id: "z", owner: a },
+    ];
+    const compare = compareResources(sortKeys(parseFieldList("owner"), ID), { codec });
+    assert.deepEqual([...docs].sort(compare).map((r) => r._id), ["z", "x", "y"]);
+    assert.deepEqual([...docs].sort(compareResources(sortKeys(parseFieldList("owner"), ID))).map((r) => r._id), ["y", "z", "x"]);
   });
 });

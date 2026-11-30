@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@ecson/core": "^0.1.1",
+    "@ecson/references": "^0.1.1",
     "@types/node": "^24",
     "@types/semver": "^7.8.0",
     "@unquery/core": "^0.1.1",
