@@ -48,7 +48,7 @@ const sortCompareValuesOp: OperationHandler = {
     const i = inputOf(input, "sortCompareValues");
     const forward = sign(compareSortValues(fromDescription(i.a), fromDescription(i.b)));
     const backward = sign(compareSortValues(fromDescription(i.b), fromDescription(i.a)));
-    assert.equal(backward, -forward, "the comparison is not antisymmetric");
+    assert.equal(backward, forward === 0 ? 0 : -forward, "the comparison is not antisymmetric");
     return forward;
   },
 };
