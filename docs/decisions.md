@@ -65,3 +65,33 @@ Minor decisions taken while building the reference implementation (the design, `
 - **D44 Transactions.** Copy-on-write: the callback works on copies of the maps, swapped in when it resolves. A write committed outside the transaction while it runs makes the transaction fail (reported as `INTERNAL` by the engine) instead of losing that write. No lock. `transaction` is absent when the option `transactions` is false.
 - **D45 Downgrade.** With `nativeTypes` other than `"all"`, values whose ECSON tag is not listed are stored in plain JSON form (`toPlain`) with `TYPE_DOWNGRADED` (`field` with `formatPath`, `id` when known), reported in `prepare`, or in `execute` after writing when `lateWarnings` is set. Plain objects and arrays are walked, and so are the elements of a native `$set` or `$map`. `NaN` and `-0` count as `$number`, `undefined` as `$undefined`; an `UnknownTag` is native under `"all"`. Seeded values are stored as given.
 - **D46 Test options.** Beyond the plan's list: `name`, `sortFields`, `projection` (push-down with `applyProjection`; off by default, full copies returned), `operators` (checked with `assertOperators` in `prepare`), `queryFormats` with `nativeQuery`. `testing.seed` replaces existing IDs and re-indexes when given a new key; `snapshot` returns `[]` for an unwritten system Collection and `undefined` for an unknown one. An aborted `ctx.signal` stops `execute` and `transaction`.
+
+## Core: engine
+
+- **D47 Field names.** Field-name checks (FIELDS_NAMES, FIELDS_NO_PREFIXES) look inside plain objects at every depth, including objects inside arrays, never inside host values (`Map`, `Set`, `Date`, ...).
+- **D48 Composite keys and Client IDs.** A composite key is data the Client always sends, so `clientIds: false` does not refuse it.
+- **D49 Atomic Collections.** A Collection declared `atomic` without provider transactions counts as atomic only when the whole operation is one primitive call (`create` as one batch `insert`, `deleteByQuery` as one `remove`); patch and replace by query write in several calls and are not atomic there.
+- **D50 Late Warnings.** New capability `lateWarnings?: boolean` (default false): `execute` may report Warnings known only after writing (WRITE_STRICT_LATE_WARNINGS).
+- **D51 Implicit creation.** COLLECTION_CREATE_IMPLICIT creates the Collection only after every check and the strict policy passed, right before the first write; a `create` that fails creates nothing. The key of an implicit Collection is `_id` (S22).
+- **D52 Prepares inside transactions.** A transaction only accepts what its own primitives prepared, so the engine prepares again inside it (`prepare` is pure) without counting Warnings twice.
+- **D53 Empty create.** `create` with an empty list writes nothing and returns `[]` with Modified Count 0.
+- **D54 Patches producing invalid Field names.** `INVALID_PATCH`, citing FIELDS_NAMES or FIELDS_NO_PREFIXES (S18).
+- **D55 Clone with a composite key.** Without a new ID and without a patch changing the key, the copy keeps the source key and fails with `CONFLICT` (a composite key cannot be generated, S13).
+- **D56 Upsert IDs.** The upsert of `replaceById` creates a Resource with a Client ID, checked as in `create` (RES_NO_IDS, S19).
+- **D57 `upserted`.** Always present on a successful `replaceById` (true or false), absent on failures (S17).
+- **D58 Patch by query.** Every new version is computed before the first write; if the patch cannot be applied to one matched Resource, the operation fails with `INVALID_PATCH` and nothing is written, also in partial mode (S16).
+- **D59 Projection on deletes.** `fields` on a delete is ignored with `PARAM_IGNORED`; Resources returned with `representation` are not projected (S14).
+- **D60 Custom Parameters.** The keys of `params.custom`; each is recognized when listed in `customParams`, otherwise `PARAM_IGNORED` with the key as `parameter`.
+- **D61 `ID_IGNORED`.** Reported once by `replaceByQuery`, when the Subject is checked, even when nothing matches; for a composite key `id` is its text (S20).
+- **D62 Reserved Collections.** A name claimed by an enabled extension (exact name or `*/@suffix`) fails with `UNSUPPORTED` in phase 2 (no handler hook yet); a name that is not a Slug and that no extension claims is `NOT_FOUND` with target `collection` (COLLECTION_SLUG).
+- **D63 `generateId`.** `CrudServerOptions.generateId` replaces the UUIDv7 generator for new Resource IDs only; Correlation IDs always use UUIDv7.
+- **D64 Next page.** `list` on offset pages without a count asks for `limit + 1` when that stays within the provider maximum, otherwise uses the count or reads one more Resource. `hasNext` is on every `list` result; `nextCursor` (string or null) only on cursor pages.
+- **D65 Transaction scope.** `create` runs its checks, the conflict read and the prepares before the transaction and only the inserts inside it; every other write runs its reads, prepares and writes inside the transaction.
+- **D66 Internal errors.** Any thrown value that is not a `CrudError` (provider, hook, `authorize`) becomes `INTERNAL` with a generic message, the original going to `onError`; a `CrudError` with an unknown code without namespace also becomes `INTERNAL`. In partial mode the same mapping gives `WRITE_FAILED` with `error: "INTERNAL"`.
+- **D67 Result order.** When every Subject Resource has a known ID, provider results are put back in Subject order without a Warning; otherwise `ORDER_NOT_PRESERVED` when a known ID is out of place. Partial creates insert one Resource per call.
+- **D68 Strict policy twice.** The strict policy runs before execution and again after it, so late Warnings and Warnings of hooks also fail: inside a transaction this rolls back (Modified Count 0); without one, what was written keeps its Modified Count.
+- **D69 `STRICT_WARNINGS` data.** The failing Warnings go to `error.data.warnings`; allowed ones stay in `meta.warnings`.
+- **D70 Matching for writes by query.** One logical `find`, sorted by Resource ID, in pages of the provider maximum (or unbounded), offset when available otherwise cursor, deduplicated by canonical ID; it stops on a short or empty page or a cursor seen before.
+- **D71 Patch documents.** A missing patch, or a type other than JSON Patch and Merge Patch, is `INVALID_PATCH` (rule SUB_JSON_PATCH); the patch is optional for `clone`.
+- **D72 Canonical IDs.** Subject IDs reach the provider in canonical text, so composite IDs written in another form still match.
+- **D73 Errors without rule.** `authorize` returning false gives `ACCESS_DENIED` with no rule code. A non-string `_id` is `INVALID_INPUT` (ID_SLUG) in `replaceById` and `NEGOTIATION` (RES_NO_IDS) in `create` (S12).

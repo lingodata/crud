@@ -80,3 +80,80 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** "Protocols MAY use other forms, such as JSON arrays, with the same meaning" does not say whether the quoting rules apply inside each element.
 - **Interpretation:** the `-` modifier and the quoting of a leading `-` apply; an unquoted `,` is allowed inside an element.
 - **Proposal:** say so.
+
+## S12 RES_NO_IDS against ID_SLUG
+
+- **Rule:** `RES_NO_IDS`, `ID_SLUG`, Base error table.
+- **Problem:** a Client `_id` that is not a string or not a Slug fits both the `NEGOTIATION` row ("Resource ID type") and the `INVALID_INPUT` row ("Subject malformed").
+- **Interpretation:** `create` uses `NEGOTIATION` (RES_NO_IDS); `replaceById` uses `INVALID_INPUT` (ID_SLUG).
+- **Proposal:** say which error applies.
+
+## S13 When a clone patch sets the ID
+
+- **Rule:** `SUB_CLONE`, `RES_CLONE`.
+- **Problem:** the rule does not say how to recognize a patch that "sets" the ID of the copy.
+- **Interpretation:** compared with the source: a patch that leaves `_id` equal to the source's has not set it. A composite key cannot be generated, so a copy without a new key fails with `CONFLICT`.
+- **Proposal:** define it.
+
+## S14 Projection on deletes
+
+- **Rule:** `RES_EMPTY`, `PARAM_PROJECTION_WRITE`.
+- **Problem:** deletes define no Projection Parameter, yet return the deleted Resources with `representation`.
+- **Interpretation:** `fields` on a delete is ignored with `PARAM_IGNORED`.
+- **Proposal:** say whether PARAM_PROJECTION_WRITE applies to deletes.
+
+## S15 WRITE_ATOMIC_STRICT on writes by query
+
+- **Rule:** `WRITE_ATOMIC_STRICT`.
+- **Problem:** whether a write by query touches "several Resources" is known only after matching.
+- **Interpretation:** decided after the `find`, which writes nothing: under strict without atomicity, a query matching one Resource succeeds and one matching several fails with `UNSUPPORTED`.
+- **Proposal:** state it.
+
+## S16 A patch by query that applies to some Resources only
+
+- **Rule:** `SUB_JSON_PATCH`, `WRITE_PARTIAL`.
+- **Problem:** the rules do not say whether the operation fails with `INVALID_PATCH` or each Resource the patch cannot apply to becomes `WRITE_FAILED`.
+- **Interpretation:** the whole operation fails before writing.
+- **Proposal:** state it.
+
+## S17 `upserted` when nothing was created
+
+- **Rule:** `META_UPSERTED`.
+- **Problem:** the rule requires the Metadata only when the Resource was created.
+- **Interpretation:** `upserted: false` is sent on a plain replace.
+- **Proposal:** say whether it is always present.
+
+## S18 Invalid Field names produced by a patch
+
+- **Rule:** `FIELDS_NAMES`, `FIELDS_NO_PREFIXES`, `SUB_JSON_PATCH`.
+- **Problem:** no error code is named for a patch whose result has an invalid Field name.
+- **Interpretation:** `INVALID_PATCH` (the patch "cannot be applied").
+- **Proposal:** state it.
+
+## S19 Upsert with an unacceptable Client ID
+
+- **Rule:** `RES_NO_IDS`, `META_UPSERTED`.
+- **Problem:** RES_NO_IDS is stated for `create` only, but the upsert of `replaceById` also creates a Resource with a Client ID.
+- **Interpretation:** it also applies to the upsert.
+- **Proposal:** reference RES_NO_IDS under `replaceById`.
+
+## S20 How often ID_IGNORED is reported
+
+- **Rule:** `SUB_NO_ID`.
+- **Problem:** once, or once per matched Resource? And when nothing matches?
+- **Interpretation:** once, always.
+- **Proposal:** state it.
+
+## S21 WRITE_STRICT_LATE_WARNINGS with an allow list
+
+- **Rule:** `WRITE_STRICT_LATE_WARNINGS`, `META_WARN_PREFERENCE_EXCEPT`.
+- **Problem:** a Server cannot know in advance whether a late Warning will have an allowed code.
+- **Interpretation:** any strict preference fails without a transaction, whatever the allow list.
+- **Proposal:** say whether a late Warning with an allowed code needs no undo.
+
+## S22 Key of an implicitly created Collection
+
+- **Rule:** `COLLECTION_CREATE_IMPLICIT`.
+- **Problem:** the rule does not say which key such a Collection has.
+- **Interpretation:** `_id` (ID_KEY).
+- **Proposal:** state it.
