@@ -1,7 +1,7 @@
 # CRUD API: reference implementation (design)
 
 - Date: 2026-11-30
-- Status: draft, for the author's review. Nothing in this document is implemented yet.
+- Status: draft, revised with the author's decisions D1 to D9 (section 15). Nothing in this document is implemented yet.
 - Source of truth: the eight specifications in `specs/` (`base` 0.2.0, `async` 0.1.0, `metadata` 0.1.0, `relationships` 0.1.0, `schema` 0.1.0, `views` 0.1.0, `http` 0.2.0, `mcp` 0.2.0; 310 normative rules).
 - Family context: [ECSON](https://github.com/lingodata/ecson) (`@ecson/*`), [ESType](https://github.com/lingodata/estype) (`@estype/*`) and [UnQuery](https://github.com/lingodata/unquery) (`@unquery/*`), whose implementation designs, decision logs, conformance format and release tooling this design follows. Site: https://lingodata.3gr.am.
 
@@ -9,14 +9,14 @@ Conventions used below:
 
 - Rule codes in backticks (`PAGINATION_EXCLUSIVE`) refer to the CRUD specs; family rules are prefixed with their spec (UnQuery `PROVIDER_EXACT_OR_FAIL`, ECSON `CANONICAL_JCS`, ESType `COMPILE_PLAIN_BRANCH`).
 - **Decided** means the choice follows from a rule or from a family principle, and the rule is cited.
-- **Open (Dn)** marks a choice with real alternatives and costs that belongs to the author. It is listed in section 15 and is not settled by this document. Where the design needs a value to be readable, it uses a placeholder and says so.
-- Package names such as `crud-core` are working names. The npm scope and names are open (D1); `@lingodata/` is used as a placeholder only.
+- **Author (Dn)** marks a choice with real alternatives and costs that the author made on 2026-11-30. Section 15 lists the nine decisions.
+- Packages are published under the author's npm scope `@crud-api` (D1).
 
 ## 1. Intent
 
 The CRUD API specifications define one protocol to create, read, update and delete data in any data source, over HTTP and MCP, with ECSON values, UnQuery filters and ESType types. Base `SPEC_SEMVER` reserves version `1.0.0` for when "a reference implementation and a conformance test suite validate the specification". This design describes that reference implementation, in TypeScript, and the conformance suite that goes with it.
 
-The author's restriction for this phase: **no data-source provider** (no MongoDB, PostgreSQL, Notion, Airtable, SQL or similar). The design defines the core and the contracts so that providers can be written later, in this repository or elsewhere, and be verified by the same conformance kit.
+The author's restriction for this phase: **no data-source provider** (no MongoDB, PostgreSQL, Notion, Airtable, SQL or similar). The design defines the core and the contracts so that providers can be written later, in this repository or elsewhere, and be verified by the same conformance kit. The only provider shipped is an in-memory one, published for tests, examples and prototypes, without persistence (D3).
 
 An analogy for the whole design: the core is a power outlet standard. It fixes the shape of the plug (the provider contract), the voltage (the semantics of every operation) and the safety rules (fail before anything is written). Providers are the appliances; the HTTP and MCP adapters are two kinds of wall sockets; the conformance kit is the tester you plug in to check an appliance before selling it.
 
@@ -38,20 +38,21 @@ These come from the family and from the author's instructions. Each one constrai
 ### Goals
 
 1. A core that implements every Base rule that is not delegated to a protocol or a provider, with the provider contract, negotiation, errors, Warnings and the strict policy.
-2. One package per optional extension (Async, Metadata, Relationships, Schema, Views), each pluggable into the core. Granularity is open (D2); the design is written with one package per extension.
+2. One package per optional extension (Async, Metadata, Relationships, Schema, Views), each pluggable into the core (D2).
 3. An HTTP adapter over the Web Fetch API (`(request: Request) => Promise<Response>`), with no framework, usable on Node 24, Bun, Deno and any fetch-based host.
 4. An MCP adapter for MCP revision `2026-07-28` (`MCP_VERSION`), with the `dev.lingodata/crud` extension (`MCP_EXTENSION_ID`).
-5. A client for the HTTP protocol (scope open, D7), which is also where the Client-side rules (`WARN_UNKNOWN_CODES`, `ASYNC_CLIENT_*`, `HTTP_ACCEPT`) are exercised.
+5. A client for the HTTP protocol, the only client in the first version (D7), which is also where the Client-side rules (`WARN_UNKNOWN_CODES`, `ASYNC_CLIENT_*`, `HTTP_ACCEPT`) are exercised.
 6. Conformance vectors in the family's common format (version 1), for the core and for both protocols, and a **provider conformance kit** that runs those vectors against any provider.
 7. A coverage report of the 310 rules, as in the siblings.
+8. An in-memory provider, `@crud-api/memory`, published for tests, examples and prototypes (D3).
 
 ### Non-goals
 
-- Any data-source provider (author's restriction). Whether an in-memory provider exists, and in which form, is open (D3).
+- Any data-source provider (author's restriction). The in-memory provider is not one: it keeps nothing after the process ends, and its README says so in its first heading (D3).
 - Authentication. The core accepts an authenticated `principal` and an `authorize` hook (for `ACCESS_DENIED` and `META_EVENT_AUTHOR`); how identities are obtained is the host's business.
-- A durable job queue for asynchronous operations. The design defines the runner and store contracts; durability depends on the store chosen (D6).
+- A durable job queue for asynchronous operations. The design defines the runner contract; operation states are kept in the system storage (section 6.10), so their durability is that of the provider chosen for it (D6).
 - Materialized and presentation Views, the future `@ui` extension (Views section 1.7).
-- Publishing to npm or JSR. The coordinator publishes, as in the siblings.
+- Publishing to JSR. Publishing to npm is done by the coordinator, as in the siblings.
 
 ### Anti-goals
 
@@ -65,15 +66,15 @@ These come from the family and from the author's instructions. Each one constrai
 ```mermaid
 flowchart LR
   subgraph Client side
-    C[crud-client / any HTTP client / MCP client]
+    C[@crud-api/client-http / any HTTP client / MCP client]
   end
   subgraph Server
-    H[crud-http<br/>Request -> OperationRequest<br/>OperationResult -> Response]
-    M[crud-mcp<br/>tools/call -> OperationRequest<br/>OperationResult -> CallToolResult]
-    K[crud-core engine<br/>negotiation, validation,<br/>strict policy, write policy]
+    H[@crud-api/http<br/>Request -> OperationRequest<br/>OperationResult -> Response]
+    M[@crud-api/mcp<br/>tools/call -> OperationRequest<br/>OperationResult -> CallToolResult]
+    K[@crud-api/core engine<br/>negotiation, validation,<br/>strict policy, write policy]
     X[extensions<br/>metadata, relationships,<br/>schema, views, async]
-    P[(Provider<br/>contract only)]
-    S[(System store<br/>schemas, views,<br/>operation states)]
+    P[(Data provider<br/>CRUD provider contract)]
+    S[(System storage<br/>same contract: @schema,<br/>@views, operation states)]
   end
   C -- HTTP --> H
   C -- MCP --> M
@@ -82,33 +83,36 @@ flowchart LR
   K <--> X
   K --> P
   X --> S
+  S -. by default the same provider .- P
 ```
 
 Mapping to the Participants of Base section 2.2:
 
-- **Client**: `crud-client`, or any HTTP or MCP client.
-- **Protocol**: the adapters `crud-http` and `crud-mcp`. They translate protocol messages into a protocol-neutral `OperationRequest` and back. They contain no CRUD semantics beyond the protocol rules.
-- **Server**: `crud-core` plus the enabled extensions. All semantics of Base and of the extensions live here, once, so that HTTP and MCP behave identically (Base `ERROR_PROTOCOL_MAPPING` rationale: "Clients handle errors the same way over any Protocol").
-- **Provider**: any object that implements the provider contract (section 6). None is shipped in this phase.
+- **Client**: `@crud-api/client-http`, or any HTTP or MCP client.
+- **Protocol**: the adapters `@crud-api/http` and `@crud-api/mcp`. They translate protocol messages into a protocol-neutral `OperationRequest` and back. They contain no CRUD semantics beyond the protocol rules.
+- **Server**: `@crud-api/core` plus the enabled extensions. All semantics of Base and of the extensions live here, once, so that HTTP and MCP behave identically (Base `ERROR_PROTOCOL_MAPPING` rationale: "Clients handle errors the same way over any Protocol").
+- **Provider**: any object that implements the provider contract (section 6). The only one shipped is `@crud-api/memory` (D3). A provider also serves as the system storage (section 6.10).
 - **Data source**: outside the design.
 
-Dependency direction (decided, so that each optional piece stays optional): adapters depend only on `crud-core`; extensions depend on `crud-core` and on each other only as their specs require (Schema requires Metadata, `schema/spec.yaml`; Views requires Schema and Metadata, `views/spec.yaml`); the core depends on no extension. Adapters learn which extensions are active from the server description, not from imports (`HTTP_EXTENSION_SECTIONS`, `MCP_SPEC_RANGES`: rules that map an extension apply only when it is supported).
+Dependency direction (decided, so that each optional piece stays optional): adapters depend only on `@crud-api/core`; extensions depend on `@crud-api/core` and on each other only as their specs require (Schema requires Metadata, `schema/spec.yaml`; Views requires Schema and Metadata, `views/spec.yaml`); the core depends on no extension. Adapters learn which extensions are active from the server description, not from imports (`HTTP_EXTENSION_SECTIONS`, `MCP_SPEC_RANGES`: rules that map an extension apply only when it is supported).
 
 ## 5. Packages
 
-Working names; the npm scope and names are open (D1). Granularity is open (D2).
+All under the author's npm scope `@crud-api` (D1), one package per extension (D2), first version `0.1.0` for every package.
 
-1. **`crud-core`**: data model, the `createCrudServer` engine, the provider contract (TypeScript types and runtime checks), negotiation of representations, query formats and specification versions, field lists, projection, sorting keys, pagination, JSON Patch and JSON Merge Patch engines, `CrudError`, Warnings and the strict policy, write atomicity policy, UUIDv7 generation, UnQuery error mapping, the ECSON codec setup and the extension hook interfaces. No I/O.
-2. **`crud-metadata`**: Metadata extension (`_meta`, version, CRC-32 content hash, events, status, provenance, `PRECONDITION_FAILED`).
-3. **`crud-relationships`**: Relationships extension (`$rel` handling on writes, expansion, `REFERENCE_NOT_FOUND`, `EXPAND_*` Warnings).
-4. **`crud-schema`**: Schema extension (`@schema` Collection, meta-schema validation, ESType compilation and conversion, strict and lenient validation, provider hooks for data sources with their own schema). Brings the JSON Schema validator (open, D5).
-5. **`crud-views`**: Views extension (`@views` Collections, Mustache rendering with format-aware encoding, parameters, combination with Search Query, projection and sorting, `listByView`).
-6. **`crud-async`**: Asynchronous operations extension (negotiation matrix, operation runner, operation state, retention, progress).
-7. **`crud-http`**: HTTP protocol adapter on the Web Fetch API, including the HTTP mappings of every extension (ETag, `@expand`, `/@schema`, `/@operations`, Standard Webhooks callbacks, SSE).
-8. **`crud-mcp`**: MCP protocol adapter: a pure tool layer plus a binding to an MCP server implementation (open, D4).
-9. **`crud-client`**: HTTP client (scope open, D7).
-10. **`crud-conformance`**: vectors (also kept in the repository's `conformance/` folder), the vector runner, the provider conformance kit and the coverage report generator.
-11. Optional, open (D3): an in-memory provider, either published (`crud-memory`) or private to the conformance package.
+Version numbers on npm: `@crud-api/core` was published before, in versions `1.0.0`, `1.2.0` to `1.2.3`, `1.3.0`, `1.3.1`, `1.4.0` and `1.5.0` (2024-11-19 to 2025-02-11), and will be unpublished by the author. npm never allows a version number to be published again, even after unpublishing, so **versions `1.0.0` to `1.5.0` of `@crud-api/core` can never be reused**: when the specs reach `1.0.0` (`SPEC_SEMVER`), the package line must skip to a version above `1.5.0` (for example `2.0.0`) or keep package versions independent of spec versions, which the family already does (package versions are not spec versions). The old `@crud-api/mongodb` `1.0.0` stays published for now; a future MongoDB provider under that name must also start above `1.0.0`. The release script must refuse these versions (a deny list checked by `release.ts plan`).
+
+1. **`@crud-api/core`**: data model, the `createCrudServer` engine, the provider contract (TypeScript types and runtime checks), negotiation of representations, query formats and specification versions, field lists, projection, sorting keys, pagination, JSON Patch and JSON Merge Patch engines, `CrudError`, Warnings and the strict policy, write atomicity policy, UUIDv7 generation, UnQuery error mapping, the ECSON codec setup and the extension hook interfaces. No I/O.
+2. **`@crud-api/metadata`**: Metadata extension (`_meta`, version, CRC-32 content hash, events, status, provenance, `PRECONDITION_FAILED`).
+3. **`@crud-api/relationships`**: Relationships extension (`$rel` handling on writes, expansion, `REFERENCE_NOT_FOUND`, `EXPAND_*` Warnings).
+4. **`@crud-api/schema`**: Schema extension (`@schema` Collection, meta-schema validation, ESType compilation and conversion, strict and lenient validation, provider hooks for data sources with their own schema). Brings the JSON Schema validator (open, D5).
+5. **`@crud-api/views`**: Views extension (`@views` Collections, Mustache rendering with format-aware encoding, parameters, combination with Search Query, projection and sorting, `listByView`).
+6. **`@crud-api/async`**: Asynchronous operations extension (negotiation matrix, operation runner, operation state, retention, progress).
+7. **`@crud-api/http`**: HTTP protocol adapter on the Web Fetch API, including the HTTP mappings of every extension (ETag, `@expand`, `/@schema`, `/@operations`, Standard Webhooks callbacks, SSE).
+8. **`@crud-api/mcp`**: MCP protocol adapter: a pure tool layer plus a binding to an MCP server implementation (open, D4).
+9. **`@crud-api/client-http`**: HTTP client, the only client of the first version (D7).
+10. **`@crud-api/conformance`**: vectors (also kept in the repository's `conformance/` folder), the vector runner, the provider conformance kit and the coverage report generator.
+11. **`@crud-api/memory`**: in-memory provider, published (D3). Its README starts with a first-level heading that says it is only for tests, examples and prototypes and keeps no data. It implements the whole contract, including transactions (copy-on-write) and system Collections, and is the provider used by the engine, HTTP and MCP vectors and by the kit's self-test. Filtering uses the UnQuery evaluator (`createMatcher`), so it is exact by construction. For the order between values of different types, which the spec leaves to each implementation (S13), it uses the order of the UnQuery evaluator (`compareValues`) and documents it as its own choice, not as CRUD behaviour.
 
 ## 6. The provider contract
 
@@ -124,7 +128,7 @@ Every primitive call has two phases:
 Rationale: the core must fail several operations "before writing anything" (Base `WRITE_ATOMIC_STRICT`, `PARAM_EXPECT_MATCH`; Schema `SCHEMA_SOURCE_INCOMPATIBLE`), and the strict policy must fail any operation that "would produce" Warnings (Base `META_WARN_PREFERENCE`). With a pure `prepare`, the core collects every input-dependent failure and Warning for all the Resources of the operation, applies the strict policy, and only then starts writing. The split mirrors the UnQuery translators, which are pure functions (UnQuery D24), and lets the conformance kit test translation without a data source.
 
 ```ts
-// crud-core (working name). Types are illustrative; exact names are left to the implementation plan.
+// @crud-api/core. Types are illustrative; exact names are left to the implementation plan.
 interface Provider {
   readonly name: string;
   capabilities(): ProviderCapabilities;
@@ -138,8 +142,9 @@ interface Provider {
 
   schema?: SchemaHooks;   // section 7.4
   views?: ViewHooks;      // section 7.5
-  system?: SystemStore;   // section 6.10
   testing?: TestHarness;  // section 10.4, used only by the conformance kit
+  // No separate store interface: system storage uses these same primitives on
+  // system Collections (section 6.10), when `capabilities.systemCollections` is true.
 }
 
 type PrimitiveRequest =
@@ -172,6 +177,7 @@ interface ProviderCapabilities {
   ids: { clientIds: boolean; generator: "core" | "provider"; kinds: IdKind[] };
   nativeTypes: ReadonlySet<string>;      // ECSON tags stored natively; others are downgraded (REPR_DOWNGRADE)
   implicitCollections: boolean;          // COLLECTION_CREATE_IMPLICIT
+  systemCollections: boolean;            // can store the system Collections of section 6.10
 }
 ```
 
@@ -251,20 +257,24 @@ Decided, as a direct reading of Base section 4.7:
 - The provider throws `CrudError` with a Base or extension code for conditions it detects (`CONFLICT` on duplicate IDs, `UNSUPPORTED` in `prepare`). Any other thrown value becomes `INTERNAL`; its message is not exposed in `detail` (it goes to an `onError` hook for logging), so internal details of the data source do not leak.
 - Warnings go through `ctx.warn({ code, message, field?, id?, parameter?, error? })` in both phases. Codes of the Base table must be used for their conditions (`WARN_STANDARD_CODES`); custom codes need a namespace (`WARN_CUSTOM_CODES`), checked at runtime by the core.
 
-### 6.10 System store
+### 6.10 System storage follows the CRUD contract (D6)
 
-The Schema, Views and Async extensions need to keep their own documents: schema Resources (except `SCHEMA_NULL`, which stores nothing), View Resources, and operation states. The contract is a small document store with namespaces:
+The Schema, Views and Async extensions keep documents of their own: schema Resources (except `SCHEMA_NULL`, which stores nothing), View Resources, and the states of asynchronous operations. Following the author's decision, there is **no separate store interface**: these documents are Resources of **system Collections**, read and written through the same provider primitives (`find`, `findByIds`, `insert`, `replace`, `remove`, `transaction`) as any data. Any CRUD provider can therefore be the system storage.
 
-```ts
-interface SystemStore {
-  get(ns: string, id: string, ctx: Ctx): Promise<SystemDoc | null>;
-  list(ns: string, ctx: Ctx): Promise<SystemDoc[]>;
-  put(ns: string, doc: SystemDoc, opts: { ifVersion?: number }, ctx: Ctx): Promise<void>;
-  remove(ns: string, id: string, ctx: Ctx): Promise<void>;
-}
-```
+- System Collections: `@schema` (one Resource per Collection, as Schema `SCHEMA_COLLECTION` and `SCHEMA_RESOURCE_FIELDS` define), `<slug>/@views` (View Resources, Views `VIEW_COLLECTION` and `VIEW_RESOURCE_FIELDS`) and `@operations` (operation states). The first two have their shape defined by the specs. Operation states have no Resource shape in the specs; the implementation stores what Async section 1.3 requires (`_id` as the Operation ID, `status`, `progress`, the completed output or error data, completion time and retention limit) and documents that shape. `@operations` is internal: Clients reach it only through the protocol lookups (`HTTP_ASYNC_OPERATIONS_PATH`, MCP `tasks/get`), never as a CRUD Collection.
+- These names start with `@`, so they can never collide with data Collections (Base `COLLECTION_SLUG`). A provider declares `capabilities.systemCollections: true` when it accepts them; it maps them to native storage of its choice (for example a reserved table or collection), and it stores their values natively like any other Resource (`REPR_NATIVE_STORAGE`). `_meta` of system Resources is computed by the Metadata extension as for data (Schema `SCHEMA_VERSION` relies on `_meta.version`).
+- Resolution, at server construction:
+  1. `createCrudServer({ provider, system })`: when `system` (another provider) is given, it is the system storage;
+  2. otherwise, when the data provider declares `systemCollections`, the data provider is the system storage: the normal case, native and atomic;
+  3. otherwise, when an enabled extension needs system storage (Schema, Views, Async), **the server does not start**, with an explicit error naming the extension and the missing capability.
+- Nothing is kept in memory by default. `@crud-api/memory` can serve as system storage only when passed explicitly, which is what tests and examples do.
 
-When the provider offers `system` and transactions, schema writes and data-source schema changes run in one transaction, which `SCHEMA_SOURCE_APPLY` ("both changes MUST happen, or neither") requires. Who supplies the store when the provider does not, and whether any store ships with the reference implementation, is open (D6).
+Atomicity, decided from the rules:
+
+- Same provider with transactions: the system write and the data change run in one `transaction()`. This is how `SCHEMA_SOURCE_APPLY` ("both changes MUST happen, or neither") is met for data sources with their own schema, and how `VIEW_ID_CONFLICT` is checked and the View written without a race.
+- System storage on another provider: there is no transaction across two providers, and a compensating write (undo on failure) is not atomic either, since a crash between the two writes leaves them apart; approximating atomicity is ruled out by principle 5. So, for a Collection whose data source has its own schema (Schema section 1.5), writing or deleting its schema fails with `UNSUPPORTED` before anything is written, and the server description declares the limitation for those Collections. Collections without their own schema are not affected: their schema writes touch only the system storage. The server may also refuse to start in this configuration when the provider declares that every Collection has its own schema.
+- `VIEW_ID_CONFLICT` with the system storage on another provider: the Resource or View existence check and the write cannot be made atomic, so a concurrent create of the same name can slip through. The rule requires failing with `CONFLICT` when the name exists; a check before the write meets it except under that race, which the server description declares. This is recorded as a limitation, not as a spec gap.
+- Operation states need no atomicity with data: Async rules ask only that the state be retrievable (`ASYNC_CALLBACK_POLL_FALLBACK`, `ASYNC_POLL_*`).
 
 ## 7. Extensions
 
@@ -272,47 +282,47 @@ Each extension is a factory passed to the server, for example `createCrudServer(
 
 Hook points offered by the core (decided as the minimum the five extensions need): reserved Collections, extra operations (`listByView`), extra Parameters, write hooks (`beforeWrite` on each resulting Resource, with the previous state), read hooks (`afterRead`), error and Warning code registration (Base `ERROR_EXTENSION_CODES`, `WARN_EXTENSION_CODES`, which forbid reusing Base codes, checked at registration), and execution mode (Async).
 
-### 7.1 Metadata (`crud-metadata`)
+### 7.1 Metadata (`@crud-api/metadata`)
 
 - `_meta` is a reserved Field (`META_FIELD`), stored by the provider as an ordinary nested Field, so that `_meta.status` can be filtered with UnQuery (Metadata section 1.4 note).
 - On writes, the hook drops Client values for non-writable members with `META_IGNORED` (`META_SERVER_MANAGED`), sets `version` to 1 or increments it (`META_DOC_VERSION`), computes `hash` (`META_DOC_HASH`: ECSON canonical serialization through `stringify(value, { canonical: true })`, CRC-32 ISO-HDLC implemented in the package with a lookup table, 4 bytes big-endian, base64url without padding; the result never depends on the negotiated representation), and records `created`, `updated` and status events with the injected clock and the `principal` as default `author` (`META_EVENT_*`, `META_STATUS_EVENT`).
 - `META_DOC_CONDITIONAL`: expected hash or version compared with the state read in the same transaction (or with compare-and-set), `PRECONDITION_FAILED` without writing.
 - `clone` sets `_meta.ancestor` as an ECSON collection reference (`META_ANCESTOR`); this needs `@ecson/references`.
-- Protocol mirrors (`ETag`, `Last-Modified`, `If-Match`, `If-None-Match`) live in `crud-http` (`META_PROTOCOL_MIRROR`, `HTTP_META_*`).
+- Protocol mirrors (`ETag`, `Last-Modified`, `If-Match`, `If-None-Match`) live in `@crud-api/http` (`META_PROTOCOL_MIRROR`, `HTTP_META_*`).
 
-### 7.2 Relationships (`crud-relationships`)
+### 7.2 Relationships (`@crud-api/relationships`)
 
 - On writes, the `data` member of collection references is removed before the provider sees the value (`REL_WRITE_REFERENCE`); references are stored natively by the provider (`REL_FIELD`), which the kit checks by round trip, including cardinality and order (`REL_CARDINALITY`).
 - Expansion (`REL_EXPAND`) is done by the extension, not by the provider: after the read, it collects internal references per target Collection and calls `findByIds`, so every provider expands the same way. Missing targets give `data: null` and `REFERENCE_NOT_FOUND` (`REL_EXPAND_MISSING`); external references give `EXPAND_IGNORED` (`REL_EXPAND_EXTERNAL`); nested expansion is optional with a configured depth and `EXPAND_DEPTH_LIMITED` (`REL_EXPAND_NESTED`). External references are never resolved (`REL_EXTERNAL_NO_RESOLVE`).
 - Integrity checks are optional (`REL_VALIDATE`), off by default.
 
-### 7.3 Asynchronous operations (`crud-async`)
+### 7.3 Asynchronous operations (`@crud-api/async`)
 
 - The negotiation matrix is a pure function in the core (`ASYNC_SERVER_MATRIX`, `ASYNC_CLIENT_DEFAULT`); a preference never makes an operation fail.
-- An operation accepted asynchronously gets a UUIDv7 Operation ID (`ASYNC_OPERATION_ID`), its state is kept in the system store (`pending` with optional progress, then the full synchronous output or error, `ASYNC_POLL_*`), and is retained for a configured time, after which lookups give `NOT_FOUND` with target `operation` (`ASYNC_RETENTION`).
+- An operation accepted asynchronously gets a UUIDv7 Operation ID (`ASYNC_OPERATION_ID`), its state is a Resource of the `@operations` system Collection (`pending` with optional progress, then the full synchronous output or error, `ASYNC_POLL_*`; section 6.10), and is retained for a configured time, after which lookups give `NOT_FOUND` with target `operation` (`ASYNC_RETENTION`). Expired states are removed by `deleteByQuery` on the retention limit.
 - Runner contract: `run(task, { waitUntil? })`. The default runner keeps the work in the current process (a promise); hosts that stop work after the response, such as serverless platforms, pass their `waitUntil`. A durable queue is a future runner, not part of this phase.
 - Progress: providers call `ctx.progress(done, total?)` during long primitives (`ASYNC_PROGRESS`).
-- Callbacks are mapped only by HTTP (MCP section 5 note), so delivery and Standard Webhooks signatures live in `crud-http`.
+- Callbacks are mapped only by HTTP (MCP section 5 note), so delivery and Standard Webhooks signatures live in `@crud-api/http`.
 
-### 7.4 Schema (`crud-schema`)
+### 7.4 Schema (`@crud-api/schema`)
 
-- `@schema` is a reserved Collection whose operations reuse the core's composition (`SCHEMA_COLLECTION`), with the rules of Schema section 1 as hooks: `SCHEMA_RESOURCE_FIELDS`, `SCHEMA_VALIDATION_DEFAULT`, `SCHEMA_NULL`, `SCHEMA_VERSION`, `SCHEMA_CREATE_ID`, `SCHEMA_CREATE_NULL`, `SCHEMA_CLONE_ID`, `SCHEMA_DELETE`, `SCHEMA_LIST_ALL` (through `provider.listCollections`).
+- `@schema` is a system Collection (section 6.10) whose operations reuse the core's composition (`SCHEMA_COLLECTION`), with the rules of Schema section 1 as hooks: `SCHEMA_RESOURCE_FIELDS`, `SCHEMA_VALIDATION_DEFAULT`, `SCHEMA_NULL`, `SCHEMA_VERSION`, `SCHEMA_CREATE_ID`, `SCHEMA_CREATE_NULL`, `SCHEMA_CLONE_ID`, `SCHEMA_DELETE`, `SCHEMA_LIST_ALL` (through `provider.listCollections`).
 - Written schemas are validated against the dialect meta-schema, the CRUD Schema vocabulary (`https://lingodata.dev/crud/schema/vocab/0.1`) and the ESType vocabulary (`SCHEMA_META_SCHEMA`, `SCHEMA_VOCABULARY`, `SCHEMA_DIALECT`), plus `SCHEMA_ID_FIELD`, `SCHEMA_NO_META_FIELD` and `SCHEMA_REF_COLLECTION`. The package publishes the vocabulary meta-schema.
-- Resource validation (`SCHEMA_VALIDATE_WRITES`, without `_meta`, after the patch) compiles the schema with `@estype/core` `compile` (ESType section 2) and validates with the chosen validator (D5); violations are reported as JSON Schema `basic` output units (`SCHEMA_VIOLATION_DETAILS`). Strict fails with `INVALID_INPUT` (`SCHEMA_STRICT`), lenient writes and reports `SCHEMA_VIOLATION` per violation (`SCHEMA_LENIENT`); reads never validate (`SCHEMA_NO_READ_VALIDATION`).
+- Resource validation (`SCHEMA_VALIDATE_WRITES`, without `_meta`, after the patch) compiles the schema with `@estype/core` `compile` (ESType section 2) and validates through a `SchemaValidator` interface whose default implementation is `ajv` with `@estype/ajv` (D5); another validator can be plugged in, as long as it reports `basic` output units; violations are reported as JSON Schema `basic` output units (`SCHEMA_VIOLATION_DETAILS`). Strict fails with `INVALID_INPUT` (`SCHEMA_STRICT`), lenient writes and reports `SCHEMA_VIOLATION` per violation (`SCHEMA_LENIENT`); reads never validate (`SCHEMA_NO_READ_VALIDATION`).
 - Conversion: Fields with `estype` are converted with `@estype/convert` after validation (`SCHEMA_VALUE_CONVERSION`); `dbType` without `estype` is handed to the provider (`SCHEMA_VALUE_NO_ESTYPE`).
-- Provider hooks, all optional: `deriveSchema` (`SCHEMA_DERIVE`, otherwise `UNSUPPORTED` per `SCHEMA_DERIVE_UNSUPPORTED`), `inferDbType` (`SCHEMA_DB_TYPE_INFER`), `checkDbType` and `applySchema` with a dry run in `prepare` (`SCHEMA_DB_TYPE_CLIENT`, `SCHEMA_SOURCE_APPLY`, `SCHEMA_SOURCE_INCOMPATIBLE`), `ownSchema` (`SCHEMA_SOURCE_DELETE`, `SCHEMA_FORCED_STRICT`).
+- Provider hooks, all optional: `deriveSchema` (`SCHEMA_DERIVE`, otherwise `UNSUPPORTED` per `SCHEMA_DERIVE_UNSUPPORTED`), `inferDbType` (`SCHEMA_DB_TYPE_INFER`), `checkDbType` and `applySchema` with a dry run in `prepare` (`SCHEMA_DB_TYPE_CLIENT`, `SCHEMA_SOURCE_APPLY`, `SCHEMA_SOURCE_INCOMPATIBLE`; atomic only when the system storage is the same provider, section 6.10), `ownSchema` (`SCHEMA_SOURCE_DELETE`, `SCHEMA_FORCED_STRICT`).
 
-### 7.5 Views (`crud-views`)
+### 7.5 Views (`@crud-api/views`)
 
-- `<slug>/@views` reserved Collections (`VIEW_COLLECTION`), with `VIEW_READ`, `VIEW_WRITE_UNSUPPORTED` (configuration-defined Views are read-only), `VIEW_ID_CONFLICT` (checked with `findByIds` on the Collection when a View is written, and on the View store when a Resource is created).
+- `<slug>/@views` system Collections (`VIEW_COLLECTION`, section 6.10), with `VIEW_READ`, `VIEW_WRITE_UNSUPPORTED` (configuration-defined Views are read-only), `VIEW_ID_CONFLICT` (checked with `findByIds` on the Collection when a View is written, and on `<slug>/@views` when a Resource is created; atomic when the system storage is the data provider, section 6.10).
 - Templates: a **purpose-built Mustache renderer** (interpolation, sections, inverted sections, partials rendering as empty), because `VIEW_TEMPLATE_ENCODING` forbids raw insertion even for `{{{name}}}` and `{{&name}}`, which general Mustache libraries always insert raw. The renderer emits segments (text plus typed values) and an encoder per `queryFormat`: JSON values for UnQuery JSON (`VIEW_TEMPLATE_OBJECT` for exact-tag strings), literals for UnQuery SQL, bound parameters for native formats. It is tested with the official Mustache spec vectors for the supported features, adapted for encoding.
-- Parameters: validated against `params` after defaults and converted as Schema values (`VIEW_PARAMS_VALIDATE`, `VIEW_PARAMS_CONVERT`), reusing `crud-schema`.
+- Parameters: validated against `params` after defaults and converted as Schema values (`VIEW_PARAMS_VALIDATE`, `VIEW_PARAMS_CONVERT`), reusing `@crud-api/schema`.
 - Execution: a View in an UnQuery format becomes a `list` in the core: `and(viewFilter, clientFilter)` (`VIEW_COMBO_QUERY`), field intersection (`VIEW_COMBO_FIELDS`), View sort then Client sort (`VIEW_COMBO_SORT`). A View in a native format goes to `provider.views.runNative` with the rendered query and the combination; a provider that cannot combine fails with `UNSUPPORTED` (`VIEW_COMBO_UNSUPPORTED`). Aggregated rows are not Resources (`VIEW_AGGREGATED`).
 - Rendering UnQuery SQL literals needs a literal formatter that matches the UnQuery grammar; if `@unquery/core` does not export one, it is requested upstream instead of duplicating the grammar here.
 
 ## 8. Protocol adapters
 
-### 8.1 HTTP (`crud-http`)
+### 8.1 HTTP (`@crud-api/http`)
 
 Entry point: `createFetchHandler(server, options): (request: Request) => Promise<Response>`. It runs as is on Bun (`Bun.serve({ fetch })`), Deno (`Deno.serve`), and on Node 24 through any fetch bridge the host chooses; the package itself has no Node-specific code.
 
@@ -328,23 +338,23 @@ Responsibilities, all from the HTTP spec:
 
 Body encoding uses the server's ECSON codec: `stringify` for ECSON, `stringifyPlain` for plain JSON, `parse` and `parsePlain` for requests (`REPR_PLAIN_JSON`). The adapter also exposes the two halves as pure functions (`toOperationRequest(request)` and `toResponse(result)`), which the HTTP vectors test without a server.
 
-### 8.2 MCP (`crud-mcp`)
+### 8.2 MCP (`@crud-api/mcp`)
 
-Two layers (the split is decided; the binding is open, D4):
+Two layers (D4: an own tool layer with no dependencies, plus a thin binding to the official SDK v2):
 
 - **Tool layer** (pure, no SDK): `listTools(description)` and `callTool(name, args, meta): Promise<CallToolResult>`. It implements the tools of MCP section 2 (`MCP_TOOLS`, `crud.get` to `crud.delete`, `crud.listByView`), annotations (`MCP_TOOL_ANNOTATIONS`), argument formats and ECSON reading (`MCP_ARGS_FORMATS`, `MCP_ARGS_ECSON`), preconditions (`MCP_ARGS_PRECONDITIONS`), results in `structuredContent` without envelopes plus an ECSON text item (`MCP_RESULT_STRUCTURED`), the `_meta` keys of section 3 (`MCP_META_KEYS`, `MCP_META_TRACEPARENT`), CRUD errors as tool execution errors (`MCP_ERROR_TOOL_RESULT`, `MCP_ERROR_PROTOCOL`), optional Collection and View tools (`MCP_COLLECTION_TOOLS`, `MCP_VIEW_TOOLS`, `MCP_VIEWS_*`, `MCP_SCHEMA_*`), schema resources with the `lingodata-crud://schema/{collection}` template (`MCP_SCHEMA_RESOURCES`).
-- **Binding**: advertises `dev.lingodata/crud` with `specs` in the `server/discover` capabilities (`MCP_EXTENSION_ID`), serves Streamable HTTP and stdio, and implements the MCP Tasks extension handlers for asynchronous operations (`MCP_ASYNC_*`).
+- **Binding** (`@modelcontextprotocol/server` 2.4.0): advertises `dev.lingodata/crud` with `specs` in the `server/discover` capabilities (`MCP_EXTENSION_ID`), serves Streamable HTTP and stdio, and implements the MCP Tasks extension handlers for asynchronous operations (`MCP_ASYNC_*`).
 
-Facts checked at the source on 2026-11-30, relevant to D4:
+Facts checked at the source on 2026-11-30:
 
 - MCP `2026-07-28` is the current protocol revision (modelcontextprotocol.io, versioning page); the CRUD MCP spec targets it (`MCP_VERSION`, `mcp/spec.yaml`).
 - The official TypeScript SDK v2 (`@modelcontextprotocol/server` and `@modelcontextprotocol/client` 2.4.0, 2026-10-23) implements `2026-07-28` and still serves `2025-11-25` clients; its Streamable HTTP transport is built on `Request`, `Response` and `ReadableStream` and runs on Node, Bun, Deno and Workers; it depends on `zod` ^4.2.0 and accepts raw JSON Schema through `fromJsonSchema`.
-- The SDK has **no built-in implementation of the Tasks extension** (SEP-2663): its migration guide says handlers for `tasks/get` and `tasks/cancel` can be registered with explicit schemas. The adapter must implement the task lifecycle itself in either option of D4.
+- The SDK has **no built-in implementation of the Tasks extension** (SEP-2663): its migration guide says handlers for `tasks/get` and `tasks/cancel` can be registered with explicit schemas. The tool layer implements the task lifecycle and the binding registers those handlers.
 - Unknown arguments: Base `PARAM_CUSTOM_UNKNOWN` requires ignoring unknown Parameters with `PARAM_IGNORED`, but the MCP spec defines neither how Custom Parameters travel nor whether tool input schemas allow extra properties. The tool layer will declare `additionalProperties: true` in the generic tools and report extra arguments as `PARAM_IGNORED`, the conservative reading, and the gap is listed (section 16).
 
-## 9. Client (`crud-client`)
+## 9. Client (`@crud-api/client-http`)
 
-Scope open (D7). The minimum proposed: an HTTP client built on `fetch` with one method per operation, ECSON decoding by default, Warning header parsing that accepts unknown codes (`WARN_UNKNOWN_CODES`), strict and `allow` preferences, `CRUD-Require`, async helpers (prefer or require, poll `425` until done, consume SSE) and Standard Webhooks signature verification for callback receivers. It reuses the header codecs of `crud-http` (moved to a shared internal module, so the client does not import the server).
+The only client of the first version (D7): an HTTP client built on `fetch` with one method per operation, ECSON decoding by default, Warning header parsing that accepts unknown codes (`WARN_UNKNOWN_CODES`), strict and `allow` preferences, `CRUD-Require`, async helpers (prefer or require, poll `425` until done, consume SSE) and Standard Webhooks signature verification for callback receivers. It reuses the header codecs of `@crud-api/http` (moved to a shared internal module, so the client does not import the server).
 
 ## 10. Conformance
 
@@ -352,7 +362,7 @@ Scope open (D7). The minimum proposed: an HTTP client built on `fetch` with one 
 
 The family's common format version 1, owned by ECSON (`ecson/conformance/README.md`): files `{ format: 1, spec, specVersion, title, cases }`, cases `{ name, rule, op, input, expect | error, options?, requires?, note? }`, the host value description language for values JSON cannot express, token-sequence comparison of JSON texts. CRUD additions, documented in `conformance/README.md` of this repository (as ESType documented `error.path` and `error.pointer`):
 
-- `spec`: `crud-base`, `crud-async`, `crud-metadata`, `crud-relationships`, `crud-schema`, `crud-views`, `crud-http`, `crud-mcp`, with the version of that spec.
+- `spec`: `crud-base`, `@crud-api/async`, `@crud-api/metadata`, `@crud-api/relationships`, `@crud-api/schema`, `@crud-api/views`, `@crud-api/http`, `@crud-api/mcp`, with the version of that spec.
 - `error`: `{ rule, code, target? }`, where `code` is the CRUD error code (`INVALID_INPUT`, ...) and `target` the `NOT_FOUND` target. Messages are never compared.
 - `fixtures`: the state of the Collections before the case (`{ "orders": [ ... ] }`, Resources in the host value description language).
 - `expect` for engine and protocol cases: `{ result, meta, state? }`, where `meta` lists the expected metadata (counts, `upserted`, Warnings by code and members, selected spec versions) and `state` the Collections after the case.
@@ -371,14 +381,16 @@ Layout: `conformance/vectors/{base,async,metadata,relationships,schema,views}/*.
 ### 10.3 What runs where
 
 - Pure vectors run against the packages directly.
-- Engine, HTTP and MCP vectors need a provider with real behaviour. Which one is the subject of D3: a published in-memory provider, a private fixture provider, or providers scripted per vector. With an in-memory or fixture provider, filtering is exact by construction, because it uses the UnQuery evaluator (`createMatcher`), the same oracle that UnQuery uses to test its translators.
-- Client-side rules run in `crud-client` tests, against `crud-http` in the same process.
+- Engine, HTTP and MCP vectors run against `@crud-api/memory` (D3), which also serves as system storage in those tests, passed explicitly. Its filtering is exact by construction, because it uses the UnQuery evaluator (`createMatcher`), the same oracle that UnQuery uses to test its translators.
+- The kit's self-test runs the whole kit against `@crud-api/memory`, so a kit change that breaks a correct provider is caught at once.
+- Structured Fields: the HTTP header tests also run the httpwg `structured-field-tests` suite (JSON test files, BSD-style license from the IETF Trust; vendored under `conformance/third-party/` with its license) against the parsing and serialization used by `@crud-api/http` and `@crud-api/client-http` (D8).
+- Client-side rules run in `@crud-api/client-http` tests, against `@crud-api/http` in the same process.
 
 ### 10.4 Provider conformance kit
 
-`crud-conformance` exports `runProviderConformance({ createProvider, extensions?, filter? })`:
+`@crud-api/conformance` exports `runProviderConformance({ createProvider, extensions?, filter? })`:
 
-1. For each engine vector, it calls `createProvider()`, seeds `fixtures` through the provider's `testing` harness (`seed(collection, resources)`, `snapshot(collection)`), runs `execute` through `crud-core`, compares the output and, when `state` is given, the snapshot.
+1. For each engine vector, it calls `createProvider()`, seeds `fixtures` through the provider's `testing` harness (`seed(collection, resources)`, `snapshot(collection)`), runs `execute` through `@crud-api/core`, compares the output and, when `state` is given, the snapshot.
 2. It matches each case's `requires` (`transactions`, `cursor`, `offset`, `count`, `sort`, `operator:regex`, `nativeType:bigint`, `ext:metadata`, ...) with `provider.capabilities()`; cases the provider cannot run are skipped and reported by rule, so a provider's conformance report says exactly which optional rules it covers.
 3. It runs provider-specific checks that vectors cannot express generically: native storage of each declared native type (`REPR_NATIVE_STORAGE`), through an optional `testing.inspectNative(collection, id, path)`; round trips of references (`REL_FIELD`, `REL_CARDINALITY`); `prepare` purity (called twice, same result, no I/O observed through the harness).
 4. It works with `node:test` (and therefore Bun and Deno test runners that support it), as the siblings' tests do, and also returns a plain report object for other runners.
@@ -395,9 +407,9 @@ Versions checked on the npm registry on 2026-11-30.
 - `@ecson/references` 0.1.1: `Rel` and the `$rel` type set (Relationships, Metadata provenance).
 - `@unquery/core` 0.1.1: `Filter` model, parsers, `parseQueryString`, `assertSupported`, `createMatcher`, path parsing for field lists. It depends on `@ecson/core` ^0.1.0 directly (not as a peer); the workspace must resolve a single copy, which the release check verifies.
 - `@estype/core` 0.1.2 and `@estype/convert` 0.1.2 (convert has `@ecson/core` as a peer): Schema and Views.
-- JSON Schema validator: open (D5). Candidates verified: `ajv` 8.20.0 with `@estype/ajv` 0.1.2 (family plugin, peer `ajv` ^8.17.0), or `@cfworker/json-schema` 4.1.7 (no code generation; also used by the MCP SDK).
-- MCP: `@modelcontextprotocol/server` 2.4.0 and, if a client is built, `@modelcontextprotocol/client` 2.4.0 (D4, D7). Both require `zod` ^4.2.0 and Node >= 20.
-- Structured Fields and node-semver ranges: open (D8). Candidates verified: `structured-headers` 2.1.1 (ESM, pure JavaScript), `semver` 7.8.6. The alternative is in-house implementations tested with the official suites (httpwg `structured-field-tests`, node-semver range fixtures), keeping the family's habit of no runtime dependencies outside the family.
+- JSON Schema validator (D5): `ajv` 8.20.0 with `@estype/ajv` 0.1.2 (family plugin, peer `ajv` ^8.17.0), behind the `SchemaValidator` interface of `@crud-api/schema`, which accepts another validator (for example `@cfworker/json-schema` 4.1.7, which does not generate code and so runs where `new Function` is forbidden).
+- MCP (D4): `@modelcontextprotocol/server` 2.4.0, only in the binding module of `@crud-api/mcp`; it requires `zod` ^4.2.0 and Node >= 20. The tool layer has no dependency on it. `@modelcontextprotocol/client` is not used (D7).
+- Structured Fields and node-semver ranges (D8): `structured-headers` 2.1.1 (ESM, pure JavaScript, no runtime-specific code) and `semver` 7.8.6, the reference implementation of the range syntax that `META_CRUD_REQUIRE` names. No runtime-native implementation is used, so results do not vary by runtime. The httpwg `structured-field-tests` suite runs in the header conformance tests (section 10.3).
 - Development: TypeScript 7, `@types/node` 24, as in the siblings.
 
 Not used: Mustache libraries (section 7.5), HTTP frameworks (principle 8).
@@ -408,22 +420,23 @@ Decided by family precedent:
 
 - Same repository as the specs (`lingodata/crud`), as ECSON, ESType and UnQuery keep spec and code together: `specs/` (unchanged), `packages/*`, `conformance/`, `docs/decisions.md` (Dnn), `docs/spec-issues.md` (Snn), `docs/changelog/`, `scripts/`.
 - Bun workspaces, ESM only, `engines.node >= 24`, `sideEffects: false`, `files: [dist, README.md, LICENSE]`, Apache-2.0 per package (the siblings moved to Apache-2.0 on 2026-11-30).
-- A custom export condition pointing to `src/*.ts` for tests without build (UnQuery D03), named after the scope chosen in D1.
+- A custom export condition `@crud-api/source` pointing to `src/*.ts` for tests without build (UnQuery D03).
 - `tsconfig.base.json` as in UnQuery (strict, ES2024, NodeNext, `.ts` imports with `rewriteRelativeImportExtensions`, `erasableSyntaxOnly`, `noUncheckedIndexedAccess`).
 - Tests with `node:test` and `node:assert/strict`, a shared harness, plus `test:bun` and `test:deno`.
-- `scripts/release.ts` copied unchanged from the siblings (the same file in all three), `release.yml` identical (tag `v*` or manual dispatch, npm trusted publishing with OIDC, `verify` before `publish`, idempotent), and `link-local` extended with `CRUD_DIR`.
+- `scripts/release.ts` copied from the siblings (the same file in all three), `release.yml` identical (tag `v*` or manual dispatch, npm trusted publishing with OIDC, `verify` before `publish`, idempotent), and `link-local` extended with `CRUD_DIR`. One addition, proposed back to the shared file: a per-package deny list of versions that npm will never accept again (`@crud-api/core` `1.0.0` to `1.5.0`, `@crud-api/mongodb` `1.0.0`; section 5), checked by `plan`.
+- Every package starts at `0.1.0` (D1).
 - Each package exports a `conformance` declaration, for example `{ specs: { base: "0.2.0" }, operations: [...], extensions: [...] }`, and its README states it, as the siblings require.
 
 ## 13. How each spec becomes code
 
-- **Base**: almost all in `crud-core`. Delegated to providers, and verified by the kit: native storage and downgrade (`REPR_NATIVE_STORAGE`, `REPR_DOWNGRADE`), null ordering (`SORTING_NULLS`), duplicate detection (`RES_CONFLICT`), transactions (`WRITE_ATOMIC_TRANSACTIONAL`). Delegated to adapters: how Parameters and Metadata travel. Process and advice rules (`SPEC_SEMVER`, `SPEC_BASE_RANGE`, `FIELDS_CAMEL_CASE`) are not testable.
-- **Async**: `crud-async` (matrix, states, retention), `crud-http` (202, 425, SSE, callbacks), `crud-mcp` (Tasks).
-- **Metadata**: `crud-metadata`; HTTP mirrors in `crud-http`.
-- **Relationships**: `crud-relationships`; storage and cardinality verified on providers by the kit.
-- **Schema**: `crud-schema`; data-source schema rules through provider hooks; HTTP section 7 and MCP section 6 in the adapters.
-- **Views**: `crud-views`; native-format execution through provider hooks.
-- **HTTP**: `crud-http`, plus the client-side rules in `crud-client`.
-- **MCP**: `crud-mcp`.
+- **Base**: almost all in `@crud-api/core`. Delegated to providers, and verified by the kit: native storage and downgrade (`REPR_NATIVE_STORAGE`, `REPR_DOWNGRADE`), null ordering (`SORTING_NULLS`), duplicate detection (`RES_CONFLICT`), transactions (`WRITE_ATOMIC_TRANSACTIONAL`). Delegated to adapters: how Parameters and Metadata travel. Process and advice rules (`SPEC_SEMVER`, `SPEC_BASE_RANGE`, `FIELDS_CAMEL_CASE`) are not testable.
+- **Async**: `@crud-api/async` (matrix, states, retention), `@crud-api/http` (202, 425, SSE, callbacks), `@crud-api/mcp` (Tasks).
+- **Metadata**: `@crud-api/metadata`; HTTP mirrors in `@crud-api/http`.
+- **Relationships**: `@crud-api/relationships`; storage and cardinality verified on providers by the kit.
+- **Schema**: `@crud-api/schema`; data-source schema rules through provider hooks; HTTP section 7 and MCP section 6 in the adapters.
+- **Views**: `@crud-api/views`; native-format execution through provider hooks.
+- **HTTP**: `@crud-api/http`, plus the client-side rules in `@crud-api/client-http`.
+- **MCP**: `@crud-api/mcp`.
 
 Optional rules (`MAY`) are implemented when they cost little and are useful to test the spec: JSON Merge Patch, offset and cursor pagination, `QUERY`, SSE, nested expansion, Collection tools, schema resources. Each optional rule left out is listed in the coverage report as optional-unsupported, as UnQuery does with its geospatial rules.
 
@@ -433,32 +446,31 @@ Annex A maps every rule to its package and test kind.
 
 No time estimates. Each phase ends with its vectors passing on Node, Bun and Deno and the coverage report updated.
 
-1. **Scaffolding**: workspace, tooling, release script and workflow, CI on three runtimes, conformance README with the CRUD additions, coverage generator over the eight specs.
-2. **Core, Base semantics**: model, field lists, projection, negotiation (representations, query formats, versions), errors, Warnings and strict policy, UnQuery parsing and validation, pagination, patch engines, ID generation, provider contract and composition (section 6.7), write policy. Pure vectors first, then engine vectors with the provider chosen in D3.
-3. **Provider conformance kit**: runner, `requires` matching, harness checks, self-test against the provider of D3 (if any).
-4. **HTTP adapter (Base)** and HTTP vectors; the HTTP client, if D7 includes it.
-5. **MCP adapter (Base)** and MCP vectors, with the binding chosen in D4.
-6. **Metadata and Relationships**, with their HTTP and MCP mappings (ETag and preconditions, `@expand`).
-7. **Schema**, with the validator chosen in D5 and HTTP section 7, MCP section 6.
-8. **Views**, after Schema and Metadata, which the Views spec requires.
-9. **Async**, with the system store decided in D6, HTTP section 6 and MCP section 5.
-10. **Release readiness**: complete coverage report, conformance declarations, READMEs, package names (D1), handover to the coordinator for publishing. The author then judges whether the specs can move toward `1.0.0` (`SPEC_SEMVER`).
+1. **Scaffolding**: workspace, tooling, release script with the version deny list, release workflow, CI on three runtimes, conformance README with the CRUD additions, coverage generator over the eight specs, vendored httpwg suite.
+2. **Core, Base semantics, and `@crud-api/memory`**: model, field lists, projection, negotiation (representations, query formats, versions with `semver`), errors, Warnings and strict policy, UnQuery parsing and validation, pagination, patch engines, ID generation, provider contract and composition (section 6.7), write policy, system-storage resolution (section 6.10, enforced from the first extension that needs it). The in-memory provider grows with the contract. Pure vectors first, then engine vectors.
+3. **Provider conformance kit**: runner, `requires` matching, harness checks, self-test against `@crud-api/memory`.
+4. **HTTP adapter (Base)** with `structured-headers`, HTTP vectors and the httpwg suite, and `@crud-api/client-http`.
+5. **MCP adapter (Base)**: tool layer, binding to the SDK v2, MCP vectors.
+6. **First release** (D9): `@crud-api/core`, `@crud-api/http`, `@crud-api/mcp`, `@crud-api/client-http`, `@crud-api/conformance` and `@crud-api/memory`, all at `0.1.0`, with conformance declarations, READMEs (the memory README with its warning heading) and the coverage report; handover to the coordinator for publishing.
+7. **Metadata**, with its HTTP and MCP mappings (ETag, `Last-Modified`, `If-Match`, `If-None-Match`, `ifMatch`).
+8. **Relationships**, with `@expand` and the kit's reference round trips.
+9. **Schema**: `@schema` as a system Collection, the `SchemaValidator` interface with `ajv` and `@estype/ajv`, provider schema hooks, the atomicity rules of section 6.10, HTTP section 7, MCP section 6.
+10. **Views**: after Schema and Metadata, which the Views spec requires; renderer, parameters, combination, HTTP and MCP mappings.
+11. **Async**: `@operations` as a system Collection, runner, HTTP section 6 (202, 425, SSE, Standard Webhooks callbacks) and MCP section 5 (Tasks handlers).
 
-The order of phases 6 to 9, and what goes into the first npm release, is part of D9.
+Each extension is released when its phase ends. After phase 11 the author judges whether the specs can move toward `1.0.0` (`SPEC_SEMVER`); the package versions follow section 5 (never `1.0.0` to `1.5.0` for `@crud-api/core`).
 
-## 15. Open decisions (summary)
+## 15. Author's decisions (2026-11-30)
 
-Each needs the author's call; options and consequences are kept in the author's working notes.
-
-- **D1** npm scope and package names. `@crud`, `@crudapi` and `@crud-api` belong to other owners; `@lingodata` has no packages on npm (checked 2026-11-30: `@lingodata/crud` and `@lingodata/crud-core` return 404).
-- **D2** Package granularity: one package per extension, or extensions as subpath exports of the core.
-- **D3** In-memory provider: published, private to the conformance package, or none (vectors with scripted providers).
-- **D4** MCP binding: official SDK v2, own JSON-RPC implementation on fetch, or both behind the pure tool layer.
-- **D5** JSON Schema validator for Schema and Views.
-- **D6** System store for schemas, Views and operation states.
-- **D7** Clients in the first version.
-- **D8** Structured Fields and node-semver: dependencies or in-house implementations.
-- **D9** Scope and order of the first release.
+- **D1** npm scope `@crud-api` (the author's): `@crud-api/core`, `@crud-api/http`, `@crud-api/mcp`, `@crud-api/client-http`, `@crud-api/conformance`, `@crud-api/metadata`, `@crud-api/relationships`, `@crud-api/schema`, `@crud-api/views`, `@crud-api/async`, `@crud-api/memory`. First version `0.1.0`. The old `@crud-api/core` 1.x will be unpublished, and its version numbers `1.0.0` to `1.5.0` can never be reused; the old `@crud-api/mongodb` `1.0.0` stays for now (section 5).
+- **D2** One package per extension.
+- **D3** In-memory provider published as `@crud-api/memory`, with a first-level heading in its README saying it is only for tests, examples and prototypes, without persistence.
+- **D4** Own MCP tool layer with no dependencies, plus a thin binding to the official SDK v2.
+- **D5** `ajv` with `@estype/ajv` behind an interface that accepts another validator.
+- **D6** System storage follows the CRUD contract: system Collections served by any provider, by default the data provider, or another one configured in the server; without either, the server does not start; nothing in memory outside tests (section 6.10).
+- **D7** Only the HTTP client.
+- **D8** `semver` and `structured-headers` as dependencies, nothing runtime-native; the httpwg `structured-field-tests` suite in the header conformance tests.
+- **D9** First release: Base, HTTP, MCP, the conformance kit and the in-memory provider; then the extensions in the order Metadata, Relationships, Schema, Views, Async.
 
 ## 16. Spec issues found while designing
 
@@ -483,7 +495,7 @@ Numbered S1 to S16 (the annex refers to them). To be recorded in `docs/spec-issu
 
 ## Annex A. Rule to package matrix
 
-Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, package (working names), test kind (`pure`, `engine`, `kit` for checks against a provider, `http`, `mcp`, `client`, `n/a`), note.
+Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, package (short names: `core` is `@crud-api/core`, and so on), test kind (`pure`, `engine`, `kit` for checks against a provider, `http`, `mcp`, `client`, `n/a`), note.
 
 | Rule | Req. | Package | Test | Note |
 |---|---|---|---|---|
@@ -530,7 +542,7 @@ Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, 
 | `META_PREFER_STATUS` (base) | MUST | core | engine |  |
 | `META_CRUD_SPECS` (base) | MUST | core, http, mcp | pure |  |
 | `META_CRUD_REQUIRE` (base) | MAY | core, http, mcp | pure |  |
-| `META_CRUD_RANGE_MATCH` (base) | MUST | core | pure | node-semver ranges (D8) |
+| `META_CRUD_RANGE_MATCH` (base) | MUST | core | pure | `semver` (D8) |
 | `META_MATCHED_COUNT` (base) | SHOULD | core | engine |  |
 | `META_MODIFIED_COUNT` (base) | SHOULD | core | engine |  |
 | `META_CORRELATION_ID` (base) | SHOULD | core, http, mcp | http |  |
@@ -646,7 +658,7 @@ Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, 
 | `SCHEMA_COLLECTION_MISSING` (schema) | MUST | schema | engine |  |
 | `SCHEMA_COLLECTION_CREATE` (schema) | MAY | schema + provider | engine | declaration gap (S2) |
 | `SCHEMA_DELETE` (schema) | MUST | schema | engine |  |
-| `SCHEMA_META_SCHEMA` (schema) | MUST | schema | pure | validator (D5) |
+| `SCHEMA_META_SCHEMA` (schema) | MUST | schema | pure | `SchemaValidator`, default ajv (D5) |
 | `SCHEMA_DIALECT` (schema) | MUST | schema | engine |  |
 | `SCHEMA_ID_FIELD` (schema) | MUST | schema | engine |  |
 | `SCHEMA_NO_META_FIELD` (schema) | MUST NOT | schema | engine |  |
@@ -663,7 +675,7 @@ Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, 
 | `SCHEMA_REF_COLLECTION` (schema) | MUST | schema | engine |  |
 | `SCHEMA_DB_TYPE_INFER` (schema) | MUST | schema + provider | kit | `inferDbType` |
 | `SCHEMA_DB_TYPE_CLIENT` (schema) | MUST | schema + provider | kit | `checkDbType` |
-| `SCHEMA_SOURCE_APPLY` (schema) | MUST | schema + provider | kit | `applySchema`, system store (D6); gap S16 |
+| `SCHEMA_SOURCE_APPLY` (schema) | MUST | schema + provider | kit | `applySchema`; atomic only with the same provider as system storage (6.10); gap S16 |
 | `SCHEMA_SOURCE_INCOMPATIBLE` (schema) | MUST | schema + provider | kit | dry run in `prepare` |
 | `SCHEMA_SOURCE_DELETE` (schema) | MUST | schema + provider | engine | `ownSchema` |
 | `SCHEMA_FORCED_STRICT` (schema) | MAY | schema + provider | engine |  |
@@ -739,7 +751,7 @@ Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, 
 | `HTTP_META_IF_NONE_MATCH` (http) | MAY | http | http |  |
 | `HTTP_CORRELATION_ID` (http) | SHOULD | http | http |  |
 | `HTTP_TRACEPARENT` (http) | SHOULD | http | http |  |
-| `HTTP_WARNING` (http) | MUST | http | pure | Structured Fields (D8) |
+| `HTTP_WARNING` (http) | MUST | http | pure | `structured-headers`, httpwg suite (D8) |
 | `HTTP_WARNING_DATA` (http) | MUST | http | pure |  |
 | `HTTP_EXPECT_MATCH` (http) | MUST | http | http |  |
 | `HTTP_DENY_UPSERT` (http) | MUST | http | http | `If-Match` ambiguity (S14) |
@@ -766,7 +778,7 @@ Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, 
 | `HTTP_SCHEMA_STATUS` (http) | MUST | http | http |  |
 | `HTTP_SCHEMA_PROBLEM_ERRORS` (http) | SHOULD | http | http |  |
 | `HTTP_SCHEMA_WARNING_PARAMS` (http) | SHOULD | http | http |  |
-| `MCP_VERSION` (mcp) | MUST | mcp | mcp | binding (D4) |
+| `MCP_VERSION` (mcp) | MUST | mcp | mcp | SDK v2 binding (D4) |
 | `MCP_EXTENSION_ID` (mcp) | MUST | mcp | mcp |  |
 | `MCP_SPEC_RANGES` (mcp) | MUST | mcp | n/a | Schema missing (S1) |
 | `MCP_TOOLS` (mcp) | MUST | mcp | mcp |  |
