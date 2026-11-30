@@ -101,7 +101,7 @@ The hash is meant to compare contents: two Resources, or two versions of one Res
 code: META_DOC_CONDITIONAL
 requirement: SHOULD
 text: >
-  The Server SHOULD accept an expected hash or version in write
+  The Server SHOULD accept an expected hash (`_meta.hash`) in write
   operations. If it does not match the current Resource, the Server MUST
   fail the operation with the `PRECONDITION_FAILED` error, without
   writing.
@@ -204,7 +204,7 @@ This extension adds the following error code to those of the Base Specification 
 
 | Code | Condition |
 |---|---|
-| `PRECONDITION_FAILED` | The expected hash or version sent by the Client does not match the current Resource (`META_DOC_CONDITIONAL`) |
+| `PRECONDITION_FAILED` | The expected hash sent by the Client does not match the current Resource (`META_DOC_CONDITIONAL`) |
 
 It also defines the following Warning code (Base `WARN_EXTENSION_CODES`):
 
