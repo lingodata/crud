@@ -125,13 +125,18 @@ text: >
 code: ASYNC_RETENTION
 requirement: SHOULD
 text: >
-  The Server SHOULD declare how long it keeps the state of completed
-  operations. After that, retrieving the state MUST fail with the
-  `NOT_FOUND` error, with the `operation` target.
+  The state of an operation SHOULD include `expiresAt`, the instant until
+  which the Server keeps it, which the Server MAY extend while the
+  operation runs. After that instant, retrieving the state MUST fail with
+  the `NOT_FOUND` error, with the `operation` target.
 ```
 
 :::tip[Example]
-A `deleteByQuery` that matches 50,000 Resources is accepted with the Operation ID `0190a5f2-9a00-7c00-8000-00000000abcd`. While it runs, its state is `{ "status": "pending", "progress": { "done": 12000, "total": 50000 } }`. When it succeeds, its state carries what the synchronous response would have carried: no Resources (`RES_EMPTY`) and the Modified Count `50000`.
+A `deleteByQuery` that matches 50,000 Resources is accepted with the Operation ID `0190a5f2-9a00-7c00-8000-00000000abcd`. While it runs, its state is `{ "status": "pending", "progress": { "done": 12000, "total": 50000 }, "expiresAt": "2026-11-05T18:20:00.000Z" }`. When it succeeds, its state carries what the synchronous response would have carried: no Resources (`RES_EMPTY`) and the Modified Count `50000`, with `expiresAt` as Metadata.
+:::
+
+:::note[Rationale]
+Servers do not declare retention outside their responses: each state says until when it is kept, so a Client knows when to stop polling from the state itself.
 :::
 
 ## 1.4 Callbacks

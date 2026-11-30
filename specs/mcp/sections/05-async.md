@@ -19,7 +19,7 @@ In MCP, an asynchronous CRUD operation is an MCP task: the CRUD term "operation"
 | pending | `working` |
 | succeeded | `completed`, with a result whose `isError` is `false` |
 | failed (a CRUD error) | `completed`, with a result whose `isError` is `true` (section 4) |
-| retention (`ASYNC_RETENTION`) | `ttlMs` |
+| `expiresAt` (`ASYNC_RETENTION`) | `createdAt` plus `ttlMs` |
 | suggested polling interval | `pollIntervalMs` |
 
 ## 5.1 Negotiation
@@ -68,6 +68,16 @@ text: >
   synchronous call would have returned, including its `_meta` and, for
   CRUD errors, `isError: true` (Async `ASYNC_POLL_SUCCESS` and
   `ASYNC_POLL_FAILURE`).
+```
+
+```yaml rule
+code: MCP_ASYNC_EXPIRES
+requirement: MUST
+text: >
+  When the state of an operation has `expiresAt` (Async `ASYNC_RETENTION`),
+  the task MUST carry a `ttlMs` such that its `createdAt` plus `ttlMs` is
+  that instant, updated whenever the Server extends it, as MCP Tasks
+  allows `ttlMs` to change over the lifetime of a task.
 ```
 
 ```yaml rule

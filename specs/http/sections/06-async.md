@@ -79,17 +79,32 @@ text: >
   `ASYNC_POLL_SUCCESS` and `ASYNC_POLL_FAILURE`).
 ```
 
+```yaml rule
+code: HTTP_ASYNC_EXPIRES
+requirement: MUST
+text: >
+  When the state of an operation has `expiresAt` (Async `ASYNC_RETENTION`),
+  every response to `GET` on the operation URL MUST include the `Expires`
+  header field with that instant
+  ([RFC 9111, section 5.3](https://www.rfc-editor.org/rfc/rfc9111#section-5.3)),
+  and the body of a `425 Too Early` response MUST also carry it as
+  `expiresAt`, in ISO 8601 format. Completed operations carry it only in
+  `Expires`, since their body is the synchronous response.
+```
+
 :::tip[Example]
 ```http
 GET /@operations/0190a5f2-9a00-7c00-8000-00000000abcd
 
 HTTP/1.1 425 Too Early
 Retry-After: 5
+Expires: Thu, 05 Nov 2026 18:20:00 GMT
 Content-Type: application/json
 
-{ "status": "pending", "progress": { "done": 12000, "total": 50000 } }
+{ "status": "pending", "progress": { "done": 12000, "total": 50000 },
+  "expiresAt": "2026-11-05T18:20:00.000Z" }
 ```
-When the `deleteByQuery` completes, the same request returns `204 No Content` with `Modified-Count: 50000`, as the synchronous response would.
+When the `deleteByQuery` completes, the same request returns `204 No Content` with `Modified-Count: 50000`, as the synchronous response would, and the same `Expires`.
 :::
 
 :::note[Rationale]
