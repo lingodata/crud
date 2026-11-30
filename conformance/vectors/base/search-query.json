@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "spec": "crud-base",
+  "specVersion": "0.2.0",
+  "title": "Search Queries: UnQuery formats (Base 3.2)",
+  "cases": [
+    {"name":"UnQuery JSON: equality","rule":"SEARCH_QUERY_UNQUERY","op":"parseSearchQuery","input":{"format":"application/vnd.unquery+json","text":"{\"status\":\"active\"}"},"expect":{"path":["status"],"op":"eq","operand":"active"}},
+    {"name":"UnQuery JSON: an operator","rule":"SEARCH_QUERY_UNQUERY","op":"parseSearchQuery","input":{"format":"application/vnd.unquery+json","text":"{\"total\":{\"@gt\":10}}"},"expect":{"path":["total"],"op":"gt","operand":10}},
+    {"name":"UnQuery JSON: several Fields are an and","rule":"SEARCH_QUERY_UNQUERY","op":"parseSearchQuery","input":{"format":"application/vnd.unquery+json","text":"{\"status\":\"active\",\"total\":{\"@gt\":10}}"},"expect":{"and":[{"path":["status"],"op":"eq","operand":"active"},{"path":["total"],"op":"gt","operand":10}]}},
+    {"name":"UnQuery JSON: or with a nested condition","rule":"SEARCH_QUERY_UNQUERY","op":"parseSearchQuery","input":{"format":"application/vnd.unquery+json","text":"{\"@or\":[{\"a\":1},{\"b\":{\"@in\":[1,2]}}]}"},"expect":{"or":[{"path":["a"],"op":"eq","operand":1},{"path":["b"],"op":"in","operand":[1,2]}]}},
+    {"name":"UnQuery JSON: a nested field path","rule":"SEARCH_QUERY_UNQUERY","op":"parseSearchQuery","input":{"format":"application/vnd.unquery+json","text":"{\"address.city\":\"SP\"}"},"expect":{"path":["address","city"],"op":"eq","operand":"SP"}},
+    {"name":"UnQuery JSON: an ECSON operand","rule":"SEARCH_QUERY_UNQUERY","op":"parseSearchQuery","input":{"format":"application/vnd.unquery+json","text":"{\"at\":{\"@gt\":{\"$date\":\"2024-01-15T00:00:00.000Z\"}}}"},"expect":{"path":["at"],"op":"gt","operand":{"$date":"2024-01-15T00:00:00.000Z"}}},
+    {"name":"UnQuery JSON: regex","rule":"SEARCH_QUERY_UNQUERY","op":"parseSearchQuery","input":{"format":"application/vnd.unquery+json","text":"{\"name\":{\"@regex\":\"^A\"}}"},"expect":{"path":["name"],"op":"regex","operand":"^A"}},
+    {"name":"UnQuery SQL: equality","rule":"SEARCH_QUERY_UNQUERY","op":"parseSearchQuery","input":{"format":"text/vnd.unquery.sql","text":"status = 'active'"},"expect":{"path":["status"],"op":"eq","operand":"active"}},
+    {"name":"UnQuery SQL: and","rule":"SEARCH_QUERY_UNQUERY","op":"parseSearchQuery","input":{"format":"text/vnd.unquery.sql","text":"status = 'active' AND total > 10"},"expect":{"and":[{"path":["status"],"op":"eq","operand":"active"},{"path":["total"],"op":"gt","operand":10}]}},
+    {"name":"UnQuery SQL: IN, OR, NOT and IS NULL","rule":"SEARCH_QUERY_UNQUERY","op":"parseSearchQuery","input":{"format":"text/vnd.unquery.sql","text":"a IN (1, 2) OR NOT (b IS NULL)"},"expect":{"or":[{"path":["a"],"op":"in","operand":[1,2]},{"not":{"path":["b"],"op":"eq","operand":null}}]}},
+    {"name":"UnQuery SQL: a nested field path","rule":"SEARCH_QUERY_UNQUERY","op":"parseSearchQuery","input":{"format":"text/vnd.unquery.sql","text":"address.city = 'SP'"},"expect":{"path":["address","city"],"op":"eq","operand":"SP"}},
+    {"name":"UnQuery SQL: a range operator","rule":"SEARCH_QUERY_UNQUERY","op":"parseSearchQuery","input":{"format":"text/vnd.unquery.sql","text":"total > 10"},"expect":{"path":["total"],"op":"gt","operand":10}},
+    {"name":"UnQuery JSON: text that is not JSON","rule":"SUB_SEARCH_QUERY","op":"parseSearchQuery","input":{"format":"application/vnd.unquery+json","text":"{\"status\":"},"error":{"rule":"SUB_SEARCH_QUERY","code":"INVALID_INPUT","data":{"unqueryCode":"JSON_FILTER"}}},
+    {"name":"UnQuery JSON: a filter that is not an object","rule":"SUB_SEARCH_QUERY","op":"parseSearchQuery","input":{"format":"application/vnd.unquery+json","text":"[1]"},"error":{"rule":"SUB_SEARCH_QUERY","code":"INVALID_INPUT","data":{"unqueryCode":"JSON_FILTER"}}},
+    {"name":"UnQuery SQL: a syntax error","rule":"SUB_SEARCH_QUERY","op":"parseSearchQuery","input":{"format":"text/vnd.unquery.sql","text":"status ="},"error":{"rule":"SUB_SEARCH_QUERY","code":"INVALID_INPUT","data":{"unqueryCode":"SQL_REJECT"}}},
+    {"name":"UnQuery SQL: a second statement is rejected","rule":"SUB_SEARCH_QUERY","op":"parseSearchQuery","input":{"format":"text/vnd.unquery.sql","text":"a.b = 1; DROP TABLE x"},"error":{"rule":"SUB_SEARCH_QUERY","code":"INVALID_INPUT","data":{"unqueryCode":"SQL_REJECT"}}},
+    {"name":"UnQuery JSON: an operator UnQuery does not know is unsupported","rule":["SEARCH_QUERY_UNQUERY","SUB_SEARCH_QUERY"],"op":"parseSearchQuery","input":{"format":"application/vnd.unquery+json","text":"{\"a\":{\"@foo\":1}}"},"error":{"rule":"SEARCH_QUERY_UNQUERY","code":"UNSUPPORTED","data":{"unqueryCode":"OPS_UNSUPPORTED_FAIL"}}},
+    {"name":"a format the Server does not parse","rule":["SEARCH_QUERY_FORMATS","SEARCH_QUERY_UNQUERY"],"op":"parseSearchQuery","input":{"format":"application/x-native","text":"x"},"error":{"rule":"SEARCH_QUERY_FORMATS","code":"NEGOTIATION","data":{"supported":["application/vnd.unquery+json","text/vnd.unquery.sql"]}}}
+  ]
+}
