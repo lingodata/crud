@@ -614,14 +614,6 @@ text: >
   with the error code and, when known, the Resource ID.
 ```
 
-```yaml rule
-code: WRITE_ATOMICITY_DECLARE
-requirement: SHOULD
-text: >
-  A Server SHOULD declare, for each Collection, whether writes on several
-  Resources are atomic.
-```
-
 | Data source | Strict preference | Behavior |
 |---|---|---|
 | Transactional (PostgreSQL) | any | atomic: any failure fails the operation, nothing is written |

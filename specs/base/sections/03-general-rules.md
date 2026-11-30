@@ -369,13 +369,9 @@ text: >
 
 A "**Custom Parameter**" is a Parameter defined by a Server and not by this specification.
 
-```yaml rule
-code: PARAM_CUSTOM_DECLARE
-requirement: SHOULD
-text: >
-  A Server SHOULD declare the Custom Parameters it accepts and the
-  operations they apply to.
-```
+:::note
+Documenting the Custom Parameters of an API, and the operations they apply to, is the responsibility of whoever builds the API, outside this specification and its Protocols (for example, in an OpenAPI document). Servers do not declare them in their responses; a Parameter the Server does not recognize is reported by `PARAM_CUSTOM_UNKNOWN`.
+:::
 
 ```yaml rule
 code: PARAM_CUSTOM_UNKNOWN
