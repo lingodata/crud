@@ -246,6 +246,17 @@ text: >
 ```
 
 ```yaml rule
+code: HTTP_IF_MATCH_MISSING
+requirement: MUST
+text: >
+  An `If-Match` with an entity tag on a Resource that does not exist MUST
+  fail with `412 Precondition Failed` and the `PRECONDITION_FAILED` code,
+  since the condition is false when there is no current representation
+  ([RFC 9110, section 13.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-13.1.1)).
+  The `UPSERT_DENIED` code is used only for `If-Match: *` (`HTTP_DENY_UPSERT`).
+```
+
+```yaml rule
 code: HTTP_META_IF_NONE_MATCH
 requirement: MAY
 text: >
