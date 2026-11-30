@@ -112,7 +112,10 @@ With the ECSON escape convention, a Field named `$x` travels as `$$x`, and a Res
 code: ID_KEY
 requirement: MUST
 text: >
-  The `_id` field MUST be used to uniquely identify a Resource following the [Section 3.1.3 Resource IDs specs](03-general-rules.md#313-resource-ids) below, except when it is a composite key.
+  The `_id` Field MUST hold the Resource ID, which uniquely identifies a
+  Resource in its Collection, as specified in this section. The only
+  exception is a composite key whose Fields are all at the top level of
+  the Resource, which has no `_id` (`ID_COMP_KEY`).
 ```
 
 ```yaml rule
@@ -149,11 +152,49 @@ UUIDv7 starts with a millisecond timestamp, so IDs are ordered by creation time,
 :::
 
 ```yaml rule
+code: ID_COMP_KEY
+requirement: MUST
+text: >
+  A Resource ID made of several Fields (a "composite key") MUST be an
+  ordered list of field paths, in the syntax of
+  [UnQuery](https://github.com/lingodata/unquery) (`PATH_DOT_NOTATION`),
+  each one the Field where the Data source keeps that part of the key: at
+  the top level of the Resource (for example `country` and `city`, in a
+  relational Data source) or inside an `_id` object (for example
+  `_id.country` and `_id.city`, in MongoDB). A Resource has no `_id` only
+  when every Field of its key is at the top level.
+```
+
+```yaml rule
 code: ID_COMP_KEY_URLENCODED
 requirement: MUST
 text: >
-  Resource IDs made of many Fields (a.k.a. “composite keys”) MUST be represented in the format [`application/x-www-form-urlencoded`](https://url.spec.whatwg.org/#application/x-www-form-urlencoded).
+  Wherever a composite Resource ID is written as text, such as in URLs or
+  in the `ids` of references, it MUST be the
+  [`application/x-www-form-urlencoded`](https://url.spec.whatwg.org/#application/x-www-form-urlencoded)
+  serialization of the pairs of field path and value, in the order of the
+  key, for example `country=BR&city=SP` or `_id.country=BR&_id.city=SP`.
+  Each value MUST be written so that it reads back as the same value under
+  the query string value forms of UnQuery (`QS_VALUE_ORDER`): numbers,
+  booleans and ECSON values as JSON texts, and a string as itself, or as a
+  JSON string when it would otherwise read as JSON or as a SQL predicate
+  tail (for example `code="123"`).
 ```
+
+```yaml rule
+code: ID_COMP_KEY_FIELDS
+requirement: MUST
+text: >
+  Where the specifications refer to the Resource ID of a Resource, such as
+  in `PROJECTION_ID`, `SORTING_DEFAULT`, `RES_WITH_IDS` and `PATCH_NO_ID`,
+  a composite key means the set of its Fields: every one of them is
+  returned unless the Projection Parameter omits it explicitly, and
+  sorting by Resource ID sorts by each of them, in the order of the key.
+```
+
+:::tip[Example]
+An `orders` Collection keyed by `store` and `number` has the Resource `{ "store": 12, "number": 345, "total": 99.9 }`, with the Resource ID `store=12&number=345` and no `_id`. In MongoDB, the same key kept in an `_id` object gives `{ "_id": { "store": 12, "number": 345 }, "total": 99.9 }`, with the Resource ID `_id.store=12&_id.number=345`.
+:::
 
 ### 3.1.4 Resource representation
 
