@@ -1,0 +1,174 @@
+import { assert, harness } from "../../../test-support/harness.ts";
+
+const { describe, test } = harness(import.meta.url);
+import { CrudError } from "../src/errors.ts";
+import { isPaginationRequested, normalizePagination, type PaginationCaps, type PaginationInput } from "../src/pagination.ts";
+import type { Warning } from "../src/warnings.ts";
+
+const both: PaginationCaps = { offset: true, cursor: true };
+
+function run(input: PaginationInput, caps: PaginationCaps = both) {
+  const warnings: Warning[] = [];
+  const page = normalizePagination(input, caps, (w) => warnings.push(w));
+  return { page, warnings };
+}
+
+function fails(input: PaginationInput, caps: PaginationCaps = both): CrudError {
+  try {
+    run(input, caps);
+  } catch (error) {
+    assert.ok(error instanceof CrudError, `expected CrudError, got ${String(error)}`);
+    return error;
+  }
+  throw new assert.AssertionError({ message: "expected the call to fail" });
+}
+
+describe("PAGINATION_EXCLUSIVE (INVALID_INPUT combined pagination Parameters)", () => {
+  test("every pair of page, offset, cursor fails", () => {
+    for (const input of [{ page: 1, offset: 0 }, { page: 1, cursor: "c" }, { offset: 0, cursor: "c" }, { page: 1, offset: 0, cursor: "c" }]) {
+      const error = fails({ ...input, limit: 5 });
+      assert.equal(error.code, "INVALID_INPUT");
+      assert.equal(error.rule, "PAGINATION_EXCLUSIVE");
+    }
+  });
+
+  test("limit combines with each of them", () => {
+    assert.equal(run({ page: 1, limit: 5 }).page.kind, "offset");
+    assert.equal(run({ offset: 2, limit: 5 }).page.kind, "offset");
+    assert.equal(run({ cursor: "c", limit: 5 }).page.kind, "cursor");
+  });
+});
+
+describe("PAGINATION_PAGE", () => {
+  test("page becomes an offset", () => {
+    assert.deepEqual(run({ page: 1, limit: 10 }).page, { kind: "offset", offset: 0, limit: 10 });
+    assert.deepEqual(run({ page: 3, limit: 10 }).page, { kind: "offset", offset: 20, limit: 10 });
+  });
+
+  test("page without limit uses the default limit", () => {
+    assert.deepEqual(run({ page: 2 }, { ...both, defaultLimit: 25 }).page, { kind: "offset", offset: 25, limit: 25 });
+  });
+
+  test("page without any limit is INVALID_INPUT", () => {
+    const error = fails({ page: 2 });
+    assert.equal(error.code, "INVALID_INPUT");
+    assert.equal(error.rule, "PAGINATION_PAGE");
+  });
+
+  test("page uses the reduced limit", () => {
+    const { page, warnings } = run({ page: 2, limit: 500 }, { ...both, maxLimit: 100 });
+    assert.deepEqual(page, { kind: "offset", offset: 100, limit: 100 });
+    assert.equal(warnings.length, 1);
+  });
+
+  test("invalid page values", () => {
+    for (const page of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "2" as unknown as number]) {
+      const error = fails({ page, limit: 10 });
+      assert.equal(error.code, "INVALID_INPUT");
+      assert.equal(error.rule, "PAGINATION_PAGE");
+    }
+    assert.equal(fails({ page: Number.MAX_SAFE_INTEGER, limit: 10 }).code, "INVALID_INPUT");
+  });
+
+  test("a provider without offset gives UNSUPPORTED", () => {
+    const error = fails({ page: 1, limit: 10 }, { offset: false, cursor: true });
+    assert.equal(error.code, "UNSUPPORTED");
+    assert.equal(error.rule, "PAGINATION_PAGE");
+  });
+});
+
+describe("PAGINATION_OFFSET", () => {
+  test("offset and limit", () => {
+    assert.deepEqual(run({ offset: 7, limit: 3 }).page, { kind: "offset", offset: 7, limit: 3 });
+    assert.deepEqual(run({ offset: 0 }).page, { kind: "offset", offset: 0, limit: null });
+  });
+
+  test("nothing sent means offset 0", () => {
+    assert.deepEqual(run({}).page, { kind: "offset", offset: 0, limit: null });
+    assert.deepEqual(run({ limit: 4 }).page, { kind: "offset", offset: 0, limit: 4 });
+  });
+
+  test("invalid offsets", () => {
+    for (const offset of [-1, 0.5, Number.NaN, "1" as unknown as number]) {
+      const error = fails({ offset });
+      assert.equal(error.code, "INVALID_INPUT");
+      assert.equal(error.rule, "PAGINATION_OFFSET");
+    }
+  });
+
+  test("a provider without offset gives UNSUPPORTED", () => {
+    const error = fails({ offset: 1 }, { offset: false, cursor: true });
+    assert.equal(error.code, "UNSUPPORTED");
+    assert.equal(error.rule, "PAGINATION_OFFSET");
+  });
+});
+
+describe("PAGINATION_CURSOR", () => {
+  test("cursor passes through unchanged", () => {
+    assert.deepEqual(run({ cursor: "opaque==", limit: 2 }).page, { kind: "cursor", cursor: "opaque==", limit: 2 });
+  });
+
+  test("invalid cursors", () => {
+    for (const cursor of ["", 5 as unknown as string]) {
+      const error = fails({ cursor });
+      assert.equal(error.code, "INVALID_INPUT");
+      assert.equal(error.rule, "PAGINATION_CURSOR");
+    }
+  });
+
+  test("a provider without cursor gives UNSUPPORTED", () => {
+    const error = fails({ cursor: "c" }, { offset: true, cursor: false });
+    assert.equal(error.code, "UNSUPPORTED");
+    assert.equal(error.rule, "PAGINATION_CURSOR");
+  });
+
+  test("a cursor only provider starts at the first cursor page", () => {
+    assert.deepEqual(run({ limit: 3 }, { offset: false, cursor: true }).page, { kind: "cursor", cursor: null, limit: 3 });
+  });
+});
+
+describe("PAGINATION_LIMIT_MAX", () => {
+  test("a limit above the cap is reduced with the LIMIT_REDUCED Warning", () => {
+    const { page, warnings } = run({ limit: 1000 }, { ...both, maxLimit: 100 });
+    assert.equal(page.limit, 100);
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0]?.code, "LIMIT_REDUCED");
+    assert.equal(warnings[0]?.parameter, "limit");
+    assert.equal(typeof warnings[0]?.message, "string");
+  });
+
+  test("a limit at or below the cap is kept without Warning", () => {
+    const { page, warnings } = run({ limit: 100 }, { ...both, maxLimit: 100 });
+    assert.equal(page.limit, 100);
+    assert.deepEqual(warnings, []);
+  });
+
+  test("the default limit applies without Warning", () => {
+    const { page, warnings } = run({}, { ...both, defaultLimit: 20 });
+    assert.equal(page.limit, 20);
+    assert.deepEqual(warnings, []);
+  });
+
+  test("without limit the cap still bounds the page, silently", () => {
+    const { page, warnings } = run({}, { ...both, maxLimit: 50 });
+    assert.equal(page.limit, 50);
+    assert.deepEqual(warnings, []);
+    assert.equal(run({}, { ...both, defaultLimit: 80, maxLimit: 50 }).page.limit, 50);
+  });
+
+  test("no limit at all gives null", () => assert.equal(run({}).page.limit, null));
+
+  test("invalid limits, including 0", () => {
+    for (const limit of [0, -1, 1.5, Number.NaN, "5" as unknown as number]) {
+      const error = fails({ limit });
+      assert.equal(error.code, "INVALID_INPUT");
+      assert.equal(error.rule, "PAGINATION_LIMIT_MAX");
+    }
+  });
+
+  test("isPaginationRequested", () => {
+    assert.equal(isPaginationRequested({}), false);
+    assert.equal(isPaginationRequested({ limit: 1 }), true);
+    assert.equal(isPaginationRequested({ cursor: "c" }), true);
+  });
+});

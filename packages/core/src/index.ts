@@ -22,3 +22,5 @@ export { assertOperators, mapUnQueryError, parseSearchQuery, UNQUERY_JSON, UNQUE
 export type { SearchQueryInput, SearchQueryOptions } from "./query.ts";
 export { negotiateQueryFormat, negotiateRepresentation, negotiateSpecs, formatSpecList, parseSpecList } from "./negotiation.ts";
 export type { Accepted } from "./negotiation.ts";
+export { isPaginationRequested, normalizePagination } from "./pagination.ts";
+export type { PaginationCaps, PaginationInput } from "./pagination.ts";
