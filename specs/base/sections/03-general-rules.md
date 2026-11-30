@@ -35,8 +35,14 @@ code: COLLECTION_CREATE_IMPLICIT
 requirement: MAY
 text: >
   A Server MAY create a Collection implicitly on the first `create`
-  operation on it. A Server that does so MUST declare it.
+  operation on it. A Server that does not MUST fail a `create` on a
+  Collection that does not exist with the `NOT_FOUND` error, with target
+  `collection` (`COLLECTION_NOT_FOUND`).
 ```
+
+:::note[Rationale]
+Servers do not declare capabilities outside their responses: a Client learns whether Collections are created implicitly from the result of the `create` itself, as it learns everything else about the Server from its responses.
+:::
 
 :::note
 Schemaless Data sources, such as MongoDB, create collections on the first insert; others, such as relational databases, Notion or Airtable, cannot.

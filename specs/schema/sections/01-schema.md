@@ -159,7 +159,9 @@ code: SCHEMA_COLLECTION_CREATE
 requirement: MAY
 text: >
   A Server MAY create the Collection when a schema is written for a
-  Collection that does not exist. A Server that does so MUST declare it.
+  Collection that does not exist. A Server that does not MUST fail the
+  write with the `NOT_FOUND` error, with target `collection`
+  (`SCHEMA_COLLECTION_MISSING`).
 ```
 
 ```yaml rule
