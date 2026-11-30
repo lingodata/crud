@@ -1,0 +1,54 @@
+# Problems found in the specifications
+
+Ambiguities, contradictions and gaps found in the specifications (`specs/`, Base 0.2.0 and the extensions and Protocols listed in the design) while building the reference implementation. The specifications are not changed here. In each case the implementation follows the most conservative reading, marked in code with the rule code and the `Snn` code. The design's own list (section 16, S1 to S16) is numbered separately; open items of that list are repeated here when the implementation depends on them.
+
+Format: rule, problem, interpretation adopted, proposal.
+
+## S01 Wrong example of a base64url Resource ID
+
+- **Rule:** `ID_SLUG`, `ID_UUID_BASE64URL` (Base 3.1.3, the "Valid Resource IDs" tip).
+- **Problem:** the tip presents `0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90` and `AZCl8nw-exqfTi2MaxXkqQ` as the same UUID. They are not: the base64url form of that UUID is `AZCl8nw-exqfTi2Max5KkA`, and `AZCl8nw-exqfTi2MaxXkqQ` decodes to `0190a5f2-7c3e-7b1a-9f4e-2d8c6b15e4a9` (checked with an independent encoder).
+- **Interpretation:** the tests use the correct pairs.
+- **Proposal:** replace the base64url text with `AZCl8nw-exqfTi2Max5KkA`.
+
+## S02 Invalid or repeated version ranges
+
+- **Rule:** `META_CRUD_REQUIRE`, `META_CRUD_RANGE_MATCH` (Base 3.4.2).
+- **Problem:** the rules cover a required specification that is not supported or whose range no supported version satisfies, but not a range that is not valid node-semver syntax, nor a specification required twice (`base@^0.2.0, base@>=0.2.1`). They also do not say how a Client reads a declaration listing several versions of one specification.
+- **Interpretation:** a malformed range or a repeated name is malformed Metadata: `INVALID_INPUT` (rule META_CRUD_REQUIRE). `parseSpecList` reads one range per name; only `formatSpecList` writes several versions of one specification.
+- **Proposal:** state that malformed declarations fail with `INVALID_INPUT`, and whether a name may repeat (intersection of ranges).
+
+## S03 Patches that produce something other than an object
+
+- **Rule:** `SUB_JSON_PATCH`, `SUB_MERGE_PATCH` (Base 4.4.1).
+- **Problem:** a JSON Patch on the empty pointer, or a Merge Patch that is not an object (`["c"]`), replaces the whole document with a value that may not be an object; the rules do not say whether the result must still be a Resource.
+- **Interpretation:** a Resource is an object (section 2.5), so such a patch "cannot be applied": `INVALID_PATCH`.
+- **Proposal:** say that the result of a patch must be an object.
+
+## S04 `test` of JSON Patch on ECSON values
+
+- **Rule:** `SUB_JSON_PATCH`.
+- **Problem:** RFC 6902 4.6 defines equality for JSON values only; the rule does not say how `test` compares ECSON values (dates, big integers, maps).
+- **Interpretation:** the equality of UnQuery (`valuesEqual`), with no coercion between types (`1` and `1n` differ).
+- **Proposal:** refer to UnQuery equality (`NO_COERCION`) for `test`.
+
+## S05 Removing and re-adding the Resource ID in a patch
+
+- **Rule:** `PATCH_NO_ID`.
+- **Problem:** "A patch MUST NOT change the Resource ID": a JSON Patch that removes `_id` and adds the same value back does not change it in the result, but its operations touch it.
+- **Interpretation:** only the values before and after are compared, so that patch is accepted.
+- **Proposal:** say that the check is on the result.
+
+## S06 Pagination values the Base table does not name
+
+- **Rule:** `PAGINATION_PAGE`, `PAGINATION_LIMIT_MAX`, Base error table (`INVALID_INPUT` row).
+- **Problem:** the rules do not say what `page` means without `limit`, whether `limit` 0 is valid, whether a maximum applies when the Client sends no `limit` and the Server has no default, nor which error malformed values (`page` 0, negative `offset`, empty `cursor`) give; the error table names only "combined pagination Parameters".
+- **Interpretation:** malformed values are `INVALID_INPUT`, citing the rule of the Parameter; `limit` 0 is malformed; `page` needs a limit (sent, default or maximum), otherwise `INVALID_INPUT`; the maximum bounds the default and applies when nothing is sent, without a Warning.
+- **Proposal:** add "malformed Pagination Parameters" to the `INVALID_INPUT` row and define `page` without `limit`.
+
+## S07 Unknown representation values
+
+- **Rule:** `META_RES_PREFERENCE`.
+- **Problem:** the rule does not say what to do with representation names the Server does not know, or with preference weights outside 0 to 1 (Protocol-independent part).
+- **Interpretation:** unknown names are not acceptable; weights are compared as given.
+- **Proposal:** none needed for the Base (Protocols parse their own syntax); noted for the HTTP phase (`HTTP_ACCEPT_WEIGHT`).
