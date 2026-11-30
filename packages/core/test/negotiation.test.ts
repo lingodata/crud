@@ -105,8 +105,13 @@ describe("negotiateQueryFormat (META_RES_PREFERENCE, META_RES_FALLBACK, SEARCH_Q
     assert.equal(negotiateQueryFormat(undefined, [UNQUERY_SQL, UNQUERY_JSON]), UNQUERY_JSON);
   });
 
-  test("META_RES_FALLBACK: without UnQuery JSON the first supported is used", () => {
-    assert.equal(negotiateQueryFormat(undefined, ["application/x-native", UNQUERY_SQL]), "application/x-native");
+  test("META_RES_FALLBACK: without UnQuery JSON, UnQuery SQL is used before a native format", () => {
+    assert.equal(negotiateQueryFormat(undefined, ["application/x-native", UNQUERY_SQL]), UNQUERY_SQL);
+    assert.equal(negotiateQueryFormat("", ["application/x-native", UNQUERY_SQL]), UNQUERY_SQL);
+  });
+
+  test("META_RES_FALLBACK: a Server without UnQuery uses its first format", () => {
+    assert.equal(negotiateQueryFormat(undefined, ["application/x-native", "application/x-other"]), "application/x-native");
     assert.equal(failure(() => negotiateQueryFormat(undefined, [])).code, "NEGOTIATION");
   });
 
@@ -204,6 +209,13 @@ describe("negotiateSpecs (META_CRUD_SPECS, META_CRUD_RANGE_MATCH)", () => {
     assert.equal(failure(() => negotiateSpecs({ base: ["0.2"] })).code, "INTERNAL");
     assert.equal(failure(() => negotiateSpecs({ base: ["v0.2.0"] })).code, "INTERNAL");
     assert.equal(failure(() => negotiateSpecs({ base: [] })).code, "INTERNAL");
+    assert.equal(failure(() => negotiateSpecs({ base: [" 0.2.0"] })).code, "INTERNAL");
+    assert.equal(failure(() => negotiateSpecs({ base: ["0.2.0 "] })).code, "INTERNAL");
+  });
+
+  test("META_CRUD_SPECS: a SemVer version with build metadata is valid", () => {
+    assert.deepEqual(negotiateSpecs({ base: ["0.2.0+b1"] }), { base: "0.2.0+b1" });
+    assert.deepEqual(negotiateSpecs({ base: ["0.2.0-rc.1+b.2", "0.1.0"] }, { base: "^0.2.0-rc.1" }), { base: "0.2.0-rc.1+b.2" });
   });
 
   test("META_CRUD_SPECS: negotiation does not mutate its inputs", () => {

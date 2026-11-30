@@ -3,7 +3,7 @@
 
 import semver from "semver";
 import { CrudError } from "./errors.ts";
-import { UNQUERY_JSON } from "./query.ts";
+import { UNQUERY_JSON, UNQUERY_SQL } from "./query.ts";
 import type { Representation } from "./types.ts";
 
 /**
@@ -66,7 +66,8 @@ function notAcceptable(message: string, supported: readonly string[]): CrudError
  * Chooses the Search Query format (SEARCH_QUERY_FORMATS). Formats are media types: UnQuery JSON
  * and SQL (SEARCH_QUERY_UNQUERY) or the Provider's native type.
  *
- * - Nothing declared: UnQuery JSON if supported (META_RES_FALLBACK), else the first supported.
+ * - Nothing declared: UnQuery (META_RES_FALLBACK: "Search Queries as UnQuery if it supports UnQuery"): UnQuery JSON
+ *   if supported, else UnQuery SQL if supported; only a Server without UnQuery falls back to its first format.
  * - A declared format that is not supported fails with NEGOTIATION (META_RES_PREFERENCE).
  */
 export function negotiateQueryFormat(declared: string | undefined, supported: readonly string[]): string {
@@ -74,6 +75,7 @@ export function negotiateQueryFormat(declared: string | undefined, supported: re
   if (wanted === undefined || wanted === "") {
     // META_RES_FALLBACK
     if (supported.includes(UNQUERY_JSON)) return UNQUERY_JSON;
+    if (supported.includes(UNQUERY_SQL)) return UNQUERY_SQL;
     const first = supported[0];
     if (first !== undefined) return first;
     throw notAcceptable("no Search Query format is supported", supported);
@@ -131,7 +133,8 @@ function malformed(message: string): CrudError {
  * - A required range that is not valid node-semver syntax fails with INVALID_INPUT: the Metadata is
  *   malformed, which is a different failure from a version that is not accepted (the spec is silent;
  *   see the decision note on META_CRUD_REQUIRE).
- * - A supported version that is not valid semver is a Server configuration error (INTERNAL).
+ * - A supported version that is not a valid SemVer version is a Server configuration error (INTERNAL): loose forms
+ *   (`0.2`, `v0.2.0`, surrounding spaces) are refused, build metadata (`0.2.0+b1`) is valid.
  */
 export function negotiateSpecs(
   supported: Readonly<Record<string, readonly string[]>>,
@@ -143,7 +146,7 @@ export function negotiateSpecs(
       throw new CrudError("INTERNAL", `specification ${name} declares no version`, { rule: "META_CRUD_SPECS" });
     }
     for (const version of versions) {
-      if (semver.valid(version) !== version) {
+      if (!isStrictVersion(version)) {
         throw new CrudError("INTERNAL", `specification ${name} declares invalid version "${version}"`, {
           rule: "META_CRUD_SPECS",
         });
@@ -166,6 +169,12 @@ export function negotiateSpecs(
     if (!Object.hasOwn(listing, name)) throw unsatisfied(name, range, listing);
   }
   return selected;
+}
+
+// META_CRUD_SPECS (D25): `semver.valid` drops build metadata (`0.2.0+b1` gives `0.2.0`), so comparing its result
+// with the text would refuse valid versions; it also accepts loose forms, refused here.
+function isStrictVersion(version: string): boolean {
+  return typeof version === "string" && semver.valid(version) !== null && !/^[vV=]/.test(version) && version.trim() === version;
 }
 
 function unsatisfied(name: string, range: string | undefined, supported: Record<string, string[]>): CrudError {
