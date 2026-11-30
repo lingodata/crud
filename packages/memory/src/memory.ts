@@ -1,0 +1,528 @@
+// The in-memory provider: the whole provider contract of @crud-api/core over JavaScript maps, without persistence.
+// Filtering uses the UnQuery evaluator over the whole Collection (it is the oracle the design allows here), sorting
+// uses the core comparator (SORTING_NULLS, SORTING_TYPES, SORTING_SAME_TYPE).
+
+import {
+  applyProjection,
+  assertOperators,
+  cloneValue,
+  compareResources,
+  CrudError,
+  ID_KEY,
+  idOf,
+  mapUnQueryError,
+  setKey,
+  type CollectionInfo,
+  type Ctx,
+  type ExecCtx,
+  type IdKind,
+  type KeySpec,
+  type Prepared,
+  type PrepareCtx,
+  type PrimitiveRequest,
+  type PrimitiveResult,
+  type Provider,
+  type ProviderCapabilities,
+  type ProviderTx,
+  type Resource,
+  type ResourceId,
+  type TestHarness,
+  type Warning,
+} from "@crud-api/core";
+import { createMatcher, evaluatorOperators, UnQueryError, type Filter, type Operator } from "@unquery/core";
+import { downgrade } from "./downgrade.ts";
+
+/** A write primitive request, as passed to `failWrites`. */
+export type WriteRequest = Extract<PrimitiveRequest, { kind: "insert" | "replace" | "remove" }>;
+
+/** A Collection declared at construction (empty). */
+export interface MemoryCollectionOptions {
+  /** Where the Resource ID is kept; default `_id` (ID_KEY). */
+  readonly key?: KeySpec;
+  /** Writes on several Resources of this Collection are declared atomic (CollectionInfo.atomic). */
+  readonly atomic?: boolean;
+  /** Client ID kinds of this Collection, overriding `idKinds` (SUB_WITH_IDS). */
+  readonly idKinds?: readonly IdKind[];
+}
+
+/** Every capability can be toggled, so that tests reach each branch of the core. */
+export interface MemoryOptions {
+  /** Provider name; default `memory`. */
+  readonly name?: string;
+  /** `transaction` available (WRITE_ATOMIC_TRANSACTIONAL); default true. When false the method is absent. */
+  readonly transactions?: boolean;
+  /** Matched Count on `find` (META_MATCHED_COUNT); default true. */
+  readonly count?: boolean;
+  /** Offset pages (PAGINATION_OFFSET); default true. */
+  readonly offset?: boolean;
+  /** Cursor pages (PAGINATION_CURSOR); default true. */
+  readonly cursor?: boolean;
+  /** Largest page the provider serves (PAGINATION_LIMIT_MAX); default none. */
+  readonly maxLimit?: number;
+  /** Page size the provider suggests when the Client sends none; default none. */
+  readonly defaultLimit?: number;
+  /** Client IDs accepted (SUB_WITH_IDS); default true. */
+  readonly clientIds?: boolean;
+  /** Who generates new IDs (ID_UUID); default `core`. With `provider`, IDs are `"1"`, `"2"`, ... per Collection. */
+  readonly generator?: "core" | "provider";
+  /** Client ID kinds; default `["uuid-hex", "uuid-base64url", "slug"]`. */
+  readonly idKinds?: readonly IdKind[];
+  /** ECSON tags stored natively (such as `$date`), or `all` (default); other values are downgraded (REPR_DOWNGRADE). */
+  readonly nativeTypes?: "all" | Iterable<string>;
+  /** Collections created on the first `create` (COLLECTION_CREATE_IMPLICIT); default false. */
+  readonly implicitCollections?: boolean;
+  /** System Collections (`@schema`, `@operations`, `<slug>/@views`) accepted; default true. */
+  readonly systemCollections?: boolean;
+  /** Sorting by Fields (PARAM_SORTING); default true. */
+  readonly sortFields?: boolean;
+  /** `null` and missing lowest (SORTING_NULLS); default true. */
+  readonly sortNullsLowest?: boolean;
+  /** Projection push-down: `find` and `findByIds` apply the Projection themselves; default false (full copies). */
+  readonly projection?: boolean;
+  /** TYPE_DOWNGRADED reported by `execute` after writing instead of `prepare` (WRITE_STRICT_LATE_WARNINGS); default false. */
+  readonly lateWarnings?: boolean;
+  /** UnQuery operators declared; default every operator of the evaluator (`evaluatorOperators`). */
+  readonly operators?: Iterable<Operator>;
+  /** Native Search Query formats declared (SEARCH_QUERY_FORMATS); default none. Needs `nativeQuery`. */
+  readonly queryFormats?: readonly string[];
+  /** Translates a native Search Query into a filter, inside `prepare` (pure). */
+  readonly nativeQuery?: (format: string, text: string) => Filter | null;
+  /** Collections that exist from the start, empty. */
+  readonly collections?: Readonly<Record<string, MemoryCollectionOptions>>;
+  /** Simulates a failure of one Resource's write (WRITE_PARTIAL): the returned error is thrown for that Resource. */
+  readonly failWrites?: (request: WriteRequest, resource: Resource) => CrudError | undefined;
+}
+
+/** The capabilities, with the addition `lateWarnings` (WRITE_STRICT_LATE_WARNINGS). */
+export type MemoryCapabilities = ProviderCapabilities & { readonly lateWarnings: boolean };
+
+export interface MemoryProvider extends Provider {
+  capabilities(): MemoryCapabilities;
+  readonly testing: TestHarness;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// State
+
+interface Store {
+  info: CollectionInfo;
+  docs: Map<ResourceId, Resource>;
+  /** Next candidate of the provider-generated IDs (`generator: "provider"`). */
+  nextId: number;
+}
+
+type State = Map<string, Store>;
+
+/** Design 6.10: system Collections are `@name` or `<slug>/@name` (Slugs never contain `@`, COLLECTION_SLUG). */
+export const isSystemCollection = (slug: string): boolean => slug.startsWith("@") || slug.includes("/@");
+
+function freezeInfo(slug: string, options: MemoryCollectionOptions = {}): CollectionInfo {
+  const info: { slug: string; key: KeySpec; atomic?: boolean; idKinds?: readonly IdKind[] } = { slug, key: options.key ?? ID_KEY };
+  if (options.atomic !== undefined) info.atomic = options.atomic;
+  if (options.idKinds !== undefined) info.idKinds = Object.freeze([...options.idKinds]);
+  return Object.freeze(info);
+}
+
+const newStore = (info: CollectionInfo): Store => ({ info, docs: new Map(), nextId: 1 });
+
+/** Copy-on-write snapshot: Resources are never mutated in place (writes replace them), so the maps are enough. */
+const copyState = (state: State): State => new Map([...state].map(([slug, store]) => [slug, { ...store, docs: new Map(store.docs) }]));
+
+// ---------------------------------------------------------------------------------------------------------------
+// Cursors (PAGINATION_CURSOR: opaque to the Client): base64url of the next offset.
+
+function encodeCursor(offset: number): string {
+  return btoa(`o${offset}`).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+function decodeCursor(cursor: string): number {
+  const invalid = (): never => {
+    throw new CrudError("INVALID_INPUT", "the cursor is not valid", { rule: "PAGINATION_CURSOR" });
+  };
+  if (!/^[A-Za-z0-9_-]+$/.test(cursor)) return invalid();
+  let text: string;
+  try {
+    text = atob(cursor.replaceAll("-", "+").replaceAll("_", "/"));
+  } catch {
+    return invalid();
+  }
+  const match = /^o(0|[1-9][0-9]*)$/.exec(text);
+  const offset = match === null ? Number.NaN : Number(match[1]);
+  return Number.isSafeInteger(offset) ? offset : invalid();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Prepared forms
+
+const BRAND = Symbol("@crud-api/memory prepared");
+
+interface FindPlan {
+  readonly matcher: ((doc: unknown) => boolean) | null;
+  readonly offset: number;
+  readonly limit: number | null;
+}
+
+interface MemoryPrepared extends Prepared {
+  readonly [BRAND]: true;
+  readonly find?: FindPlan;
+  /** insert / replace: the Resources as they will be stored (downgraded copies). */
+  readonly resources?: readonly Resource[];
+  /** TYPE_DOWNGRADED Warnings, reported in `prepare` unless `lateWarnings`. */
+  readonly warnings: readonly Warning[];
+}
+
+function mapped<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (error) {
+    if (error instanceof UnQueryError) throw mapUnQueryError(error);
+    throw error;
+  }
+}
+
+const DEFAULT_KINDS: readonly IdKind[] = Object.freeze(["uuid-hex", "uuid-base64url", "slug"] as IdKind[]);
+
+function positiveInteger(value: number | undefined, name: string): number | undefined {
+  if (value !== undefined && !(Number.isSafeInteger(value) && value > 0)) throw new RangeError(`${name} must be a positive integer`);
+  return value;
+}
+
+/** Creates an in-memory provider. Only for tests, examples and prototypes: nothing is kept after the process ends. */
+export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvider {
+  const name = options.name ?? "memory";
+  const maxLimit = positiveInteger(options.maxLimit, "maxLimit");
+  const defaultLimit = positiveInteger(options.defaultLimit, "defaultLimit");
+  const nativeTypes: ReadonlySet<string> | "all" =
+    options.nativeTypes === undefined || options.nativeTypes === "all" ? "all" : Object.freeze(new Set(options.nativeTypes));
+  const generator = options.generator ?? "core";
+  const lateWarnings = options.lateWarnings ?? false;
+  const systemCollections = options.systemCollections ?? true;
+  const pushProjection = options.projection ?? false;
+  const nativeQuery = options.nativeQuery;
+  const failWrites = options.failWrites;
+
+  const pagination: { offset: boolean; cursor: boolean; maxLimit?: number; defaultLimit?: number } = {
+    offset: options.offset ?? true,
+    cursor: options.cursor ?? true,
+  };
+  if (maxLimit !== undefined) pagination.maxLimit = maxLimit;
+  if (defaultLimit !== undefined) pagination.defaultLimit = defaultLimit;
+
+  const capabilities: MemoryCapabilities = Object.freeze({
+    operators: Object.freeze(new Set(options.operators ?? evaluatorOperators)),
+    queryFormats: Object.freeze([...(options.queryFormats ?? [])]),
+    pagination: Object.freeze(pagination),
+    sort: Object.freeze({ fields: options.sortFields ?? true, nullsLowest: options.sortNullsLowest ?? true }),
+    projection: pushProjection,
+    count: options.count ?? true,
+    transactions: options.transactions ?? true,
+    conditionalWrite: false,
+    ids: Object.freeze({ clientIds: options.clientIds ?? true, generator, kinds: Object.freeze([...(options.idKinds ?? DEFAULT_KINDS)]) }),
+    nativeTypes,
+    implicitCollections: options.implicitCollections ?? false,
+    systemCollections,
+    lateWarnings,
+  });
+
+  let state: State = new Map();
+  /** Incremented on every committed write, so that a transaction detects writes made outside it. */
+  let version = 0;
+  for (const [slug, collection] of Object.entries(options.collections ?? {})) state.set(slug, newStore(freezeInfo(slug, collection)));
+
+  const systemInfo = (slug: string): CollectionInfo | null => (systemCollections && isSystemCollection(slug) ? freezeInfo(slug) : null);
+
+  /**
+   * The Store of a Collection. A system Collection (when `systemCollections`) always exists: it is created on its
+   * first write (`create`), and reads before that see an empty one. Any other missing Collection is COLLECTION_NOT_FOUND.
+   */
+  function storeOf(target: State, slug: string, key: KeySpec, create: boolean): Store {
+    const existing = target.get(slug);
+    if (existing !== undefined) return existing;
+    const info = systemCollections && isSystemCollection(slug) ? freezeInfo(slug, { key }) : null;
+    if (info === null) throw new CrudError("NOT_FOUND", `the Collection ${slug} does not exist`, { target: "collection", rule: "COLLECTION_NOT_FOUND" });
+    const store = newStore(info);
+    if (create) target.set(slug, store);
+    return store;
+  }
+
+  /** `generator: "provider"`: the next sequential numeric-string ID not used in the Collection nor in `taken`. */
+  function generateId(store: Store, taken: ReadonlySet<ResourceId>): ResourceId {
+    for (;;) {
+      const id = String(store.nextId++);
+      if (!store.docs.has(id) && !taken.has(id)) return id;
+    }
+  }
+
+  /** Copies out; with projection push-down, the Projection applied (the core applies it again either way). */
+  const project = (resource: Resource, request: Extract<PrimitiveRequest, { kind: "find" | "findByIds" }>): Resource =>
+    pushProjection && request.projection !== null ? applyProjection(resource, request.projection) : cloneValue(resource);
+
+  const fail = (request: WriteRequest, resource: Resource): void => {
+    const error = failWrites?.(request, cloneValue(resource));
+    if (error !== undefined) throw error;
+  };
+
+  // ---- prepare: pure, synchronous, no state access ----
+
+  function prepareFind(request: PrimitiveRequest & { kind: "find" }): FindPlan {
+    let filter = request.filter;
+    if (request.native !== undefined) {
+      const { format, text } = request.native;
+      // SEARCH_QUERY_FORMATS: only the declared native formats, translated by the configured function.
+      if (!capabilities.queryFormats.includes(format) || nativeQuery === undefined) {
+        throw new CrudError("UNSUPPORTED", `the Search Query format ${format} is not supported`, { rule: "SEARCH_QUERY_FORMATS" });
+      }
+      filter = mapped(() => nativeQuery(format, text));
+    }
+    let matcher: FindPlan["matcher"] = null;
+    if (filter !== null) {
+      const f = filter;
+      // UnQuery PROVIDER_EXACT_OR_FAIL: operators outside the declaration fail (UNSUPPORTED), never approximated.
+      assertOperators(f, capabilities.operators, name);
+      matcher = mapped(() => createMatcher(f));
+    }
+    const page = request.page;
+    if (page.limit !== null && !(Number.isSafeInteger(page.limit) && page.limit >= 0)) throw new RangeError("page.limit must be null or a non-negative integer");
+    // Decision: the provider never truncates silently; a page above its maxLimit (or unbounded with one) is a
+    // programming error of the caller, which must honour the declared capability (PAGINATION_LIMIT_MAX).
+    if (maxLimit !== undefined && (page.limit === null || page.limit > maxLimit)) {
+      throw new RangeError(`page.limit must be at most ${maxLimit} (capabilities.pagination.maxLimit)`);
+    }
+    if (page.kind === "offset") {
+      if (!(Number.isSafeInteger(page.offset) && page.offset >= 0)) throw new RangeError("page.offset must be a non-negative integer");
+      if (page.offset > 0 && !capabilities.pagination.offset) throw new CrudError("UNSUPPORTED", "offset pages are not supported", { rule: "PAGINATION_OFFSET" });
+      return { matcher, offset: page.offset, limit: page.limit };
+    }
+    if (!capabilities.pagination.cursor) throw new CrudError("UNSUPPORTED", "cursor pages are not supported", { rule: "PAGINATION_CURSOR" });
+    return { matcher, offset: page.cursor === null ? 0 : decodeCursor(page.cursor), limit: page.limit };
+  }
+
+  function downgraded(resources: readonly Resource[], key: KeySpec, ctx: PrepareCtx): { resources: Resource[]; warnings: Warning[] } {
+    const warnings: Warning[] = [];
+    const out = resources.map((resource) => {
+      const result = downgrade(resource, nativeTypes);
+      const id = idOf(result.resource, key);
+      for (const field of result.fields) {
+        const warning: Warning = { code: "TYPE_DOWNGRADED", message: `${field} has no native type here: stored in its plain JSON form`, field };
+        if (id !== undefined) warning.id = id;
+        warnings.push(warning);
+      }
+      return result.resource;
+    });
+    // REPR_DOWNGRADE: reported in `prepare`, so that the strict policy runs before any write (design 6.1).
+    if (!lateWarnings) for (const warning of warnings) ctx.warn(warning);
+    return { resources: out, warnings };
+  }
+
+  function prepare(request: PrimitiveRequest, ctx: PrepareCtx): Prepared {
+    const base = { [BRAND]: true as const, request, warnings: [] as readonly Warning[] };
+    switch (request.kind) {
+      case "find":
+        return Object.freeze({ ...base, find: prepareFind(request) });
+      case "findByIds":
+      case "remove":
+        return Object.freeze(base);
+      case "insert": {
+        for (const resource of request.resources) {
+          if (idOf(resource, request.key) !== undefined) continue;
+          // ID_UUID: with `generator: "core"` the core sends every ID; the provider only generates `_id` keys.
+          if (generator === "core") throw new TypeError("insert: a Resource has no Resource ID and the core generates IDs (generator: core)");
+          if (request.key.kind !== "id") throw new TypeError("insert: the provider cannot generate a composite key");
+        }
+        return Object.freeze({ ...base, ...downgraded(request.resources, request.key, ctx) });
+      }
+      case "replace": {
+        if (request.ifVersion !== undefined) throw new CrudError("UNSUPPORTED", "conditional writes are not supported (capabilities.conditionalWrite)");
+        const own = idOf(request.resource, request.key);
+        if (own !== undefined && own !== request.id) throw new TypeError(`replace: the Resource ID ${own} differs from the target ${request.id}`);
+        return Object.freeze({ ...base, ...downgraded([request.resource], request.key, ctx) });
+      }
+      default:
+        throw new TypeError(`unknown primitive ${String((request as { kind?: unknown }).kind)}`);
+    }
+  }
+
+  // ---- execute: reads and writes `target` ----
+
+  async function executeOn(target: State, prepared: Prepared, ctx: ExecCtx): Promise<{ result: PrimitiveResult; wrote: boolean }> {
+    if (!(prepared as Partial<MemoryPrepared>)[BRAND]) throw new TypeError("execute: the prepared request does not come from this provider");
+    ctx.signal?.throwIfAborted();
+    const p = prepared as MemoryPrepared;
+    const request = p.request;
+    switch (request.kind) {
+      case "find": {
+        const plan = p.find as FindPlan;
+        let docs = [...storeOf(target, request.collection, request.key, false).docs.values()];
+        if (plan.matcher !== null) docs = docs.filter(plan.matcher);
+        if (request.sort.length > 0) docs.sort(compareResources(request.sort)); // stable: insertion order on ties
+        const total = docs.length;
+        const end = plan.limit === null ? total : Math.min(total, plan.offset + plan.limit);
+        const resources = docs.slice(plan.offset, end).map((doc) => project(doc, request));
+        const result: { kind: "find"; resources: Resource[]; matchedCount?: number; nextCursor?: string | null } = { kind: "find", resources };
+        if (request.count && capabilities.count) result.matchedCount = total; // META_MATCHED_COUNT
+        if (request.page.kind === "cursor") result.nextCursor = end < total ? encodeCursor(end) : null; // PAGINATION_CURSOR
+        return { result, wrote: false };
+      }
+      case "findByIds": {
+        const store = storeOf(target, request.collection, request.key, false);
+        const resources: Resource[] = [];
+        for (const id of new Set(request.ids)) {
+          const doc = store.docs.get(id);
+          if (doc !== undefined) resources.push(project(doc, request));
+        }
+        return { result: { kind: "findByIds", resources }, wrote: false };
+      }
+      case "insert": {
+        const store = storeOf(target, request.collection, request.key, true);
+        const taken = new Set<ResourceId>();
+        const rows: [ResourceId, Resource][] = [];
+        // Generated IDs never take an ID a Resource of the same request brings, nor one generated before.
+        const reserved = new Set((p.resources ?? []).map((r) => idOf(r, request.key)).filter((id) => id !== undefined));
+        // All-or-nothing within the primitive: IDs, conflicts and simulated failures checked before writing any.
+        for (const prepared of p.resources ?? []) {
+          let id = idOf(prepared, request.key);
+          let resource = prepared;
+          if (id === undefined) {
+            id = generateId(store, reserved);
+            reserved.add(id);
+            resource = setKey(prepared, request.key, id);
+          }
+          // RES_CONFLICT: an ID already stored, or twice in the request.
+          if (store.docs.has(id) || taken.has(id)) throw new CrudError("CONFLICT", `a Resource with the ID ${id} already exists`, { rule: "RES_CONFLICT", data: { id } });
+          taken.add(id);
+          rows.push([id, resource]);
+        }
+        for (const [, resource] of rows) fail(request, resource);
+        for (const [id, resource] of rows) store.docs.set(id, cloneValue(resource));
+        if (lateWarnings) for (const warning of p.warnings) ctx.warn(warning);
+        return { result: { kind: "insert", resources: rows.map(([, resource]) => cloneValue(resource)) }, wrote: rows.length > 0 };
+      }
+      case "replace": {
+        const store = storeOf(target, request.collection, request.key, false);
+        if (!store.docs.has(request.id)) {
+          throw new CrudError("NOT_FOUND", `the Resource ${request.id} does not exist`, { target: "resource", rule: "RES_MATCHING_REQUIRED" });
+        }
+        const prepared = (p.resources as readonly Resource[])[0] as Resource;
+        const resource = idOf(prepared, request.key) === undefined ? setKey(prepared, request.key, request.id) : prepared;
+        fail(request, resource);
+        store.docs.set(request.id, cloneValue(resource)); // keeps the Resource's position in the Collection
+        if (lateWarnings) for (const warning of p.warnings) ctx.warn(warning);
+        return { result: { kind: "replace", resource: cloneValue(resource) }, wrote: true };
+      }
+      case "remove": {
+        const store = storeOf(target, request.collection, request.key, false);
+        const ids = [...new Set(request.ids)].filter((id) => store.docs.has(id));
+        for (const id of ids) fail(request, store.docs.get(id) as Resource);
+        for (const id of ids) store.docs.delete(id);
+        return { result: { kind: "remove", removed: ids.length }, wrote: ids.length > 0 };
+      }
+    }
+  }
+
+  const provider: MemoryProvider = {
+    name,
+    capabilities: () => capabilities,
+
+    async collection(slug: string, _ctx: Ctx): Promise<CollectionInfo | null> {
+      return state.get(slug)?.info ?? systemInfo(slug);
+    },
+
+    async listCollections(_ctx: Ctx): Promise<string[]> {
+      return [...state.keys()].sort();
+    },
+
+    // Decision: always available (explicit creation, later used by Schema); the core calls it for
+    // COLLECTION_CREATE_IMPLICIT only when `capabilities.implicitCollections`. Idempotent.
+    async createCollection(slug: string, _ctx: Ctx): Promise<CollectionInfo> {
+      const existing = state.get(slug);
+      if (existing !== undefined) return existing.info;
+      const store = newStore(freezeInfo(slug));
+      state.set(slug, store);
+      version++;
+      return store.info;
+    },
+
+    prepare,
+
+    async execute(prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult> {
+      const { result, wrote } = await executeOn(state, prepared, ctx);
+      if (wrote) version++;
+      return result;
+    },
+
+    testing: {
+      seed(collection, resources, info) {
+        let store = state.get(collection);
+        if (store === undefined) {
+          store = newStore(freezeInfo(collection, info));
+          state.set(collection, store);
+        } else if (info !== undefined) {
+          const merged = freezeInfo(collection, { ...store.info, ...info });
+          if (merged.key !== store.info.key) {
+            // A new key re-indexes the Resources already there.
+            store.docs = new Map(
+              [...store.docs.values()].map((doc) => {
+                const id = idOf(doc, merged.key);
+                if (id === undefined) throw new TypeError(`seed: a Resource of ${collection} has no Resource ID under the new key`);
+                return [id, doc];
+              }),
+            );
+          }
+          store.info = merged;
+        }
+        const key = store.info.key;
+        for (const resource of resources) {
+          let id = idOf(resource, key);
+          let stored = resource;
+          if (id === undefined) {
+            if (generator !== "provider" || key.kind !== "id") throw new TypeError(`seed: a Resource of ${collection} has no Resource ID`);
+            id = generateId(store, new Set());
+            stored = setKey(resource, key, id);
+          }
+          store.docs.set(id, cloneValue(stored)); // Decision: seeding an existing ID replaces it
+        }
+        version++;
+      },
+      snapshot(collection) {
+        const store = state.get(collection);
+        if (store !== undefined) return [...store.docs.values()].map((doc) => cloneValue(doc));
+        return systemInfo(collection) === null ? undefined : [];
+      },
+    },
+  };
+
+  if (capabilities.transactions) {
+    provider.transaction = async <T>(fn: (tx: ProviderTx) => Promise<T>, ctx: Ctx): Promise<T> => {
+      ctx.signal?.throwIfAborted();
+      const start = version;
+      const working = copyState(state);
+      let open = true;
+      const guard = (): void => {
+        if (!open) throw new TypeError("the transaction is over");
+      };
+      const tx: ProviderTx = {
+        prepare: (request, prepareCtx) => {
+          guard();
+          return prepare(request, prepareCtx);
+        },
+        execute: async (prepared, execCtx) => {
+          guard();
+          return (await executeOn(working, prepared, execCtx)).result;
+        },
+      };
+      try {
+        const value = await fn(tx);
+        // Decision: optimistic concurrency; a write committed outside the transaction while it ran fails it
+        // (rolled back) instead of being lost by the swap.
+        if (version !== start) throw new Error("memory provider: the data changed outside the transaction while it ran; rolled back");
+        state = working; // WRITE_ATOMIC_TRANSACTIONAL: every write of `fn`, at once
+        version++;
+        return value;
+      } finally {
+        open = false; // on throw, `working` is discarded: none of the writes happened
+      }
+    };
+  }
+
+  return provider;
+}

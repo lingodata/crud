@@ -1,0 +1,63 @@
+// REPR_NATIVE_STORAGE, REPR_DOWNGRADE: values are stored as host values; a value whose ECSON tag is not among the
+// declared native types is stored in its plain JSON form, and the Field is reported with TYPE_DOWNGRADED.
+
+import { cloneValue, isPlainObject, type Resource } from "@crud-api/core";
+import { encode, isTypedValue, toPlain, UnknownTag } from "@ecson/core";
+import { formatPath } from "@unquery/core";
+
+/** The ECSON tag of a value, or `undefined` for JSON values (and for values outside the ECSON model). */
+export function tagOf(value: unknown): string | undefined {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return undefined;
+  // A finite number other than -0 is a JSON number; NaN, the infinities and -0 are `$number` (ECSON).
+  if (typeof value === "number" && Number.isFinite(value) && !Object.is(value, -0)) return undefined;
+  if (value instanceof UnknownTag) return value.tag;
+  try {
+    const tree = encode(value);
+    return isTypedValue(tree) ? Object.keys(tree)[0] : undefined;
+  } catch {
+    // Decision: a value the ECSON codec cannot write (a function, a class instance) has no tag; it is copied as it is.
+    return undefined;
+  }
+}
+
+/** A Resource prepared for storage: the converted copy and the Fields whose values were downgraded, formatted. */
+export interface Downgraded {
+  readonly resource: Resource;
+  readonly fields: readonly string[];
+}
+
+/**
+ * REPR_DOWNGRADE: a copy of `resource` where every value whose tag is not in `native` is replaced by its plain JSON
+ * form (`toPlain`). Plain objects and arrays are JSON containers and are traversed; the elements of a native `$set`
+ * or `$map` are traversed too, and reported with the path of the Field holding them (field paths have no indexes).
+ * Pure: never mutates `resource`.
+ */
+export function downgrade(resource: Resource, native: ReadonlySet<string> | "all"): Downgraded {
+  if (native === "all") return { resource: cloneValue(resource), fields: [] };
+  const fields: string[] = [];
+  const report = (path: readonly string[]): void => {
+    const field = formatPath(path);
+    if (!fields.includes(field)) fields.push(field);
+  };
+  const walk = (value: unknown, path: readonly string[]): unknown => {
+    if (isPlainObject(value)) {
+      const copy: Record<string, unknown> = {};
+      for (const name of Object.keys(value)) {
+        // Own data property, so that a `__proto__` Field never reaches the prototype setter.
+        Object.defineProperty(copy, name, { value: walk(value[name], [...path, name]), writable: true, enumerable: true, configurable: true });
+      }
+      return copy;
+    }
+    if (Array.isArray(value)) return value.map((element) => walk(element, path));
+    const tag = tagOf(value);
+    if (tag === undefined) return cloneValue(value);
+    if (!native.has(tag)) {
+      report(path);
+      return toPlain(value);
+    }
+    if (value instanceof Set) return new Set([...value].map((element) => walk(element, path)));
+    if (value instanceof Map) return new Map([...value].map(([k, v]) => [walk(k, path), walk(v, path)]));
+    return cloneValue(value);
+  };
+  return { resource: walk(resource, []) as Resource, fields };
+}
