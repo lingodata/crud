@@ -543,7 +543,21 @@ text: >
   a write operation on several Resources MUST be atomic: either every
   Resource is written or none is. A Server that cannot guarantee atomicity
   for the Collection MUST fail with the `UNSUPPORTED` error before writing
-  anything.
+  anything. This rule does not apply when the strict preference lists
+  `WRITE_FAILED` among the Warning codes that remain Warnings
+  (`META_WARN_PREFERENCE_EXCEPT`): the Client then accepts partial writes,
+  which follow `WRITE_PARTIAL` when the Data source has no transactions.
+```
+
+```yaml rule
+code: WRITE_STRICT_LATE_WARNINGS
+requirement: MUST
+text: >
+  When the Client declared the strict preference and the Server can know
+  whether a write produces a Warning (such as `TYPE_DOWNGRADED`) only after
+  writing, the Server MUST undo the write when the Warning is produced, or,
+  if it cannot undo it, MUST fail with the `UNSUPPORTED` error before
+  writing anything. This applies to writes on one or several Resources.
 ```
 
 ```yaml rule
