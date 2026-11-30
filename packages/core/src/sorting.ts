@@ -1,0 +1,277 @@
+// Sorting Parameter (Base section 4.2.3): sort keys and the total order of values.
+import { encode, isTypedValue, stringify, UnknownTag } from "@ecson/core";
+import { compareValues, MISSING, parseDecimal, typeOf, type Decimal } from "@unquery/core";
+import type { FieldListItem } from "./field-list.ts";
+import { keyPaths, samePath } from "./projection.ts";
+import type { KeySpec, Path, Resource, SortKey } from "./types.ts";
+
+/**
+ * Sort keys of a `list` operation (SORTING_FIELD_LIST: the `-` modifier means descending). SORTING_DEFAULT: the
+ * Resource ID is added as the last key, ascending: `_id`, or each composite key path in key order
+ * (ID_COMP_KEY_FIELDS), unless the path is already a key. Without a Sorting Parameter (null or empty), the
+ * keys are the Resource ID alone.
+ */
+export function sortKeys(items: readonly FieldListItem[] | null, key: KeySpec): SortKey[] {
+  const keys: SortKey[] = (items ?? []).map((item) => ({ path: item.path, direction: item.modifier ? "desc" : "asc" }));
+  for (const path of keyPaths(key)) {
+    if (!keys.some((k) => samePath(k.path, path))) keys.push({ path, direction: "asc" });
+  }
+  return keys;
+}
+
+// SORTING_TYPES: the ranks of the types, in ascending order.
+const NULLS = 0;
+const NUMBERS = 1;
+const STRINGS = 2;
+const OBJECTS = 3;
+const ARRAYS = 4;
+const BYTES = 5;
+const OIDS = 6;
+const BOOLEANS = 7;
+const DATES = 8;
+const OTHER_TAGS = 16; // "any other ECSON type, ordered by tag"
+// Decision: values outside the ECSON model (functions, class instances the core codec does not tag) never belong
+// in a Resource (REPR_NATIVE_STORAGE); they come after every ECSON type, by their canonical serialization.
+const OUT_OF_MODEL = 17;
+
+// Ranks by ECSON tag, for values the core codec only knows by tag (UnknownTag, or values classified by `encode`).
+const RANK_BY_TAG: Readonly<Record<string, number>> = {
+  $number: NUMBERS,
+  $bigint: NUMBERS,
+  $numberDecimal: NUMBERS,
+  $bytes: BYTES,
+  $oid: OIDS,
+  $date: DATES,
+  $instant: 9,
+  $zoneddatetime: 10,
+  $plaindatetime: 11,
+  $plaindate: 12,
+  $plaintime: 13,
+  $plainyearmonth: 14,
+  $duration: 15,
+};
+
+// Ranks of the UnQuery value types that have one (see `typeOf` of @unquery/core).
+const RANK_BY_TYPE: Readonly<Record<string, number>> = {
+  missing: NULLS,
+  null: NULLS,
+  // Decision: an `undefined` Field value counts as missing, as UnQuery NULL_UNDEFINED reads members holding it.
+  undefined: NULLS,
+  number: NUMBERS,
+  bigint: NUMBERS,
+  decimal: NUMBERS,
+  string: STRINGS,
+  object: OBJECTS,
+  array: ARRAYS,
+  bytes: BYTES,
+  boolean: BOOLEANS,
+  date: DATES,
+  instant: 9,
+  zoneddatetime: 10,
+  plaindatetime: 11,
+  plaindate: 12,
+  plaintime: 13,
+  plainyearmonth: 14,
+  duration: 15,
+};
+
+interface Classified {
+  readonly rank: number;
+  /** ECSON tag, for OTHER_TAGS. */
+  readonly tag: string;
+}
+
+// The ECSON tag of a host value the UnQuery types do not rank: the tag of an UnknownTag, or the single key of the
+// typed value the core codec encodes it to. Undefined outside the ECSON model.
+function tagOf(value: unknown): string | undefined {
+  if (value instanceof UnknownTag) return value.tag;
+  try {
+    const tree = encode(value);
+    return isTypedValue(tree) ? Object.keys(tree)[0] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function classify(value: unknown): Classified {
+  const rank = RANK_BY_TYPE[typeOf(value)];
+  if (rank !== undefined) return { rank, tag: "" };
+  // UnknownTag (including an invalid `$numberDecimal`), `$regexp`, `$set`, `$map`, `$plainmonthday`, `$symbol`...
+  const tag = tagOf(value);
+  if (tag === undefined) return { rank: OUT_OF_MODEL, tag: "" };
+  // An UnknownTag with a listed tag (an invalid `$numberDecimal`, an `$oid` without @ecson/bson...) keeps the rank
+  // of its tag; it has no UnQuery order, so it is unorderable within its type.
+  return { rank: RANK_BY_TAG[tag] ?? OTHER_TAGS, tag };
+}
+
+const sign = (n: number): number => (n < 0 ? -1 : n > 0 ? 1 : 0);
+
+// ORDER_STRINGS: by Unicode code point (UnQuery compares code points, not UTF-16 code units).
+const compareText = (a: string, b: string): number => compareValues(a, b) as number;
+
+// SORTING_SAME_TYPE: ECSON canonical serialization (CANONICAL_JCS), by code point.
+function canonical(value: unknown): string {
+  try {
+    return stringify(value, { canonical: true });
+  } catch {
+    return ""; // a value the codec cannot write at all (for example, cyclic): equal to any other such value
+  }
+}
+
+const compareCanonical = (a: unknown, b: unknown): number => compareText(canonical(a), canonical(b));
+
+// Unorderable values (ORDER_UNORDERABLE) first within their type, compared among themselves by canonical
+// serialization (SORTING_SAME_TYPE).
+function compareWithUnorderable(a: unknown, b: unknown, ordered: (x: unknown) => boolean, compare: (x: unknown, y: unknown) => number): number {
+  const oa = ordered(a);
+  const ob = ordered(b);
+  if (!oa && !ob) return compareCanonical(a, b);
+  if (!oa) return -1;
+  if (!ob) return 1;
+  return compare(a, b);
+}
+
+// Numbers ------------------------------------------------------------------------------------------------
+
+type Exact = { readonly infinite: -1 | 1 } | { readonly num: bigint; readonly den: bigint };
+
+// The value of an orderable number of any numeric type, or undefined for NaN and invalid decimals
+// (ORDER_UNORDERABLE, EQUALITY_DECIMAL).
+function numericOf(value: unknown): number | bigint | Decimal | undefined {
+  if (typeof value === "number") return Number.isNaN(value) ? undefined : value;
+  if (typeof value === "bigint") return value;
+  if (value instanceof UnknownTag && value.tag === "$numberDecimal" && typeof value.value === "string") {
+    const decimal = parseDecimal(value.value);
+    return decimal === undefined || decimal.kind === "nan" ? undefined : decimal;
+  }
+  return undefined; // an UnknownTag `$number` or `$bigint` (outside an allowlist): no numeric value known
+}
+
+const TEN = 10n;
+
+// Exact rational value: every finite double is m / 2^k, every finite decimal is digits × 10^exp.
+function exactOf(value: number | bigint | Decimal): Exact {
+  if (typeof value === "bigint") return { num: value, den: 1n };
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return { infinite: value < 0 ? -1 : 1 };
+    let scaled = value;
+    let k = 0;
+    while (!Number.isInteger(scaled)) {
+      scaled *= 2; // exact: a non-integer double has fewer than 53 integer bits
+      k++;
+    }
+    return { num: BigInt(scaled), den: 1n << BigInt(k) };
+  }
+  if (value.kind === "infinity") return { infinite: value.negative ? -1 : 1 };
+  if (value.kind !== "finite") throw new Error("NaN has no exact value");
+  const digits = value.digits === "" ? 0n : BigInt(value.digits);
+  const num = value.exp > 0 ? digits * TEN ** BigInt(value.exp) : digits;
+  return { num: value.negative ? -num : num, den: value.exp < 0 ? TEN ** BigInt(-value.exp) : 1n };
+}
+
+function compareExact(a: Exact, b: Exact): number {
+  const ia = "infinite" in a ? a.infinite : 0;
+  const ib = "infinite" in b ? b.infinite : 0;
+  if (ia !== 0 || ib !== 0) return sign(ia - ib);
+  const x = a as { num: bigint; den: bigint };
+  const y = b as { num: bigint; den: bigint };
+  const left = x.num * y.den;
+  const right = y.num * x.den;
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+// SORTING_TYPES: numbers of every type compared by numeric value, equal values equal for sorting (`1`, `1n`,
+// `1.0` decimal and `-0` vs `0`). A double is compared by its exact binary value: `0.1` is greater than the
+// decimal `0.1`.
+function compareNumbers(a: unknown, b: unknown): number {
+  const x = numericOf(a);
+  const y = numericOf(b);
+  if (x === undefined || y === undefined) {
+    if (x === undefined && y === undefined) return compareCanonical(a, b);
+    return x === undefined ? -1 : 1; // SORTING_SAME_TYPE: NaN and invalid decimals first
+  }
+  if ((typeof x === "number" || typeof x === "bigint") && (typeof y === "number" || typeof y === "bigint")) {
+    // ECMAScript compares a bigint and a number by their mathematical values, exactly.
+    return (x as number) < (y as number) ? -1 : (x as number) > (y as number) ? 1 : 0;
+  }
+  return compareExact(exactOf(x), exactOf(y));
+}
+
+// The comparator ---------------------------------------------------------------------------------------
+
+const orderable = (value: unknown): boolean => compareValues(value, value) !== undefined;
+
+function compareArrays(a: readonly unknown[], b: readonly unknown[]): number {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    const c = compareSortValues(a[i], b[i]);
+    if (c !== 0) return c;
+  }
+  return sign(a.length - b.length); // SORTING_SAME_TYPE: a prefix comes first
+}
+
+/**
+ * The total order of sorted values (SORTING_NULLS, SORTING_TYPES, SORTING_SAME_TYPE): -1, 0 or 1. `null`, missing
+ * (`MISSING`) and `undefined` are the lowest and equal among themselves; then numbers, strings, objects, arrays,
+ * `$bytes`, `$oid`, booleans, `$date`, the ordered Temporal types, `$duration`, other ECSON types by tag.
+ */
+export function compareSortValues(a: unknown, b: unknown): number {
+  const ca = classify(a);
+  const cb = classify(b);
+  if (ca.rank !== cb.rank) return ca.rank < cb.rank ? -1 : 1;
+  switch (ca.rank) {
+    case NULLS:
+      return 0;
+    case NUMBERS:
+      return compareNumbers(a, b);
+    case STRINGS:
+      return compareText(a as string, b as string);
+    case ARRAYS:
+      return compareArrays(a as unknown[], b as unknown[]);
+    case BOOLEANS:
+      return a === b ? 0 : a === false ? -1 : 1; // SORTING_SAME_TYPE: false before true
+    case OTHER_TAGS: {
+      const byTag = compareText(ca.tag, cb.tag); // SORTING_TYPES: other ECSON types ordered by tag
+      return byTag !== 0 ? byTag : compareCanonical(a, b);
+    }
+    case OBJECTS: // SORTING_SAME_TYPE: objects by canonical serialization
+    case BYTES: // UnQuery does not order `$bytes` or `$oid` (ORDER_TYPES)
+    case OIDS:
+    case OUT_OF_MODEL:
+      return compareCanonical(a, b);
+    default: {
+      // `$date`, Temporal types and `$duration`: the UnQuery order (ORDER_TEMPORAL), unorderable values first
+      // (ORDER_UNORDERABLE: invalid `$date`, `$duration` with calendar units, annotated calendars...).
+      const ordered = (x: unknown): boolean => !(x instanceof UnknownTag) && orderable(x);
+      return compareWithUnorderable(a, b, ordered, (x, y) => compareValues(x, y) ?? compareCanonical(x, y));
+    }
+  }
+}
+
+/**
+ * The value at a field path of a Resource, or `MISSING`. Decision: the path is followed through plain objects
+ * only; an array (or any other value) in the middle of the path gives `MISSING` (Base does not define sorting by
+ * a path through arrays).
+ */
+export function getPath(resource: Resource, path: Path): unknown {
+  let value: unknown = resource;
+  for (const segment of path) {
+    if (typeOf(value) !== "object" || !Object.hasOwn(value as object, segment)) return MISSING;
+    value = (value as Record<string, unknown>)[segment];
+  }
+  return value;
+}
+
+/**
+ * A comparator for `Array.prototype.sort` (SORTING_FIELD_LIST): each key in order, descending keys reversed, so
+ * that `null` and missing values come first in ascending order and last in descending order (SORTING_NULLS).
+ */
+export function compareResources(keys: readonly SortKey[]): (a: Resource, b: Resource) => number {
+  return (a, b) => {
+    for (const key of keys) {
+      const c = compareSortValues(getPath(a, key.path), getPath(b, key.path));
+      if (c !== 0) return key.direction === "desc" ? -c : c;
+    }
+    return 0;
+  };
+}

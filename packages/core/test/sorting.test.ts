@@ -1,0 +1,427 @@
+import { assert, harness } from "../../../test-support/harness.ts";
+
+const { describe, test } = harness(import.meta.url);
+import { OpaqueTemporal, UnknownTag } from "@ecson/core";
+import { MISSING } from "@unquery/core";
+import { parseFieldList } from "../src/field-list.ts";
+import { compareResources, compareSortValues, getPath, sortKeys } from "../src/sorting.ts";
+import type { KeySpec, Resource } from "../src/types.ts";
+
+const ID: KeySpec = { kind: "id" };
+const COMPOSITE: KeySpec = { kind: "composite", paths: [["store"], ["number"]] };
+const NESTED: KeySpec = { kind: "composite", paths: [["_id", "store"], ["_id", "number"]] };
+
+const dec = (text: string): UnknownTag => new UnknownTag("$numberDecimal", text);
+const oid = (hex: string): UnknownTag => new UnknownTag("$oid", hex);
+const t = (kind: ConstructorParameters<typeof OpaqueTemporal>[0], text: string): OpaqueTemporal => new OpaqueTemporal(kind, text);
+
+const show = (value: unknown): string => {
+  try {
+    return typeof value === "bigint" ? `${value}n` : (JSON.stringify(value) ?? String(value));
+  } catch {
+    return String(value);
+  }
+};
+
+/** Every value must be lower than every later value (strictly ascending), and equal to itself. */
+function assertAscending(values: readonly unknown[]): void {
+  for (let i = 0; i < values.length; i++) {
+    assert.equal(compareSortValues(values[i], values[i]), 0, `${i} ${show(values[i])} equals itself`);
+    for (let j = i + 1; j < values.length; j++) {
+      assert.equal(compareSortValues(values[i], values[j]), -1, `${i} ${show(values[i])} < ${j} ${show(values[j])}`);
+      assert.equal(compareSortValues(values[j], values[i]), 1, `${j} ${show(values[j])} > ${i} ${show(values[i])}`);
+    }
+  }
+}
+
+function assertEqualForSorting(a: unknown, b: unknown): void {
+  assert.equal(compareSortValues(a, b), 0, `${show(a)} = ${show(b)}`);
+  assert.equal(compareSortValues(b, a), 0, `${show(b)} = ${show(a)}`);
+}
+
+/** Sorting shuffled copies gives back the expected order. */
+function assertSorts(expected: readonly unknown[]): void {
+  const orders = [[...expected].reverse(), [...expected.slice(3), ...expected.slice(0, 3)], expected.filter((_, i) => i % 2 === 1).concat(expected.filter((_, i) => i % 2 === 0))];
+  for (const order of orders) assert.deepEqual(order.sort(compareSortValues), [...expected]);
+}
+
+// One value of each type available in the host, in the order of SORTING_TYPES.
+const BY_TYPE: readonly unknown[] = [
+  null,
+  -5,
+  "a",
+  { a: 1 },
+  [1],
+  new Uint8Array([1]),
+  oid("507f1f77bcf86cd799439011"),
+  false,
+  new Date(0),
+  t("Instant", "2020-01-01T00:00:00Z"),
+  t("ZonedDateTime", "2020-01-01T00:00:00+00:00[UTC]"),
+  t("PlainDateTime", "2020-01-01T00:00:00"),
+  t("PlainDate", "2020-01-01"),
+  t("PlainTime", "00:00:00"),
+  t("PlainYearMonth", "2020-01"),
+  t("Duration", "PT1H"),
+  // Other ECSON types, by tag (code point order of the tags).
+  new Map([[1, 2]]),
+  new UnknownTag("$maxKey", 1),
+  new UnknownTag("$minKey", 1),
+  t("PlainMonthDay", "12-25"),
+  /a/g,
+  new Set([1]),
+  Symbol("s"),
+  new UnknownTag("$timestamp", { t: 1, i: 1 }),
+];
+
+describe("compareSortValues: SORTING_TYPES", () => {
+  test("SORTING_TYPES: one value of every type, in the listed order", () => {
+    assertAscending(BY_TYPE);
+    assertSorts(BY_TYPE);
+  });
+
+  test("SORTING_TYPES: the lowest and highest value of each type keep the type order", () => {
+    const extremes: unknown[] = [
+      null,
+      Number.NaN, // unorderable numbers first (SORTING_SAME_TYPE)
+      Infinity,
+      "",
+      "\u{10FFFF}",
+      { "": 0 }, // canonical texts: `{"":0}` is the lowest object,
+      {}, // and `{}` the highest ("}" is above every key's opening quote)
+      [],
+      [{ z: 1 }],
+      new ArrayBuffer(0),
+      new Uint8Array([255, 255]),
+      oid("000000000000000000000000"),
+      oid("ffffffffffffffffffffffff"),
+      false,
+      true,
+      new Date(Number.NaN),
+      new Date(8.64e15),
+      t("Instant", "-271821-04-20T00:00:00Z"),
+      t("Instant", "+275760-09-13T00:00:00Z"),
+      t("ZonedDateTime", "1970-01-01T00:00:00+00:00[UTC]"),
+      t("PlainDateTime", "2020-01-01T00:00:00"),
+      t("PlainDate", "2020-01-01[u-ca=hebrew]"), // unorderable first
+      t("PlainDate", "9999-12-31"),
+      t("PlainTime", "23:59:59.999999999"),
+      t("PlainYearMonth", "9999-12"),
+      t("Duration", "P1Y"), // unorderable first
+      t("Duration", "P999D"),
+      new Map(),
+    ];
+    assertAscending(extremes);
+  });
+
+  test("SORTING_NULLS: null, missing and undefined are equal and lower than anything", () => {
+    assertEqualForSorting(null, MISSING);
+    assertEqualForSorting(null, undefined);
+    assertEqualForSorting(MISSING, undefined);
+    for (const value of BY_TYPE.slice(1)) {
+      assert.equal(compareSortValues(MISSING, value), -1);
+      assert.equal(compareSortValues(undefined, value), -1);
+    }
+  });
+
+  test("decision: values outside the ECSON model come last", () => {
+    class Point {
+      readonly x: number;
+      constructor(x: number) {
+        this.x = x;
+      }
+    }
+    const fn = (): number => 1;
+    assertAscending([new UnknownTag("$zzz", 1), fn]);
+    assert.equal(compareSortValues(new Point(1), new Set()), 1);
+  });
+});
+
+describe("compareSortValues: numbers (SORTING_TYPES, SORTING_SAME_TYPE)", () => {
+  test("SORTING_TYPES: numbers of every type compared by numeric value", () => {
+    assertAscending([
+      Number.NaN,
+      -Infinity,
+      -(2n ** 1100n),
+      -1e300,
+      -2n,
+      -1.5,
+      dec("-1.25"),
+      0,
+      dec("1E-6176"),
+      5e-324,
+      dec("0.1"),
+      0.1,
+      dec("0.1000000000000000055511151231257828"),
+      1,
+      dec("1.000000000000000000000000000000001"),
+      2 ** 53,
+      2n ** 53n + 1n,
+      Number.MAX_VALUE,
+      BigInt(Number.MAX_VALUE) + 1n,
+      dec("9.999999999999999999999999999999999E+6144"),
+      Infinity,
+    ]);
+  });
+
+  test("SORTING_TYPES: equal values of different numeric types are equal for sorting", () => {
+    assertEqualForSorting(1, 1n);
+    assertEqualForSorting(1n, dec("1.00"));
+    assertEqualForSorting(1, dec("1"));
+    assertEqualForSorting(-0, 0);
+    assertEqualForSorting(-0, 0n);
+    assertEqualForSorting(dec("-0"), 0);
+    assertEqualForSorting(1e21, dec("1E+21"));
+    assertEqualForSorting(1e21, 10n ** 21n);
+    assertEqualForSorting(0.5, dec("0.50"));
+    assertEqualForSorting(Infinity, dec("Infinity"));
+    assertEqualForSorting(-Infinity, dec("-Infinity"));
+    assertEqualForSorting(dec("1.0"), dec("1.00")); // EQUALITY_DECIMAL
+  });
+
+  test("bigint and number compare exactly, without precision loss", () => {
+    assert.equal(compareSortValues(2 ** 53, 2n ** 53n + 1n), -1);
+    assert.equal(compareSortValues(9007199254740993n, 9007199254740992), 1);
+    assert.equal(compareSortValues(10n, 10.5), -1);
+    assert.equal(compareSortValues(-10n, -10.5), 1);
+    assert.equal(compareSortValues(10n ** 400n, Infinity), -1);
+    assert.equal(compareSortValues(-(10n ** 400n), -Infinity), 1);
+  });
+
+  test("a double is compared by its exact binary value with a decimal", () => {
+    assert.equal(compareSortValues(0.1, dec("0.1")), 1); // 0.1000000000000000055511151231257827...
+    assert.equal(compareSortValues(0.1, dec("0.1000000000000000055511151231257827")), 1);
+    assert.equal(compareSortValues(0.1, dec("0.1000000000000000055511151231257828")), -1);
+    assert.equal(compareSortValues(0.5, dec("0.5")), 0);
+    assert.equal(compareSortValues(dec("12345678901234567890123456789012.34"), 12345678901234567890123456789012n), 1);
+  });
+
+  test("SORTING_SAME_TYPE: NaN and invalid decimals come first, by canonical serialization", () => {
+    // `{"$number":"NaN"}` < `{"$numberDecimal":"NaN"}` < `{"$numberDecimal":"not a number"}`
+    assertAscending([Number.NaN, dec("NaN"), dec("not a number"), -Infinity]);
+    assertEqualForSorting(Number.NaN, Number.NaN);
+    assertEqualForSorting(dec("NaN"), dec("NaN"));
+    assert.equal(compareSortValues(dec("bad"), dec("-Infinity")), -1);
+    assert.equal(compareSortValues(dec("bad"), -1e308), -1);
+  });
+});
+
+describe("compareSortValues: strings, objects and arrays (SORTING_SAME_TYPE)", () => {
+  test("ORDER_STRINGS: by Unicode code point", () => {
+    assertAscending(["", "A", "Z", "Zé", "a", "ab", "b", "Ágata", "�", "\u{1F600}"]);
+  });
+
+  test("objects by canonical serialization (key order does not matter)", () => {
+    assertEqualForSorting({ b: 1, a: 2 }, { a: 2, b: 1 });
+    // by code point of the canonical text, where "," < "}" and "\"" < "}": `{"a":1,"b":0}` < `{"a":1}` and `{}` is last
+    assertAscending([{ a: 1, b: 0 }, { a: 1 }, { a: 2 }, { b: 0 }, {}]);
+    // canonical serialization escapes `$` keys: {"$$a":1} < {"a":0}
+    assert.equal(compareSortValues({ $a: 1 }, { a: 0 }), -1);
+    // values inside objects follow the ECSON canonical text, not numeric order: "10" < "9"
+    assert.equal(compareSortValues({ a: 10 }, { a: 9 }), -1);
+  });
+
+  test("arrays element by element, a prefix first", () => {
+    assertAscending([[], [null], [null, null], [-1], [1], [1, 1], [1, 2], [1, "a"], [2], ["a"], [{}], [[]], [[1]], [true]]);
+    assertEqualForSorting([1, null], [1n, undefined]);
+    assertEqualForSorting([1], [dec("1.0")]);
+  });
+});
+
+describe("compareSortValues: other types (SORTING_SAME_TYPE)", () => {
+  test("$bytes by canonical serialization", () => {
+    assertEqualForSorting(new Uint8Array([1, 2]), new Uint8Array([1, 2]));
+    assert.equal(compareSortValues(new Uint8Array([1]), new Uint8Array([2])), -1);
+    assert.notEqual(compareSortValues(new Uint8Array([1]), new Int8Array([1])), 0);
+  });
+
+  test("$oid by canonical serialization", () => {
+    assertAscending([oid("000000000000000000000001"), oid("507f1f77bcf86cd799439011"), oid("ffffffffffffffffffffffff")]);
+  });
+
+  test("booleans: false before true", () => assertAscending([false, true]));
+
+  test("$date: invalid dates first and equal among themselves", () => {
+    assertAscending([new Date(Number.NaN), new Date(-1), new Date(0), new Date(1)]);
+    assertEqualForSorting(new Date(Number.NaN), new Date("invalid"));
+    assertEqualForSorting(new Date(5), new Date(5));
+  });
+
+  test("ORDER_TEMPORAL: opaque Temporal values by their fields, not their text", () => {
+    assertAscending([t("Instant", "2020-01-01T00:00:00.123Z"), t("Instant", "2020-01-01T00:00:00.5Z"), t("Instant", "2020-01-01T00:00:01Z")]);
+    assertAscending([t("PlainTime", "09:00:00"), t("PlainTime", "10:00:00")]);
+    assertAscending([t("PlainYearMonth", "2019-12"), t("PlainYearMonth", "2020-01")]);
+  });
+
+  test("ORDER_TEMPORAL: $zoneddatetime by instant, whatever the time zone", () => {
+    const paris = t("ZonedDateTime", "2020-01-01T00:00:00+01:00[Europe/Paris]"); // 2019-12-31T23:00Z
+    const utc = t("ZonedDateTime", "2020-01-01T00:00:00+00:00[UTC]");
+    const sameInstant = t("ZonedDateTime", "2019-12-31T20:00:00-03:00[America/Sao_Paulo]");
+    assert.equal(compareSortValues(paris, utc), -1);
+    assertEqualForSorting(paris, sameInstant);
+  });
+
+  test("ORDER_UNORDERABLE: annotated calendars come first within the type", () => {
+    assertAscending([t("PlainDate", "2020-01-01[u-ca=hebrew]"), t("PlainDate", "0001-01-01")]);
+  });
+
+  test("ORDER_TEMPORAL: $duration by length, days of 24 hours; calendar units first", () => {
+    assertAscending([t("Duration", "P1M"), t("Duration", "P1Y"), t("Duration", "-PT1S"), t("Duration", "PT1H"), t("Duration", "PT61M"), t("Duration", "P2D")]);
+    assertEqualForSorting(t("Duration", "P1D"), t("Duration", "PT24H"));
+  });
+
+  test("native Temporal values, when the runtime has Temporal", () => {
+    const temporal = (globalThis as { Temporal?: Record<string, { from(text: string): unknown }> }).Temporal;
+    if (temporal === undefined) return; // Node 24 and Bun have no Temporal; Deno does
+    const instant = temporal.Instant as { from(text: string): unknown };
+    const date = temporal.PlainDate as { from(text: string): unknown };
+    assertAscending([
+      new Date(0),
+      instant.from("2020-01-01T00:00:00Z"),
+      instant.from("2020-01-02T00:00:00Z"),
+      date.from("2020-01-01"),
+      t("PlainDate", "2020-01-02"),
+    ]);
+    assertEqualForSorting(instant.from("2020-01-01T00:00:00Z"), t("Instant", "2020-01-01T00:00:00Z"));
+  });
+
+  test("SORTING_TYPES: other ECSON types by tag, then by canonical serialization", () => {
+    // `$map` < `$set`; then the canonical text: `{"$set":[10]}` < `{"$set":[1]}` < `{"$set":[2]}`
+    assertAscending([new Map([[2, 1]]), new Set([10]), new Set([1]), new Set([2])]);
+  });
+});
+
+describe("sortKeys (SORTING_FIELD_LIST, SORTING_DEFAULT)", () => {
+  test("SORTING_FIELD_LIST: - means descending; _id appended ascending (SORTING_DEFAULT)", () => {
+    assert.deepEqual(sortKeys(parseFieldList("-age,name"), ID), [
+      { path: ["age"], direction: "desc" },
+      { path: ["name"], direction: "asc" },
+      { path: ["_id"], direction: "asc" },
+    ]);
+  });
+
+  test("SORTING_DEFAULT: without a Sorting Parameter, by Resource ID", () => {
+    assert.deepEqual(sortKeys(null, ID), [{ path: ["_id"], direction: "asc" }]);
+    assert.deepEqual(sortKeys([], ID), [{ path: ["_id"], direction: "asc" }]);
+  });
+
+  test("SORTING_DEFAULT: _id already a key is not appended", () => {
+    assert.deepEqual(sortKeys(parseFieldList("-_id"), ID), [{ path: ["_id"], direction: "desc" }]);
+    assert.deepEqual(sortKeys(parseFieldList("_id,name"), ID), [
+      { path: ["_id"], direction: "asc" },
+      { path: ["name"], direction: "asc" },
+    ]);
+  });
+
+  test("SORTING_DEFAULT: paths compare segment by segment", () => {
+    assert.deepEqual(sortKeys(parseFieldList("_id.x"), ID), [
+      { path: ["_id", "x"], direction: "asc" },
+      { path: ["_id"], direction: "asc" },
+    ]);
+    assert.deepEqual(sortKeys(parseFieldList('"_id.store"'), NESTED), [
+      { path: ["_id.store"], direction: "asc" },
+      { path: ["_id", "store"], direction: "asc" },
+      { path: ["_id", "number"], direction: "asc" },
+    ]);
+  });
+
+  test("ID_COMP_KEY_FIELDS: composite key paths appended in key order, unless already keys", () => {
+    assert.deepEqual(sortKeys(null, COMPOSITE), [
+      { path: ["store"], direction: "asc" },
+      { path: ["number"], direction: "asc" },
+    ]);
+    assert.deepEqual(sortKeys(parseFieldList("-number,total"), COMPOSITE), [
+      { path: ["number"], direction: "desc" },
+      { path: ["total"], direction: "asc" },
+      { path: ["store"], direction: "asc" },
+    ]);
+  });
+});
+
+describe("getPath", () => {
+  test("follows plain objects and returns MISSING when absent", () => {
+    const doc = { a: { b: { c: 1 } }, n: null, u: undefined };
+    assert.equal(getPath(doc, ["a", "b", "c"]), 1);
+    assert.deepEqual(getPath(doc, ["a", "b"]), { c: 1 });
+    assert.equal(getPath(doc, ["n"]), null);
+    assert.equal(getPath(doc, ["u"]), undefined);
+    assert.equal(getPath(doc, ["x"]), MISSING);
+    assert.equal(getPath(doc, ["a", "x", "c"]), MISSING);
+    assert.equal(getPath(doc, ["n", "x"]), MISSING);
+  });
+
+  test("own Fields only", () => {
+    assert.equal(getPath({}, ["constructor"]), MISSING);
+    assert.equal(getPath({ a: "text" }, ["a", "length"]), MISSING);
+    assert.equal(getPath({ a: new Date(0) }, ["a", "getTime"]), MISSING);
+  });
+
+  test("decision: a path through an array gives MISSING", () => {
+    assert.equal(getPath({ items: [{ price: 1 }] }, ["items", "price"]), MISSING);
+    assert.equal(getPath({ items: [{ price: 1 }] }, ["items", "0"]), MISSING);
+  });
+});
+
+describe("compareResources (SORTING_FIELD_LIST, SORTING_NULLS)", () => {
+  const people: Resource[] = [
+    { _id: "1", name: "Bia", age: 30 },
+    { _id: "2", name: "Ana", age: null },
+    { _id: "3", name: "Caio", age: 25 },
+    { _id: "4", name: "Ana" },
+    { _id: "5", name: "Duda", age: 30 },
+    { _id: "6", name: "Eva", age: "unknown" },
+  ];
+  const ids = (resources: Resource[]): unknown[] => resources.map((r) => r._id);
+  const sorted = (sort: string | null, key: KeySpec = ID, input = people): unknown[] =>
+    ids([...input].sort(compareResources(sortKeys(sort === null ? null : parseFieldList(sort), key))));
+
+  test("SORTING_NULLS: null and missing first in ascending order", () => {
+    assert.deepEqual(sorted("age"), ["2", "4", "3", "1", "5", "6"]);
+  });
+
+  test("SORTING_NULLS: null and missing last in descending order", () => {
+    assert.deepEqual(sorted("-age"), ["6", "1", "5", "3", "2", "4"]);
+  });
+
+  test("SORTING_FIELD_LIST: each key in the order of the list", () => {
+    assert.deepEqual(sorted("-age,name"), ["6", "1", "5", "3", "2", "4"]);
+    assert.deepEqual(sorted("name,-age"), ["2", "4", "1", "3", "5", "6"]);
+    assert.deepEqual(sorted("name,-_id"), ["4", "2", "1", "3", "5", "6"]);
+  });
+
+  test("SORTING_DEFAULT: by Resource ID", () => {
+    assert.deepEqual(sorted(null, ID, [...people].reverse()), ["1", "2", "3", "4", "5", "6"]);
+  });
+
+  test("ID_COMP_KEY_FIELDS: composite keys sort by each key Field", () => {
+    const orders: Resource[] = [
+      { store: 2, number: 1 },
+      { store: 1, number: 10 },
+      { store: 1, number: 2 },
+      { store: 10, number: 1 },
+    ];
+    const result = [...orders].sort(compareResources(sortKeys(null, COMPOSITE)));
+    assert.deepEqual(result, [
+      { store: 1, number: 2 },
+      { store: 1, number: 10 },
+      { store: 2, number: 1 },
+      { store: 10, number: 1 },
+    ]);
+  });
+
+  test("nested paths", () => {
+    const docs: Resource[] = [
+      { _id: "a", address: { city: "Rio" } },
+      { _id: "b", address: { city: "Recife" } },
+      { _id: "c" },
+      { _id: "d", address: [{ city: "Aracaju" }] }, // through an array: MISSING
+    ];
+    assert.deepEqual(sorted("address.city", ID, docs), ["c", "d", "b", "a"]);
+  });
+
+  test("equal keys compare as 0", () => {
+    const compare = compareResources(sortKeys(parseFieldList("age"), { kind: "composite", paths: [["age"]] }));
+    assert.equal(compare({ age: 1 }, { age: 1n }), 0);
+    assert.equal(compare({ age: null }, {}), 0);
+  });
+});
