@@ -42,6 +42,16 @@ text: >
 ```
 
 ```yaml rule
+code: HTTP_JSON5_INPUT
+requirement: SHOULD
+text: >
+  A Server that accepts JSON5 input (Base `REPR_JSON`) SHOULD read request
+  bodies labeled `application/json` or `application/vnd.ecson+json` as
+  JSON5, which is a superset of JSON (ECSON section 8.2). No other media
+  type identifies JSON5. Responses MUST still be valid JSON.
+```
+
+```yaml rule
 code: HTTP_ACCEPT_QUERY
 requirement: SHOULD
 text: >

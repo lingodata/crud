@@ -95,6 +95,17 @@ text: >
 ```
 
 ```yaml rule
+code: FIELDS_RESERVED_UNSUPPORTED
+requirement: MUST
+text: >
+  A Server that does not implement the extension that defines a reserved
+  Field, such as `_meta` without the Metadata extension, MUST NOT store a
+  received value of that Field with another meaning: it MUST ignore the
+  Field and report the `FIELD_IGNORED` Warning. Supporting an extension is
+  never required to accept a Resource.
+```
+
+```yaml rule
 code: FIELDS_EXTENSION_RESERVED
 requirement: SHOULD
 text: >
@@ -715,6 +726,7 @@ text: >
 | `LIMIT_REDUCED` | The Server reduced the `limit` sent by the Client (`PAGINATION_LIMIT_MAX`) | `parameter` |
 | `ORDER_NOT_PRESERVED` | The Result is not in the order of the Subject (`RES_DETERMINISTIC_WRITES`) | |
 | `ID_IGNORED` | A Resource ID in a replacement Resource was ignored (`SUB_NO_ID`) | `id` |
+| `FIELD_IGNORED` | A reserved Field of an extension the Server does not implement was ignored (`FIELDS_RESERVED_UNSUPPORTED`) | `field` |
 | `WRITE_FAILED` | A Resource was not written in a partial write (`WRITE_PARTIAL`) | `error`, `id` when known |
 | `TYPE_DOWNGRADED` | A value was stored in its plain JSON form (`REPR_DOWNGRADE`) | `field` |
 | `DEPRECATED` | The operation used a Parameter, format or feature that the Server will remove | `parameter` when it applies |
