@@ -18,3 +18,5 @@ export type {
   ProviderTx,
   TestHarness,
 } from "./provider.ts";
+export { assertOperators, mapUnQueryError, parseSearchQuery, UNQUERY_JSON, UNQUERY_SQL } from "./query.ts";
+export type { SearchQueryInput, SearchQueryOptions } from "./query.ts";
