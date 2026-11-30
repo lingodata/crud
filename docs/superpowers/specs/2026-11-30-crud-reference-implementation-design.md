@@ -2,7 +2,7 @@
 
 - Date: 2026-11-30
 - Status: draft, revised with the author's decisions D1 to D9 (section 15). Nothing in this document is implemented yet.
-- Source of truth: the eight specifications in `specs/` (`base` 0.2.0, `async` 0.1.0, `metadata` 0.1.0, `relationships` 0.1.0, `schema` 0.1.0, `views` 0.1.0, `http` 0.2.0, `mcp` 0.2.0; 310 normative rules).
+- Source of truth: the eight specifications in `specs/` (`base` 0.2.0, `async` 0.1.0, `metadata` 0.1.0, `relationships` 0.1.0, `schema` 0.1.0, `views` 0.1.0, `http` 0.2.0, `mcp` 0.2.0; 318 normative rules after the gap fixes of 2026-11-30).
 - Family context: [ECSON](https://github.com/lingodata/ecson) (`@ecson/*`), [ESType](https://github.com/lingodata/estype) (`@estype/*`) and [UnQuery](https://github.com/lingodata/unquery) (`@unquery/*`), whose implementation designs, decision logs, conformance format and release tooling this design follows. Site: https://lingodata.3gr.am.
 
 Conventions used below:
@@ -43,7 +43,7 @@ These come from the family and from the author's instructions. Each one constrai
 4. An MCP adapter for MCP revision `2026-07-28` (`MCP_VERSION`), with the `dev.lingodata/crud` extension (`MCP_EXTENSION_ID`).
 5. A client for the HTTP protocol, the only client in the first version (D7), which is also where the Client-side rules (`WARN_UNKNOWN_CODES`, `ASYNC_CLIENT_*`, `HTTP_ACCEPT`) are exercised.
 6. Conformance vectors in the family's common format (version 1), for the core and for both protocols, and a **provider conformance kit** that runs those vectors against any provider.
-7. A coverage report of the 310 rules, as in the siblings.
+7. A coverage report of the 318 rules, as in the siblings.
 8. An in-memory provider, `@crud-api/memory`, published for tests, examples and prototypes (D3).
 
 ### Non-goals
@@ -112,7 +112,7 @@ Version numbers on npm: `@crud-api/core` was published before, in versions `1.0.
 8. **`@crud-api/mcp`**: MCP protocol adapter: a pure tool layer plus a binding to an MCP server implementation (open, D4).
 9. **`@crud-api/client-http`**: HTTP client, the only client of the first version (D7).
 10. **`@crud-api/conformance`**: vectors (also kept in the repository's `conformance/` folder), the vector runner, the provider conformance kit and the coverage report generator.
-11. **`@crud-api/memory`**: in-memory provider, published (D3). Its README starts with a first-level heading that says it is only for tests, examples and prototypes and keeps no data. It implements the whole contract, including transactions (copy-on-write) and system Collections, and is the provider used by the engine, HTTP and MCP vectors and by the kit's self-test. Filtering uses the UnQuery evaluator (`createMatcher`), so it is exact by construction. For the order between values of different types, which the spec leaves to each implementation (S13), it uses the order of the UnQuery evaluator (`compareValues`) and documents it as its own choice, not as CRUD behaviour.
+11. **`@crud-api/memory`**: in-memory provider, published (D3). Its README starts with a first-level heading that says it is only for tests, examples and prototypes and keeps no data. It implements the whole contract, including transactions (copy-on-write) and system Collections, and is the provider used by the engine, HTTP and MCP vectors and by the kit's self-test. Filtering uses the UnQuery evaluator (`createMatcher`), so it is exact by construction. It sorts with the total order of Base `SORTING_TYPES` and `SORTING_SAME_TYPE`, which takes the order within a type from UnQuery.
 
 ## 6. The provider contract
 
@@ -216,7 +216,7 @@ Only then does `execute` run.
 
 ### 6.5 Sorting, projection, pagination, counts
 
-- **Sorting**: the core sends `SortKey[]` (`{ path, direction }`) and appends `_id` as the last key when it is not present (`SORTING_DEFAULT`). The provider must order `null` and missing below every other value (`SORTING_NULLS`); a provider that cannot declares `sort.nullsLowest: false` and every sorted `list` fails with `UNSUPPORTED`. The order between values of different types is implementation-defined in the spec (note in Base 4.2.3); this conflicts with principle 6 and is listed as a gap (section 16).
+- **Sorting**: the core sends `SortKey[]` (`{ path, direction }`) and appends `_id` as the last key when it is not present (`SORTING_DEFAULT`). The provider must order `null` and missing below every other value (`SORTING_NULLS`); a provider that cannot declares `sort.nullsLowest: false` and every sorted `list` fails with `UNSUPPORTED`. Values of different types follow the total order of `SORTING_TYPES`, and values of one type the UnQuery order (`SORTING_SAME_TYPE`); the core offers this comparator to providers that sort in memory, and the kit checks it with mixed-type fixtures.
 - **Projection**: the core normalizes the field list into `{ include, exclude, id }` following `PROJECTION_INCLUDE_DEFAULT`, `PROJECTION_EXCLUDE`, `PROJECTION_HYPHEN_OMITS` and `PROJECTION_ID`, passes it to providers that push it down, and **always applies it again in memory** on the returned Resources. Projection is idempotent, so re-applying it costs little and makes the result exact for every provider. On writes, projection applies to the returned Resources only (`PARAM_PROJECTION_WRITE`).
 - **Pagination**: the provider sees only `{ offset, limit }` or `{ cursor, limit }`. The core asks for `limit + 1` items to know whether a next page exists when no count is available (for HTTP `Link` `next`, `HTTP_PAGINATION_LINKS`). Cursors are produced by the provider and passed through unchanged; they must be opaque to the Client (`PAGINATION_CURSOR`).
 - **Counts**: `matchedCount` when the provider declares `count` (`META_MATCHED_COUNT`); `modifiedCount` is computed by the core for every write, also on failure (`META_MODIFIED_COUNT`, `WRITE_MODIFIED_COUNT`).
@@ -247,7 +247,8 @@ Concurrency: when the provider has neither transactions nor `conditionalWrite`, 
 Decided, as a direct reading of Base section 4.7:
 
 - Provider with `transactions` (or the Collection declared atomic): the whole write runs inside `provider.transaction()`; any failure, or any Warning under strict mode, rolls back (`WRITE_ATOMIC_TRANSACTIONAL`, `WRITE_ATOMIC_STRICT`).
-- No transactions, strict mode: `UNSUPPORTED` before any I/O (`WRITE_ATOMIC_STRICT`).
+- No transactions, strict mode: `UNSUPPORTED` before any I/O (`WRITE_ATOMIC_STRICT`), unless the strict preference allows `WRITE_FAILED` (`META_WARN_PREFERENCE_EXCEPT`), which brings back partial writes.
+- Strict mode and a Warning that can be known only after writing, on one or several Resources: the write is undone inside the transaction, or, without one, the operation fails with `UNSUPPORTED` before writing (`WRITE_STRICT_LATE_WARNINGS`). Thanks to `prepare`, most such Warnings (`TYPE_DOWNGRADED`, `SCHEMA_VIOLATION`) are known before writing.
 - No transactions, lenient: partial writes; each failure becomes `WRITE_FAILED` with `error` and `id` when known (`WRITE_PARTIAL`); written Resources are returned.
 - `modifiedCount` always reported (`WRITE_MODIFIED_COUNT`).
 - The server description includes per-Collection atomicity (`WRITE_ATOMICITY_DECLARE`); how a protocol exposes it is a gap (section 16).
@@ -331,7 +332,7 @@ Responsibilities, all from the HTTP spec:
 1. Routing: endpoints of section 2 (`HTTP_ENDPOINTS`), percent-decoding of `:id` including composite keys (`HTTP_PATH_ID_ENCODING`), View precedence (`HTTP_PATH_VIEW_PRECEDENCE`), reserved `@` segments (`HTTP_PATH_RESERVED`), `/@schema` and its alias (`HTTP_SCHEMA_ENDPOINTS`, `HTTP_SCHEMA_ALIAS`), `/@operations/:id` (`HTTP_ASYNC_OPERATIONS_PATH`), `QUERY` method (`HTTP_QUERY_METHOD`), `405` with `Allow`.
 2. Query string: `parseQueryString` from `@unquery/core`, with the control parameters of section 3.1 (`HTTP_CONTROL_PARAMS`, `HTTP_PARAM_VALUES`), declared Custom Parameters (`HTTP_CUSTOM_PARAMS`), unknown `@` keys as `PARAM_IGNORED` (`HTTP_UNKNOWN_CONTROL`), View parameters through the `ignore` list (`HTTP_VIEW_PARAMS`, `HTTP_VIEW_PARAM_VALUES`), conditions on single-Resource endpoints as `CONDITION_IGNORED` (`HTTP_CONDITIONS_BY_ID`), the explicit empty filter for writes by query (`HTTP_BYQUERY_FILTER_REQUIRED`).
 3. Content negotiation: RFC 9110 `Accept` parsing with weights and specificity (`HTTP_ACCEPT_WEIGHT`, `HTTP_ACCEPT_ECSON_DEFAULT`, `HTTP_ACCEPT_PLAIN_JSON`), the table of HTTP section 4.1 as vectors, `Vary: Accept` (`HTTP_VARY_ACCEPT`), request bodies by `Content-Type` (`HTTP_PLAIN_JSON`, `HTTP_CONTENT_TYPE`), `Accept-Query` (`HTTP_ACCEPT_QUERY`).
-4. Headers: `Prefer` per RFC 7240 (`HTTP_PREFER`, `HTTP_PREFER_ALLOW`, `HTTP_PREFERENCE_APPLIED`); Structured Fields per RFC 9651 for `CRUD-Specs`, `CRUD-Require` and `Warning` (`HTTP_CRUD_SPECS`, `HTTP_CRUD_REQUIRE`, `HTTP_WARNING`, `HTTP_WARNING_DATA`); `Matched-Count`, `Modified-Count` (`HTTP_COUNTS`); `Link` (`HTTP_PAGINATION_LINKS`, `HTTP_SCHEMA_DESCRIBEDBY`, `HTTP_VIEW_DESCRIBEDBY`); `Location` and `Content-Location` (`HTTP_LOCATION`); `Correlation-ID` and `traceparent` (`HTTP_CORRELATION_ID`, `HTTP_TRACEPARENT`); preconditions (`HTTP_EXPECT_MATCH`, `HTTP_DENY_UPSERT`, `HTTP_META_IF_MATCH`, `HTTP_META_IF_NONE_MATCH`, `HTTP_META_ETAG`).
+4. Headers: `Prefer` per RFC 7240 (`HTTP_PREFER`, `HTTP_PREFER_ALLOW`, `HTTP_PREFERENCE_APPLIED`); Structured Fields per RFC 9651 for `CRUD-Specs`, `CRUD-Require` and `Warning` (`HTTP_CRUD_SPECS`, `HTTP_CRUD_REQUIRE`, `HTTP_WARNING`, `HTTP_WARNING_DATA`); `Matched-Count`, `Modified-Count` (`HTTP_COUNTS`); `Link` (`HTTP_PAGINATION_LINKS`, `HTTP_SCHEMA_DESCRIBEDBY`, `HTTP_VIEW_DESCRIBEDBY`); `Location` and `Content-Location` (`HTTP_LOCATION`); `Correlation-ID` and `traceparent` (`HTTP_CORRELATION_ID`, `HTTP_TRACEPARENT`); preconditions (`HTTP_EXPECT_MATCH`, `HTTP_DENY_UPSERT`, `HTTP_META_IF_MATCH`, `HTTP_IF_MATCH_MISSING`, `HTTP_META_IF_NONE_MATCH`, `HTTP_META_ETAG`); success status codes, including `201` for upserts (`HTTP_SUCCESS_STATUS`, `HTTP_UPSERTED`).
 5. Errors: status table of section 5 (`HTTP_ERROR_STATUS`), Problem Details with `application/problem+json` (`HTTP_ERROR_BODY`), `422` for strict schema violations with `errors` (`HTTP_SCHEMA_STATUS`, `HTTP_SCHEMA_PROBLEM_ERRORS`).
 6. Async: `Prefer: respond-async`, `Expect: 202-accepted`, `417`, `202` with `Operation-ID` and `Location`, `425` while pending with `Retry-After`, the synchronous response replayed when done, SSE `progress` and `done` events (`HTTP_ASYNC_*`), callbacks with Standard Webhooks 1.0 signatures, preferring Ed25519 through Web Crypto (`HTTP_ASYNC_STANDARD_WEBHOOKS`), payload, truncation and retries (`HTTP_ASYNC_CALLBACK_*`). Callback URLs are checked against a configurable host allow-list (Async security caution on server-side request forgery).
 7. Schemas: `@derive=true` (`HTTP_SCHEMA_DERIVE`), `application/schema+json` raw schemas (`HTTP_SCHEMA_RAW`, `HTTP_VIEW_SCHEMA_RAW`), `SCHEMA_VIOLATION` Warning parameters (`HTTP_SCHEMA_WARNING_PARAMS`).
@@ -342,7 +343,7 @@ Body encoding uses the server's ECSON codec: `stringify` for ECSON, `stringifyPl
 
 Two layers (D4: an own tool layer with no dependencies, plus a thin binding to the official SDK v2):
 
-- **Tool layer** (pure, no SDK): `listTools(description)` and `callTool(name, args, meta): Promise<CallToolResult>`. It implements the tools of MCP section 2 (`MCP_TOOLS`, `crud.get` to `crud.delete`, `crud.listByView`), annotations (`MCP_TOOL_ANNOTATIONS`), argument formats and ECSON reading (`MCP_ARGS_FORMATS`, `MCP_ARGS_ECSON`), preconditions (`MCP_ARGS_PRECONDITIONS`), results in `structuredContent` without envelopes plus an ECSON text item (`MCP_RESULT_STRUCTURED`), the `_meta` keys of section 3 (`MCP_META_KEYS`, `MCP_META_TRACEPARENT`), CRUD errors as tool execution errors (`MCP_ERROR_TOOL_RESULT`, `MCP_ERROR_PROTOCOL`), optional Collection and View tools (`MCP_COLLECTION_TOOLS`, `MCP_VIEW_TOOLS`, `MCP_VIEWS_*`, `MCP_SCHEMA_*`), schema resources with the `lingodata-crud://schema/{collection}` template (`MCP_SCHEMA_RESOURCES`).
+- **Tool layer** (pure, no SDK): `listTools(description)` and `callTool(name, args, meta): Promise<CallToolResult>`. It implements the tools of MCP section 2 (`MCP_TOOLS`, `crud.get` to `crud.delete`, `crud.listByView`), annotations (`MCP_TOOL_ANNOTATIONS`), argument formats and ECSON reading (`MCP_ARGS_FORMATS`, `MCP_ARGS_ECSON`), preconditions (`MCP_ARGS_PRECONDITIONS`), results in `structuredContent` without envelopes plus an ECSON text item (`MCP_RESULT_STRUCTURED`), the `_meta` keys of section 3 (`MCP_META_KEYS`, `MCP_META_TRACEPARENT`), CRUD errors as tool execution errors, with their `_meta` (`MCP_ERROR_TOOL_RESULT`, `MCP_ERROR_META`, `MCP_ERROR_PROTOCOL`), Custom Parameters and unknown arguments (`MCP_ARGS_CUSTOM`), optional Collection and View tools (`MCP_COLLECTION_TOOLS`, `MCP_VIEW_TOOLS`, `MCP_VIEWS_*`, `MCP_SCHEMA_*`), schema resources with the `lingodata-crud://schema/{collection}` template (`MCP_SCHEMA_RESOURCES`).
 - **Binding** (`@modelcontextprotocol/server` 2.4.0): advertises `dev.lingodata/crud` with `specs` in the `server/discover` capabilities (`MCP_EXTENSION_ID`), serves Streamable HTTP and stdio, and implements the MCP Tasks extension handlers for asynchronous operations (`MCP_ASYNC_*`).
 
 Facts checked at the source on 2026-11-30:
@@ -350,7 +351,7 @@ Facts checked at the source on 2026-11-30:
 - MCP `2026-07-28` is the current protocol revision (modelcontextprotocol.io, versioning page); the CRUD MCP spec targets it (`MCP_VERSION`, `mcp/spec.yaml`).
 - The official TypeScript SDK v2 (`@modelcontextprotocol/server` and `@modelcontextprotocol/client` 2.4.0, 2026-10-23) implements `2026-07-28` and still serves `2025-11-25` clients; its Streamable HTTP transport is built on `Request`, `Response` and `ReadableStream` and runs on Node, Bun, Deno and Workers; it depends on `zod` ^4.2.0 and accepts raw JSON Schema through `fromJsonSchema`.
 - The SDK has **no built-in implementation of the Tasks extension** (SEP-2663): its migration guide says handlers for `tasks/get` and `tasks/cancel` can be registered with explicit schemas. The tool layer implements the task lifecycle and the binding registers those handlers.
-- Unknown arguments: Base `PARAM_CUSTOM_UNKNOWN` requires ignoring unknown Parameters with `PARAM_IGNORED`, but the MCP spec defines neither how Custom Parameters travel nor whether tool input schemas allow extra properties. The tool layer will declare `additionalProperties: true` in the generic tools and report extra arguments as `PARAM_IGNORED`, the conservative reading, and the gap is listed (section 16).
+- Unknown arguments: the tool input schemas do not forbid extra properties, Custom Parameters travel as named arguments, and unknown arguments become `PARAM_IGNORED` (`MCP_ARGS_CUSTOM`). The binding must therefore not let the SDK reject extra arguments before the tool layer sees them.
 
 ## 9. Client (`@crud-api/client-http`)
 
@@ -474,28 +475,28 @@ Each extension is released when its phase ends. After phase 11 the author judges
 
 ## 16. Spec issues found while designing
 
-Numbered S1 to S16 (the annex refers to them). To be recorded in `docs/spec-issues.md` when implementation starts; until the specs answer, the implementation takes the most conservative reading and marks it in code with the rule code.
+Numbered S1 to S16 (the annex refers to them). On 2026-11-30 the issues that existing rules or principles already answered were written into the specs (marked **Resolved** with the rules created or changed); the others wait for the author. Open issues go to `docs/spec-issues.md` when implementation starts; until the specs answer, the implementation takes the most conservative reading and marks it in code with the rule code.
 
-1. `HTTP_SPEC_RANGES` and `MCP_SPEC_RANGES` list Async, Metadata, Relationships and Views but not Schema, although HTTP section 7 and MCP section 6 map Schema and `http/spec.yaml` lists `schema: "^0.1.0"`; `mcp/spec.yaml` has no `extensions` member at all.
+1. `HTTP_SPEC_RANGES` and `MCP_SPEC_RANGES` list Async, Metadata, Relationships and Views but not Schema, although HTTP section 7 and MCP section 6 map Schema and `http/spec.yaml` lists `schema: "^0.1.0"`; `mcp/spec.yaml` has no `extensions` member at all. **Resolved**: Schema added to `HTTP_SPEC_RANGES` and `MCP_SPEC_RANGES`, `extensions` added to `mcp/spec.yaml`.
 2. Several rules require the Server to declare something (`COLLECTION_CREATE_IMPLICIT` and Schema `SCHEMA_COLLECTION_CREATE` with MUST; `WRITE_ATOMICITY_DECLARE`, `PARAM_CUSTOM_DECLARE`, Async `ASYNC_RETENTION` with SHOULD), but neither protocol defines where: HTTP has no capabilities document and the MCP extension settings carry only `specs`.
-3. `META_UPSERTED` has no mapping in HTTP (status or header) or MCP (no `_meta` key).
+3. `META_UPSERTED` has no mapping in HTTP (status or header) or MCP (no `_meta` key). **Resolved**: `HTTP_UPSERTED` (`201 Created`) and the MCP key `dev.lingodata/crud.upserted`.
 4. `SUB_CLONE` lets the Client send the ID of the copy, and Schema `SCHEMA_CLONE_ID` requires it for `@schema`, but `HTTP_CLONE` defines only a patch body; MCP has `newId`.
-5. HTTP success status codes are normative only for `clone` (`201`) and async (`202`); `200`, `201` and `204` for the other operations appear only in examples.
-6. `META_WARN_PREFERENCE` says the Warnings are reported "in the error data" of `STRICT_WARNINGS`, but no member name is defined (Base, HTTP or MCP). Same for the Modified Count of a failed write (`WRITE_MODIFIED_COUNT`) in MCP.
+5. HTTP success status codes are normative only for `clone` (`201`) and async (`202`); `200`, `201` and `204` for the other operations appear only in examples. **Resolved**: `HTTP_SUCCESS_STATUS`.
+6. `META_WARN_PREFERENCE` says the Warnings are reported "in the error data" of `STRICT_WARNINGS`, but no member name is defined (Base, HTTP or MCP). Same for the Modified Count of a failed write (`WRITE_MODIFIED_COUNT`) in MCP. The MCP part of the Modified Count is **resolved** by `MCP_ERROR_META`; the member name of the Warnings is with the author.
 7. Metadata `META_DOC_CONDITIONAL` accepts an expected hash or version, but HTTP (`If-Match`) and MCP (`ifMatch`) carry only the hash.
 8. `REPR_JSON` recommends accepting JSON5 input, but no media type or label identifies JSON5 in HTTP or MCP, and ECSON never auto-detects JSON5.
-9. MCP does not define how Custom Parameters travel nor whether extra tool arguments are allowed, which `PARAM_CUSTOM_UNKNOWN` needs.
-10. Strict preference and a single-Resource write on a non-transactional source whose Warning is known only after writing: `META_WARN_PREFERENCE` requires failure, `WRITE_ATOMIC_STRICT` covers only several Resources.
-11. `META_WARN_PREFERENCE_EXCEPT` with `WRITE_FAILED` in the allowed list: is the atomicity of `WRITE_ATOMIC_STRICT` still required?
+9. MCP does not define how Custom Parameters travel nor whether extra tool arguments are allowed, which `PARAM_CUSTOM_UNKNOWN` needs. **Resolved**: `MCP_ARGS_CUSTOM`.
+10. Strict preference and a single-Resource write on a non-transactional source whose Warning is known only after writing: `META_WARN_PREFERENCE` requires failure, `WRITE_ATOMIC_STRICT` covers only several Resources. **Resolved**: `WRITE_STRICT_LATE_WARNINGS`.
+11. `META_WARN_PREFERENCE_EXCEPT` with `WRITE_FAILED` in the allowed list: is the atomicity of `WRITE_ATOMIC_STRICT` still required? **Resolved**: `WRITE_ATOMIC_STRICT` no longer applies when `WRITE_FAILED` is allowed.
 12. Composite keys: `ID_KEY` and `ID_SLUG` exempt them, but nothing defines which Fields form the key, whether `_id` exists in such Resources, or how `PROJECTION_ID` and `SORTING_DEFAULT` apply.
-13. The order between values of different types is implementation-defined (note in Base 4.2.3, under `SORTING_FIELD_LIST`), so the same `list` can return different orders on different providers.
-14. `HTTP_DENY_UPSERT` and `HTTP_META_IF_MATCH` both use `If-Match`; for `PUT` with a hash on a missing Resource, the code (`UPSERT_DENIED` or `PRECONDITION_FAILED`) is not defined.
+13. The order between values of different types is implementation-defined (note in Base 4.2.3, under `SORTING_FIELD_LIST`), so the same `list` can return different orders on different providers. **Resolved**: `SORTING_TYPES` and `SORTING_SAME_TYPE` (order within a type from UnQuery section 1.3.1).
+14. `HTTP_DENY_UPSERT` and `HTTP_META_IF_MATCH` both use `If-Match`; for `PUT` with a hash on a missing Resource, the code (`UPSERT_DENIED` or `PRECONDITION_FAILED`) is not defined. **Resolved**: `HTTP_IF_MATCH_MISSING` (`PRECONDITION_FAILED`, per RFC 9110 section 13.1.1).
 15. `FIELDS_RESERVED`: whether `_meta` is reserved on a Server that does not implement Metadata.
-16. Schema `SCHEMA_SOURCE_APPLY` requires both changes or neither, with no rule for data sources whose schema changes are not transactional.
+16. Schema `SCHEMA_SOURCE_APPLY` requires both changes or neither, with no rule for data sources whose schema changes are not transactional. **Resolved**: `SCHEMA_SOURCE_APPLY` now fails with `UNSUPPORTED` before changing either.
 
 ## Annex A. Rule to package matrix
 
-Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, package (short names: `core` is `@crud-api/core`, and so on), test kind (`pure`, `engine`, `kit` for checks against a provider, `http`, `mcp`, `client`, `n/a`), note.
+Generated from `specs/*/sections/*.md` (318 rules). Columns: rule, requirement, package (short names: `core` is `@crud-api/core`, and so on), test kind (`pure`, `engine`, `kit` for checks against a provider, `http`, `mcp`, `client`, `n/a`), note.
 
 | Rule | Req. | Package | Test | Note |
 |---|---|---|---|---|
@@ -533,7 +534,7 @@ Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, 
 | `PROJECTION_HYPHEN_OMITS` (base) | MUST | core | pure |  |
 | `PROJECTION_ID` (base) | MUST | core | pure |  |
 | `PARAM_CUSTOM_DECLARE` (base) | SHOULD | core | n/a | declaration gap (S2) |
-| `PARAM_CUSTOM_UNKNOWN` (base) | MUST | core | engine | MCP gap (S9) |
+| `PARAM_CUSTOM_UNKNOWN` (base) | MUST | core | engine | MCP: `MCP_ARGS_CUSTOM` |
 | `META_RES_PREFERENCE` (base) | SHOULD | core | pure |  |
 | `META_RES_FALLBACK` (base) | MUST | core | pure |  |
 | `META_RES_TIE` (base) | MUST | core | pure |  |
@@ -553,8 +554,8 @@ Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, 
 | `ERROR_CUSTOM_CODES` (base) | MAY | core | pure | namespace check |
 | `RES_ERROR_MORE_DATA` (base) | MAY | core | engine | e.g. `unqueryCode` |
 | `META_WARN` (base) | MAY | core | engine |  |
-| `META_WARN_PREFERENCE` (base) | MUST | core | pure | single strict policy; gaps S6, S10 |
-| `META_WARN_PREFERENCE_EXCEPT` (base) | MAY | core | pure | gap S11 |
+| `META_WARN_PREFERENCE` (base) | MUST | core | pure | single strict policy; Warnings member open (S6) |
+| `META_WARN_PREFERENCE_EXCEPT` (base) | MAY | core | pure |  |
 | `WARN_DATA` (base) | MAY | core | pure |  |
 | `WARN_STANDARD_CODES` (base) | MUST | core | engine |  |
 | `WARN_EXTENSION_CODES` (base) | MAY | core | pure | checked at registration |
@@ -570,8 +571,10 @@ Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, 
 | `PARAM_PAGINATION` (base) | MAY | core | engine |  |
 | `PARAM_CUSTOM` (base) | MAY | core | engine |  |
 | `PARAM_SORTING` (base) | MAY | core | engine |  |
-| `SORTING_FIELD_LIST` (base) | MUST | core + provider | kit | cross-type order gap (S13) |
+| `SORTING_FIELD_LIST` (base) | MUST | core + provider | kit |  |
 | `SORTING_NULLS` (base) | MUST | provider | kit | `sort.nullsLowest` |
+| `SORTING_TYPES` (base) | MUST | core + provider | kit | comparator offered by the core |
+| `SORTING_SAME_TYPE` (base) | MUST | core + provider | kit | UnQuery order within a type |
 | `SORTING_DEFAULT` (base) | SHOULD | core | engine | `_id` appended |
 | `PAGINATION_PAGE` (base) | SHOULD | core + provider | engine | page converted to offset |
 | `PAGINATION_OFFSET` (base) | MAY | core + provider | engine | `requires: offset` |
@@ -596,12 +599,13 @@ Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, 
 | `SUB_RESOURCE_REPLACE` (base) | MUST | core | engine |  |
 | `RES_UPSERT_PREVENTED` (base) | MUST | core | engine |  |
 | `PARAM_DENY_UPSERT` (base) | MAY | core | engine |  |
-| `META_UPSERTED` (base) | MUST | core | engine | protocol mapping gap (S3) |
+| `META_UPSERTED` (base) | MUST | core | engine | `HTTP_UPSERTED`, MCP `upserted` key |
 | `REPLACE_QUERY_EACH` (base) | MUST | core | engine |  |
 | `SUB_NO_ID` (base) | SHOULD | core | engine |  |
 | `RES_EMPTY` (base) | MUST | core | engine |  |
 | `WRITE_MODIFIED_COUNT` (base) | MUST | core | engine |  |
 | `WRITE_ATOMIC_STRICT` (base) | MUST | core | engine |  |
+| `WRITE_STRICT_LATE_WARNINGS` (base) | MUST | core + provider | engine | undo in transaction or `UNSUPPORTED` |
 | `WRITE_ATOMIC_TRANSACTIONAL` (base) | MUST | core + provider | kit | `transaction()` |
 | `WRITE_PARTIAL` (base) | MAY | core | engine |  |
 | `WRITE_ATOMICITY_DECLARE` (base) | SHOULD | core | n/a | declaration gap (S2) |
@@ -675,7 +679,7 @@ Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, 
 | `SCHEMA_REF_COLLECTION` (schema) | MUST | schema | engine |  |
 | `SCHEMA_DB_TYPE_INFER` (schema) | MUST | schema + provider | kit | `inferDbType` |
 | `SCHEMA_DB_TYPE_CLIENT` (schema) | MUST | schema + provider | kit | `checkDbType` |
-| `SCHEMA_SOURCE_APPLY` (schema) | MUST | schema + provider | kit | `applySchema`; atomic only with the same provider as system storage (6.10); gap S16 |
+| `SCHEMA_SOURCE_APPLY` (schema) | MUST | schema + provider | kit | `applySchema`; `UNSUPPORTED` when not atomic (6.10) |
 | `SCHEMA_SOURCE_INCOMPATIBLE` (schema) | MUST | schema + provider | kit | dry run in `prepare` |
 | `SCHEMA_SOURCE_DELETE` (schema) | MUST | schema + provider | engine | `ownSchema` |
 | `SCHEMA_FORCED_STRICT` (schema) | MAY | schema + provider | engine |  |
@@ -711,7 +715,7 @@ Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, 
 | `VIEW_COMBO_SORT` (views) | MUST | views | engine |  |
 | `VIEW_COMBO_UNSUPPORTED` (views) | MUST | views + provider | engine |  |
 | `VIEW_AGGREGATED` (views) | MAY | views | engine |  |
-| `HTTP_SPEC_RANGES` (http) | MUST | http | n/a | Schema missing (S1) |
+| `HTTP_SPEC_RANGES` (http) | MUST | http | n/a |  |
 | `HTTP_EXTENSION_SECTIONS` (http) | MUST | http | http |  |
 | `HTTP_ENDPOINTS` (http) | MUST | http | http |  |
 | `HTTP_PATH_ID_ENCODING` (http) | MUST | http | http |  |
@@ -723,6 +727,8 @@ Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, 
 | `HTTP_VIEWS_ENDPOINTS` (http) | MUST | http | http |  |
 | `HTTP_VIEW_DESCRIBEDBY` (http) | SHOULD | http | http |  |
 | `HTTP_VIEW_SCHEMA_RAW` (http) | MUST | http | http |  |
+| `HTTP_SUCCESS_STATUS` (http) | MUST | http | http |  |
+| `HTTP_UPSERTED` (http) | MUST | http | http |  |
 | `HTTP_CONTROL_PARAMS` (http) | MUST | http | http |  |
 | `HTTP_PARAM_VALUES` (http) | MUST | http | http |  |
 | `HTTP_CUSTOM_PARAMS` (http) | MUST | http | http |  |
@@ -748,13 +754,14 @@ Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, 
 | `HTTP_LOCATION` (http) | MUST | http | http |  |
 | `HTTP_META_ETAG` (http) | SHOULD | http | http |  |
 | `HTTP_META_IF_MATCH` (http) | SHOULD | http | http |  |
+| `HTTP_IF_MATCH_MISSING` (http) | MUST | http | http |  |
 | `HTTP_META_IF_NONE_MATCH` (http) | MAY | http | http |  |
 | `HTTP_CORRELATION_ID` (http) | SHOULD | http | http |  |
 | `HTTP_TRACEPARENT` (http) | SHOULD | http | http |  |
 | `HTTP_WARNING` (http) | MUST | http | pure | `structured-headers`, httpwg suite (D8) |
 | `HTTP_WARNING_DATA` (http) | MUST | http | pure |  |
 | `HTTP_EXPECT_MATCH` (http) | MUST | http | http |  |
-| `HTTP_DENY_UPSERT` (http) | MUST | http | http | `If-Match` ambiguity (S14) |
+| `HTTP_DENY_UPSERT` (http) | MUST | http | http |  |
 | `HTTP_ERROR_STATUS` (http) | MUST | http | http |  |
 | `HTTP_ERROR_BODY` (http) | SHOULD | http | http |  |
 | `HTTP_ASYNC_PREFER` (http) | MUST | http | http |  |
@@ -780,12 +787,13 @@ Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, 
 | `HTTP_SCHEMA_WARNING_PARAMS` (http) | SHOULD | http | http |  |
 | `MCP_VERSION` (mcp) | MUST | mcp | mcp | SDK v2 binding (D4) |
 | `MCP_EXTENSION_ID` (mcp) | MUST | mcp | mcp |  |
-| `MCP_SPEC_RANGES` (mcp) | MUST | mcp | n/a | Schema missing (S1) |
+| `MCP_SPEC_RANGES` (mcp) | MUST | mcp | n/a |  |
 | `MCP_TOOLS` (mcp) | MUST | mcp | mcp |  |
 | `MCP_TOOL_ANNOTATIONS` (mcp) | SHOULD | mcp | mcp |  |
 | `MCP_COLLECTION_TOOLS` (mcp) | MAY | mcp | mcp |  |
 | `MCP_ARGS_FORMATS` (mcp) | MUST | mcp | mcp |  |
 | `MCP_ARGS_ECSON` (mcp) | MUST | mcp | mcp |  |
+| `MCP_ARGS_CUSTOM` (mcp) | MUST | mcp | mcp |  |
 | `MCP_ARGS_PRECONDITIONS` (mcp) | MUST | mcp | mcp |  |
 | `MCP_RESULT_STRUCTURED` (mcp) | MUST | mcp | mcp |  |
 | `MCP_VIEWS_COLLECTION` (mcp) | MUST | mcp | mcp |  |
@@ -794,6 +802,7 @@ Generated from `specs/*/sections/*.md` (310 rules). Columns: rule, requirement, 
 | `MCP_META_KEYS` (mcp) | MUST | mcp | mcp |  |
 | `MCP_META_TRACEPARENT` (mcp) | SHOULD | mcp | mcp |  |
 | `MCP_ERROR_TOOL_RESULT` (mcp) | MUST | mcp | mcp |  |
+| `MCP_ERROR_META` (mcp) | MUST | mcp | mcp |  |
 | `MCP_ERROR_PROTOCOL` (mcp) | MUST | mcp | mcp |  |
 | `MCP_ASYNC_TASKS` (mcp) | MUST | mcp, client | mcp | Tasks not built into the SDK |
 | `MCP_ASYNC_NEGOTIATION` (mcp) | MUST | mcp | mcp |  |
