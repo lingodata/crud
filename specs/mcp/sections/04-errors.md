@@ -21,6 +21,16 @@ text: >
 ```
 
 ```yaml rule
+code: MCP_ERROR_META
+requirement: MUST
+text: >
+  A tool result with `isError: true` MUST carry in its `_meta` the
+  Metadata keys of section 3 that apply to the failed operation, as a
+  successful result does, in particular `dev.lingodata/crud.modifiedCount`
+  for a failed write on several Resources (Base `WRITE_MODIFIED_COUNT`).
+```
+
+```yaml rule
 code: MCP_ERROR_PROTOCOL
 requirement: MUST
 text: >
