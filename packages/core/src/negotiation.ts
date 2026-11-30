@@ -3,12 +3,8 @@
 
 import semver from "semver";
 import { CrudError } from "./errors.ts";
+import { UNQUERY_JSON } from "./query.ts";
 import type { Representation } from "./types.ts";
-
-/** UnQuery JSON syntax media type (SEARCH_QUERY_UNQUERY). */
-export const UNQUERY_JSON = "application/vnd.unquery+json";
-/** UnQuery SQL syntax media type (SEARCH_QUERY_UNQUERY). */
-export const UNQUERY_SQL = "text/vnd.unquery.sql";
 
 /**
  * One entry of the Output Representation the Client accepts, already parsed by the Protocol adapter:

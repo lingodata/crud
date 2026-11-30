@@ -6,9 +6,8 @@ import {
   negotiateRepresentation,
   negotiateSpecs,
   parseSpecList,
-  UNQUERY_JSON,
-  UNQUERY_SQL,
 } from "../src/negotiation.ts";
+import { UNQUERY_JSON, UNQUERY_SQL } from "../src/query.ts";
 
 const { describe, test } = harness(import.meta.url);
 
