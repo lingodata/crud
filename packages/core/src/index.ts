@@ -26,3 +26,7 @@ export { isPaginationRequested, normalizePagination } from "./pagination.ts";
 export type { PaginationCaps, PaginationInput } from "./pagination.ts";
 export { assertValidId, createUuidV7, formatCompositeId, idKindOf, idOf, isSlug, isUuidBase64url, isUuidHex, matchesKind, parseCompositeId, setKey, stripKey, uuidBase64urlToHex, uuidHexToBase64url } from "./ids.ts";
 export { applyJsonPatch, applyMergePatch, assertKeyUnchanged, cloneValue, isPlainObject } from "./patch.ts";
+export { formatFieldList, parseFieldList } from "./field-list.ts";
+export type { FieldListItem, FieldListOptions } from "./field-list.ts";
+export { applyProjection, keyPaths, normalizeProjection, samePath } from "./projection.ts";
+export { compareResources, compareSortValues, getPath, sortKeys } from "./sorting.ts";
