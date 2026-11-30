@@ -1,0 +1,53 @@
+{
+  "name": "@crud-api/memory",
+  "version": "0.1.0",
+  "description": "In-memory provider for the CRUD API reference implementation. Only for tests, examples and prototypes: no persistence",
+  "keywords": [
+    "crud",
+    "api",
+    "memory",
+    "provider",
+    "testing",
+    "lingodata"
+  ],
+  "homepage": "https://lingodata.3gr.am/crud/",
+  "bugs": {
+    "url": "https://github.com/lingodata/crud/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lingodata/crud.git",
+    "directory": "packages/memory"
+  },
+  "license": "Apache-2.0",
+  "author": "Gustavo Gondim",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "@crud-api/source": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@crud-api/core": "workspace:^",
+    "@unquery/core": "^0.1.1"
+  },
+  "peerDependencies": {
+    "@ecson/core": "^0.1.1"
+  }
+}
