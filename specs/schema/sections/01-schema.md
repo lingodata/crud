@@ -375,7 +375,9 @@ requirement: MUST
 text: >
   When the Data source has its own schema, writing a schema MUST change
   the schema of the Data source accordingly. Both changes MUST happen, or
-  neither.
+  neither. A Server that cannot guarantee this for the Collection, for
+  example because schema changes in the Data source are not transactional,
+  MUST fail with the `UNSUPPORTED` error before changing either.
 ```
 
 ```yaml rule
