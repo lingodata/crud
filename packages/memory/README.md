@@ -1,5 +1,64 @@
 # Only for tests, examples and prototypes: no persistence
 
-`@crud-api/memory` is the in-memory provider of the CRUD API reference implementation. It keeps every Resource in the process memory and loses all data when the process ends: use it for tests, examples and prototypes, never to keep real data. It implements the whole provider contract of `@crud-api/core`, so it also serves as the reference the other providers are compared against. This package is a skeleton: the provider arrives in the next tasks, and for now it only exports the conformance declaration.
+`@crud-api/memory` is the in-memory provider of the CRUD API reference implementation. It keeps every Resource in JavaScript maps inside the process, so **all data is lost when the process ends**: use it for tests, examples and prototypes, never to keep real data. It implements the whole provider contract of `@crud-api/core` (primitives, transactions, system Collections, the testing harness) and serves as the reference the other providers are compared against.
 
 ESM only, requires Node 24 or later (also runs on Bun and Deno). Apache-2.0.
+
+## Usage
+
+```ts
+import { createCrudServer } from "@crud-api/core";
+import { createMemoryProvider } from "@crud-api/memory";
+
+const provider = createMemoryProvider({ collections: { books: {} } });
+provider.testing.seed("books", [{ _id: "dune", title: "Dune", year: 1965 }]);
+
+const server = createCrudServer({ provider });
+const result = await server.execute({ operation: "get", collection: "books", id: "dune" });
+```
+
+`createMemoryProvider(options?)` returns a provider with a `testing` harness: `seed(collection, resources, info?)` creates or fills a Collection (an existing ID is replaced; `info` sets `key`, `atomic`, `idKinds`), and `snapshot(collection)` returns copies of its Resources in insertion order (`undefined` when the Collection does not exist).
+
+How it works:
+
+- Filtering evaluates the UnQuery filter over the whole Collection with `createMatcher` from `@unquery/core`, so it is exact by construction. A real provider must translate filters to its data source instead.
+- Sorting uses the comparator of `@crud-api/core` (null and missing lowest, the Base total order of types).
+- Pages are offsets, or cursors: an opaque base64url token of the next offset.
+- Values are stored as host values (`Date`, `bigint`, `Set`, ...), copied on the way in and out. A value whose ECSON tag is not in `nativeTypes` is stored in its plain JSON form and reported with a `TYPE_DOWNGRADED` Warning.
+- `transaction` is copy-on-write: the callback works on a copy of the maps, swapped in when it resolves and discarded when it throws. A write committed outside a transaction while it runs makes the transaction fail (rolled back) instead of being lost.
+- `insert` writes all of its Resources or none: an ID already stored (or repeated) fails with `CONFLICT` before anything is written.
+- System Collections (names starting with `@` or containing `/@`, such as `@schema`, `@operations`, `orders/@views`) always exist when `systemCollections` is true and are created on their first write. Nothing is used as system storage unless the server is given this provider explicitly.
+
+## Options
+
+Every capability can be toggled, so tests can reach each branch of the core:
+
+- `name`: provider name, default `memory`.
+- `transactions`: the `transaction` method exists, default true.
+- `count`: Matched Count on `find`, default true.
+- `offset`: offset pages, default true.
+- `cursor`: cursor pages, default true.
+- `maxLimit`: the largest page served, default none. A page above it (or without a limit) is a programming error of the caller (`RangeError`); the provider never truncates silently.
+- `defaultLimit`: the page size suggested when the Client sends none, default none.
+- `clientIds`: Client IDs accepted, default true.
+- `generator`: who generates new IDs, `core` (default; every inserted Resource must have an ID) or `provider` (sequential numeric strings `"1"`, `"2"`, ... per Collection).
+- `idKinds`: Client ID kinds, default `["uuid-hex", "uuid-base64url", "slug"]`.
+- `nativeTypes`: ECSON tags stored natively (such as `["$date", "$bigint"]`), or `"all"` (default).
+- `implicitCollections`: Collections created on the first `create`, default false. `createCollection` is always available for explicit creation.
+- `systemCollections`: system Collections accepted, default true.
+- `sortFields`: sorting by Fields, default true.
+- `sortNullsLowest`: null and missing sorted lowest, default true.
+- `projection`: projection pushed down to `find` and `findByIds`, default false (full copies; the core applies the projection either way).
+- `lateWarnings`: `TYPE_DOWNGRADED` reported by `execute` after writing instead of `prepare`, default false.
+- `operators`: UnQuery operators declared, default every operator of the evaluator (`evaluatorOperators`).
+- `queryFormats` and `nativeQuery`: native Search Query formats declared, with the function that translates their text into an UnQuery filter (inside `prepare`), default none.
+- `collections`: Collections that exist from the start, empty, each with an optional `key`, `atomic` and `idKinds`.
+- `failWrites(request, resource)`: returns a `CrudError` to make that Resource's write fail, to simulate partial writes. An `insert` checks every Resource before writing any.
+
+## Conformance
+
+`conformance` declares the CRUD Base specification `0.2.0` with the ten Base operations (`get`, `list`, `create`, `clone`, `patchById`, `patchByQuery`, `replaceById`, `replaceByQuery`, `deleteById`, `deleteByQuery`) and no extension.
+
+```ts
+import { conformance } from "@crud-api/memory";
+```
