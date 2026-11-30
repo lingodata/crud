@@ -21,6 +21,22 @@ Each spec lives in `specs/<name>/` (Markdown + YAML, one file per section in `se
 
 Rule format: ` ```yaml rule ` blocks with `code`, `requirement` (RFC 2119 and RFC 8174 keywords) and `text`.
 
+## Reference implementation
+
+TypeScript packages in `packages/` (Bun workspaces, ESM, Node 24, Bun and Deno), published under the npm scope `@crud-api`:
+
+- `@crud-api/core`: data model, `createCrudServer` engine, provider contract, negotiation, field lists, projection, sorting, pagination, JSON Patch and JSON Merge Patch, Resource IDs, errors, Warnings and the strict policy.
+- `@crud-api/memory`: in-memory provider, only for tests, examples and prototypes (no persistence).
+
+Conformance vectors in the family's common format live in `conformance/` ([coverage report](conformance/COVERAGE.md)). Decisions: [`docs/decisions.md`](docs/decisions.md); problems found in the specs: [`docs/spec-issues.md`](docs/spec-issues.md). Design: [`docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md`](docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md).
+
+```sh
+bun install
+bun run build && bun run typecheck
+bun run test:node && bun run test:bun && bun run test:deno
+bun run conformance && bun run coverage:check
+```
+
 ## License
 
 Apache 2.0. Copyright 2026 Gustavo Gondim. See [LICENSE](LICENSE).
