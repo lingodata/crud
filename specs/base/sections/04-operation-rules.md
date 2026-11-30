@@ -120,6 +120,41 @@ text: >
 ```
 
 ```yaml rule
+code: SORTING_TYPES
+requirement: MUST
+text: >
+  When the sorted Field has values of different types, the Server MUST
+  order the types in this ascending order: `null` and missing Fields
+  (`SORTING_NULLS`); numbers (JSON numbers and the ECSON `$number`,
+  `$bigint` and `$numberDecimal` types, compared by numeric value, where
+  equal values are equal for sorting); strings; objects; arrays; `$bytes`;
+  `$oid`; booleans; `$date`; `$instant`; `$zoneddatetime`;
+  `$plaindatetime`; `$plaindate`; `$plaintime`; `$plainyearmonth`;
+  `$duration`; and then any other ECSON type, ordered by tag.
+```
+
+```yaml rule
+code: SORTING_SAME_TYPE
+requirement: MUST
+text: >
+  Values of the same type MUST be ordered as
+  [UnQuery](https://github.com/lingodata/unquery) orders them for range
+  operators (UnQuery section 1.3.1: `ORDER_TYPES`, `ORDER_TEMPORAL`,
+  `ORDER_STRINGS`, `EQUALITY_DECIMAL`), with `false` before `true`. Values
+  that UnQuery does not order (UnQuery `ORDER_UNORDERABLE`, such as `NaN`
+  or an invalid `$date`) MUST come first within their type. Arrays MUST be
+  compared element by element with these rules, an array that is a prefix
+  of another coming first. Objects, values of the types after `$duration`
+  and values that UnQuery does not order MUST be compared among themselves
+  by their ECSON canonical serialization (ECSON `CANONICAL_JCS`), by
+  Unicode code point.
+```
+
+:::note[Rationale]
+A total order makes the same `list` return the same Resources in the same order on every Server, whatever the Data source. Within a type, it is the order of UnQuery, so that sorting agrees with range filters. Between types, it follows the BSON comparison order of MongoDB where the types exist there (null, numbers, strings, objects, arrays, binary data, ObjectId, booleans, dates), so that schemaless Data sources that keep several types in one Field can sort natively; MongoDB orders arrays by their lowest or highest element instead, so its Providers sort arrays as specified here. Data sources with typed columns never have values of different types in one Field. Numbers are compared across their types by value, as MongoDB and SQL numeric columns do, although UnQuery filters never match a value of one numeric type with an operand of another (UnQuery `NO_COERCION`).
+:::
+
+```yaml rule
 code: SORTING_DEFAULT
 requirement: SHOULD
 text: >
@@ -129,7 +164,7 @@ text: >
 ```
 
 :::note
-The order between values of different types is implementation-defined. With UUIDv7 Resource IDs in `uuid-hex` format (`ID_UUID`), sorting by Resource ID is equivalent to sorting by creation time. Providers for SQL Data sources implement `SORTING_NULLS` with `NULLS FIRST` (ascending) and `NULLS LAST` (descending).
+With UUIDv7 Resource IDs in `uuid-hex` format (`ID_UUID`), sorting by Resource ID is equivalent to sorting by creation time. Providers for SQL Data sources implement `SORTING_NULLS` with `NULLS FIRST` (ascending) and `NULLS LAST` (descending).
 :::
 
 ### 4.2.4 Pagination Parameters
