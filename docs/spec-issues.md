@@ -52,3 +52,31 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the rule does not say what to do with representation names the Server does not know, or with preference weights outside 0 to 1 (Protocol-independent part).
 - **Interpretation:** unknown names are not acceptable; weights are compared as given.
 - **Proposal:** none needed for the Base (Protocols parse their own syntax); noted for the HTTP phase (`HTTP_ACCEPT_WEIGHT`).
+
+## S08 Sorting by a path that crosses an array
+
+- **Rule:** `SORTING_FIELD_LIST`, `SORTING_TYPES` (Base 4.2.3).
+- **Problem:** under UnQuery `PATH_ARRAYS` a path through an array has several candidates; the Base does not say which one sorts (MongoDB uses the lowest or the highest element).
+- **Interpretation:** such a path gives a missing value, which sorts as `null`.
+- **Proposal:** define it (for example, as missing, or as the MongoDB minimum and maximum).
+
+## S09 Types SORTING_TYPES does not place
+
+- **Rule:** `SORTING_TYPES`.
+- **Problem:** `$undefined` is neither listed nor clearly "missing"; the Rationale says the order follows BSON for "binary data", but only `$bytes` is listed, so BSON `$binary` falls under "other types by tag"; "compared by numeric value" does not say whether a double counts by its exact binary value or by its shortest decimal text.
+- **Interpretation:** `$undefined` sorts as missing (UnQuery NULL_UNDEFINED); `$binary` is another type, ordered by tag; numbers compare by exact value (as MongoDB), so the double `0.1` is greater than the decimal `0.1`.
+- **Proposal:** list `$undefined` with `null`, say whether `$binary` ranks with `$bytes`, and state the exact-value comparison.
+
+## S10 Canonical order of objects
+
+- **Rule:** `SORTING_SAME_TYPE`.
+- **Problem (observation):** comparing canonical texts by code point puts `{}` after every non-empty object and `{"a":1,"b":0}` before `{"a":1}`, and numbers inside objects and sets follow text order (`{"$set":[10]}` before `{"$set":[2]}`). It is well defined but surprising.
+- **Interpretation:** the literal rule.
+- **Proposal:** an example in the spec.
+
+## S11 Quoting in other forms of field lists
+
+- **Rule:** `FIELD_LIST_TEXT`.
+- **Problem:** "Protocols MAY use other forms, such as JSON arrays, with the same meaning" does not say whether the quoting rules apply inside each element.
+- **Interpretation:** the `-` modifier and the quoting of a leading `-` apply; an unquoted `,` is allowed inside an element.
+- **Proposal:** say so.
