@@ -1,5 +1,68 @@
 # @crud-api/core
 
-Core of the **CRUD API** reference implementation: the data model, the `createCrudServer` engine, the provider contract, field lists, projection, sorting, pagination, patch engines, negotiation and the conformance declaration. It knows no data source and does no I/O; providers (such as `@crud-api/memory`) and protocol adapters plug into it. This package is a skeleton: the modules arrive in the next tasks, and for now it only exports the conformance declaration.
+Core of the **CRUD API** reference implementation: the data model, the `createCrudServer` engine, the provider contract, field lists, projection, sorting, pagination, patch engines, negotiation, Warnings and the strict policy, and the conformance declaration. It knows no data source and does no I/O; providers (such as `@crud-api/memory`) and protocol adapters plug into it.
 
 ESM only, requires Node 24 or later (also runs on Bun and Deno). Apache-2.0.
+
+## Usage
+
+```ts
+import { createCrudServer } from "@crud-api/core";
+import { createMemoryProvider } from "@crud-api/memory";
+
+const server = createCrudServer({ provider: createMemoryProvider({ implicitCollections: true }) });
+
+const created = await server.execute({ operation: "create", collection: "orders", resources: [{ total: 10 }, { total: 25 }] });
+const page = await server.execute({
+  operation: "list",
+  collection: "orders",
+  query: { format: "text/vnd.unquery.sql", text: "total > 15" },
+  params: { sort: "-total", limit: 20 },
+});
+if (page.ok) console.log(page.resources, page.meta.matchedCount);
+else console.log(page.error.code, page.error.message);
+```
+
+`execute` never throws for an operation that fails: it returns `{ ok: false, error, meta }`, where `error` is a `CrudError` (Base error codes, `toProblemDetails` for RFC 9457) and `meta` still carries the negotiated specification versions, representation, Correlation ID, Warnings and, for writes, the Modified Count. `createCrudServer` throws when the configuration is invalid (an extension enabled twice or missing a required extension, a reused Base code, an extension that needs system storage without one).
+
+## The engine
+
+An `OperationRequest` is protocol-neutral: `operation` (one of the ten Base operations), `collection`, the Subject (`id`, `resources`, `resource`, `patch`, `newId`, `query`), `params` (`fields`, `sort`, `page`, `offset`, `cursor`, `limit`, `expectMatch`, `denyUpsert`, `custom`) and `meta` (`accept`, `returnPreference`, `strict`, `require`, `correlationId`, `principal`). Values are host values of the ECSON model; the core converts nothing and never serializes.
+
+Each operation goes through the steps of the design, and the first failure stops it:
+
+1. specification versions (`META_CRUD_RANGE_MATCH`);
+2. Output representation and Search Query format (`META_RES_PREFERENCE`, `META_RES_FALLBACK`);
+3. the `authorize` hook (`ACCESS_DENIED`);
+4. the Collection (`COLLECTION_SLUG`, `COLLECTION_NOT_FOUND`, `COLLECTION_CREATE_IMPLICIT`);
+5. the operation;
+6. Parameters: field lists, sorting (`SORTING_NULLS`), pagination with the smaller maximum of server and provider, unknown Parameters reported as `PARAM_IGNORED`;
+7. the Subject: Resource IDs, Field names, reserved Fields (`_meta` without Metadata is dropped with `FIELD_IGNORED`), Client IDs (`RES_NO_IDS`), patch well-formedness;
+8. the Search Query, parsed with UnQuery and checked against the provider's operators;
+9. extension hooks (`beforeWrite`, `afterRead`);
+10. the write policy (`WRITE_ATOMIC_STRICT`, `WRITE_STRICT_LATE_WARNINGS`);
+11. `prepare` of every primitive, then the strict policy on every Warning collected so far.
+
+Only then does anything get written. Reads and writes are composed from provider primitives (`find`, `findByIds`, `insert`, `replace`, `remove`): writes by query read the exact matched set once and write each Resource by ID, never re-running the filter. Writes on several Resources run in `provider.transaction()` when the provider has one (all or nothing); without it they are partial in lenient mode (each failure becomes `WRITE_FAILED`) and fail with `UNSUPPORTED` before writing under the strict preference, unless it allows `WRITE_FAILED`.
+
+### Options
+
+- `provider`: the data provider.
+- `system`: the system storage of extensions such as Schema, Views and Async; by default the data provider when it declares `systemCollections`, otherwise none.
+- `extensions`: extension objects (`name`, `spec`, `versions`, `requires`, `needsSystemStorage`, `reservedFields`, `reservedCollections`, `errorCodes`, `warningCodes`, `beforeWrite`, `afterRead`).
+- `specs`: specifications and versions declared (default `{ base: ["0.2.0"] }`, plus each extension's).
+- `representations`: Output representations (default `["ecson", "json"]`).
+- `limits`: `maxLimit`, `defaultLimit` and UnQuery `query` limits.
+- `clock`, `random`: injected time and random source (defaults `Date.now` and `crypto.getRandomValues`), used for UUIDv7 Resource IDs and Correlation IDs.
+- `generateId`: replaces the UUIDv7 generator for new Resource IDs.
+- `authorize`: returns false to refuse an operation.
+- `customParams`: Custom Parameters the server recognizes.
+- `onError`: receives the original of every `INTERNAL` error, which never reaches the Client.
+
+## Providers
+
+A provider implements `Provider` (`capabilities`, `collection`, `createCollection`, `prepare`, `execute`, `transaction`, `testing`). `prepare` is pure and synchronous: it translates a primitive and reports the Warnings that depend only on the input, so that the core can fail before writing. Capabilities declare what the provider can do exactly (operators, pagination, sorting, counts, transactions, ID kinds, native types, implicit and system Collections, `lateWarnings`); the core rejects anything outside them.
+
+## Conformance
+
+`conformance` declares the CRUD Base specification `0.2.0` with its ten operations and no extension.
