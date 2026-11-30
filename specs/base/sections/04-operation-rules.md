@@ -301,7 +301,11 @@ requirement: MUST
 text: >
   The Client MUST send the Resource ID of the source Resource. The Client
   MAY also send a patch (as in `SUB_JSON_PATCH` and `SUB_MERGE_PATCH`) to
-  apply to the copy, and MAY send the Resource ID of the copy.
+  apply to the copy, and MAY send the Resource ID of the copy, by setting
+  it in the patch or as the Protocol defines. Setting the Resource ID in
+  the patch is an exception to `PATCH_NO_ID`. When the Client sends it
+  both ways with different values, the Server MUST fail with the
+  `INVALID_INPUT` error.
 ```
 
 ```yaml rule
@@ -310,7 +314,8 @@ requirement: MUST
 text: >
   The Server MUST create a new Resource in the same Collection with the
   Fields of the source Resource, apply the patch if one was sent, and
-  assign it a new Resource ID (or the one sent by the Client). Reserved
+  assign it the Resource ID sent by the Client or, without one, a new
+  Resource ID, generated as in `create`. Reserved
   Fields defined by extensions follow the rules of each extension.
 ```
 
@@ -365,6 +370,16 @@ text: >
 A JSON Merge Patch is a partial Resource with the new values, for example `{ "name": "Ana", "nickname": null }`. In a Merge Patch, `null` removes the Field, so a Field cannot be set to `null`; a JSON Patch with a `replace` operation can.
 :::
 
+```yaml rule
+code: PATCH_NO_ID
+requirement: MUST
+text: >
+  A patch MUST NOT change the Resource ID of the patched Resource (`_id`,
+  or any Field of a composite key, section 3.1.3). The Server MUST fail
+  with the `INVALID_PATCH` error for a patch that does, except in `clone`
+  (`SUB_CLONE`).
+```
+
 ```yaml rule-ref
 code: RES_RESOURCES_WRITTEN
 ```
@@ -393,6 +408,10 @@ code: SUB_JSON_PATCH
 
 ```yaml rule-ref
 code: SUB_MERGE_PATCH
+```
+
+```yaml rule-ref
+code: PATCH_NO_ID
 ```
 
 ```yaml rule-ref

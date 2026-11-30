@@ -122,8 +122,21 @@ text: >
   Patch ([RFC 6902](https://www.rfc-editor.org/rfc/rfc6902), `application/json-patch+json`)
   or a JSON Merge Patch ([RFC 7396](https://www.rfc-editor.org/rfc/rfc7396),
   `application/merge-patch+json`), and MUST respond with `201 Created` and
-  a `Location` header with the URL of the copy.
+  a `Location` header with the URL of the copy. The patch MAY set `_id`
+  (or the Fields of a composite key) to choose the Resource ID of the copy
+  (Base `SUB_CLONE`, an exception to Base `PATCH_NO_ID`); without it, the
+  Server generates the Resource ID as in a `create`.
 ```
+
+:::tip[Example]
+```http
+POST /@schema/customers/clone
+Content-Type: application/merge-patch+json
+
+{ "_id": "suppliers" }
+```
+copies the schema of `customers` to `suppliers`, as Schema `SCHEMA_CLONE_ID` requires.
+:::
 
 ## 2.5 Managing Views
 
