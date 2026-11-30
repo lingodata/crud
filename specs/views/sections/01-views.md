@@ -1,0 +1,346 @@
+---
+spec: views
+section: "1"
+title: Views
+reviewed: 2026-11-30
+---
+
+# 1. Views
+
+The **Views** extension defines Views (also called saved queries): named queries stored on the Server and executed by Clients. It is optional: Servers that do not implement it are not required to follow any rule in this document.
+
+This extension requires the Base Specification `^0.2.0` and the Schema extension `^0.1.0` (and, through it, the Metadata extension `^0.1.0`).
+
+A View is a "CRUD inside the CRUD": it has an identifier (its name), content (its definition) and a lifecycle of its own (created, modified and deleted). Views are managed with the operations of the Base Specification, as Resources of a reserved Collection, and executed with the `listByView` operation.
+
+## 1.1 The `@views` Collections
+
+```yaml rule
+code: VIEW_COLLECTION
+requirement: MUST
+text: >
+  For each Collection, the Server MUST expose its Views as Resources of a
+  reserved Collection named `@views`, attached to that Collection, whose
+  Resource IDs are the View names. Every operation of the Base
+  Specification that the Server supports on Views MUST apply to `@views`,
+  as specified in this document.
+```
+
+:::note
+Each Protocol defines how the `@views` Collection of a Collection is addressed, for example `/orders/@views` in HTTP. Slugs never contain `@` (Base `COLLECTION_SLUG`), so `@views` cannot be the name of another Collection.
+:::
+
+```yaml rule
+code: VIEW_SLUG
+requirement: MUST
+text: >
+  Views of the same Collection MUST be uniquely identified by
+  [Slugs](/base/terminology/#26-general-terminology).
+```
+
+```yaml rule
+code: VIEW_ID_CONFLICT
+requirement: MUST
+text: >
+  A View name MUST NOT be equal to a Resource ID of the same Collection.
+  The Server MUST fail with the `CONFLICT` error when creating a View whose
+  name is an existing Resource ID, or a Resource whose Resource ID is an
+  existing View name.
+```
+
+:::note[Rationale]
+Protocols may address Views and Resources with the same path pattern (for example, HTTP `GET /users/active`, where `active` is a View). Forbidding equal names keeps every Resource reachable. With UUIDv7 Resource IDs, collisions are practically impossible.
+:::
+
+```yaml rule
+code: VIEW_READ
+requirement: MUST
+text: >
+  The Server MUST support `get` and `list` on `@views`.
+```
+
+```yaml rule
+code: VIEW_WRITE_UNSUPPORTED
+requirement: MUST
+text: >
+  A write operation on `@views` that the Server cannot perform, for
+  example on a View defined in its configuration, MUST fail with the
+  `UNSUPPORTED` error.
+```
+
+:::note
+A Provider may store Views in the Data source itself, when the Data source has views of its own: for example a PostgreSQL view (`CREATE VIEW`) or a MongoDB view (`db.createView`) for a View without parameters.
+:::
+
+## 1.2 View Resources
+
+:::tip[Example]
+```json
+{
+  "_id": "sales-by-month",
+  "description": "Paid orders per month of a year, optionally of one month",
+  "queryFormat": "application/sql",
+  "query": "SELECT date_trunc('month', created_at) AS month, count(*) AS orders, sum(total) AS total FROM orders WHERE status = 'paid' AND extract(year FROM created_at) = {{year}}{{#month}} AND extract(month FROM created_at) = {{month}}{{/month}} GROUP BY 1",
+  "sort": "month",
+  "params": {
+    "type": "object",
+    "properties": {
+      "year": { "type": "integer" },
+      "month": { "type": "integer", "minimum": 1, "maximum": 12 }
+    },
+    "required": ["year"]
+  },
+  "schema": {
+    "type": "object",
+    "properties": {
+      "month": { "type": "string", "format": "date-time", "estype": "date" },
+      "orders": { "type": "integer" },
+      "total": { "type": "number" }
+    }
+  },
+  "_meta": { "version": 2 }
+}
+```
+:::
+
+```yaml rule
+code: VIEW_RESOURCE_FIELDS
+requirement: MUST
+text: >
+  A View Resource MUST have the Field `_id`, with the View name, and MAY
+  have the Fields `description`, `query`, `queryFormat`, `sort`, `fields`,
+  `params` and `schema`, as specified in this section, besides `_meta`
+  (Metadata extension).
+```
+
+```yaml rule
+code: VIEW_QUERY
+requirement: MUST
+text: >
+  `query` MUST be a Search Query in a format that `list` accepts (Base
+  `SEARCH_QUERY_UNQUERY` and `SEARCH_QUERY_FORMATS`), including the native
+  query language of the Data source, written as a template (section 1.3).
+  A View without `query` matches every Resource of the Collection, as
+  `list` without a Search Query.
+```
+
+```yaml rule
+code: VIEW_QUERY_FORMAT
+requirement: MUST
+text: >
+  `queryFormat` MUST be the media type of the format of `query`. It MUST be
+  present when `query` is a string, and defaults to the UnQuery JSON syntax
+  (`application/vnd.unquery+json`) when `query` is an object. The Server
+  MUST fail with the `NEGOTIATION` error when it does not support the
+  format.
+```
+
+```yaml rule
+code: VIEW_SORT_FIELDS
+requirement: MUST
+text: >
+  `sort` and `fields` MUST be field lists (Base section 3.3.1), applied as
+  the Sorting and Projection Parameters of `list`.
+```
+
+```yaml rule
+code: VIEW_PARAMS
+requirement: MUST
+text: >
+  `params` MUST be a JSON Schema of type `object`, in the format of the
+  Schema extension (Schema `SCHEMA_DIALECT` and section 1.4), with one
+  property per parameter. Parameter names MUST be
+  [Slugs](/base/terminology/#26-general-terminology). `required` lists the required
+  parameters, and `default` gives the value of an omitted parameter.
+```
+
+```yaml rule
+code: VIEW_SCHEMA
+requirement: MAY
+text: >
+  `schema` MAY describe each item of the Result of the View, as a JSON
+  Schema in the format of the Schema extension. It is a hint for Clients:
+  the Server MUST NOT fail an execution because an item does not conform
+  to it.
+```
+
+:::note[Rationale]
+A View may return items with other Fields than the Resources of its Collection, such as totals, so it has its own schema. The schema of the Collection (Schema extension) describes its Resources, not the Result of its Views.
+:::
+
+```yaml rule
+code: VIEW_DEFINITION_VALIDATE
+requirement: MUST
+text: >
+  When a View is written, the Server MUST validate `params` and `schema`
+  against the meta-schema of their dialect and the vocabulary of the
+  Schema extension (Schema `SCHEMA_META_SCHEMA`), and MUST fail with the
+  `INVALID_INPUT` error when they are invalid.
+```
+
+## 1.3 Templates
+
+A View is executed with the values of its parameters, which the Server inserts into `query` before running it. Templates follow [Mustache](https://github.com/mustache/spec), as specified by the Mustache specification, with one difference: values are encoded for the query format instead of being escaped as HTML.
+
+```yaml rule
+code: VIEW_TEMPLATE
+requirement: MUST
+text: >
+  When `query` is a string, it MUST be a Mustache template, which the
+  Server MUST render with the parameter values as data before executing
+  the query.
+```
+
+```yaml rule
+code: VIEW_TEMPLATE_ENCODING
+requirement: MUST
+text: >
+  Every interpolation tag, including the unescaped forms `{{{name}}}` and
+  `{{&name}}`, MUST insert the value encoded for `queryFormat` instead of
+  HTML-escaped: as a JSON value for the UnQuery JSON syntax, as a literal
+  for the UnQuery SQL syntax, and as a parameter bound by the Data source
+  when it supports bound parameters. The Server MUST NOT insert a value as
+  raw text.
+```
+
+:::caution[Injection]
+Parameter values come from Clients. Encoding them for the query format, or binding them as parameters of the Data source, is what prevents them from changing the query. Mustache libraries let implementations replace the HTML escape function for non-HTML formats.
+:::
+
+```yaml rule
+code: VIEW_TEMPLATE_OBJECT
+requirement: MUST
+text: >
+  When `query` is an object (UnQuery JSON syntax), each string that is
+  exactly an interpolation tag, such as `"{{year}}"`, MUST be replaced by
+  the parameter value with its type. Other strings MUST NOT be treated as
+  templates.
+```
+
+:::tip[Example]
+| `query` | With `year: 2026` and without `month` |
+|---|---|
+| `{ "year": "{{year}}", "status": "paid" }` | `{ "year": 2026, "status": "paid" }` |
+| `"year = {{year}}{{#month}} AND month = {{month}}{{/month}}"` (UnQuery SQL) | `year = 2026` |
+:::
+
+:::note
+Sections (`{{#name}}...{{/name}}`) include their content only when the parameter is set and not false, and repeat it for each item of a list; inverted sections (`{{^name}}...{{/name}}`) include their content only when the parameter is missing or false. Partials have no source in a View: as the Mustache specification defines, a missing partial renders as an empty string.
+:::
+
+## 1.4 Execution: operation `listByView`
+
+`listByView` is an operation of the `list` verb whose Subject is a View name.
+
+```yaml rule
+code: SUB_VIEW
+requirement: MUST
+text: >
+  The Subject MUST include a View name as specified in section 1.1.
+```
+
+```yaml rule
+code: SUB_SEARCH_QUERY_COMBO
+requirement: MAY
+text: >
+  The Subject MAY also include a Search Query, combined with the View as
+  specified in `VIEW_COMBO_QUERY`, and the values of the View parameters.
+```
+
+```yaml rule
+code: RES_VIEW_NOT_FOUND
+requirement: MUST
+text: >
+  If the View does not exist, the Server MUST fail the operation with the
+  `NOT_FOUND` error, with the `view` target.
+```
+
+```yaml rule
+code: VIEW_PARAMS_VALIDATE
+requirement: MUST
+text: >
+  The Server MUST validate the parameter values against `params`, after
+  applying the `default` values, and MUST fail with the `INVALID_INPUT`
+  error when the Client supplies a parameter the View does not declare,
+  omits a required parameter, or supplies an invalid value.
+```
+
+```yaml rule
+code: VIEW_PARAMS_CONVERT
+requirement: MUST
+text: >
+  Parameter values MUST be converted as specified by Schema
+  `SCHEMA_VALUE_CONVERSION` and `SCHEMA_VALUE_NO_ESTYPE`, using the
+  `params` schema.
+```
+
+The Result follows the Base rules for `list` (`RES_RESOURCES_FOUND`, `RES_NO_RESULTS`), and accepts the pagination, projection, sorting and custom Parameters of `list`, combined with the View as follows.
+
+```yaml rule
+code: VIEW_COMBO_QUERY
+requirement: MAY
+text: >
+  A View MAY be combined with a Search Query. When combined, the Server
+  MUST apply the Search Query to the items that the View returns, so that
+  it only narrows the Result of the View.
+```
+
+```yaml rule
+code: VIEW_COMBO_FIELDS
+requirement: MUST
+text: >
+  A Projection Parameter sent by the Client MUST only narrow the `fields`
+  of the View: the Result has the Fields present in both.
+```
+
+```yaml rule
+code: VIEW_COMBO_SORT
+requirement: MUST
+text: >
+  A Sorting Parameter sent by the Client MUST be applied after the `sort`
+  of the View, to order items that the View considers equal.
+```
+
+```yaml rule
+code: VIEW_COMBO_UNSUPPORTED
+requirement: MUST
+text: >
+  A Server that cannot combine a Search Query, a Projection or a Sorting
+  Parameter with a View MUST fail with the `UNSUPPORTED` error.
+```
+
+:::note
+Pagination applies to the items after the combination. When the query of the View aggregates, a Search Query sent by the Client filters the aggregated items, as `HAVING` does in SQL.
+:::
+
+## 1.5 Aggregated results
+
+```yaml rule
+code: VIEW_AGGREGATED
+requirement: MAY
+text: >
+  The query of a View MAY aggregate, when its format allows it, and return
+  items computed from Resources, such as totals grouped by month, which
+  are not Resources. Rules that apply to Resources and Resource IDs (such
+  as `RES_WITH_IDS`) do not apply to items without a Resource ID.
+```
+
+:::tip[Example]
+The View `sales-by-month` of section 1.2, with the parameter `year: 2026`, returns items such as `{ "month": { "$date": "2026-11-01T00:00:00.000Z" }, "orders": 412, "total": 15230.0 }`, ready to feed a chart.
+:::
+
+:::note[Rationale]
+This extension defines no aggregation model: aggregation is written in the query itself, in the language of the Data source, such as `GROUP BY` with `date_trunc` in PostgreSQL or `$group` with `$dateTrunc` in MongoDB. This keeps Views independent of the Data source without imposing a new format. UnQuery only filters, so aggregated Views use a native query format.
+:::
+
+## 1.6 Errors
+
+This extension adds the `view` target to the `NOT_FOUND` error code of the Base Specification, and reports invalid View definitions and parameters with its `INVALID_INPUT` error code.
+
+:::note[Rationale]
+Views are a CRUD inside the CRUD, with their own identity, content and lifecycle, which not every Server needs, so they are an extension.
+:::
+
+## 1.7 Out of scope
+
+Materialized Views (stored results) and the presentation of Views (table, board, calendar, chart and other types of user interface) are left to future versions or extensions, such as a future `@ui` extension.

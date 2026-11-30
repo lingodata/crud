@@ -1,0 +1,173 @@
+---
+spec: mcp
+section: "2"
+title: Tools
+reviewed: 2026-11-30
+---
+
+# 2. Tools
+
+Each CRUD operation is an MCP tool. The tools are generic: the target Collection is an argument.
+
+```yaml rule
+code: MCP_TOOLS
+requirement: MUST
+text: >
+  Servers MUST expose each operation they support as the tool in the table
+  below, with the listed arguments. In `crud.patch`, `crud.replace` and
+  `crud.delete`, the Client MUST send either `id` (for the `ById`
+  operation) or `query` (for the `ByQuery` operation), and the Server MUST
+  fail with the `INVALID_INPUT` code when both or neither are sent.
+```
+
+| Tool | Operation | Arguments |
+|---|---|---|
+| `crud.get` | `get` | `collection`, `id`, `fields?`, `expand?` |
+| `crud.list` | `list` | `collection`, `query?`, `fields?`, `sort?`, `page?`, `limit?`, `offset?`, `cursor?`, `expand?` |
+| `crud.listByView` | `listByView` (Views) | `collection`, `view`, `viewParams?`, and the optional arguments of `crud.list` |
+| `crud.create` | `create` | `collection`, `resources` (a Resource or an array of Resources), `fields?` |
+| `crud.clone` | `clone` | `collection`, `id`, `patch?`, `patchFormat?`, `newId?` |
+| `crud.patch` | `patchById`, `patchByQuery` | `collection`, `id` or `query`, `patch`, `patchFormat?`, `expectMatch?`, `ifMatch?`, `fields?` |
+| `crud.replace` | `replaceById`, `replaceByQuery` | `collection`, `id` or `query`, `resource`, `expectMatch?`, `denyUpsert?`, `ifMatch?`, `fields?` |
+| `crud.delete` | `deleteById`, `deleteByQuery` | `collection`, `id` or `query`, `expectMatch?`, `ifMatch?` |
+
+```yaml rule
+code: MCP_TOOL_ANNOTATIONS
+requirement: SHOULD
+text: >
+  Tools SHOULD declare annotations: `readOnlyHint: true` for `crud.get`,
+  `crud.list` and `crud.listByView`; `destructiveHint: true` for
+  `crud.replace` and `crud.delete`; and `idempotentHint: true` for
+  `crud.replace` and `crud.delete`.
+```
+
+```yaml rule
+code: MCP_COLLECTION_TOOLS
+requirement: MAY
+text: >
+  Servers MAY also expose tools specific to a Collection (for example
+  `orders.list`), with the same arguments except `collection`.
+```
+
+## 2.1 Arguments
+
+```yaml rule
+code: MCP_ARGS_FORMATS
+requirement: MUST
+text: >
+  `query` MUST be an UnQuery filter: a JSON object in the JSON syntax, or
+  a string in the SQL syntax. `fields`, `sort` and `expand` MUST be field
+  lists (Base section 3.3.1), as strings or as arrays of field paths.
+  `patchFormat` MUST be `json-patch` (default) or `merge-patch`.
+```
+
+```yaml rule
+code: MCP_ARGS_ECSON
+requirement: MUST
+text: >
+  Resources, patches, View parameters and query operands in arguments MUST
+  be read as ECSON serializations.
+```
+
+:::note
+MCP has no content negotiation of the Resource Representation: arguments are read as ECSON, and results are sent in ECSON (Base `META_RES_FALLBACK`). ECSON is valid JSON, so MCP clients that do not know ECSON can read results, and they see typed values as small objects, such as `{ "$date": "2026-11-06T12:00:00.000Z" }`.
+:::
+
+```yaml rule
+code: MCP_ARGS_PRECONDITIONS
+requirement: MUST
+text: >
+  `expectMatch` (Base `PARAM_EXPECT_MATCH`), `denyUpsert` (Base
+  `PARAM_DENY_UPSERT`) and `ifMatch` (the expected `_meta.hash`, Metadata
+  `META_DOC_CONDITIONAL`) MUST fail without writing, with the
+  `EXPECT_MISMATCH`, `UPSERT_DENIED` and `PRECONDITION_FAILED` codes
+  respectively.
+```
+
+## 2.2 Results
+
+```yaml rule
+code: MCP_RESULT_STRUCTURED
+requirement: MUST
+text: >
+  The Result MUST be returned in `structuredContent` without envelopes:
+  the Resource for `crud.get`, an array of Resources (or of rows, for
+  aggregated Views) for `crud.list` and `crud.listByView`, the written
+  Resources for writes with the `representation` preference, and `null`
+  otherwise. `content` SHOULD include a text item with the same value
+  serialized as ECSON.
+```
+
+:::tip[Example]
+```json
+{ "jsonrpc": "2.0", "id": 7,
+  "method": "tools/call",
+  "params": { "name": "crud.list",
+    "arguments": { "collection": "orders",
+      "query": { "status": "paid", "total": { "@gte": 100 } },
+      "sort": "-createdAt", "limit": 2 } } }
+
+{ "jsonrpc": "2.0", "id": 7,
+  "result": { "resultType": "complete", "isError": false,
+    "structuredContent": [
+      { "_id": "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90", "status": "paid", "total": 250 },
+      { "_id": "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a91", "status": "paid", "total": 120 } ],
+    "content": [{ "type": "text", "text": "[{\"_id\":\"0190a5f2-...\", ...}]" }],
+    "_meta": { "dev.lingodata/crud.matchedCount": 37, "dev.lingodata/crud.nextCursor": "eyJwIjoyfQ" } } }
+```
+:::
+
+:::note[Rationale]
+MCP clients, such as AI applications, invoke tools, and many SDKs reject unknown methods, so tools make the CRUD API usable by any MCP client. MCP `2026-07-28` allows any JSON value in `structuredContent`, so results need no envelope.
+:::
+
+:::note
+Discovering which Collections a Server exposes is defined by the Schema extension (`crud.list` on `@schema`, section 6).
+:::
+
+## 2.3 Views
+
+:::caution[Requires the Views extension]
+The rules below apply only to Servers that support the [Views extension](/views/views/) (`views ^0.1.0`).
+:::
+
+```yaml rule
+code: MCP_VIEWS_COLLECTION
+requirement: MUST
+text: >
+  The tools of section 2 MUST accept `<collection>/@views` as the
+  `collection` argument, for the `@views` Collection of `<collection>`
+  (Views `VIEW_COLLECTION`), with the View name as `id`.
+```
+
+```yaml rule
+code: MCP_VIEWS_TOOLS
+requirement: MAY
+text: >
+  Servers MAY also expose the tools `crud.views.get`, `crud.views.list`,
+  `crud.views.create`, `crud.views.clone`, `crud.views.patch`,
+  `crud.views.replace` and `crud.views.delete`, equivalent to the tools of
+  section 2 with `collection: "<collection>/@views"`, whose
+  `collection` argument is the Collection of the Views.
+```
+
+```yaml rule
+code: MCP_VIEW_TOOLS
+requirement: MAY
+text: >
+  Servers MAY expose a tool for each View (for example
+  `orders.sales-by-month`), equivalent to `crud.listByView` for that View,
+  whose `inputSchema` has the View parameters as described by `params`,
+  besides the optional arguments of `crud.list`. Such tools MUST NOT
+  declare an `outputSchema`.
+```
+
+:::note[Rationale]
+The `schema` of a View is a hint that the Server does not validate (Views `VIEW_SCHEMA`), and MCP requires tool results to conform to the `outputSchema` when one is declared. A tool per View lets AI applications see each saved report as a tool with typed parameters.
+:::
+
+:::tip[Example]
+```json
+{ "name": "crud.list", "arguments": { "collection": "orders/@views", "fields": "_id,description" } }
+```
+:::

@@ -1,0 +1,199 @@
+---
+spec: http
+section: "2"
+title: Endpoints
+reviewed: 2026-11-30
+---
+
+# 2. Endpoints
+
+Each operation of the Base Specification and of the extensions is an HTTP method on a URL path, relative to the base URL of the API.
+
+| Operation | Method and path | Specification |
+|---|---|---|
+| `get` | `GET /:collection/:id` | Base |
+| `list` | `GET /:collection`, or `QUERY /:collection` | Base |
+| `create` | `POST /:collection` | Base |
+| `clone` | `POST /:collection/:id/clone` | Base |
+| `patchById` | `PATCH /:collection/:id` | Base |
+| `patchByQuery` | `PATCH /:collection` | Base |
+| `replaceById` | `PUT /:collection/:id` | Base |
+| `replaceByQuery` | `PUT /:collection` | Base |
+| `deleteById` | `DELETE /:collection/:id` | Base |
+| `deleteByQuery` | `DELETE /:collection` | Base |
+| `listByView` | `GET /:collection/:view`, or `QUERY /:collection/:view` | Views (extension) |
+
+```yaml rule
+code: HTTP_ENDPOINTS
+requirement: MUST
+text: >
+  Servers MUST expose each operation they support with the method and path
+  in the table above, where `:collection` is the Collection Slug, `:id` the
+  Resource ID and `:view` the View name.
+```
+
+:::note
+Discovering which Collections an API exposes is defined by the Schema extension (`GET /@schema`, section 7).
+:::
+
+## 2.1 Paths
+
+```yaml rule
+code: HTTP_PATH_ID_ENCODING
+requirement: MUST
+text: >
+  The `:id` segment MUST be percent-encoded as required by
+  [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986). Composite Resource IDs
+  (Base `ID_COMP_KEY_URLENCODED`) are encoded as a whole in the segment.
+```
+
+:::tip[Example]
+The composite Resource ID `store=12&number=345` is addressed as `GET /orders/store%3D12%26number%3D345`. A `list` with the same Fields as conditions, `GET /orders?store=12&number=345`, matches the same Resource, but returns a list (with zero or one Resource) and never fails with `404`.
+:::
+
+```yaml rule
+code: HTTP_PATH_VIEW_PRECEDENCE
+requirement: MUST
+text: >
+  For `GET /:collection/:segment` and `QUERY /:collection/:segment`, when
+  the Views extension is supported and a View named `:segment` exists in
+  the Collection, the Server MUST execute the View; otherwise, `:segment`
+  MUST be interpreted as a Resource ID.
+```
+
+:::note
+View names and Resource IDs of the same Collection never collide (Views `VIEW_ID_CONFLICT`).
+:::
+
+```yaml rule
+code: HTTP_PATH_RESERVED
+requirement: MUST
+text: >
+  Path segments starting with `@` right after `/:collection` (for example
+  `/:collection/@views`) are reserved for extensions, to expose resources
+  about the Collection itself, and MUST NOT be interpreted as Resource IDs
+  or View names.
+```
+
+:::note
+Resource IDs are Slugs (Base `ID_SLUG`) and never start with `@`. Extensions use this space for their own resources, such as the management of Views (`/:collection/@views`) and of schemas (`/:collection/@schema`, section 7), and, in the future, user interfaces (`/:collection/@ui`).
+:::
+
+## 2.2 The `QUERY` method
+
+```yaml rule
+code: HTTP_QUERY_METHOD
+requirement: MAY
+text: >
+  Servers MAY support the `QUERY` method
+  ([RFC 10008](https://www.rfc-editor.org/rfc/rfc10008)) for `list` and
+  `listByView`, with the Search Query in the request body, labeled with its
+  media type (such as `application/vnd.unquery+json` or
+  `text/vnd.unquery.sql`). Conditions in the query string, if any, are
+  combined with the body with `and`.
+```
+
+:::note
+`QUERY` is safe and idempotent, like `GET`, and carries the Search Query in the body, which avoids URL length limits.
+:::
+
+## 2.3 Writes on several Resources
+
+```yaml rule
+code: HTTP_BYQUERY_FILTER_REQUIRED
+requirement: MUST
+text: >
+  `PATCH`, `PUT` and `DELETE` on `/:collection` without any condition MUST
+  fail with the `INVALID_INPUT` error. To affect every Resource of the
+  Collection, the Client MUST send the empty filter `@q={}` explicitly.
+```
+
+:::note[Rationale]
+`DELETE /orders` without a filter would delete every order. Requiring an explicit empty filter makes that intent visible in the request.
+:::
+
+## 2.4 The `clone` operation
+
+```yaml rule
+code: HTTP_CLONE
+requirement: MUST
+text: >
+  `POST /:collection/:id/clone` MAY carry a patch in the body, as a JSON
+  Patch ([RFC 6902](https://www.rfc-editor.org/rfc/rfc6902), `application/json-patch+json`)
+  or a JSON Merge Patch ([RFC 7396](https://www.rfc-editor.org/rfc/rfc7396),
+  `application/merge-patch+json`), and MUST respond with `201 Created` and
+  a `Location` header with the URL of the copy.
+```
+
+## 2.5 Managing Views
+
+:::caution[Requires the Views extension]
+This section applies only to Servers that support the [Views extension](/views/views/) (`views ^0.1.0`).
+:::
+
+The `@views` Collection of each Collection (Views `VIEW_COLLECTION`) uses the endpoints of section 2 under `/:collection/@views`, with the View name as the Resource ID.
+
+| Operation | Method and path |
+|---|---|
+| `list` | `GET /:collection/@views` |
+| `get` | `GET /:collection/@views/:view` |
+| `create` | `POST /:collection/@views` |
+| `clone` | `POST /:collection/@views/:view/clone` |
+| `patchById`, `patchByQuery` | `PATCH /:collection/@views/:view`, `PATCH /:collection/@views` |
+| `replaceById`, `replaceByQuery` | `PUT /:collection/@views/:view`, `PUT /:collection/@views` |
+| `deleteById`, `deleteByQuery` | `DELETE /:collection/@views/:view`, `DELETE /:collection/@views` |
+
+```yaml rule
+code: HTTP_VIEWS_ENDPOINTS
+requirement: MUST
+text: >
+  Servers MUST expose the operations on Views they support with the method
+  and path in the table above.
+```
+
+:::tip[Example: listing the Views of a Collection]
+```http
+GET /orders/@views?@fields=_id,description
+```
+:::
+
+```yaml rule
+code: HTTP_VIEW_DESCRIBEDBY
+requirement: SHOULD
+text: >
+  Responses of `listByView` for a View with a `schema` (Views
+  `VIEW_SCHEMA`) SHOULD include a `Link` header field with the
+  `describedby` relation to `/:collection/@views/:view`.
+```
+
+:::tip[Example: executing a View and its describedby link]
+```http
+GET /orders/sales-by-month?year=2026
+
+HTTP/1.1 200 OK
+Link: </orders/@views/sales-by-month>; rel="describedby"
+```
+:::
+
+```yaml rule
+code: HTTP_VIEW_SCHEMA_RAW
+requirement: MUST
+text: >
+  `GET /:collection/@views/:view` with `Accept: application/schema+json`
+  MUST respond with only the value of the `schema` Field of the View,
+  compiled as specified by ESType (ESType section 2), labeled
+  `application/schema+json`. When the View has no `schema`, the
+  Server MUST fail with the `NOT_FOUND` error, with target `schema`.
+```
+
+:::tip[Example: reading only the schema of a View]
+```http
+GET /orders/@views/sales-by-month
+Accept: application/schema+json
+
+HTTP/1.1 200 OK
+Content-Type: application/schema+json
+
+{ "type": "object", "properties": { "month": { "type": "string" } } }
+```
+:::

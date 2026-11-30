@@ -1,0 +1,8 @@
+name: mcp
+title: "CRUD API MCP Protocol"
+version: 0.2.0
+status: draft
+license: Apache-2.0
+family: lingodata
+base: "^0.2.0"
+mcp: "2026-07-28"

@@ -1,0 +1,354 @@
+---
+spec: http
+section: "4"
+title: Headers and metadata
+reviewed: 2026-11-30
+---
+
+# 4. Headers and metadata
+
+Operation Metadata (Base section 3.4) is carried in HTTP header fields. New header fields defined by this specification have no `X-` prefix ([RFC 6648](https://www.rfc-editor.org/rfc/rfc6648)) and, when structured, use Structured Field Values ([RFC 9651](https://www.rfc-editor.org/rfc/rfc9651)).
+
+## 4.1 Content negotiation
+
+```yaml rule
+code: HTTP_ACCEPT
+requirement: SHOULD
+text: >
+  Clients SHOULD send the `Accept` header field with the Resource
+  Representations they accept (`application/vnd.ecson+json`,
+  `application/json`). Servers MUST respond with a matching `Content-Type`,
+  chosen as specified in section 4.1.1, or fail with the `NEGOTIATION`
+  error.
+```
+
+```yaml rule
+code: HTTP_PLAIN_JSON
+requirement: MUST
+text: >
+  `application/json` MUST be treated as the plain JSON Resource
+  Representation (Base `REPR_PLAIN_JSON`), and `application/vnd.ecson+json`
+  as ECSON, both in responses and in request bodies.
+```
+
+```yaml rule
+code: HTTP_CONTENT_TYPE
+requirement: MUST
+text: >
+  Request bodies MUST be labeled with `Content-Type`: a Resource
+  Representation for Resources, `application/json-patch+json` or
+  `application/merge-patch+json` for patches, and an UnQuery media type for
+  Search Queries in `QUERY` requests.
+```
+
+```yaml rule
+code: HTTP_ACCEPT_QUERY
+requirement: SHOULD
+text: >
+  Servers that support the `QUERY` method SHOULD advertise the Search
+  Query formats they accept in the `Accept-Query` response header field
+  ([RFC 10008](https://www.rfc-editor.org/rfc/rfc10008)).
+```
+
+```yaml rule
+code: HTTP_PREFER
+requirement: MUST
+text: >
+  The return preference (Base `META_PREFER_REPRESENTATION`) MUST be sent
+  as `Prefer: return=representation` or `Prefer: return=minimal`, and the
+  strict preference (Base `META_WARN_PREFERENCE`) as
+  `Prefer: handling=strict` (with `handling=lenient` as the default), as
+  defined by [RFC 7240](https://www.rfc-editor.org/rfc/rfc7240).
+```
+
+```yaml rule
+code: HTTP_PREFER_ALLOW
+requirement: MUST
+text: >
+  The Warning codes that remain Warnings under the strict preference (Base
+  `META_WARN_PREFERENCE_EXCEPT`) MUST be sent as the `allow` parameter of
+  `handling=strict`, as a quoted string of codes separated by spaces.
+```
+
+:::tip[Example]
+```http
+Prefer: handling=strict; allow="LIMIT_REDUCED ORDER_NOT_PRESERVED"
+```
+:::
+
+:::note
+RFC 7240 lets preferences carry parameters, and Servers ignore what they do not recognize. A Server that does not know the `allow` parameter applies `handling=strict` to every Warning, which fails more operations, never fewer.
+:::
+
+```yaml rule
+code: HTTP_PREFERENCE_APPLIED
+requirement: SHOULD
+text: >
+  Servers SHOULD report the preferences they applied in the
+  `Preference-Applied` response header field.
+```
+
+### 4.1.1 Choosing the Resource Representation
+
+The `Accept` header field decides between ECSON (`application/vnd.ecson+json`) and plain JSON (`application/json`) in responses. ECSON is the default: plain JSON is sent only when the Client asks for it explicitly.
+
+```yaml rule
+code: HTTP_ACCEPT_WEIGHT
+requirement: MUST
+text: >
+  The Server MUST give ECSON and plain JSON the weight (`q`) of the most
+  specific media range of `Accept` that matches each of them
+  ([RFC 9110, section 12.5.1](https://www.rfc-editor.org/rfc/rfc9110#section-12.5.1)),
+  where `*/*` and `application/*` match both. A Representation that no
+  media range matches, or whose weight is `0`, is not accepted.
+```
+
+```yaml rule
+code: HTTP_ACCEPT_ECSON_DEFAULT
+requirement: MUST
+text: >
+  The Server MUST respond in ECSON, if it supports ECSON, when there is no
+  `Accept` header field, when `Accept` has only wildcard media ranges
+  (`*/*`, `application/*`), and when ECSON and plain JSON have the same
+  weight (Base `META_RES_FALLBACK` and `META_RES_TIE`).
+```
+
+```yaml rule
+code: HTTP_ACCEPT_PLAIN_JSON
+requirement: MUST
+text: >
+  The Server MUST respond in plain JSON only when ECSON is not accepted,
+  or when plain JSON has a higher weight than ECSON.
+```
+
+| `Accept` sent by the Client | Response `Content-Type` | Why |
+|---|---|---|
+| (none) | `application/vnd.ecson+json` | no declaration |
+| `*/*` (default of curl and of `fetch`) | `application/vnd.ecson+json` | only wildcards |
+| `application/json, text/plain, */*` (default of [axios](https://axios-http.com/docs/req_config)) | `application/vnd.ecson+json` | same weight: `*/*` also accepts ECSON |
+| `application/json` | `application/json` | ECSON is not accepted |
+| `application/json, */*;q=0.8` | `application/json` | plain JSON has the higher weight |
+| `application/json, application/vnd.ecson+json;q=0` | `application/json` | ECSON is refused |
+| `application/vnd.ecson+json` | `application/vnd.ecson+json` | explicit |
+
+:::caution[Clients that need plain JSON]
+Most HTTP clients send `*/*` by default, alone or beside `application/json`, and receive ECSON. A Client that needs plain values MUST send `Accept: application/json` without wildcards, or give ECSON a lower weight, as in the table above. ECSON responses are valid JSON ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)) with the `+json` suffix ([RFC 6839](https://www.rfc-editor.org/rfc/rfc6839)), so generic JSON parsers read them; only typed values look different, such as `{ "$date": "2026-11-06T12:00:00.000Z" }` instead of `"2026-11-06T12:00:00.000Z"`.
+:::
+
+```yaml rule
+code: HTTP_VARY_ACCEPT
+requirement: SHOULD
+text: >
+  Responses whose Representation depends on `Accept` SHOULD include
+  `Vary: Accept`
+  ([RFC 9110, section 12.5.5](https://www.rfc-editor.org/rfc/rfc9110#section-12.5.5)),
+  so that caches do not serve an ECSON response to a plain JSON Client.
+```
+
+:::caution[Request bodies]
+`Accept` only chooses the response. The request body is read according to its own `Content-Type` (`HTTP_PLAIN_JSON`): a body labeled `application/json` is plain JSON, and objects such as `{ "$date": "..." }` in it are plain objects, not dates, except in Fields with `estype` (Schema `SCHEMA_VALUE_CONVERSION`, ESType `CONVERT_FORM_PER_FIELD`). Many clients label every JSON body `application/json` (for example, [axios](https://github.com/axios/axios) does so for objects). A Client that sends typed values MUST label the body `application/vnd.ecson+json`.
+:::
+
+## 4.2 Specification versions
+
+```yaml rule
+code: HTTP_CRUD_SPECS
+requirement: MUST
+text: >
+  Servers MUST send the `CRUD-Specs` response header field, a Structured
+  Field Dictionary whose keys are specification names and whose values are
+  Strings with the version (Base `META_CRUD_SPECS`).
+```
+
+```yaml rule
+code: HTTP_CRUD_REQUIRE
+requirement: MAY
+text: >
+  Clients MAY send the `CRUD-Require` request header field, a Structured
+  Field Dictionary whose keys are specification names and whose values are
+  Strings with node-semver ranges (Base `META_CRUD_REQUIRE`).
+```
+
+:::tip[Example]
+```http
+CRUD-Require: base="^0.2.0", async="~0.1.0"
+
+CRUD-Specs: base="0.2.0", async="0.1.0", relationships="0.1.0"
+```
+:::
+
+## 4.3 Counts
+
+```yaml rule
+code: HTTP_COUNTS
+requirement: SHOULD
+text: >
+  The Matched Count and the Modified Count (Base `META_MATCHED_COUNT` and
+  `META_MODIFIED_COUNT`) SHOULD be sent in the `Matched-Count` and
+  `Modified-Count` response header fields, as decimal integers.
+```
+
+## 4.4 Pagination links
+
+```yaml rule
+code: HTTP_PAGINATION_LINKS
+requirement: SHOULD
+text: >
+  Paginated responses SHOULD include a `Link` header field
+  ([RFC 8288](https://www.rfc-editor.org/rfc/rfc8288)) with the URLs of the
+  `next` and `prev` pages and, when known, the `first` and `last` pages.
+  With cursor pagination, the `next` link MUST carry the cursor of the next
+  page (Base `PAGINATION_CURSOR`), and its absence means there is no next
+  page.
+```
+
+:::tip[Example]
+```http
+Link: </orders?status=paid&@page=3&@limit=20>; rel="next", </orders?status=paid&@page=1&@limit=20>; rel="prev"
+```
+:::
+
+## 4.5 Written Resources
+
+```yaml rule
+code: HTTP_LOCATION
+requirement: MUST
+text: >
+  When a write operation targets a single Resource, the Server MUST send
+  its URL in `Content-Location` when the response carries the Resource
+  (`return=representation`), and in `Location` otherwise.
+```
+
+## 4.6 Resource metadata
+
+:::caution[Requires the Metadata extension]
+This section applies only to Servers that support the [Metadata extension](/metadata/metadata/) (`metadata ^0.1.0`).
+:::
+
+When the Metadata extension is supported, Resource metadata is also mirrored in standard header fields for operations on a single Resource (Metadata `META_PROTOCOL_MIRROR`).
+
+```yaml rule
+code: HTTP_META_ETAG
+requirement: SHOULD
+text: >
+  The `ETag` response header field SHOULD be the strong entity tag of
+  `_meta.hash`, and `Last-Modified` the timestamp of the `updated` event
+  (or of `created`, before any update).
+```
+
+```yaml rule
+code: HTTP_META_IF_MATCH
+requirement: SHOULD
+text: >
+  Servers SHOULD support `If-Match` on write operations as the expected
+  hash (Metadata `META_DOC_CONDITIONAL`), failing with
+  `412 Precondition Failed` (`PRECONDITION_FAILED`) when it does not match.
+```
+
+```yaml rule
+code: HTTP_META_IF_NONE_MATCH
+requirement: MAY
+text: >
+  Servers MAY support `If-None-Match` on `GET /:collection/:id`,
+  responding `304 Not Modified` without a body when the hash matches.
+```
+
+## 4.7 Correlation and Warnings
+
+### 4.7.1 Correlation ID
+
+```yaml rule
+code: HTTP_CORRELATION_ID
+requirement: SHOULD
+text: >
+  The Correlation ID (Base `META_CORRELATION_ID`) SHOULD be sent in the
+  `Correlation-ID` header field, in `uuid-hex` format, by Clients in
+  requests and by Servers in responses.
+```
+
+```yaml rule
+code: HTTP_TRACEPARENT
+requirement: SHOULD
+text: >
+  Servers SHOULD accept and propagate the `traceparent` header field of
+  [W3C Trace Context](https://www.w3.org/TR/trace-context/). When a request
+  has `traceparent` and no `Correlation-ID`, the Correlation ID MUST be its
+  `trace-id`, formatted as `uuid-hex`. When both are present and differ,
+  `Correlation-ID` prevails.
+```
+
+:::tip[Example]
+The Correlation ID `0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90` and the trace ID in `traceparent: 00-0190a5f27c3e7b1a9f4e2d8c6b1e4a90-00f067aa0ba902b7-01` are the same 16 bytes, so CRUD operations appear in tracing tools without any mapping.
+:::
+
+### 4.7.2 Warnings
+
+```yaml rule
+code: HTTP_WARNING
+requirement: MUST
+text: >
+  Warnings (Base `META_WARN`) MUST be sent in the `Warning` response header
+  field as a Structured Field List of Strings, each String being a Warning
+  code with a `message` parameter. Several Warnings MAY be sent in one
+  field value, separated by commas, or in several `Warning` field lines,
+  which are equivalent.
+```
+
+```yaml rule
+code: HTTP_WARNING_DATA
+requirement: MUST
+text: >
+  The other members of a Warning (Base `WARN_DATA`), such as `parameter`,
+  `field`, `id` and `error`, MUST be sent as parameters of its item, with
+  String values.
+```
+
+:::tip[Example]
+```http
+Warning: "PARAM_IGNORED";message="Unknown parameter @srot";parameter="@srot", "LIMIT_REDUCED";message="limit reduced to 100";parameter="@limit"
+```
+:::
+
+:::caution[Compatibility]
+This specification redefines the `Warning` header field, which [RFC 9111](https://www.rfc-editor.org/rfc/rfc9111#section-5.5) obsoleted for HTTP caching, with a different syntax (`299 - "text"`). Old caches and intermediaries may still process or remove it.
+:::
+
+## 4.8 Preconditions
+
+Preconditions make a write operation fail, without writing, when the current state is not the one the Client expects. They are header fields, as HTTP conditional requests are, and fail with `412 Precondition Failed`.
+
+```yaml rule
+code: HTTP_EXPECT_MATCH
+requirement: MUST
+text: >
+  The expected match count (Base `PARAM_EXPECT_MATCH`) MUST be sent in the
+  `Expect-Match` request header field, as a decimal integer. When it does
+  not match, the Server MUST respond `412 Precondition Failed` with the
+  `EXPECT_MISMATCH` code.
+```
+
+```yaml rule
+code: HTTP_DENY_UPSERT
+requirement: MUST
+text: >
+  The denial of upserts (Base `PARAM_DENY_UPSERT`) MUST be sent as
+  `If-Match: *` on `PUT /:collection/:id`, which by
+  [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-13.1.1) is
+  false when the Resource does not exist. The Server MUST then respond
+  `412 Precondition Failed` with the `UPSERT_DENIED` code.
+```
+
+:::tip[Example]
+```http
+PUT /customers/0190a5f2-1111-7000-8000-000000000001
+If-Match: *
+
+PATCH /orders?status=pending
+Expect-Match: 1
+```
+The first request replaces the customer only if it exists; the second patches only if exactly one pending order matches.
+:::
+
+:::note
+`If-None-Match: *` on `PUT /:collection/:id` has the opposite effect, also defined by RFC 9110: the Resource is created only if it does not exist yet.
+:::

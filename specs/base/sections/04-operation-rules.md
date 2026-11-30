@@ -1,0 +1,584 @@
+---
+spec: base
+section: "4"
+title: Operation rules
+reviewed: 2026-11-30
+---
+
+# 4. Operation rules
+
+## 4.1 Get
+
+### 4.1.1 Operation `get`
+
+```yaml rule
+code: SUB_ID
+requirement: MUST
+text: >
+  Client MUST send a single Resource ID in the Subject.
+```
+
+```yaml rule
+code: RES_RESOURCES_FOUND
+requirement: MUST
+text: >
+  Server MUST return the Resources matched by the Subject.
+```
+
+```yaml rule
+code: RES_MATCHING_REQUIRED
+requirement: MUST
+text: >
+  If no Resource matches the Resource ID, the Server MUST fail the
+  operation with the `NOT_FOUND` error.
+```
+
+```yaml rule
+code: PARAM_PROJECTION
+requirement: MAY
+text: >
+  Client MAY send a [Projection Parameter](03-general-rules.md#332-projection-parameter).
+```
+
+## 4.2 List
+
+### 4.2.1 Operation `list`
+
+```yaml rule
+code: SUB_SEARCH_QUERY
+requirement: MUST
+text: >
+  If the Client specifies a Subject, it MUST be a Search Query as defined in [Section 3.2.1 Definition and representation](03-general-rules.md#321-definition-and-representation). CRUD Participants MUST negotiate the Search Query format as specified in [3.4.1 Content negotiation](03-general-rules.md#341-content-negotiation).
+```
+
+```yaml rule
+code: SUB_EMPTY
+requirement: MAY
+text: >
+  The Client MAY omit the Subject. In this case, every Resource of the
+  Collection matches, subject to pagination.
+```
+
+```yaml rule-ref
+code: RES_RESOURCES_FOUND
+```
+
+```yaml rule
+code: RES_NO_RESULTS
+requirement: MUST
+text: >
+  If no Resource matches the Search Query, the Server MUST NOT fail the
+  operation: read operations return an empty list and write operations
+  modify nothing, with a Modified Count of 0.
+```
+
+```yaml rule
+code: PARAM_PAGINATION
+requirement: MAY
+text: >
+  Client MAY send a [Pagination Parameter](#424-pagination-parameters).
+```
+
+```yaml rule
+code: PARAM_CUSTOM
+requirement: MAY
+text: >
+  Client MAY send a [Custom Parameter](#425-custom-parameters).
+```
+
+```yaml rule-ref
+code: PARAM_PROJECTION
+```
+
+```yaml rule
+code: PARAM_SORTING
+requirement: MAY
+text: >
+  Client MAY send a [Sorting Parameter](#423-sorting-parameter).
+```
+
+### 4.2.3 Sorting Parameter
+
+A "**Sorting Parameter**" determines the order of the Results of `list` operations.
+
+```yaml rule
+code: SORTING_FIELD_LIST
+requirement: MUST
+text: >
+  A Sorting Parameter MUST be a field list (section 3.3.1), where the `-`
+  modifier means descending order and Fields without it are sorted in
+  ascending order. The Server MUST sort by each Field in the order of the
+  list.
+```
+
+```yaml rule
+code: SORTING_NULLS
+requirement: MUST
+text: >
+  `null` and missing Fields MUST be sorted as lower than any other value,
+  so they come first in ascending order and last in descending order.
+```
+
+```yaml rule
+code: SORTING_DEFAULT
+requirement: SHOULD
+text: >
+  Without a Sorting Parameter, the Server SHOULD sort by Resource ID, and
+  it SHOULD add the Resource ID as the last sorting key, so that pages are
+  stable.
+```
+
+:::note
+The order between values of different types is implementation-defined. With UUIDv7 Resource IDs in `uuid-hex` format (`ID_UUID`), sorting by Resource ID is equivalent to sorting by creation time. Providers for SQL Data sources implement `SORTING_NULLS` with `NULLS FIRST` (ascending) and `NULLS LAST` (descending).
+:::
+
+### 4.2.4 Pagination Parameters
+
+"**Pagination Parameters**" split the Results of `list` operations into pages. There are three ways to paginate, all with a `limit`, the maximum number of Resources per page.
+
+| Way | Parameters | Best for |
+|---|---|---|
+| Page | `page` (starting at 1) and `limit` | screens and charts that jump to a page |
+| Offset | `offset` (number of Resources to skip, starting at 0, also called skip) and `limit` | clients that compute positions |
+| Cursor | `cursor` (an opaque token returned by the previous page) and `limit` | large Collections, where skipping many Resources is slow |
+
+```yaml rule
+code: PAGINATION_PAGE
+requirement: SHOULD
+text: >
+  A Server that paginates SHOULD support the `page` and `limit`
+  Parameters.
+```
+
+```yaml rule
+code: PAGINATION_OFFSET
+requirement: MAY
+text: >
+  A Server MAY support the `offset` and `limit` Parameters.
+```
+
+```yaml rule
+code: PAGINATION_CURSOR
+requirement: MAY
+text: >
+  A Server MAY support cursor pagination. When it does, the Result
+  metadata MUST include the cursor of the next page, or indicate that
+  there is no next page, and the cursor MUST be opaque to the Client.
+```
+
+```yaml rule
+code: PAGINATION_EXCLUSIVE
+requirement: MUST
+text: >
+  `page`, `offset` and `cursor` MUST NOT be combined in the same
+  operation; the Server MUST fail if they are.
+```
+
+```yaml rule
+code: PAGINATION_LIMIT_MAX
+requirement: MAY
+text: >
+  A Server MAY cap `limit` and MAY apply a default `limit` when the Client
+  sends none. When it reduces the `limit` sent by the Client, it MUST
+  report the `LIMIT_REDUCED` Warning.
+```
+
+:::note
+The total number of matching Resources is reported by `META_MATCHED_COUNT`.
+:::
+
+### 4.2.5 Custom Parameters
+
+Custom Parameters are defined in section 3.3.3.
+
+## 4.3 Create
+
+### 4.3.1 Operation `create`
+
+```yaml rule
+code: SUB_RESOURCES_CREATE
+requirement: MUST
+text: >
+  Client MUST send either a single Resource or a list of multiple Resources.
+```
+
+```yaml rule
+code: SUB_WITH_IDS
+requirement: MAY
+text: >
+  The Client MAY send Resources with Resource IDs, in a type the Server
+  accepts for the Collection.
+```
+
+```yaml rule
+code: RES_RESOURCES_WRITTEN
+requirement: MUST
+text: >
+  Server MUST return the Resource(s) that were the subject of the operation (created, modified, or replaced).
+```
+
+```yaml rule
+code: RES_WITH_IDS
+requirement: MUST
+text: >
+  Resource IDs MUST be returned with their Resources
+```
+
+```yaml rule
+code: RES_NO_IDS
+requirement: MUST
+text: >
+  If the Server cannot create Resources with the Resource IDs sent by the
+  Client, the operation MUST fail with the `NEGOTIATION` error.
+```
+
+```yaml rule
+code: RES_CONFLICT
+requirement: MUST
+text: >
+  If a Resource ID sent by the Client already exists in the Collection,
+  the Server MUST fail the operation with the `CONFLICT` error.
+```
+
+```yaml rule
+code: RES_DETERMINISTIC_WRITES
+requirement: SHOULD
+text: >
+  When the Subject has several Resources, the Server SHOULD return the
+  Result in the same order as the Subject. If it cannot, it MUST report the
+  `ORDER_NOT_PRESERVED` Warning.
+```
+
+```yaml rule
+code: PARAM_PROJECTION_WRITE
+requirement: MAY
+text: >
+  Client MAY send a Projection Parameter in order to reduce redundancy of Resources returned in the Result.
+```
+
+### 4.3.2 Operation `clone`
+
+`clone` is a shorthand for creating a copy of an existing Resource with a new Resource ID.
+
+```yaml rule
+code: SUB_CLONE
+requirement: MUST
+text: >
+  The Client MUST send the Resource ID of the source Resource. The Client
+  MAY also send a patch (as in `SUB_JSON_PATCH` and `SUB_MERGE_PATCH`) to
+  apply to the copy, and MAY send the Resource ID of the copy.
+```
+
+```yaml rule
+code: RES_CLONE
+requirement: MUST
+text: >
+  The Server MUST create a new Resource in the same Collection with the
+  Fields of the source Resource, apply the patch if one was sent, and
+  assign it a new Resource ID (or the one sent by the Client). Reserved
+  Fields defined by extensions follow the rules of each extension.
+```
+
+```yaml rule-ref
+code: RES_MATCHING_REQUIRED
+```
+
+```yaml rule-ref
+code: RES_RESOURCES_WRITTEN
+```
+
+```yaml rule-ref
+code: RES_CONFLICT
+```
+
+```yaml rule-ref
+code: PARAM_PROJECTION_WRITE
+```
+
+:::note
+Without `clone`, a Client would need a `get` followed by a `create`, which is two round trips and can copy a stale version. The Metadata extension records the source Resource as the ancestor of the copy.
+:::
+
+## 4.4 Patch
+
+### 4.4.1 Operation `patchById`
+
+```yaml rule-ref
+code: SUB_ID
+```
+
+```yaml rule
+code: SUB_JSON_PATCH
+requirement: MUST
+text: >
+  The Client MUST send the patch as a JSON Patch
+  ([RFC 6902](https://www.rfc-editor.org/rfc/rfc6902)) document. If the
+  patch is malformed or cannot be applied, the Server MUST fail the
+  operation with the `INVALID_PATCH` error.
+```
+
+```yaml rule
+code: SUB_MERGE_PATCH
+requirement: MAY
+text: >
+  The Server MAY also accept the patch as a JSON Merge Patch
+  ([RFC 7396](https://www.rfc-editor.org/rfc/rfc7396)) document,
+  negotiated with the `application/merge-patch+json` media type.
+```
+
+:::note
+A JSON Merge Patch is a partial Resource with the new values, for example `{ "name": "Ana", "nickname": null }`. In a Merge Patch, `null` removes the Field, so a Field cannot be set to `null`; a JSON Patch with a `replace` operation can.
+:::
+
+```yaml rule-ref
+code: RES_RESOURCES_WRITTEN
+```
+
+```yaml rule-ref
+code: RES_MATCHING_REQUIRED
+```
+
+```yaml rule-ref
+code: PARAM_PROJECTION_WRITE
+```
+
+
+### 4.4.2 Operation `patchByQuery`
+
+```yaml rule
+code: SUB_SEARCH_QUERY_WRITE
+requirement: MUST
+text: >
+  Client MUST send a Search Query as defined in [Section 3.2.1 Definition and representation](03-general-rules.md#321-definition-and-representation) in the Subject. CRUD Participants MUST negotiate the Search Query format as specified in [3.4.1 Content negotiation](03-general-rules.md#341-content-negotiation).
+```
+
+```yaml rule-ref
+code: SUB_JSON_PATCH
+```
+
+```yaml rule-ref
+code: SUB_MERGE_PATCH
+```
+
+```yaml rule-ref
+code: RES_RESOURCES_WRITTEN
+```
+
+```yaml rule-ref
+code: RES_NO_RESULTS
+```
+
+```yaml rule-ref
+code: PARAM_PROJECTION_WRITE
+```
+
+```yaml rule
+code: PARAM_EXPECT_MATCH
+requirement: MAY
+text: >
+  The Client MAY send an "Expect Match" Parameter with the number of
+  Resources the Search Query is expected to match. The Server MUST check
+  it before writing anything and, if the matched count differs, MUST fail
+  the operation with the `EXPECT_MISMATCH` error without modifying any
+  Resource.
+```
+
+## 4.5 Replace
+
+### 4.5.1 Operation `replaceById`
+
+```yaml rule
+code: SUB_ID_REPLACE
+requirement: MUST
+text: >
+  The Subject MUST contain the Resource ID of the Resource to replace,
+  inside the replacement Resource or separately. If both are present and
+  differ, the Server MUST fail the operation with the `INVALID_INPUT`
+  error.
+```
+
+```yaml rule
+code: SUB_RESOURCE_REPLACE
+requirement: MUST
+text: >
+  Client MUST send a new Resource to replace the original Resource(s) matched
+```
+
+```yaml rule-ref
+code: RES_RESOURCES_WRITTEN
+```
+
+```yaml rule
+code: RES_UPSERT_PREVENTED
+requirement: MUST
+text: >
+  If no Resource has the Resource ID and the Client denied upserts
+  (`PARAM_DENY_UPSERT`), the Server MUST fail the operation with the
+  `UPSERT_DENIED` error.
+```
+
+```yaml rule-ref
+code: PARAM_PROJECTION_WRITE
+```
+
+```yaml rule
+code: PARAM_DENY_UPSERT
+requirement: MAY
+text: >
+  Client MAY send a “Deny Upsert” Parameter to explicitly indicate that the Server MUST NOT create a new Resource if the Resource ID is not found in the Collection.
+```
+
+```yaml rule
+code: META_UPSERTED
+requirement: MUST
+text: >
+  If the Resource ID is not found during the operation and the Server creates the Resource, the Server MUST send an “Upserted” Metadata indicating the Resource was created instead of replaced.
+```
+
+### 4.5.2 Operation `replaceByQuery`
+
+```yaml rule-ref
+code: SUB_SEARCH_QUERY_WRITE
+```
+
+```yaml rule-ref
+code: SUB_RESOURCE_REPLACE
+```
+
+```yaml rule
+code: REPLACE_QUERY_EACH
+requirement: MUST
+text: >
+  The Server MUST replace each Resource matched by the Search Query with
+  the replacement Resource, keeping the Resource ID of each one, and MUST
+  NOT create Resources (no upsert).
+```
+
+```yaml rule
+code: SUB_NO_ID
+requirement: SHOULD
+text: >
+  The replacement Resource SHOULD NOT include a Resource ID. If it does,
+  the Server MUST ignore it, keep the Resource ID of each matched Resource,
+  and report the `ID_IGNORED` Warning.
+```
+
+```yaml rule-ref
+code: RES_RESOURCES_WRITTEN
+```
+
+```yaml rule-ref
+code: RES_NO_RESULTS
+```
+
+```yaml rule-ref
+code: PARAM_PROJECTION_WRITE
+```
+
+```yaml rule-ref
+code: PARAM_EXPECT_MATCH
+```
+
+:::tip
+To replace exactly one Resource found by a Search Query, send an "Expect Match" Parameter of `1`: the Server fails with `EXPECT_MISMATCH`, without writing, if the Search Query matches any other number of Resources.
+:::
+
+## 4.6 Delete
+
+### 4.6.1 Operation `deleteById`
+
+```yaml rule-ref
+code: SUB_ID
+```
+
+```yaml rule
+code: RES_EMPTY
+requirement: MUST
+text: >
+  Delete operations MUST behave as if the Client declared the `minimal`
+  return preference when it declares none: the Server returns no Resources.
+  When the Client declares `representation`, the Server MUST return the
+  deleted Resources.
+```
+
+```yaml rule-ref
+code: RES_MATCHING_REQUIRED
+```
+
+### 4.6.2 Operation `deleteByQuery`
+
+```yaml rule-ref
+code: SUB_SEARCH_QUERY_WRITE
+```
+
+```yaml rule-ref
+code: RES_EMPTY
+```
+
+```yaml rule-ref
+code: RES_NO_RESULTS
+```
+
+```yaml rule-ref
+code: PARAM_EXPECT_MATCH
+```
+
+## 4.7 Writes on several Resources
+
+A write operation may affect several Resources: `create` with a list, and the `ByQuery` operations. This section defines what happens when some of them fail.
+
+```yaml rule
+code: WRITE_MODIFIED_COUNT
+requirement: MUST
+text: >
+  A write operation on several Resources MUST always report the Modified
+  Count (`META_MODIFIED_COUNT`), whether it succeeds or fails.
+```
+
+```yaml rule
+code: WRITE_ATOMIC_STRICT
+requirement: MUST
+text: >
+  When the Client declared the strict preference (`META_WARN_PREFERENCE`),
+  a write operation on several Resources MUST be atomic: either every
+  Resource is written or none is. A Server that cannot guarantee atomicity
+  for the Collection MUST fail with the `UNSUPPORTED` error before writing
+  anything.
+```
+
+```yaml rule
+code: WRITE_ATOMIC_TRANSACTIONAL
+requirement: MUST
+text: >
+  When the Data source supports transactions, a write operation on several
+  Resources MUST be atomic: if any Resource cannot be written, the
+  operation MUST fail and no Resource is written.
+```
+
+```yaml rule
+code: WRITE_PARTIAL
+requirement: MAY
+text: >
+  Otherwise, a write operation on several Resources MAY be partial: the
+  Server writes the Resources it can, returns them in the Result, and
+  reports each Resource it could not write as a `WRITE_FAILED` Warning,
+  with the error code and, when known, the Resource ID.
+```
+
+```yaml rule
+code: WRITE_ATOMICITY_DECLARE
+requirement: SHOULD
+text: >
+  A Server SHOULD declare, for each Collection, whether writes on several
+  Resources are atomic.
+```
+
+| Data source | Strict preference | Behavior |
+|---|---|---|
+| Transactional (PostgreSQL) | any | atomic: any failure fails the operation, nothing is written |
+| Not transactional (Notion, Airtable) | strict | `UNSUPPORTED`, nothing is written |
+| Not transactional (Notion, Airtable) | not strict | partial: written Resources in the Result, failures as Warnings |
+
+:::note[Rationale]
+Partial failures follow the same model as other Warnings: Clients that need all-or-nothing behavior declare the strict preference, which turns any Warning into an error, and therefore requires a transaction.
+:::

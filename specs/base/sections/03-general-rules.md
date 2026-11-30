@@ -1,0 +1,717 @@
+---
+spec: base
+section: "3"
+title: General rules and definitions
+reviewed: 2026-11-30
+---
+
+# 3. General rules and definitions
+
+This section defines rules and definitions that apply to many or all CRUD operations.
+
+## 3.1 Resources
+
+Resources, Collections, Fields, Resource IDs and Resource Representations are defined in section 2.5.
+
+### 3.1.1 Collections
+
+```yaml rule
+code: COLLECTION_SLUG
+requirement: MUST
+text: >
+  Collections in the same CRUD API MUST be uniquely identified by [Slugs](02-terminology.md#26-general-terminology), regardless of language-specific typing or naming.
+```
+
+```yaml rule
+code: COLLECTION_NOT_FOUND
+requirement: MUST
+text: >
+  An operation on a Collection that does not exist MUST fail with the
+  `NOT_FOUND` error, except as allowed by `COLLECTION_CREATE_IMPLICIT`.
+```
+
+```yaml rule
+code: COLLECTION_CREATE_IMPLICIT
+requirement: MAY
+text: >
+  A Server MAY create a Collection implicitly on the first `create`
+  operation on it. A Server that does so MUST declare it.
+```
+
+:::note
+Schemaless Data sources, such as MongoDB, create collections on the first insert; others, such as relational databases, Notion or Airtable, cannot.
+:::
+
+:::note
+This specification does not define schemas nor the discovery of Collections. Both are defined by the optional [Schema extension](/schema/schema/), which no other specification depends on.
+:::
+
+### 3.1.2 Fields
+
+```yaml rule
+code: FIELDS_CAMEL_CASE
+requirement: SHOULD
+text: >
+  Fields in the same Collection SHOULD be formatted in camelCase.
+```
+
+```yaml rule
+code: FIELDS_NAMES
+requirement: MUST
+text: >
+  A Field name MUST be a non-empty string. It MAY contain any character,
+  including spaces and `.`, subject to `FIELDS_NO_PREFIXES`; nested Fields
+  are addressed with the field path syntax of
+  [UnQuery](https://github.com/lingodata/unquery) (`PATH_DOT_NOTATION`),
+  which defines how names with special characters are quoted.
+```
+
+:::note[Rationale]
+Data sources such as spreadsheets, Notion and Airtable often use names like `Customer name` or `Total.value`. Accepting them lets Providers expose existing data without renaming Fields; `FIELDS_CAMEL_CASE` still recommends simple names for new APIs.
+:::
+
+```yaml rule
+code: FIELDS_NO_PREFIXES
+requirement: MUST NOT
+text: >
+  Field names MUST NOT start with `$` or `@`. In the LingoData family,
+  `$` marks ECSON typed values and `@` marks operators and control
+  parameters.
+```
+
+```yaml rule
+code: FIELDS_RESERVED
+requirement: MUST
+text: >
+  Fields defined by this specification or by an extension, such as `_id`,
+  are reserved and MUST be used only with the meaning defined for them.
+  Other Field names MAY start with `_`.
+```
+
+```yaml rule
+code: FIELDS_EXTENSION_RESERVED
+requirement: SHOULD
+text: >
+  Extensions that define reserved Fields SHOULD name them with a leading
+  `_`, and MUST list them explicitly.
+```
+
+:::note[Rationale]
+With the ECSON escape convention, a Field named `$x` travels as `$$x`, and a Resource with a single Field `$meta` would read as a typed value. Metadata is carried by each Protocol (for example, HTTP headers and the MCP `_meta` object) and relationships use the ECSON `$rel` type, so Fields need no `$`. Many systems and libraries use `_` for their own Fields, so only the Fields explicitly defined by the specifications are reserved.
+:::
+
+### 3.1.3 Resource IDs
+
+```yaml rule
+code: ID_KEY
+requirement: MUST
+text: >
+  The `_id` field MUST be used to uniquely identify a Resource following the [Section 3.1.3 Resource IDs specs](03-general-rules.md#313-resource-ids) below, except when it is a composite key.
+```
+
+```yaml rule
+code: ID_SLUG
+requirement: MUST
+text: >
+  A Resource ID MUST be represented as a [Slug](02-terminology.md#26-general-terminology), except when it is a composite key.
+```
+
+:::tip[Example]
+Valid Resource IDs: `0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90` (a UUIDv7 in `uuid-hex`), `AZCl8nw-exqfTi2MaxXkqQ` (the same UUID in `uuid-base64url`), `pt-br`, `order_1042`. Invalid: `order 1042` (space), `josé` (non-ASCII letter), `@views` (starts with `@`).
+:::
+
+```yaml rule
+code: ID_UUID
+requirement: SHOULD
+text: >
+  A Resource ID SHOULD be a UUID version 7
+  ([RFC 9562, section 5.7](https://www.rfc-editor.org/rfc/rfc9562#section-5.7)),
+  represented in the `uuid-hex` format.
+```
+
+```yaml rule
+code: ID_UUID_BASE64URL
+requirement: MAY
+text: >
+  A UUID Resource ID MAY be represented in the
+  [`uuid-base64url`](02-terminology.md#26-general-terminology) format
+  instead.
+```
+
+:::note[Rationale]
+UUIDv7 starts with a millisecond timestamp, so IDs are ordered by creation time, which keeps database indexes compact; RFC 9562 itself recommends it over versions 1 and 6. The `uuid-hex` format keeps that order when IDs are compared as strings, which is how many data sources store them; `uuid-base64url` is shorter (22 characters instead of 36) but its alphabet does not follow ASCII order, so string order no longer matches creation order.
+:::
+
+```yaml rule
+code: ID_COMP_KEY_URLENCODED
+requirement: MUST
+text: >
+  Resource IDs made of many Fields (a.k.a. “composite keys”) MUST be represented in the format [`application/x-www-form-urlencoded`](https://url.spec.whatwg.org/#application/x-www-form-urlencoded).
+```
+
+### 3.1.4 Resource representation
+
+```yaml rule
+code: REPR_JSON
+requirement: MUST
+text: >
+  A Resource Representation MUST be valid JSON
+  ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)). Servers SHOULD
+  accept [JSON5](https://spec.json5.org/) input, as
+  [recommended by ECSON](/ecson/conformance/#82-json5-input).
+```
+
+```yaml rule
+code: REPR_ECSON
+requirement: SHOULD
+text: >
+  Resources SHOULD be represented in
+  [ECSON](https://github.com/lingodata/ecson)
+  (`application/vnd.ecson+json`), to preserve types between Client and
+  Server.
+```
+
+```yaml rule
+code: REPR_ECSON_CUSTOM_TYPES
+requirement: MAY
+text: >
+  Servers MAY use application-defined ECSON types, following the
+  [ECSON tag namespace rules](/ecson/tag-ownership/).
+```
+
+Resources are made of values of the types defined by ECSON (dates, big integers, references and others). ECSON is how those values travel without loss; it is not how they are stored (ECSON section 5.2).
+
+```yaml rule
+code: REPR_PLAIN_JSON
+requirement: MUST
+text: >
+  When the negotiated Resource Representation is plain JSON, the Server
+  MUST send values in their plain JSON form (ECSON section 5.3) and MUST
+  read request bodies as plain JSON (ECSON `PLAIN_FORM_READ`).
+```
+
+```yaml rule
+code: REPR_NO_CONVERSION
+requirement: MUST NOT
+text: >
+  The Server MUST NOT convert values read as plain JSON to other types,
+  unless an extension defines the conversion (for example, the
+  [Schema extension](/schema/schema/)).
+```
+
+```yaml rule
+code: REPR_NATIVE_STORAGE
+requirement: MUST
+text: >
+  Providers MUST store values in the native types of the Data source, and
+  MUST NOT store their ECSON serialization.
+```
+
+```yaml rule
+code: REPR_DOWNGRADE
+requirement: MUST
+text: >
+  When the Data source has no native type for a value, the Provider MUST
+  store its plain JSON form, and the Server MUST report the
+  `TYPE_DOWNGRADED` Warning, with the `field`.
+```
+
+:::tip[Example]
+A date is stored as a `Date` in MongoDB, a `timestamptz` in PostgreSQL, a `DATETIME` in MySQL and a date property in Notion or a date field in Airtable. A `$set` sent to a Notion number property has no native equivalent: it is stored in its plain JSON form, with the `TYPE_DOWNGRADED` Warning.
+:::
+
+```yaml rule
+code: REPR_NO_ENVELOPES
+requirement: MUST
+text: >
+  Resources MUST NOT be wrapped in envelopes such as `data`, `result`, `response`, or similar constructs. Operation Inputs and Outputs MUST always directly reflect Resources, optional Parameters (as defined by the Protocol), or errors.
+```
+
+## 3.2 Search queries
+
+### 3.2.1 Definition and representation
+
+A "**Search Query**" is a filter that selects Resources in some operations, written in a format negotiated between Client and Server.
+
+```yaml rule
+code: SEARCH_QUERY_UNQUERY
+requirement: SHOULD
+text: >
+  Servers SHOULD support Search Queries in the
+  [UnQuery](https://github.com/lingodata/unquery) format, in both its
+  JSON (`application/vnd.unquery+json`) and SQL
+  (`text/vnd.unquery.sql`) syntaxes.
+```
+
+```yaml rule
+code: SEARCH_QUERY_FORMATS
+requirement: MAY
+text: >
+  Servers MAY support other Search Query formats, such as the native query
+  language of a Data source, identified by media types and negotiated as
+  specified in section 3.4.1.
+```
+
+:::caution[Native query languages]
+A Server that accepts the native query language of its Data source ties its Clients to that Data source and must protect it against injection itself. UnQuery avoids both by translating filters instead of passing text to the Data source.
+:::
+
+:::note[Rationale]
+UnQuery is recommended, not required, so that Servers can adopt the Base Specification with other query formats.
+:::
+
+:::note
+Saved queries (Views) are defined by the Views extension.
+:::
+
+## 3.3 Parameters
+
+This section defines Parameters that apply to several operations. Parameters specific to one operation are defined in section 4. Each Protocol defines how Parameters are sent.
+
+### 3.3.1 Field lists
+
+Projection and sorting Parameters take a **field list**: an ordered list of field paths, each with a modifier (omit, for projection; descending, for sorting).
+
+```yaml rule
+code: FIELD_LIST_PATHS
+requirement: MUST
+text: >
+  Each item of a field list MUST be a field path as defined by
+  [UnQuery](https://github.com/lingodata/unquery) (`PATH_DOT_NOTATION`),
+  so that nested Fields use dot notation and names with special
+  characters are quoted.
+```
+
+```yaml rule
+code: FIELD_LIST_NO_INDEX
+requirement: MUST
+text: >
+  This specification does not define array indexes (UnQuery `PATH_INDEX`)
+  in field lists. The Server MUST fail with the `INVALID_INPUT` error for
+  a field list with an item that has an index.
+```
+
+```yaml rule
+code: FIELD_LIST_TEXT
+requirement: MUST
+text: >
+  When a field list is written as text, items MUST be separated by `,` and
+  the modifier MUST be a `-` before the path; segments that contain `,` or
+  start with `-` MUST be quoted. Protocols MAY use other forms, such as
+  JSON arrays, with the same meaning.
+```
+
+:::tip[Example]
+`name,-"Total.value",address.city` lists `name`, `Total.value` (with the modifier) and `city` inside `address`.
+:::
+
+### 3.3.2 Projection parameter
+
+A "**Projection Parameter**" selects which Fields are returned in the Result.
+
+```yaml rule
+code: PROJECTION_FIELD_LIST
+requirement: MUST
+text: >
+  A Projection Parameter MUST be a field list, where the `-` modifier
+  omits a Field.
+```
+
+```yaml rule
+code: PROJECTION_INCLUDE_DEFAULT
+requirement: MUST
+text: >
+  When a Projection Parameter has no omitted Fields, only the listed
+  Fields MUST be returned.
+```
+
+```yaml rule
+code: PROJECTION_EXCLUDE
+requirement: MUST
+text: >
+  When a Projection Parameter has only omitted Fields, every other Field
+  MUST be returned.
+```
+
+```yaml rule
+code: PROJECTION_HYPHEN_OMITS
+requirement: MUST
+text: >
+  When a Projection Parameter has both listed and omitted Fields, the
+  Server MUST first select the listed Fields and then remove the omitted
+  ones.
+```
+
+```yaml rule
+code: PROJECTION_ID
+requirement: MUST
+text: >
+  The Resource ID MUST always be returned, unless the Projection Parameter
+  omits it explicitly (for example `-_id`).
+```
+
+:::tip[Example]
+| Projection | Returned Fields |
+|---|---|
+| `name,address` | `_id`, `name`, `address` |
+| `-password` | every Field except `password` |
+| `address,-address.zip` | `_id` and `address` without `zip` |
+| `name,-_id` | `name` only |
+:::
+
+### 3.3.3 Custom parameters
+
+A "**Custom Parameter**" is a Parameter defined by a Server and not by this specification.
+
+```yaml rule
+code: PARAM_CUSTOM_DECLARE
+requirement: SHOULD
+text: >
+  A Server SHOULD declare the Custom Parameters it accepts and the
+  operations they apply to.
+```
+
+```yaml rule
+code: PARAM_CUSTOM_UNKNOWN
+requirement: MUST
+text: >
+  When a Client sends a Parameter that the Server does not recognize, the
+  Server MUST ignore it and report the `PARAM_IGNORED` Warning. If the
+  Client asked for Warnings to be treated as errors
+  (`META_WARN_PREFERENCE`), the operation MUST fail.
+```
+
+:::note[Rationale]
+Failing on every unknown Parameter would break Clients whenever a Server removes a Custom Parameter; ignoring them silently would hide typos. Reporting them as Warnings keeps operations working and lets strict Clients opt in to failures.
+:::
+
+## 3.4 Metadata
+
+Operation "**Metadata**" is data exchanged between Client and Server about the operation itself: content negotiation, specification versions, counts, correlation and warnings. Each Protocol defines how Metadata is carried (for example, HTTP headers or the MCP `_meta` object).
+
+### 3.4.1 Content negotiation
+
+"**Content negotiation**" is the exchange of Metadata in which Client and Server agree on the formats of the Input and the Output: the Resource Representation and the Search Query format.
+
+```yaml rule
+code: META_RES_PREFERENCE
+requirement: SHOULD
+text: >
+  The Client SHOULD declare the Resource Representations and Search Query
+  formats it accepts. The Server MUST either use one of them or fail the
+  operation with the `NEGOTIATION` error.
+```
+
+```yaml rule
+code: META_RES_FALLBACK
+requirement: MUST
+text: >
+  When the Client declares no Resource Representation, the Server MUST
+  respond in ECSON if it supports ECSON, and in JSON otherwise. When the
+  Client declares no Search Query format, the Server MUST interpret Search
+  Queries as UnQuery if it supports UnQuery.
+```
+
+```yaml rule
+code: META_RES_TIE
+requirement: MUST
+text: >
+  When the Client accepts both ECSON and plain JSON with the same
+  preference, including a declaration that accepts any format, the Server
+  MUST respond in ECSON if it supports ECSON. The Server MUST respond in
+  plain JSON only when the Client does not accept ECSON, or prefers plain
+  JSON to ECSON.
+```
+
+:::note[Rationale]
+ECSON is the default because it keeps every value exact, and it is still valid JSON: a Client that does not know ECSON can parse the response and sees typed values as small objects, such as `{ "$date": "..." }`. A Client that needs plain values says so explicitly, by not accepting ECSON or by preferring plain JSON.
+:::
+
+:::caution
+The Resource Representation of the Output and that of the Input are chosen separately. Accepting ECSON in the Output does not make the Server read the Input as ECSON: each Protocol labels the Input format (for example, the HTTP `Content-Type` header field), and an Input labeled as plain JSON is read as plain JSON (`REPR_PLAIN_JSON`).
+:::
+
+```yaml rule
+code: META_PREFER_REPRESENTATION
+requirement: MAY
+text: >
+  The Client MAY declare a return preference: `representation`, to receive
+  the Resources affected by the operation, or `minimal`, to receive only
+  the operation status.
+```
+
+```yaml rule
+code: META_RES_DEFAULT
+requirement: MUST
+text: >
+  Without a return preference, the Server MUST behave as if the Client
+  declared `representation`.
+```
+
+```yaml rule
+code: META_PREFER_STATUS
+requirement: MUST
+text: >
+  With the `minimal` return preference, the Server MUST NOT send Resources
+  when the operation succeeds, and MUST send only the error data (section
+  3.4.4) when it fails.
+```
+
+:::note
+The return preference follows the `return` preference of the HTTP `Prefer` header ([RFC 7240](https://www.rfc-editor.org/rfc/rfc7240)), defined here independently of HTTP. ECSON output is valid JSON, so the fallback to ECSON is readable by JSON-only Clients.
+:::
+
+### 3.4.2 Specification versions
+
+```yaml rule
+code: META_CRUD_SPECS
+requirement: MUST
+text: >
+  The Server MUST declare the specifications it implements, the Base
+  Specification and each extension, with the versions it supports for
+  each, as [Semantic Versioning](https://semver.org/) versions, for
+  example `base@0.2.0, async@0.1.0`.
+```
+
+```yaml rule
+code: META_CRUD_REQUIRE
+requirement: MAY
+text: >
+  The Client MAY declare the specifications it requires, each with a
+  version range in the syntax of
+  [node-semver ranges](https://github.com/npm/node-semver#ranges), for
+  example `base@^0.2.0, async@~0.1.0`.
+```
+
+```yaml rule
+code: META_CRUD_RANGE_MATCH
+requirement: MUST
+text: >
+  When the Client declares required specifications, the Server MUST
+  select, for each one, the highest version it supports that satisfies the
+  range, and MUST declare the selected versions in the Output. If any
+  required specification is not supported, or no supported version
+  satisfies its range, the operation MUST fail with the `NEGOTIATION`
+  error, listing the supported versions.
+```
+
+:::tip[Example]
+A Server supports `base@0.2.0`, `base@0.3.1` and `async@0.1.0`. A Client requiring `base@^0.2.0, async@^0.1.0` gets `base@0.2.0` and `async@0.1.0` (under node-semver, `^0.2.0` means `>=0.2.0 <0.3.0`). A Client requiring `relationships@^0.1.0` gets the `NEGOTIATION` error.
+:::
+
+:::note[Rationale]
+Each specification has its own version, so the Server declares the specifications it supports, and Clients negotiate versions with ranges only when they need to.
+:::
+
+### 3.4.3 General metadata
+
+```yaml rule
+code: META_MATCHED_COUNT
+requirement: SHOULD
+text: >
+  Operations that take a Search Query SHOULD include a "Matched Count"
+  Metadata field with the total number of Resources matched by the Search
+  Query, regardless of pagination.
+```
+
+```yaml rule
+code: META_MODIFIED_COUNT
+requirement: SHOULD
+text: >
+  Write operations SHOULD include a "Modified Count" Metadata field with
+  the number of Resources modified by the operation.
+```
+
+```yaml rule
+code: META_CORRELATION_ID
+requirement: SHOULD
+text: >
+  The Client SHOULD send a "Correlation ID" Metadata field with a new
+  UUIDv7 in `uuid-hex` format. If the Client sends one, the Server MUST
+  return the same value; otherwise, the Server SHOULD generate one and
+  return it.
+```
+
+:::note
+The Correlation ID lets Clients, Servers and intermediaries relate logs and traces of the same operation.
+:::
+
+### 3.4.4 Error handling
+
+When an operation fails, the Server reports one of the error codes below. Each Protocol specification maps these codes to its own (for example, HTTP status codes or JSON-RPC error codes), so that Clients handle errors the same way over any Protocol.
+
+| Code | Condition |
+|---|---|
+| `INVALID_INPUT` | The Subject or a Parameter is malformed, such as an invalid Search Query or field list, or combined pagination Parameters |
+| `INVALID_PATCH` | A patch is malformed or cannot be applied |
+| `NOT_FOUND` | The Resource or Collection does not exist (extensions may add targets, such as `view` or `operation`) |
+| `CONFLICT` | A Resource ID sent by the Client already exists |
+| `EXPECT_MISMATCH` | The number of matched Resources differs from the expected count sent by the Client |
+| `UPSERT_DENIED` | The Resource does not exist and the Client denied its creation |
+| `NEGOTIATION` | The Server does not accept the requested format, specification version or Resource ID type |
+| `UNSUPPORTED` | The Server does not implement the requested operation, operator or feature |
+| `STRICT_WARNINGS` | The Client declared the strict preference and the operation produced Warnings |
+| `ACCESS_DENIED` | The Client is not allowed to perform the operation |
+| `INTERNAL` | The Server or the Data source failed |
+
+```yaml rule
+code: RES_ERROR_DATA
+requirement: MUST
+text: >
+  When an operation fails, the Server MUST send error data in the
+  negotiated representation, with at least the error code from the table
+  above (or from an extension) and a human-readable message (the `detail`
+  member, in a Problem Details object). For
+  `NOT_FOUND`, the error data SHOULD also include a `target` with the kind
+  of missing element: `resource` or `collection`, or a target defined by an
+  extension.
+```
+
+```yaml rule
+code: ERROR_PROBLEM_DETAILS
+requirement: SHOULD
+text: >
+  Error data SHOULD be a Problem Details object
+  ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)), with the error
+  code in a `code` member and, for `NOT_FOUND`, the target in a `target`
+  member. The `status` member SHOULD be present only when the Protocol has
+  numeric status codes, such as HTTP.
+```
+
+```yaml rule
+code: ERROR_PROTOCOL_MAPPING
+requirement: MUST
+text: >
+  Every Protocol specification MUST map each error code of this
+  specification and of the extensions it supports to an error of the
+  Protocol, and MUST carry the error code of this specification in the
+  error data.
+```
+
+```yaml rule
+code: ERROR_EXTENSION_CODES
+requirement: MAY
+text: >
+  Extensions MAY define additional error codes, which MUST NOT reuse the
+  codes of this specification.
+```
+
+```yaml rule
+code: ERROR_CUSTOM_CODES
+requirement: MAY
+text: >
+  Servers MAY define their own error codes, which MUST be prefixed with a
+  namespace and a `.` (for example `acme.QUOTA_EXCEEDED`).
+```
+
+```yaml rule
+code: RES_ERROR_MORE_DATA
+requirement: MAY
+text: >
+  Error data MAY include additional Fields, such as documentation URLs or
+  tracing information.
+```
+
+:::tip[Example]
+Over HTTP, a missing Resource is reported with the status `404 Not Found` and the error data `{ "type": "about:blank", "title": "Not Found", "status": 404, "detail": "Order 0190a5f2-... not found", "code": "NOT_FOUND", "target": "resource" }`; over MCP, with a JSON-RPC error whose data carries the same object, without `status`.
+:::
+
+:::note[Rationale]
+Protocols have their own error codes, but a generic CRUD Client, such as a user interface or an AI agent, needs the same codes regardless of the Protocol. The Base Specification defines the conditions and their codes; each Protocol specification maps them.
+:::
+
+### 3.4.5 Warnings
+
+```yaml rule
+code: META_WARN
+requirement: MAY
+text: >
+  The Server MAY report Warnings: conditions that do not prevent the
+  operation, such as deprecations, quotas, ignored Parameters or reduced
+  limits. Each Warning MUST have a code and a human-readable message.
+```
+
+```yaml rule
+code: META_WARN_PREFERENCE
+requirement: MUST
+text: >
+  The Client MAY declare a strict preference. When it does, the Server
+  MUST fail any operation that would produce Warnings with the
+  `STRICT_WARNINGS` error, reporting the Warnings in the error data.
+  Without it, Warnings MUST NOT make an operation fail.
+```
+
+```yaml rule
+code: META_WARN_PREFERENCE_EXCEPT
+requirement: MAY
+text: >
+  The strict preference MAY list Warning codes that remain Warnings. When
+  it does, the Server MUST report Warnings with a listed code without
+  failing, and MUST fail with the `STRICT_WARNINGS` error any operation
+  that would produce a Warning with another code. A Server that does not
+  support the list MUST apply the strict preference to every Warning.
+```
+
+:::tip[Example]
+A Client that accepts reduced limits, but no other Warning, declares the strict preference with the list `LIMIT_REDUCED`: a `LIMIT_REDUCED` Warning is reported and the operation succeeds, while any other Warning, such as `SCHEMA_VIOLATION`, makes it fail.
+:::
+
+```yaml rule
+code: WARN_DATA
+requirement: MAY
+text: >
+  Besides the code and the message, a Warning MAY include the members
+  `parameter` (the name of a Parameter), `field` (a field path),
+  `id` (a Resource ID) and `error` (an error code), as specified for each
+  Warning code, and other members, such as documentation URLs.
+```
+
+| Code | Condition | Members |
+|---|---|---|
+| `PARAM_IGNORED` | A Parameter the Server does not recognize was ignored (`PARAM_CUSTOM_UNKNOWN`) | `parameter` |
+| `LIMIT_REDUCED` | The Server reduced the `limit` sent by the Client (`PAGINATION_LIMIT_MAX`) | `parameter` |
+| `ORDER_NOT_PRESERVED` | The Result is not in the order of the Subject (`RES_DETERMINISTIC_WRITES`) | |
+| `ID_IGNORED` | A Resource ID in a replacement Resource was ignored (`SUB_NO_ID`) | `id` |
+| `WRITE_FAILED` | A Resource was not written in a partial write (`WRITE_PARTIAL`) | `error`, `id` when known |
+| `TYPE_DOWNGRADED` | A value was stored in its plain JSON form (`REPR_DOWNGRADE`) | `field` |
+| `DEPRECATED` | The operation used a Parameter, format or feature that the Server will remove | `parameter` when it applies |
+
+```yaml rule
+code: WARN_STANDARD_CODES
+requirement: MUST
+text: >
+  For the conditions in the table above, the Server MUST use the Warning
+  codes and members of the table.
+```
+
+```yaml rule
+code: WARN_EXTENSION_CODES
+requirement: MAY
+text: >
+  Extensions and Protocol specifications MAY define additional Warning
+  codes, and MUST NOT reuse the codes of this specification.
+```
+
+```yaml rule
+code: WARN_CUSTOM_CODES
+requirement: MAY
+text: >
+  Servers MAY define their own Warning codes, which MUST be prefixed with
+  a namespace and a `.` (for example `acme.QUOTA_LOW`).
+```
+
+```yaml rule
+code: WARN_UNKNOWN_CODES
+requirement: MUST
+text: >
+  Clients MUST accept Warnings with codes they do not know, and treat them
+  as generic Warnings.
+```
+
+:::note
+Quotas and other conditions that depend on each Server use custom codes (`WARN_CUSTOM_CODES`). A Client may keep some Warning codes as Warnings while every other code fails (`META_WARN_PREFERENCE_EXCEPT`).
+:::
+
+:::note
+The strict preference follows the `handling=strict` preference of the HTTP `Prefer` header ([RFC 7240](https://www.rfc-editor.org/rfc/rfc7240)).
+:::

@@ -1,0 +1,6 @@
+name: base
+title: "CRUD API Base Specification"
+version: 0.2.0
+status: draft
+license: Apache-2.0
+family: lingodata
