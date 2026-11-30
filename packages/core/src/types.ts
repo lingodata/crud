@@ -1,0 +1,68 @@
+// Data model shared by the core, the providers and the adapters (Base sections 2.4, 2.5, 3.1).
+
+/** A Resource as host values of the ECSON model (`Date`, `bigint`, ...), never ECSON text (REPR_NATIVE_STORAGE). */
+export type Resource = Record<string, unknown>;
+
+/** A field path: segments without quotes, in the UnQuery syntax (PATH_DOT_NOTATION), never with indexes (FIELD_LIST_NO_INDEX). */
+export type Path = readonly string[];
+
+/** A Resource ID in its text form: a Slug (ID_SLUG) or a composite key in its urlencoded form (ID_COMP_KEY_URLENCODED). */
+export type ResourceId = string;
+
+/** Where a Collection keeps its Resource ID: the `_id` Field (ID_KEY) or an ordered list of field paths (ID_COMP_KEY). */
+export type KeySpec = { readonly kind: "id" } | { readonly kind: "composite"; readonly paths: readonly Path[] };
+
+/** Resource ID types a Collection accepts from Clients (SUB_WITH_IDS, ID_UUID, ID_UUID_BASE64URL, ID_SLUG). */
+export type IdKind = "uuid-hex" | "uuid-base64url" | "slug";
+
+/** Resource Representations of the Output (REPR_ECSON, REPR_PLAIN_JSON). */
+export type Representation = "ecson" | "json";
+
+/** The Base operations (section 2.4); `listByView` belongs to the Views extension. */
+export type OperationName =
+  | "get"
+  | "list"
+  | "create"
+  | "clone"
+  | "patchById"
+  | "patchByQuery"
+  | "replaceById"
+  | "replaceByQuery"
+  | "deleteById"
+  | "deleteByQuery";
+
+export const OPERATIONS: readonly OperationName[] = Object.freeze([
+  "get",
+  "list",
+  "create",
+  "clone",
+  "patchById",
+  "patchByQuery",
+  "replaceById",
+  "replaceByQuery",
+  "deleteById",
+  "deleteByQuery",
+]);
+
+/** The default key: the `_id` Field. */
+export const ID_KEY: KeySpec = Object.freeze({ kind: "id" });
+
+/** One key of a Sorting Parameter (SORTING_FIELD_LIST). */
+export interface SortKey {
+  readonly path: Path;
+  readonly direction: "asc" | "desc";
+}
+
+/**
+ * A normalized Projection Parameter (section 3.3.2): `include` null means every Field; the Resource ID rule
+ * (PROJECTION_ID, ID_COMP_KEY_FIELDS) is already applied, so providers and `applyProjection` need no key.
+ */
+export interface Projection {
+  readonly include: readonly Path[] | null;
+  readonly exclude: readonly Path[];
+}
+
+/** The page a provider is asked for: offset (PAGINATION_OFFSET, `page` converted, PAGINATION_PAGE) or cursor (PAGINATION_CURSOR). */
+export type Page =
+  | { readonly kind: "offset"; readonly offset: number; readonly limit: number | null }
+  | { readonly kind: "cursor"; readonly cursor: string | null; readonly limit: number | null };

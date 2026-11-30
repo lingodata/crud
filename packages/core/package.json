@@ -1,0 +1,54 @@
+{
+  "name": "@crud-api/core",
+  "version": "0.1.0",
+  "description": "CRUD API reference implementation: data model, engine, provider contract, field lists, projection, sorting, pagination, patch engines, negotiation",
+  "keywords": [
+    "crud",
+    "api",
+    "rest",
+    "mcp",
+    "ecson",
+    "unquery",
+    "lingodata"
+  ],
+  "homepage": "https://lingodata.3gr.am/crud/",
+  "bugs": {
+    "url": "https://github.com/lingodata/crud/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lingodata/crud.git",
+    "directory": "packages/core"
+  },
+  "license": "Apache-2.0",
+  "author": "Gustavo Gondim",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "@crud-api/source": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@unquery/core": "^0.1.1",
+    "semver": "^7.8.6"
+  },
+  "peerDependencies": {
+    "@ecson/core": "^0.1.1"
+  }
+}

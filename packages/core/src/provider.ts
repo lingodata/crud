@@ -1,0 +1,118 @@
+// The provider contract (design section 6): primitives the core composes into the Base operations.
+// Every primitive call has two phases: `prepare` (pure, synchronous, no I/O) and `execute` (I/O), so that the core
+// can collect every input-dependent failure and Warning, apply the strict policy and only then write
+// (WRITE_ATOMIC_STRICT, PARAM_EXPECT_MATCH, META_WARN_PREFERENCE).
+
+import type { Filter, Operator } from "@unquery/core";
+import type { IdKind, KeySpec, Page, Projection, Resource, ResourceId, SortKey } from "./types.ts";
+import type { Warning } from "./warnings.ts";
+
+/** What a provider can do; the core rejects anything outside the declaration before calling `prepare`. */
+export interface ProviderCapabilities {
+  /** UnQuery operators the provider evaluates exactly (UnQuery PROVIDER_EXACT_OR_FAIL). */
+  readonly operators: ReadonlySet<Operator>;
+  /** Native Search Query formats, as media types (SEARCH_QUERY_FORMATS); usually empty. */
+  readonly queryFormats: readonly string[];
+  readonly pagination: { readonly offset: boolean; readonly cursor: boolean; readonly maxLimit?: number; readonly defaultLimit?: number };
+  /** `nullsLowest` must be true to sort at all (SORTING_NULLS). */
+  readonly sort: { readonly fields: boolean; readonly nullsLowest: boolean };
+  /** Projection push-down; the core always applies the projection again on returned Resources. */
+  readonly projection: boolean;
+  /** Matched Count of `find` (META_MATCHED_COUNT). */
+  readonly count: boolean;
+  /** Atomic writes on several Resources through `transaction` (WRITE_ATOMIC_TRANSACTIONAL). */
+  readonly transactions: boolean;
+  /** Compare-and-set on `replace` with `ifVersion`. */
+  readonly conditionalWrite: boolean;
+  /** Client IDs (SUB_WITH_IDS, RES_NO_IDS) and who generates new IDs (ID_UUID). */
+  readonly ids: { readonly clientIds: boolean; readonly generator: "core" | "provider"; readonly kinds: readonly IdKind[] };
+  /** ECSON tags stored natively, or `all`; other values are stored in plain JSON form (REPR_DOWNGRADE). */
+  readonly nativeTypes: ReadonlySet<string> | "all";
+  /** Collections created on the first `create` (COLLECTION_CREATE_IMPLICIT). */
+  readonly implicitCollections: boolean;
+  /** Accepts the system Collections `@schema`, `@operations` and `<slug>/@views` (design 6.10). */
+  readonly systemCollections: boolean;
+}
+
+/** What varies per Collection (design 6.2). */
+export interface CollectionInfo {
+  readonly slug: string;
+  readonly key: KeySpec;
+  /** Writes on several Resources of this Collection are atomic even without `capabilities.transactions`. */
+  readonly atomic?: boolean;
+  /** Client ID kinds accepted for this Collection, overriding `capabilities.ids.kinds` (SUB_WITH_IDS). */
+  readonly idKinds?: readonly IdKind[];
+}
+
+export interface Ctx {
+  readonly signal?: AbortSignal;
+}
+
+export interface PrepareCtx extends Ctx {
+  /** Warnings that depend only on the input, such as TYPE_DOWNGRADED (REPR_DOWNGRADE). */
+  warn(warning: Warning): void;
+}
+
+export interface ExecCtx extends Ctx {
+  warn(warning: Warning): void;
+}
+
+export type PrimitiveRequest =
+  | {
+      readonly kind: "find";
+      readonly collection: string;
+      readonly key: KeySpec;
+      readonly filter: Filter | null;
+      /** A Search Query in a native format the provider declared (SEARCH_QUERY_FORMATS); `filter` is then null. */
+      readonly native?: { readonly format: string; readonly text: string };
+      readonly sort: readonly SortKey[];
+      readonly projection: Projection | null;
+      readonly page: Page;
+      readonly count: boolean;
+    }
+  | { readonly kind: "findByIds"; readonly collection: string; readonly key: KeySpec; readonly ids: readonly ResourceId[]; readonly projection: Projection | null }
+  | { readonly kind: "insert"; readonly collection: string; readonly key: KeySpec; readonly resources: readonly Resource[] }
+  | { readonly kind: "replace"; readonly collection: string; readonly key: KeySpec; readonly id: ResourceId; readonly resource: Resource; readonly ifVersion?: unknown }
+  | { readonly kind: "remove"; readonly collection: string; readonly key: KeySpec; readonly ids: readonly ResourceId[] };
+
+export type PrimitiveResult =
+  | { readonly kind: "find"; readonly resources: Resource[]; readonly matchedCount?: number; readonly nextCursor?: string | null }
+  | { readonly kind: "findByIds"; readonly resources: Resource[] }
+  /** The Resources as stored, in the order of the request, with provider-generated IDs when the provider generates them. */
+  | { readonly kind: "insert"; readonly resources: Resource[] }
+  | { readonly kind: "replace"; readonly resource: Resource }
+  | { readonly kind: "remove"; readonly removed: number };
+
+/** The native form of a primitive, produced by `prepare`; opaque to the core except for `request`. */
+export interface Prepared {
+  readonly request: PrimitiveRequest;
+  readonly [member: string]: unknown;
+}
+
+/** The primitives available inside a transaction. */
+export interface ProviderTx {
+  prepare(request: PrimitiveRequest, ctx: PrepareCtx): Prepared;
+  execute(prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult>;
+}
+
+/** Seeding and inspection used only by tests and the conformance kit (design 10.4). */
+export interface TestHarness {
+  seed(collection: string, resources: readonly Resource[], info?: Partial<Omit<CollectionInfo, "slug">>): void;
+  snapshot(collection: string): Resource[] | undefined;
+}
+
+export interface Provider {
+  readonly name: string;
+  capabilities(): ProviderCapabilities;
+  /** The Collection, or null when it does not exist (COLLECTION_NOT_FOUND). */
+  collection(slug: string, ctx: Ctx): Promise<CollectionInfo | null>;
+  listCollections?(ctx: Ctx): Promise<string[]>;
+  /** COLLECTION_CREATE_IMPLICIT, when `capabilities.implicitCollections`. */
+  createCollection?(slug: string, ctx: Ctx): Promise<CollectionInfo>;
+  /** Pure, synchronous, no I/O: translates the request or throws a CrudError (UNSUPPORTED) when it cannot be exact. */
+  prepare(request: PrimitiveRequest, ctx: PrepareCtx): Prepared;
+  execute(prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult>;
+  /** Runs `fn` atomically: every write of `fn` happens, or none when `fn` throws (WRITE_ATOMIC_TRANSACTIONAL). */
+  transaction?<T>(fn: (tx: ProviderTx) => Promise<T>, ctx: Ctx): Promise<T>;
+  readonly testing?: TestHarness;
+}
