@@ -74,6 +74,24 @@ MCP has no content negotiation of the Resource Representation: arguments are rea
 :::
 
 ```yaml rule
+code: MCP_ARGS_CUSTOM
+requirement: MUST
+text: >
+  The `inputSchema` of the tools defined by this specification MUST NOT
+  forbid arguments beyond those it lists. Custom Parameters (Base section
+  3.3.3) MUST be sent as arguments named after the Custom Parameter, and
+  their names MUST NOT be equal to the arguments of the tool. An argument
+  that is neither an argument of the tool nor a Custom Parameter of the
+  Server MUST be ignored and reported as a `PARAM_IGNORED` Warning, with
+  the argument name in `parameter` (Base `PARAM_CUSTOM_UNKNOWN`); with the
+  strict preference, the operation fails.
+```
+
+:::note[Rationale]
+Rejecting unknown arguments in the `inputSchema` would turn them into JSON-RPC errors, against Base `PARAM_CUSTOM_UNKNOWN`. This follows HTTP `HTTP_CUSTOM_PARAMS` and `HTTP_UNKNOWN_CONTROL`; MCP arguments need no `@` prefix, because they are never conditions on Fields.
+:::
+
+```yaml rule
 code: MCP_ARGS_PRECONDITIONS
 requirement: MUST
 text: >
