@@ -1,0 +1,47 @@
+{
+  "name": "crud-monorepo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "volta": {
+    "node": "24.19.0"
+  },
+  "scripts": {
+    "build": "tsc -b packages/core/tsconfig.build.json packages/memory/tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun run test:node",
+    "test:node": "node --conditions=@crud-api/source --test \"packages/*/test/**/*.test.ts\" \"conformance/runner/**/*.test.ts\" \"scripts/**/*.test.ts\"",
+    "test:bun": "bun test --conditions=@crud-api/source packages conformance scripts",
+    "test:deno": "deno test -A --no-check --conditions=@crud-api/source \"packages/**/*.test.ts\" \"conformance/**/*.test.ts\" \"scripts/**/*.test.ts\"",
+    "conformance": "node --conditions=@crud-api/source --test \"conformance/runner/**/*.test.ts\"",
+    "conformance:bun": "bun test --conditions=@crud-api/source conformance",
+    "conformance:deno": "deno test -A --no-check --conditions=@crud-api/source \"conformance/**/*.test.ts\"",
+    "coverage": "node --conditions=@crud-api/source conformance/runner/coverage.ts",
+    "coverage:check": "node --conditions=@crud-api/source conformance/runner/coverage.ts --check",
+    "link-local": "sh scripts/link-local.sh",
+    "verify": "bun scripts/release.ts verify --all"
+  },
+  "devDependencies": {
+    "@ecson/core": "^0.1.1",
+    "@types/node": "^24",
+    "@types/semver": "^7.8.0",
+    "@unquery/core": "^0.1.1",
+    "typescript": "^7.0.2"
+  },
+  "release": {
+    "verify": [
+      "build",
+      "typecheck",
+      "test:node",
+      "test:bun",
+      "test:deno",
+      "coverage:check"
+    ]
+  }
+}

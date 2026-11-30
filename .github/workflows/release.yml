@@ -1,0 +1,79 @@
+# Publishes the packages of this monorepo to npm.
+#
+# Authentication: trusted publishing (OIDC) only, configured on npm for this workflow in each package; no token.
+# It needs `id-token: write`, npm >= 11.5.1 and no registry-url in setup-node.
+# Provenance only when the repository is public (npm does not generate it for private repositories).
+#
+# Every step is idempotent: versions already on npm are skipped. Packages whose dependencies on the other LingoData
+# repos are not on npm yet are left out of the run (see scripts/release.ts).
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: 'Packages to publish, comma separated (empty: all, in dependency order)'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Everything except the upload (npm publish --dry-run)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      PACKAGES: ${{ inputs.packages }}
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.19
+
+      # No registry-url: it writes an .npmrc with a placeholder token that prevents the OIDC exchange.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: npm >= 11.5.1 (trusted publishing)
+        run: npm install -g npm@^11.5.1 && npm --version
+
+      - name: Plan
+        id: plan
+        run: bun scripts/release.ts plan --packages "$PACKAGES" ${TAG:+--tag "$TAG"}
+
+      - name: Leave out packages whose LingoData dependencies are not on npm yet
+        if: steps.plan.outputs.full != 'true'
+        run: bun scripts/release.ts prepare --packages "$PACKAGES"
+
+      - name: Install
+        env:
+          FULL: ${{ steps.plan.outputs.full }}
+        run: |
+          if [ "$FULL" = "true" ] && bun install --frozen-lockfile; then exit 0; fi
+          echo "::warning::bun.lock does not match package.json (first publication or workspace left out); installing without --frozen-lockfile"
+          bun install
+
+      - name: Build, typecheck, tests, conformance
+        run: bun scripts/release.ts verify --packages "$PACKAGES"
+
+      - name: Publish
+        env:
+          PROVENANCE: ${{ github.event.repository.private == false }}
+          DRY_RUN: ${{ inputs.dry_run == true }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then set -- --dry-run; fi
+          bun scripts/release.ts publish --packages "$PACKAGES" "$@"
