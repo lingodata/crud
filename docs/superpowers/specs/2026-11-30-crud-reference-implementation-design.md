@@ -2,7 +2,7 @@
 
 - Date: 2026-11-30
 - Status: draft, revised with the author's decisions D1 to D9 (section 15). Nothing in this document is implemented yet.
-- Source of truth: the eight specifications in `specs/` (`base` 0.2.0, `async` 0.1.0, `metadata` 0.1.0, `relationships` 0.1.0, `schema` 0.1.0, `views` 0.1.0, `http` 0.2.0, `mcp` 0.2.0; 318 normative rules after the gap fixes of 2026-11-30).
+- Source of truth: the eight specifications in `specs/` (`base` 0.2.0, `async` 0.1.0, `metadata` 0.1.0, `relationships` 0.1.0, `schema` 0.1.0, `views` 0.1.0, `http` 0.2.0, `mcp` 0.2.0; 323 normative rules after the gap fixes of 2026-11-30).
 - Family context: [ECSON](https://github.com/lingodata/ecson) (`@ecson/*`), [ESType](https://github.com/lingodata/estype) (`@estype/*`) and [UnQuery](https://github.com/lingodata/unquery) (`@unquery/*`), whose implementation designs, decision logs, conformance format and release tooling this design follows. Site: https://lingodata.3gr.am.
 
 Conventions used below:
@@ -43,7 +43,7 @@ These come from the family and from the author's instructions. Each one constrai
 4. An MCP adapter for MCP revision `2026-07-28` (`MCP_VERSION`), with the `dev.lingodata/crud` extension (`MCP_EXTENSION_ID`).
 5. A client for the HTTP protocol, the only client in the first version (D7), which is also where the Client-side rules (`WARN_UNKNOWN_CODES`, `ASYNC_CLIENT_*`, `HTTP_ACCEPT`) are exercised.
 6. Conformance vectors in the family's common format (version 1), for the core and for both protocols, and a **provider conformance kit** that runs those vectors against any provider.
-7. A coverage report of the 318 rules, as in the siblings.
+7. A coverage report of the 323 rules, as in the siblings.
 8. An in-memory provider, `@crud-api/memory`, published for tests, examples and prototypes (D3).
 
 ### Non-goals
@@ -181,7 +181,7 @@ interface ProviderCapabilities {
 }
 ```
 
-`CollectionInfo` may override per Collection what varies per Collection: atomicity (Base `WRITE_ATOMICITY_DECLARE` is per Collection), Resource ID kinds (Base `SUB_WITH_IDS`: "in a type the Server accepts for the Collection"), and whether the Collection has a data-source schema (Schema section 1.5).
+`CollectionInfo` may override per Collection what varies per Collection: atomicity of writes on several Resources, Resource ID kinds (Base `SUB_WITH_IDS`: "in a type the Server accepts for the Collection"), and whether the Collection has a data-source schema (Schema section 1.5).
 
 ### 6.3 What the core validates before the provider
 
@@ -225,7 +225,7 @@ Only then does `execute` run.
 
 - Values are host values as defined by ECSON (`Date`, `bigint`, `Set`, `Map`, `RegExp`, bytes, Temporal or `OpaqueTemporal`, `Rel`, `UnknownTag`, ...). With the plain JSON representation, values stay JSON values; the core converts nothing (`REPR_NO_CONVERSION`) unless the Schema extension does (`SCHEMA_VALUE_CONVERSION`).
 - The provider stores natively (`REPR_NATIVE_STORAGE`). A value whose type is not in `nativeTypes` is stored in its plain JSON form, and the provider reports `TYPE_DOWNGRADED` with the `field` in `prepare` (`REPR_DOWNGRADE`). An `UnknownTag` value (an application type the Server does not know, `REPR_ECSON_CUSTOM_TYPES`) is handled the same way: plain form plus `TYPE_DOWNGRADED`, never its ECSON serialization.
-- Resource IDs: the core generates UUIDv7 in `uuid-hex` (`ID_UUID`) with the injected clock and random source, unless the provider declares `generator: "provider"` (for example, auto-increment keys). Client-sent IDs are accepted only when `clientIds` is true and the kind matches; otherwise `NEGOTIATION` (`RES_NO_IDS`). `uuid-base64url` is accepted as a kind (`ID_UUID_BASE64URL`). Composite keys (`ID_COMP_KEY_URLENCODED`) are parsed and serialized by the core as `application/x-www-form-urlencoded`; which Fields compose them and how they appear in the Resource is not defined by the spec (gap, section 16), so the first contract exposes composite keys only as an opaque, provider-declared `IdKind`.
+- Resource IDs: the core generates UUIDv7 in `uuid-hex` (`ID_UUID`) with the injected clock and random source, unless the provider declares `generator: "provider"` (for example, auto-increment keys). Client-sent IDs are accepted only when `clientIds` is true and the kind matches; otherwise `NEGOTIATION` (`RES_NO_IDS`). `uuid-base64url` is accepted as a kind (`ID_UUID_BASE64URL`). Composite keys are an ordered list of field paths, at the top level of the Resource or inside an `_id` object (`ID_COMP_KEY`), which the provider declares per Collection in `CollectionInfo`. The core parses and writes their text form, `path=value` pairs in key order read back with UnQuery `QS_VALUE_ORDER` (`ID_COMP_KEY_URLENCODED`), and applies projection, default sorting and the patch check to every Field of the key (`ID_COMP_KEY_FIELDS`, `PATCH_NO_ID`).
 
 ### 6.7 How the core composes operations
 
@@ -251,7 +251,7 @@ Decided, as a direct reading of Base section 4.7:
 - Strict mode and a Warning that can be known only after writing, on one or several Resources: the write is undone inside the transaction, or, without one, the operation fails with `UNSUPPORTED` before writing (`WRITE_STRICT_LATE_WARNINGS`). Thanks to `prepare`, most such Warnings (`TYPE_DOWNGRADED`, `SCHEMA_VIOLATION`) are known before writing.
 - No transactions, lenient: partial writes; each failure becomes `WRITE_FAILED` with `error` and `id` when known (`WRITE_PARTIAL`); written Resources are returned.
 - `modifiedCount` always reported (`WRITE_MODIFIED_COUNT`).
-- The server description includes per-Collection atomicity (`WRITE_ATOMICITY_DECLARE`); how a protocol exposes it is a gap (section 16).
+- Servers declare no capabilities outside their responses (the author's principle, applied to the specs on 2026-11-30): a Client that needs all-or-nothing writes uses the strict preference (`WRITE_ATOMIC_STRICT`) and learns from the response whether the Collection allows it.
 
 ### 6.9 Errors and Warnings from providers
 
@@ -273,8 +273,8 @@ The Schema, Views and Async extensions keep documents of their own: schema Resou
 Atomicity, decided from the rules:
 
 - Same provider with transactions: the system write and the data change run in one `transaction()`. This is how `SCHEMA_SOURCE_APPLY` ("both changes MUST happen, or neither") is met for data sources with their own schema, and how `VIEW_ID_CONFLICT` is checked and the View written without a race.
-- System storage on another provider: there is no transaction across two providers, and a compensating write (undo on failure) is not atomic either, since a crash between the two writes leaves them apart; approximating atomicity is ruled out by principle 5. So, for a Collection whose data source has its own schema (Schema section 1.5), writing or deleting its schema fails with `UNSUPPORTED` before anything is written, and the server description declares the limitation for those Collections. Collections without their own schema are not affected: their schema writes touch only the system storage. The server may also refuse to start in this configuration when the provider declares that every Collection has its own schema.
-- `VIEW_ID_CONFLICT` with the system storage on another provider: the Resource or View existence check and the write cannot be made atomic, so a concurrent create of the same name can slip through. The rule requires failing with `CONFLICT` when the name exists; a check before the write meets it except under that race, which the server description declares. This is recorded as a limitation, not as a spec gap.
+- System storage on another provider: there is no transaction across two providers, and a compensating write (undo on failure) is not atomic either, since a crash between the two writes leaves them apart; approximating atomicity is ruled out by principle 5. So, for a Collection whose data source has its own schema (Schema section 1.5), writing or deleting its schema fails with `UNSUPPORTED` before anything is written; the Client learns the limitation from that response. Collections without their own schema are not affected: their schema writes touch only the system storage. The server may also refuse to start in this configuration when the provider declares that every Collection has its own schema.
+- `VIEW_ID_CONFLICT` with the system storage on another provider: the Resource or View existence check and the write cannot be made atomic, so a concurrent create of the same name can slip through. The rule requires failing with `CONFLICT` when the name exists; a check before the write meets it except under that race. This is recorded as a limitation of that configuration in the implementation's documentation, not as a spec gap.
 - Operation states need no atomicity with data: Async rules ask only that the state be retrievable (`ASYNC_CALLBACK_POLL_FALLBACK`, `ASYNC_POLL_*`).
 
 ## 7. Extensions
@@ -287,7 +287,7 @@ Hook points offered by the core (decided as the minimum the five extensions need
 
 - `_meta` is a reserved Field (`META_FIELD`), stored by the provider as an ordinary nested Field, so that `_meta.status` can be filtered with UnQuery (Metadata section 1.4 note).
 - On writes, the hook drops Client values for non-writable members with `META_IGNORED` (`META_SERVER_MANAGED`), sets `version` to 1 or increments it (`META_DOC_VERSION`), computes `hash` (`META_DOC_HASH`: ECSON canonical serialization through `stringify(value, { canonical: true })`, CRC-32 ISO-HDLC implemented in the package with a lookup table, 4 bytes big-endian, base64url without padding; the result never depends on the negotiated representation), and records `created`, `updated` and status events with the injected clock and the `principal` as default `author` (`META_EVENT_*`, `META_STATUS_EVENT`).
-- `META_DOC_CONDITIONAL`: expected hash or version compared with the state read in the same transaction (or with compare-and-set), `PRECONDITION_FAILED` without writing.
+- `META_DOC_CONDITIONAL`: expected hash compared with the state read in the same transaction (or with compare-and-set), `PRECONDITION_FAILED` without writing.
 - `clone` sets `_meta.ancestor` as an ECSON collection reference (`META_ANCESTOR`); this needs `@ecson/references`.
 - Protocol mirrors (`ETag`, `Last-Modified`, `If-Match`, `If-None-Match`) live in `@crud-api/http` (`META_PROTOCOL_MIRROR`, `HTTP_META_*`).
 
@@ -300,7 +300,7 @@ Hook points offered by the core (decided as the minimum the five extensions need
 ### 7.3 Asynchronous operations (`@crud-api/async`)
 
 - The negotiation matrix is a pure function in the core (`ASYNC_SERVER_MATRIX`, `ASYNC_CLIENT_DEFAULT`); a preference never makes an operation fail.
-- An operation accepted asynchronously gets a UUIDv7 Operation ID (`ASYNC_OPERATION_ID`), its state is a Resource of the `@operations` system Collection (`pending` with optional progress, then the full synchronous output or error, `ASYNC_POLL_*`; section 6.10), and is retained for a configured time, after which lookups give `NOT_FOUND` with target `operation` (`ASYNC_RETENTION`). Expired states are removed by `deleteByQuery` on the retention limit.
+- An operation accepted asynchronously gets a UUIDv7 Operation ID (`ASYNC_OPERATION_ID`), its state is a Resource of the `@operations` system Collection (`pending` with optional progress, then the full synchronous output or error, `ASYNC_POLL_*`; section 6.10), and is retained for a configured time; each state carries that limit as `expiresAt`, after which lookups give `NOT_FOUND` with target `operation` (`ASYNC_RETENTION`). HTTP sends it in `Expires` and in the `425` body (`HTTP_ASYNC_EXPIRES`), MCP as `createdAt` plus `ttlMs` (`MCP_ASYNC_EXPIRES`). Expired states are removed by `deleteByQuery` on the retention limit.
 - Runner contract: `run(task, { waitUntil? })`. The default runner keeps the work in the current process (a promise); hosts that stop work after the response, such as serverless platforms, pass their `waitUntil`. A durable queue is a future runner, not part of this phase.
 - Progress: providers call `ctx.progress(done, total?)` during long primitives (`ASYNC_PROGRESS`).
 - Callbacks are mapped only by HTTP (MCP section 5 note), so delivery and Standard Webhooks signatures live in `@crud-api/http`.
@@ -478,17 +478,17 @@ Each extension is released when its phase ends. After phase 11 the author judges
 Numbered S1 to S16 (the annex refers to them). On 2026-11-30 the issues that existing rules or principles already answered were written into the specs (marked **Resolved** with the rules created or changed); the others wait for the author. Open issues go to `docs/spec-issues.md` when implementation starts; until the specs answer, the implementation takes the most conservative reading and marks it in code with the rule code.
 
 1. `HTTP_SPEC_RANGES` and `MCP_SPEC_RANGES` list Async, Metadata, Relationships and Views but not Schema, although HTTP section 7 and MCP section 6 map Schema and `http/spec.yaml` lists `schema: "^0.1.0"`; `mcp/spec.yaml` has no `extensions` member at all. **Resolved**: Schema added to `HTTP_SPEC_RANGES` and `MCP_SPEC_RANGES`, `extensions` added to `mcp/spec.yaml`.
-2. Several rules require the Server to declare something (`COLLECTION_CREATE_IMPLICIT` and Schema `SCHEMA_COLLECTION_CREATE` with MUST; `WRITE_ATOMICITY_DECLARE`, `PARAM_CUSTOM_DECLARE`, Async `ASYNC_RETENTION` with SHOULD), but neither protocol defines where: HTTP has no capabilities document and the MCP extension settings carry only `specs`.
+2. Several rules require the Server to declare something (`COLLECTION_CREATE_IMPLICIT` and Schema `SCHEMA_COLLECTION_CREATE` with MUST; `WRITE_ATOMICITY_DECLARE`, `PARAM_CUSTOM_DECLARE`, Async `ASYNC_RETENTION` with SHOULD), but neither protocol defines where: HTTP has no capabilities document and the MCP extension settings carry only `specs`. **Resolved** without declarations: `COLLECTION_CREATE_IMPLICIT` and `SCHEMA_COLLECTION_CREATE` fail with `NOT_FOUND` when the Server does not create the Collection, `WRITE_ATOMICITY_DECLARE` and `PARAM_CUSTOM_DECLARE` removed, `ASYNC_RETENTION` carries `expiresAt` in each state (`HTTP_ASYNC_EXPIRES`, `MCP_ASYNC_EXPIRES`).
 3. `META_UPSERTED` has no mapping in HTTP (status or header) or MCP (no `_meta` key). **Resolved**: `HTTP_UPSERTED` (`201 Created`) and the MCP key `dev.lingodata/crud.upserted`.
-4. `SUB_CLONE` lets the Client send the ID of the copy, and Schema `SCHEMA_CLONE_ID` requires it for `@schema`, but `HTTP_CLONE` defines only a patch body; MCP has `newId`.
+4. `SUB_CLONE` lets the Client send the ID of the copy, and Schema `SCHEMA_CLONE_ID` requires it for `@schema`, but `HTTP_CLONE` defines only a patch body; MCP has `newId`. **Resolved**: the `clone` patch may set `_id` (`SUB_CLONE`, `HTTP_CLONE`, `RES_CLONE`), an exception to the new `PATCH_NO_ID`; MCP keeps `newId`.
 5. HTTP success status codes are normative only for `clone` (`201`) and async (`202`); `200`, `201` and `204` for the other operations appear only in examples. **Resolved**: `HTTP_SUCCESS_STATUS`.
-6. `META_WARN_PREFERENCE` says the Warnings are reported "in the error data" of `STRICT_WARNINGS`, but no member name is defined (Base, HTTP or MCP). Same for the Modified Count of a failed write (`WRITE_MODIFIED_COUNT`) in MCP. The MCP part of the Modified Count is **resolved** by `MCP_ERROR_META`; the member name of the Warnings is with the author.
-7. Metadata `META_DOC_CONDITIONAL` accepts an expected hash or version, but HTTP (`If-Match`) and MCP (`ifMatch`) carry only the hash.
+6. `META_WARN_PREFERENCE` says the Warnings are reported "in the error data" of `STRICT_WARNINGS`, but no member name is defined (Base, HTTP or MCP). Same for the Modified Count of a failed write (`WRITE_MODIFIED_COUNT`) in MCP. The MCP part of the Modified Count is **resolved** by `MCP_ERROR_META` and the Warnings by a `warnings` member of the Problem Details object (`HTTP_STRICT_WARNINGS`, `MCP_STRICT_WARNINGS`); **resolved**.
+7. Metadata `META_DOC_CONDITIONAL` accepts an expected hash or version, but HTTP (`If-Match`) and MCP (`ifMatch`) carry only the hash. **Resolved**: `META_DOC_CONDITIONAL` accepts only the expected hash.
 8. `REPR_JSON` recommends accepting JSON5 input, but no media type or label identifies JSON5 in HTTP or MCP, and ECSON never auto-detects JSON5.
 9. MCP does not define how Custom Parameters travel nor whether extra tool arguments are allowed, which `PARAM_CUSTOM_UNKNOWN` needs. **Resolved**: `MCP_ARGS_CUSTOM`.
 10. Strict preference and a single-Resource write on a non-transactional source whose Warning is known only after writing: `META_WARN_PREFERENCE` requires failure, `WRITE_ATOMIC_STRICT` covers only several Resources. **Resolved**: `WRITE_STRICT_LATE_WARNINGS`.
 11. `META_WARN_PREFERENCE_EXCEPT` with `WRITE_FAILED` in the allowed list: is the atomicity of `WRITE_ATOMIC_STRICT` still required? **Resolved**: `WRITE_ATOMIC_STRICT` no longer applies when `WRITE_FAILED` is allowed.
-12. Composite keys: `ID_KEY` and `ID_SLUG` exempt them, but nothing defines which Fields form the key, whether `_id` exists in such Resources, or how `PROJECTION_ID` and `SORTING_DEFAULT` apply.
+12. Composite keys: `ID_KEY` and `ID_SLUG` exempt them, but nothing defines which Fields form the key, whether `_id` exists in such Resources, or how `PROJECTION_ID` and `SORTING_DEFAULT` apply. **Resolved**: `ID_KEY`, `ID_COMP_KEY`, `ID_COMP_KEY_URLENCODED`, `ID_COMP_KEY_FIELDS`.
 13. The order between values of different types is implementation-defined (note in Base 4.2.3, under `SORTING_FIELD_LIST`), so the same `list` can return different orders on different providers. **Resolved**: `SORTING_TYPES` and `SORTING_SAME_TYPE` (order within a type from UnQuery section 1.3.1).
 14. `HTTP_DENY_UPSERT` and `HTTP_META_IF_MATCH` both use `If-Match`; for `PUT` with a hash on a missing Resource, the code (`UPSERT_DENIED` or `PRECONDITION_FAILED`) is not defined. **Resolved**: `HTTP_IF_MATCH_MISSING` (`PRECONDITION_FAILED`, per RFC 9110 section 13.1.1).
 15. `FIELDS_RESERVED`: whether `_meta` is reserved on a Server that does not implement Metadata.
@@ -496,7 +496,7 @@ Numbered S1 to S16 (the annex refers to them). On 2026-11-30 the issues that exi
 
 ## Annex A. Rule to package matrix
 
-Generated from `specs/*/sections/*.md` (318 rules). Columns: rule, requirement, package (short names: `core` is `@crud-api/core`, and so on), test kind (`pure`, `engine`, `kit` for checks against a provider, `http`, `mcp`, `client`, `n/a`), note.
+Generated from `specs/*/sections/*.md` (323 rules). Columns: rule, requirement, package (short names: `core` is `@crud-api/core`, and so on), test kind (`pure`, `engine`, `kit` for checks against a provider, `http`, `mcp`, `client`, `n/a`), note.
 
 | Rule | Req. | Package | Test | Note |
 |---|---|---|---|---|
@@ -504,7 +504,7 @@ Generated from `specs/*/sections/*.md` (318 rules). Columns: rule, requirement, 
 | `SPEC_BASE_RANGE` (base) | MUST | specs | n/a | process rule |
 | `COLLECTION_SLUG` (base) | MUST | core | engine |  |
 | `COLLECTION_NOT_FOUND` (base) | MUST | core | engine |  |
-| `COLLECTION_CREATE_IMPLICIT` (base) | MAY | core + provider | kit | `implicitCollections`; declaration gap (S2) |
+| `COLLECTION_CREATE_IMPLICIT` (base) | MAY | core + provider | kit | `implicitCollections` |
 | `FIELDS_CAMEL_CASE` (base) | SHOULD | core | n/a | design advice, not enforced |
 | `FIELDS_NAMES` (base) | MUST | core | pure | UnQuery path syntax |
 | `FIELDS_NO_PREFIXES` (base) | MUST NOT | core | engine |  |
@@ -514,8 +514,10 @@ Generated from `specs/*/sections/*.md` (318 rules). Columns: rule, requirement, 
 | `ID_SLUG` (base) | MUST | core | pure |  |
 | `ID_UUID` (base) | SHOULD | core | pure | injected clock and random |
 | `ID_UUID_BASE64URL` (base) | MAY | core | pure |  |
-| `ID_COMP_KEY_URLENCODED` (base) | MUST | core | pure | composite key gap (S12) |
-| `REPR_JSON` (base) | MUST | http, mcp | http | JSON5 label gap (S8) |
+| `ID_COMP_KEY` (base) | MUST | core + provider | engine | key paths in `CollectionInfo` |
+| `ID_COMP_KEY_URLENCODED` (base) | MUST | core | pure | UnQuery `QS_VALUE_ORDER` |
+| `ID_COMP_KEY_FIELDS` (base) | MUST | core | engine |  |
+| `REPR_JSON` (base) | MUST | http, mcp | http | JSON5 label open (S8) |
 | `REPR_ECSON` (base) | SHOULD | core, http, mcp | http |  |
 | `REPR_ECSON_CUSTOM_TYPES` (base) | MAY | core | engine | `UnknownTag` downgraded |
 | `REPR_PLAIN_JSON` (base) | MUST | http | http | `stringifyPlain`, `parsePlain` |
@@ -533,7 +535,6 @@ Generated from `specs/*/sections/*.md` (318 rules). Columns: rule, requirement, 
 | `PROJECTION_EXCLUDE` (base) | MUST | core | pure | re-applied in memory |
 | `PROJECTION_HYPHEN_OMITS` (base) | MUST | core | pure |  |
 | `PROJECTION_ID` (base) | MUST | core | pure |  |
-| `PARAM_CUSTOM_DECLARE` (base) | SHOULD | core | n/a | declaration gap (S2) |
 | `PARAM_CUSTOM_UNKNOWN` (base) | MUST | core | engine | MCP: `MCP_ARGS_CUSTOM` |
 | `META_RES_PREFERENCE` (base) | SHOULD | core | pure |  |
 | `META_RES_FALLBACK` (base) | MUST | core | pure |  |
@@ -554,7 +555,7 @@ Generated from `specs/*/sections/*.md` (318 rules). Columns: rule, requirement, 
 | `ERROR_CUSTOM_CODES` (base) | MAY | core | pure | namespace check |
 | `RES_ERROR_MORE_DATA` (base) | MAY | core | engine | e.g. `unqueryCode` |
 | `META_WARN` (base) | MAY | core | engine |  |
-| `META_WARN_PREFERENCE` (base) | MUST | core | pure | single strict policy; Warnings member open (S6) |
+| `META_WARN_PREFERENCE` (base) | MUST | core | pure | single strict policy |
 | `META_WARN_PREFERENCE_EXCEPT` (base) | MAY | core | pure |  |
 | `WARN_DATA` (base) | MAY | core | pure |  |
 | `WARN_STANDARD_CODES` (base) | MUST | core | engine |  |
@@ -589,10 +590,11 @@ Generated from `specs/*/sections/*.md` (318 rules). Columns: rule, requirement, 
 | `RES_CONFLICT` (base) | MUST | core + provider | kit |  |
 | `RES_DETERMINISTIC_WRITES` (base) | SHOULD | core + provider | engine |  |
 | `PARAM_PROJECTION_WRITE` (base) | MAY | core | engine |  |
-| `SUB_CLONE` (base) | MUST | core | engine | HTTP gap (S4) |
+| `SUB_CLONE` (base) | MUST | core | engine | ID in the patch or `newId` |
 | `RES_CLONE` (base) | MUST | core | engine |  |
 | `SUB_JSON_PATCH` (base) | MUST | core | pure | RFC 6902 engine |
 | `SUB_MERGE_PATCH` (base) | MAY | core | pure | RFC 7396 engine |
+| `PATCH_NO_ID` (base) | MUST | core | pure |  |
 | `SUB_SEARCH_QUERY_WRITE` (base) | MUST | core | engine |  |
 | `PARAM_EXPECT_MATCH` (base) | MAY | core | engine |  |
 | `SUB_ID_REPLACE` (base) | MUST | core | engine |  |
@@ -608,7 +610,6 @@ Generated from `specs/*/sections/*.md` (318 rules). Columns: rule, requirement, 
 | `WRITE_STRICT_LATE_WARNINGS` (base) | MUST | core + provider | engine | undo in transaction or `UNSUPPORTED` |
 | `WRITE_ATOMIC_TRANSACTIONAL` (base) | MUST | core + provider | kit | `transaction()` |
 | `WRITE_PARTIAL` (base) | MAY | core | engine |  |
-| `WRITE_ATOMICITY_DECLARE` (base) | SHOULD | core | n/a | declaration gap (S2) |
 | `ASYNC_CLIENT_PREFER` (async) | MAY | client, http, mcp | client |  |
 | `ASYNC_CLIENT_REQUIRE` (async) | MAY | client, http, mcp | client |  |
 | `ASYNC_CLIENT_DEFAULT` (async) | MUST | async | pure |  |
@@ -619,7 +620,7 @@ Generated from `specs/*/sections/*.md` (318 rules). Columns: rule, requirement, 
 | `ASYNC_PROGRESS` (async) | MAY | async + provider | engine | `ctx.progress` |
 | `ASYNC_POLL_SUCCESS` (async) | MUST | async | engine |  |
 | `ASYNC_POLL_FAILURE` (async) | MUST | async | engine |  |
-| `ASYNC_RETENTION` (async) | SHOULD | async | engine | declaration gap (S2) |
+| `ASYNC_RETENTION` (async) | SHOULD | async | engine | `expiresAt` in each state |
 | `ASYNC_CALLBACK_URL` (async) | MAY | http | http | callbacks mapped only by HTTP |
 | `ASYNC_CALLBACK_ERROR_URL` (async) | MAY | http | http |  |
 | `ASYNC_CALLBACK_SIGNATURE` (async) | SHOULD | http | http | Standard Webhooks |
@@ -629,7 +630,7 @@ Generated from `specs/*/sections/*.md` (318 rules). Columns: rule, requirement, 
 | `META_PROTOCOL_MIRROR` (metadata) | MAY | http | http |  |
 | `META_DOC_VERSION` (metadata) | MUST | metadata | engine |  |
 | `META_DOC_HASH` (metadata) | SHOULD | metadata | pure | CRC-32 of canonical ECSON |
-| `META_DOC_CONDITIONAL` (metadata) | SHOULD | metadata | engine | version not mapped (S7) |
+| `META_DOC_CONDITIONAL` (metadata) | SHOULD | metadata | engine | hash only |
 | `META_EVENT_CREATED` (metadata) | MUST | metadata | engine |  |
 | `META_EVENT_UPDATED` (metadata) | MUST | metadata | engine |  |
 | `META_EVENT_AUTHOR` (metadata) | SHOULD | metadata | engine |  |
@@ -658,9 +659,9 @@ Generated from `specs/*/sections/*.md` (318 rules). Columns: rule, requirement, 
 | `SCHEMA_VERSION` (schema) | MUST | schema | engine |  |
 | `SCHEMA_CREATE_ID` (schema) | MUST | schema | engine |  |
 | `SCHEMA_CREATE_NULL` (schema) | MUST | schema | engine |  |
-| `SCHEMA_CLONE_ID` (schema) | MUST | schema | engine | HTTP gap (S4) |
+| `SCHEMA_CLONE_ID` (schema) | MUST | schema | engine |  |
 | `SCHEMA_COLLECTION_MISSING` (schema) | MUST | schema | engine |  |
-| `SCHEMA_COLLECTION_CREATE` (schema) | MAY | schema + provider | engine | declaration gap (S2) |
+| `SCHEMA_COLLECTION_CREATE` (schema) | MAY | schema + provider | engine |  |
 | `SCHEMA_DELETE` (schema) | MUST | schema | engine |  |
 | `SCHEMA_META_SCHEMA` (schema) | MUST | schema | pure | `SchemaValidator`, default ajv (D5) |
 | `SCHEMA_DIALECT` (schema) | MUST | schema | engine |  |
@@ -723,7 +724,7 @@ Generated from `specs/*/sections/*.md` (318 rules). Columns: rule, requirement, 
 | `HTTP_PATH_RESERVED` (http) | MUST | http | http |  |
 | `HTTP_QUERY_METHOD` (http) | MAY | http | http |  |
 | `HTTP_BYQUERY_FILTER_REQUIRED` (http) | MUST | http | http |  |
-| `HTTP_CLONE` (http) | MUST | http | http | copy ID gap (S4) |
+| `HTTP_CLONE` (http) | MUST | http | http | copy ID in the patch |
 | `HTTP_VIEWS_ENDPOINTS` (http) | MUST | http | http |  |
 | `HTTP_VIEW_DESCRIBEDBY` (http) | SHOULD | http | http |  |
 | `HTTP_VIEW_SCHEMA_RAW` (http) | MUST | http | http |  |
@@ -764,6 +765,7 @@ Generated from `specs/*/sections/*.md` (318 rules). Columns: rule, requirement, 
 | `HTTP_DENY_UPSERT` (http) | MUST | http | http |  |
 | `HTTP_ERROR_STATUS` (http) | MUST | http | http |  |
 | `HTTP_ERROR_BODY` (http) | SHOULD | http | http |  |
+| `HTTP_STRICT_WARNINGS` (http) | MUST | http | http |  |
 | `HTTP_ASYNC_PREFER` (http) | MUST | http | http |  |
 | `HTTP_ASYNC_EXPECT` (http) | MUST | http | http |  |
 | `HTTP_ASYNC_417` (http) | MUST | http | http |  |
@@ -771,6 +773,7 @@ Generated from `specs/*/sections/*.md` (318 rules). Columns: rule, requirement, 
 | `HTTP_ASYNC_OPERATIONS_PATH` (http) | SHOULD | http | http |  |
 | `HTTP_ASYNC_POLL_425` (http) | MUST | http | http |  |
 | `HTTP_ASYNC_POLL_DONE` (http) | MUST | http | http |  |
+| `HTTP_ASYNC_EXPIRES` (http) | MUST | http | http |  |
 | `HTTP_ASYNC_SSE` (http) | MAY | http | http |  |
 | `HTTP_ASYNC_CALLBACK_HEADERS` (http) | MAY | http | http |  |
 | `HTTP_ASYNC_STANDARD_WEBHOOKS` (http) | MUST | http | http | Ed25519 via Web Crypto |
@@ -803,11 +806,13 @@ Generated from `specs/*/sections/*.md` (318 rules). Columns: rule, requirement, 
 | `MCP_META_TRACEPARENT` (mcp) | SHOULD | mcp | mcp |  |
 | `MCP_ERROR_TOOL_RESULT` (mcp) | MUST | mcp | mcp |  |
 | `MCP_ERROR_META` (mcp) | MUST | mcp | mcp |  |
+| `MCP_STRICT_WARNINGS` (mcp) | MUST | mcp | mcp |  |
 | `MCP_ERROR_PROTOCOL` (mcp) | MUST | mcp | mcp |  |
 | `MCP_ASYNC_TASKS` (mcp) | MUST | mcp, client | mcp | Tasks not built into the SDK |
 | `MCP_ASYNC_NEGOTIATION` (mcp) | MUST | mcp | mcp |  |
 | `MCP_ASYNC_CREATE_TASK` (mcp) | MUST | mcp | mcp |  |
 | `MCP_ASYNC_RESULT` (mcp) | MUST | mcp | mcp |  |
+| `MCP_ASYNC_EXPIRES` (mcp) | MUST | mcp | mcp |  |
 | `MCP_ASYNC_PROGRESS` (mcp) | MAY | mcp | mcp |  |
 | `MCP_SCHEMA_COLLECTION` (mcp) | MUST | mcp | mcp |  |
 | `MCP_SCHEMA_TOOLS` (mcp) | MAY | mcp | mcp |  |
