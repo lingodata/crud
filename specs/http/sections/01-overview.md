@@ -30,7 +30,7 @@ requirement: MUST
 text: >
   This specification supports the Base Specification `^0.2.0` and the
   extensions Asynchronous operations `^0.1.0`, Metadata `^0.1.0`,
-  Relationships `^0.1.0` and Views `^0.1.0`.
+  Relationships `^0.1.0`, Schema `^0.1.0` and Views `^0.1.0`.
 ```
 
 ```yaml rule
@@ -48,3 +48,4 @@ text: >
 | `@expand` (section 3.1) | Relationships |
 | `ETag`, `Last-Modified`, `If-Match`, `If-None-Match` (section 4.6) | Metadata |
 | Section 6 | Asynchronous operations |
+| `@derive` (section 3.1) and section 7 | Schema |

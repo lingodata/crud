@@ -6,3 +6,9 @@ license: Apache-2.0
 family: lingodata
 base: "^0.2.0"
 mcp: "2026-07-28"
+extensions:
+  async: "^0.1.0"
+  metadata: "^0.1.0"
+  relationships: "^0.1.0"
+  schema: "^0.1.0"
+  views: "^0.1.0"
