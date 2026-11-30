@@ -83,9 +83,46 @@ Matchers appear in `expect`, `error.data` and `meta`, at any depth. They are nev
 
 ## 7. Operations
 
-- **Pure** (no provider): `parseFieldList`, `normalizeProjection`, `applyProjection`, `sortCompare`, `sortKeys`, `negotiateRepresentation`, `negotiateQueryFormat`, `negotiateSpecs`, `strictPolicy`, `checkCode`, `jsonPatch`, `mergePatch`, `uuidv7`, `uuidBase64url`, `formatCompositeId`, `parseCompositeId`, `normalizePagination`, `parseSearchQuery`, `problemDetails`. The `input` and `expect` of each are documented in the vector files of that operation (`conformance/vectors/<spec>/*.json`, title and `note` members); a table of the pure operations will be added to this section when their vectors are written.
+- **Pure** (no provider): run against `@crud-api/core` directly; documented in the table below.
 - **Engine**: `execute`, run against `@crud-api/memory` seeded with `fixtures`.
 - **Later phases**: `http` (phase 4) and `mcp` (phase 5).
+
+### Pure operations
+
+`key`, where an operation takes one, is `"_id"` (the default: the Resource ID is the `_id` Field) or a non-empty list of field path texts in key order (`["store", "number"]`, `["_id.store", "_id.number"]`): a composite key. A field list is text (`"name,-address.zip"`) or a JSON array of strings with the same meaning.
+
+The output of an operation is compared in one of two ways: **described** (a host value, compared with the structural comparison of the description language, matchers included; `expect` is a description) or **JSON** (plain JSON compared as JSON: objects by members in any order, arrays in order, everything else exactly; matchers allowed). An operation fails with the error `error` lists (section 2): the operation lets the `CrudError` propagate, and the runner compares `code`, `rule`, `target` and the `data` subset.
+
+| `op` | `input` | `expect` / `error` |
+|---|---|---|
+| `parseFieldList` | A field list: text or list of strings. | JSON: list of `{ path: [segment, ...], modifier: bool }`; `modifier` is the `-`. Error: `INVALID_INPUT`, rule `FIELD_LIST_NO_INDEX` (an index) or `FIELD_LIST_PATHS`, `data.unqueryCode` when UnQuery rejected the path. |
+| `normalizeProjection` | `{ fields, key? }` | JSON: `{ include: [path, ...] \| null, exclude: [path, ...] }`: the listed paths in order followed by the key paths PROJECTION_ID adds; `null` when no path is listed. Error as `parseFieldList`. |
+| `applyProjection` | `{ resource: <description>, fields, key? }` | Described: the projected Resource. Error as `parseFieldList`. |
+| `sortKeys` | `{ sort: <field list> \| null, key? }` | JSON: list of `{ path, direction: "asc" \| "desc" }`, with the Resource ID key(s) added last (SORTING_DEFAULT). Error as `parseFieldList`. |
+| `sortCompare` | `{ values: [<description>, ...] }`: strictly ascending in the total order of sorted values (no two equal for sorting). The operation checks every pair for antisymmetry, then sorts a shuffled copy (reversed, rotated by a third of its length) | Described: the list sorted by the comparator; equal to `input.values` when the order is right. |
+| `sortCompareValues` | `{ a: <description>, b: <description> }` | The sign of the comparison of `a` with `b`: `-1`, `0` or `1` (`0` for values equal for sorting). The operation checks the antisymmetry of the comparator. |
+| `sortResources` | `{ resources: [<description>, ...], sort: <field list> \| null, key? }` | Described: the list of Resources sorted by the keys of `sortKeys` (stable: equal keys stay in the given order). |
+| `negotiateRepresentation` | `{ accept: [{ value, q }, ...] \| null, supported? }`: `value` is `ecson`, `json` or `*`; `supported` defaults to `["ecson", "json"]`. | `"ecson"` or `"json"`. Error: `NEGOTIATION`, rule `META_RES_PREFERENCE`, `data.supported`. |
+| `negotiateQueryFormat` | `{ declared: <media type> \| null, supported? }`: `supported` defaults to the UnQuery JSON and SQL media types. | The chosen media type. Error: `NEGOTIATION`, rule `META_RES_PREFERENCE`, `data.supported`. |
+| `negotiateSpecs` | `{ supported: { "<spec>": ["<version>", ...] }, require: <text> \| null }`: `require` is the text a Client sends (`base@^0.2.0, async@~0.1.0`). | JSON: the selected versions `{ "<spec>": "<version>" }`. Errors: `NEGOTIATION`, rule `META_CRUD_RANGE_MATCH`, `data.supported` (the supported versions of every spec) and `data.unsatisfied` (the spec); `INVALID_INPUT`, rule `META_CRUD_REQUIRE` (malformed `require`); `INTERNAL`, rule `META_CRUD_SPECS` (a supported version that is not Semantic Versioning). |
+| `formatSpecList` | `{ specs: { "<spec>": "<version>" \| ["<version>", ...] } }` | The text a Server declares: `base@0.2.0, async@0.1.0` (one item per version). |
+| `strictPolicy` | `{ warnings: [{ code, ... }, ...], strict: false \| true \| { allow: [codes] } }` | JSON: `{ fail, failing }`: whether the operation fails with `STRICT_WARNINGS`, and the codes of the Warnings that make it fail, in order. |
+| `checkCode` | `{ kind: "error" \| "warning", code, registered?: { "<owner>": [codes] } }`: `registered` are the codes extensions and Protocols register before the check. | `true` when the Server knows the code (a Base code, a registered code, a namespaced custom code), else `false`. Error: registering a Base code, a code of another owner or a malformed code is a configuration failure: `INTERNAL`, rule `ERROR_EXTENSION_CODES` or `WARN_EXTENSION_CODES`. |
+| `problemDetails` | `{ code, message, target?, data?, status? }` | JSON: the Problem Details object. `title` and `detail` are never compared (the operation checks `detail` is the message); every other member must be exactly the listed ones: `type`, `code`, `target`, `status` (only when given) and the members of `data`. |
+| `warningSink` | `{ warnings: [{ code, message?, ... }, ...], registered?: { "<owner>": [codes] } }`: reports each Warning to a collector of a Server that knows the Base, registered and namespaced codes. | JSON: the collected Warnings with all their members except `message` (never compared). Errors (a Warning a Server must never emit, a programming error): `INTERNAL`, rule `WARN_CUSTOM_CODES` (unknown code), `META_WARN` (no message) or `WARN_STANDARD_CODES` (a member of the Base table missing); or the registration failure of `checkCode`. |
+| `jsonPatch` | `{ doc: <description>, patch: <JSON Patch document, plain JSON> }` | Described: the patched Resource. Error: `INVALID_PATCH`, rule `SUB_JSON_PATCH`. The operation also fails when the input document was modified (a patch is atomic). |
+| `mergePatch` | `{ doc: <description>, patch: <JSON Merge Patch, plain JSON> }` | Described: the patched Resource. Error: `INVALID_PATCH`, rule `SUB_MERGE_PATCH` (also for a patch that is not an object: a Resource stays an object). |
+| `assertKeyUnchanged` | `{ before: <description>, after: <description>, key? }` | `true`. Error: `INVALID_PATCH`, rule `PATCH_NO_ID`. |
+| `uuidv7` | `{ clock: <Unix time in ms>, random: <base64 of the 10 random bytes> }` | The UUIDv7 text in `uuid-hex` (a string, or a matcher). |
+| `uuidBase64url` | `{ hex: <uuid-hex> }` or `{ base64url: <uuid-base64url> }` | The other form. Error: `INVALID_INPUT`, rule `ID_UUID` (`hex` is not a UUID in `uuid-hex`) or `ID_UUID_BASE64URL` (not a canonical `uuid-base64url`). |
+| `idKind` | A text. | The kinds of Resource ID the text belongs to, most specific first (`uuid-hex`, `uuid-base64url`, `slug`); `[]` when it is not a Slug. |
+| `assertValidId` | `{ id, key? }` | `true`. Error: `INVALID_INPUT`, rule `ID_SLUG` (an `_id` key) or `ID_COMP_KEY_URLENCODED` (a composite key). |
+| `formatCompositeId` | `{ values: [<description>, ...], key: [path text, ...] }` | The composite Resource ID text. Error: `INVALID_INPUT`, rule `ID_COMP_KEY_URLENCODED` (a part without a value). |
+| `parseCompositeId` | `{ text, key: [path text, ...] }` | Described: the list of key values, in key order. Error: `INVALID_INPUT`, rule `ID_COMP_KEY_URLENCODED`. |
+| `normalizePagination` | `{ params: { page?, offset?, cursor?, limit? }, caps: { offset, cursor, maxLimit?, defaultLimit? } }`: `caps` are what the Server and the provider can do together. | `{ page, warnings? }`: `page` (JSON) is `{ kind: "offset", offset, limit }` or `{ kind: "cursor", cursor, limit }` (`null` for no limit, and `cursor: null` for the first page); `warnings` is compared as in section 4 (omitted means none). Errors: `INVALID_INPUT` and `UNSUPPORTED`, rule `PAGINATION_PAGE`, `PAGINATION_OFFSET`, `PAGINATION_CURSOR`, `PAGINATION_LIMIT_MAX` or `PAGINATION_EXCLUSIVE`. |
+| `parseSearchQuery` | `{ format: <media type>, text }`: `application/vnd.unquery+json` or `text/vnd.unquery.sql`. | JSON: the UnQuery model of the filter (`toModelJson` of `@unquery/core`). Errors: `INVALID_INPUT` rule `SUB_SEARCH_QUERY`, `UNSUPPORTED` or `ACCESS_DENIED` rule `SEARCH_QUERY_UNQUERY`, with `data.unqueryCode`; `NEGOTIATION` rule `SEARCH_QUERY_FORMATS` with `data.supported` for another format. |
+
+### Engine operations
 
 | `op` | `input` | `expect` / `error` |
 |---|---|---|
