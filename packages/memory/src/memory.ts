@@ -10,6 +10,7 @@ import {
   CrudError,
   ID_KEY,
   idOf,
+  isPlainObject,
   mapUnQueryError,
   setKey,
   type CollectionInfo,
@@ -31,7 +32,7 @@ import {
 } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
 import { createMatcher, evaluatorOperators, UnQueryError, type Filter, type Operator } from "@unquery/core";
-import { downgrade } from "./downgrade.ts";
+import { downgrade, tagOf } from "./downgrade.ts";
 
 /** A write primitive request, as passed to `failWrites`. */
 export type WriteRequest = Extract<PrimitiveRequest, { kind: "insert" | "replace" | "remove" }>;
@@ -99,7 +100,8 @@ export type MemoryCapabilities = ProviderCapabilities & { readonly lateWarnings:
 
 export interface MemoryProvider extends Provider {
   capabilities(): MemoryCapabilities;
-  readonly testing: TestHarness;
+  /** The testing harness, `inspectNative` included (REPR_NATIVE_STORAGE). */
+  readonly testing: TestHarness & Required<Pick<TestHarness, "inspectNative">>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -128,6 +130,27 @@ const newStore = (info: CollectionInfo): Store => ({ info, docs: new Map(), next
 
 /** Copy-on-write snapshot: Resources are never mutated in place (writes replace them), so the maps are enough. */
 const copyState = (state: State): State => new Map([...state].map(([slug, store]) => [slug, { ...store, docs: new Map(store.docs) }]));
+
+/** The JavaScript type of a stored value, as `testing.inspectNative` reports it (`nativeType`, free text). */
+function typeName(value: unknown): string {
+  if (value === null) return "null";
+  if (typeof value !== "object") return typeof value;
+  if (Array.isArray(value)) return "Array";
+  const proto = Object.getPrototypeOf(value) as { constructor?: { name?: unknown } } | null;
+  return typeof proto?.constructor?.name === "string" && proto.constructor.name !== "" ? proto.constructor.name : "Object";
+}
+
+/** The value at `path` of a stored Resource: members of plain objects, indexes of arrays; throws when there is none. */
+function valueAt(resource: Resource, path: readonly string[]): unknown {
+  let value: unknown = resource;
+  for (let i = 0; i < path.length; i++) {
+    const segment = path[i] as string;
+    if (Array.isArray(value) && /^(0|[1-9][0-9]*)$/.test(segment) && Number(segment) < value.length) value = value[Number(segment)];
+    else if (isPlainObject(value) && Object.hasOwn(value, segment)) value = value[segment];
+    else throw new Error(`inspectNative: no value at ${path.slice(0, i + 1).join(".")}`);
+  }
+  return value;
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Cursors (PAGINATION_CURSOR: opaque to the Client): base64url of the next offset.
@@ -229,6 +252,11 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
   });
 
   let state: State = new Map();
+  /**
+   * The Server's codec, from the context of the last executed primitive (design 6.4): `testing.inspectNative` reads
+   * tags with it, so that extension types (`$rel`) have theirs. Absent until then: the core type set.
+   */
+  let serverCodec: Codec | undefined;
   /** Incremented on every committed write, so that a transaction detects writes made outside it. */
   let version = 0;
   for (const [slug, collection] of Object.entries(options.collections ?? {})) state.set(slug, newStore(freezeInfo(slug, collection)));
@@ -354,6 +382,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
     ctx.signal?.throwIfAborted();
     const p = prepared as MemoryPrepared;
     const request = p.request;
+    if (ctx.codec !== undefined) serverCodec = ctx.codec;
     switch (request.kind) {
       case "find": {
         const plan = p.find as FindPlan;
@@ -501,6 +530,20 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         const store = state.get(collection);
         if (store !== undefined) return [...store.docs.values()].map((doc) => cloneValue(doc));
         return systemInfo(collection) === null ? undefined : [];
+      },
+      // REPR_NATIVE_STORAGE: values are kept as host values, so the tag a stored value reads back as is its ECSON tag
+      // (the Server's codec), and `null` for JSON values. D91: `nativeTypes` decides, because the plain JSON form of
+      // a downgraded `$bigint` is a JSON number of any size, which JavaScript holds as a `bigint` too (ECSON 5.3): a
+      // value whose tag is not native was stored in its plain JSON form (REPR_DOWNGRADE), so it reads back as `null`.
+      inspectNative(collection, id, path) {
+        const store = state.get(collection);
+        if (store === undefined) throw new Error(`inspectNative: no Collection ${collection}`);
+        const resource = store.docs.get(id);
+        if (resource === undefined) throw new Error(`inspectNative: no Resource ${id} in ${collection}`);
+        const value = valueAt(resource, path);
+        const tag = tagOf(value, serverCodec);
+        const native = tag !== undefined && (nativeTypes === "all" || nativeTypes.has(tag));
+        return { ecsonTag: native ? tag : null, nativeType: typeName(value) };
       },
     },
   };

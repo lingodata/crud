@@ -722,3 +722,65 @@ describe("conformance declaration", () => {
     assert.ok(Object.isFrozen(conformance.operations));
   });
 });
+
+describe("testing.inspectNative (REPR_NATIVE_STORAGE)", () => {
+  const values: [string, unknown, string][] = [
+    ["$date", new Date(0), "Date"],
+    ["$bigint", 12n, "bigint"],
+    ["$set", new Set([1]), "Set"],
+    ["$map", new Map([["k", 1]]), "Map"],
+    ["$regexp", /a/g, "RegExp"],
+    ["$bytes", new Uint8Array([1, 2]), "Uint8Array"],
+    ["$undefined", undefined, "undefined"],
+    ["$number", Number.NaN, "number"],
+  ];
+
+  for (const [tag, value, nativeType] of values) {
+    test(`a native ${tag} reads back as ${tag}, the JavaScript type as nativeType`, async () => {
+      const p = createMemoryProvider();
+      p.testing.seed("items", []);
+      await run(p, insert("items", [{ _id: "a", v: value }]));
+      assert.deepEqual(await p.testing.inspectNative?.("items", "a", ["v"]), { ecsonTag: tag, nativeType });
+    });
+
+    test(`a downgraded ${tag} (nativeTypes excluding it) is plain JSON: ecsonTag null`, async () => {
+      const p = createMemoryProvider({ nativeTypes: tag === "$date" ? [] : ["$date"] });
+      p.testing.seed("items", []);
+      const { warnings } = await run(p, insert("items", [{ _id: "a", v: value }]));
+      assert.deepEqual(warnings.map((w) => [w.code, w.field]), [["TYPE_DOWNGRADED", "v"]]);
+      assert.equal((await p.testing.inspectNative?.("items", "a", ["v"]))?.ecsonTag, null);
+    });
+  }
+
+  test("plain JSON values have no tag; nested paths and array indexes are followed", async () => {
+    const p = createMemoryProvider();
+    p.testing.seed("items", [{ _id: "a", s: "x", n: 1, b: true, z: null, o: { list: [1, new Date(0)] } }]);
+    const inspect = (path: string[]) => p.testing.inspectNative?.("items", "a", path);
+    assert.deepEqual(await inspect(["s"]), { ecsonTag: null, nativeType: "string" });
+    assert.deepEqual(await inspect(["n"]), { ecsonTag: null, nativeType: "number" });
+    assert.deepEqual(await inspect(["b"]), { ecsonTag: null, nativeType: "boolean" });
+    assert.deepEqual(await inspect(["z"]), { ecsonTag: null, nativeType: "null" });
+    assert.deepEqual(await inspect(["o"]), { ecsonTag: null, nativeType: "Object" });
+    assert.deepEqual(await inspect(["o", "list"]), { ecsonTag: null, nativeType: "Array" });
+    assert.deepEqual(await inspect(["o", "list", "1"]), { ecsonTag: "$date", nativeType: "Date" });
+  });
+
+  test("an unknown tag keeps its tag; the Server's codec names extension types", async () => {
+    const p = createMemoryProvider();
+    p.testing.seed("items", []);
+    const codec = createCodec({ types: [references] });
+    const ctx = { ...sink(), codec };
+    const rel = new Rel({ collection: "users", id: "u1" });
+    await p.execute(p.prepare(insert("items", [{ _id: "a", money: decode({ "$acme.money": { amount: "1" } } as never), owner: rel }]), ctx), ctx);
+    assert.equal((await p.testing.inspectNative?.("items", "a", ["money"]))?.ecsonTag, "$acme.money");
+    assert.equal((await p.testing.inspectNative?.("items", "a", ["money"]))?.nativeType, "UnknownTag");
+    assert.equal((await p.testing.inspectNative?.("items", "a", ["owner"]))?.ecsonTag, "$rel");
+  });
+
+  test("a missing Resource, Collection or path is an Error", async () => {
+    const p = seeded();
+    await assert.rejects(async () => p.testing.inspectNative?.("items", "zz", ["n"]), /no Resource zz/);
+    await assert.rejects(async () => p.testing.inspectNative?.("nope", "a", ["n"]), /no Collection nope/);
+    await assert.rejects(async () => p.testing.inspectNative?.("items", "a", ["missing"]), /no value at missing/);
+  });
+});

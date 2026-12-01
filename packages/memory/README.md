@@ -17,7 +17,7 @@ const server = createCrudServer({ provider });
 const result = await server.execute({ operation: "get", collection: "books", id: "dune" });
 ```
 
-`createMemoryProvider(options?)` returns a provider with a `testing` harness: `seed(collection, resources, info?)` creates or fills a Collection (an existing ID is replaced; `info` sets `key`, `atomic`, `idKinds`), and `snapshot(collection)` returns copies of its Resources in insertion order (`undefined` when the Collection does not exist).
+`createMemoryProvider(options?)` returns a provider with a `testing` harness: `seed(collection, resources, info?)` creates or fills a Collection (an existing ID is replaced; `info` sets `key`, `atomic`, `idKinds`), and `snapshot(collection)` returns copies of its Resources in insertion order (`undefined` when the Collection does not exist). `inspectNative(collection, id, path)` tells how the value at `path` is stored (REPR_NATIVE_STORAGE): `ecsonTag` is its ECSON tag when its type is among `nativeTypes` (`$date`, `$bigint`, `$set`, ...), `null` for a JSON value or a downgraded one, and `nativeType` its JavaScript type (`Date`, `bigint`, `string`, ...).
 
 How it works:
 
