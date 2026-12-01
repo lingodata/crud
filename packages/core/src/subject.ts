@@ -1,9 +1,9 @@
 // Checks of the Subject of an operation (design 6.3 step 7): Resources, Field names, reserved Fields, Resource IDs.
-import { formatPath } from "@unquery/core";
+import { formatPath, valuesEqual } from "@unquery/core";
 import { CrudError } from "./errors.ts";
 import { KNOWN_RESERVED_FIELDS } from "./extensions.ts";
 import { assertValidId, formatCompositeId, idKindOf, parseCompositeId } from "./ids.ts";
-import { isPlainObject } from "./patch.ts";
+import { cloneValue, isPlainObject } from "./patch.ts";
 import type { CollectionInfo, ProviderCapabilities } from "./provider.ts";
 import type { KeySpec, Resource, ResourceId } from "./types.ts";
 import type { Warning } from "./warnings.ts";
@@ -46,11 +46,52 @@ export function dropReservedFields(resource: Resource, handled: ReadonlySet<stri
     if (handled.has(field) || !Object.hasOwn(result, field)) continue;
     const { [field]: _, ...rest } = result;
     result = rest;
-    warn({
-      code: "FIELD_IGNORED",
-      message: `the reserved Field ${field} of the ${KNOWN_RESERVED_FIELDS[field]} extension is not supported and was ignored`,
-      field,
-    });
+    warn(reservedIgnored(field));
+  }
+  return result;
+}
+
+function reservedIgnored(field: string): Warning {
+  return {
+    code: "FIELD_IGNORED",
+    message: `the reserved Field ${field} of the ${KNOWN_RESERVED_FIELDS[field]} extension is not supported and was ignored`,
+    field,
+  };
+}
+
+/**
+ * FIELDS_RESERVED_UNSUPPORTED on a Resource changed by the Client (patch, clone): the rule covers "a received
+ * value", so only what the Client's input introduced or changed is dropped. For each reserved top-level Field of an
+ * extension that is not enabled, `next` gets back the value stored in `previous` (or loses the Field when `previous`
+ * has none); a FIELD_IGNORED Warning is reported only when the Client changed it, once per Field across the calls
+ * sharing `reported` (the Client sent the patch once). A stored value left untouched is kept without a Warning: it
+ * is not Client input, and keeping it unchanged gives it no meaning. Returns `next` when nothing changes.
+ */
+export function dropReservedChanges(
+  previous: Resource,
+  next: Resource,
+  handled: ReadonlySet<string>,
+  warn: (w: Warning) => void,
+  reported: Set<string> = new Set(),
+): Resource {
+  let result = next;
+  for (const field of Object.keys(KNOWN_RESERVED_FIELDS)) {
+    if (handled.has(field)) continue;
+    const before = Object.hasOwn(previous, field);
+    const after = Object.hasOwn(result, field);
+    if (!before && !after) continue;
+    const changed = before !== after || !valuesEqual(previous[field], result[field]);
+    if (before) {
+      // the stored value, in place when the Field is still there
+      result = { ...result, [field]: cloneValue(previous[field]) };
+    } else {
+      const { [field]: _, ...rest } = result;
+      result = rest;
+    }
+    if (changed && !reported.has(field)) {
+      reported.add(field);
+      warn(reservedIgnored(field));
+    }
   }
   return result;
 }

@@ -67,6 +67,28 @@ describe("patchById", () => {
     }
     assert.deepEqual(s.snapshot("pairs"), [{ a: 1, b: 2, x: 0 }]);
   });
+  test("FIELDS_RESERVED_UNSUPPORTED: a stored _meta left untouched by the patch is kept without a Warning", async () => {
+    const { exec, snapshot } = setup({ seed: { items: [{ _id: "a", n: 1, _meta: { v: 1 } }] } });
+    const strict = { strict: true } as const;
+    const r = okList(await exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "merge-patch", doc: { n: 2 } }, meta: { strict } }));
+    assert.deepEqual(r.resources, [{ _id: "a", n: 2, _meta: { v: 1 } }]);
+    assert.deepEqual(r.meta.warnings, []);
+    // the same value sent again is no change either
+    const same = okList(await exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "merge-patch", doc: { _meta: { v: 1 } } }, meta: { strict } }));
+    assert.deepEqual(same.meta.warnings, []);
+    assert.deepEqual(snapshot(), [{ _id: "a", n: 2, _meta: { v: 1 } }]);
+  });
+  test("FIELDS_RESERVED_UNSUPPORTED: a change to a stored _meta is undone with FIELD_IGNORED (changed or removed)", async () => {
+    const { exec, snapshot } = setup({ seed: { items: [{ _id: "a", n: 1, _meta: { v: 1 } }] } });
+    const changed = okList(await exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "merge-patch", doc: { n: 2, _meta: { v: 9 } } } }));
+    assert.deepEqual(changed.resources, [{ _id: "a", n: 2, _meta: { v: 1 } }]);
+    assert.deepEqual(codes(changed.meta.warnings), ["FIELD_IGNORED:_meta"]);
+    const removed = okList(await exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "json-patch", ops: [{ op: "remove", path: "/_meta" }] } }));
+    assert.deepEqual(removed.resources, [{ _id: "a", n: 2, _meta: { v: 1 } }]);
+    assert.deepEqual(codes(removed.meta.warnings), ["FIELD_IGNORED:_meta"]);
+    failed(await exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "merge-patch", doc: { _meta: null } }, meta: { strict: { strict: true } } }), "STRICT_WARNINGS");
+    assert.deepEqual(snapshot(), [{ _id: "a", n: 2, _meta: { v: 1 } }]);
+  });
   test("design 7: beforeWrite receives the previous state", async () => {
     let previous: Resource | null = null;
     const ext: Extension = { name: "x", spec: "x", versions: ["0.1.0"], beforeWrite: (input) => ((previous = input.previous), { ...input.next, touched: true }) };

@@ -4,7 +4,7 @@
 import { CrudError } from "../errors.ts";
 import { idOf, setKey } from "../ids.ts";
 import { assertKeyUnchanged, cloneValue } from "../patch.ts";
-import { assertNoStrayId, checkFieldNames, dropReservedFields } from "../subject.ts";
+import { assertNoStrayId, checkFieldNames, dropReservedChanges } from "../subject.ts";
 import type { Resource, ResourceId } from "../types.ts";
 import { atomicity, decideWriteMode } from "../write-policy.ts";
 import {
@@ -58,6 +58,7 @@ async function byQuery(ctx: OpContext, change: Change): Promise<Resource[]> {
       // Every new version is computed before the first write: a patch that cannot be applied to one matched
       // Resource fails the whole operation with nothing written (D58).
       const next: Resource[] = [];
+      const reported = new Set<string>();
       for (const [i, current] of matched.entries()) {
         let resource: Resource;
         if (change.kind === "patch") {
@@ -65,7 +66,8 @@ async function byQuery(ctx: OpContext, change: Change): Promise<Resource[]> {
           assertKeyUnchanged(current, resource, key); // PATCH_NO_ID
           checkFieldNames(resource, "INVALID_PATCH");
           assertNoStrayId(resource, key, "INVALID_PATCH"); // FIELDS_RESERVED
-          resource = dropReservedFields(resource, ctx.server.extensions.handledFields, warnOf(ctx));
+          // FIELDS_RESERVED_UNSUPPORTED: each Field reported once for the operation, not per matched Resource
+          resource = dropReservedChanges(current, resource, ctx.server.extensions.handledFields, warnOf(ctx), reported);
         } else {
           resource = setKey(cloneValue(change.replacement), key, ids[i] as ResourceId); // REPLACE_QUERY_EACH: keeps each ID
         }

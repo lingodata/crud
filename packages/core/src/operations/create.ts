@@ -3,7 +3,7 @@ import { valuesEqual } from "@unquery/core";
 import { CrudError } from "../errors.ts";
 import { idOf, setKey, stripKey } from "../ids.ts";
 import { cloneValue } from "../patch.ts";
-import { assertClientId, assertNoStrayId, canonicalId, checkFieldNames, dropReservedFields } from "../subject.ts";
+import { assertClientId, assertNoStrayId, canonicalId, checkFieldNames, dropReservedChanges } from "../subject.ts";
 import type { Resource, ResourceId } from "../types.ts";
 import { atomicity, decideWriteMode } from "../write-policy.ts";
 import {
@@ -135,7 +135,8 @@ export async function clone(ctx: OpContext, sourceId: ResourceId, patch: PatchIn
     const copy = cloneValue(source);
     let next = patch === undefined ? copy : applyPatch(copy, patch);
     checkFieldNames(next, "INVALID_PATCH"); // D54
-    next = dropReservedFields(next, ctx.server.extensions.handledFields, warnOf(ctx));
+    // FIELDS_RESERVED_UNSUPPORTED: only what the patch changed; the source's stored value is copied unchanged
+    next = dropReservedChanges(source, next, ctx.server.extensions.handledFields, warnOf(ctx));
     assertNoStrayId(next, key, patch === undefined ? "INVALID_INPUT" : "INVALID_PATCH"); // FIELDS_RESERVED
 
     // SUB_CLONE: the patch set the Resource ID when the copy's ID differs from the source's.

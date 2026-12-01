@@ -263,6 +263,15 @@ describe("clone", () => {
     assert.deepEqual(r.resources[0], { _id: "m", n: 1, tags: ["x"] });
     assert.deepEqual(codes(r.meta.warnings), ["FIELD_IGNORED:_meta"]);
   });
+  test("FIELDS_RESERVED_UNSUPPORTED: the source's stored _meta is copied unchanged without a Warning; a patch changing it is undone", async () => {
+    const { exec } = setup({ seed: { items: [{ _id: "a", n: 1, _meta: { v: 1 } }] } });
+    const r = okList(await exec({ operation: "clone", collection: "items", id: "a", newId: "c1", meta: { strict: { strict: true } } }));
+    assert.deepEqual(r.resources, [{ _id: "c1", n: 1, _meta: { v: 1 } }]);
+    assert.deepEqual(r.meta.warnings, []);
+    const p = okList(await exec({ operation: "clone", collection: "items", id: "a", newId: "c2", patch: { type: "merge-patch", doc: { _meta: { v: 5 } } } }));
+    assert.deepEqual(p.resources, [{ _id: "c2", n: 1, _meta: { v: 1 } }]);
+    assert.deepEqual(codes(p.meta.warnings), ["FIELD_IGNORED:_meta"]);
+  });
   test("composite keys: newId sets every key Field; without one the copy keeps the key and conflicts (D55)", async () => {
     const s = setup({ seed: {} });
     s.provider.testing.seed("cities", [{ country: "BR", city: "SP", pop: 12 }], { key: { kind: "composite", paths: [["country"], ["city"]] } });

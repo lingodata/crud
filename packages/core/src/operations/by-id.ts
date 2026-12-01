@@ -2,7 +2,7 @@
 import { CrudError } from "../errors.ts";
 import { idOf } from "../ids.ts";
 import { assertKeyUnchanged } from "../patch.ts";
-import { assertClientId, assertNoStrayId, checkFieldNames, dropReservedFields } from "../subject.ts";
+import { assertClientId, assertNoStrayId, checkFieldNames, dropReservedChanges } from "../subject.ts";
 import type { Resource, ResourceId } from "../types.ts";
 import { atomicity, decideWriteMode, type WriteMode } from "../write-policy.ts";
 import {
@@ -56,7 +56,7 @@ export async function patchById(ctx: OpContext, id: ResourceId, patch: PatchInpu
     assertKeyUnchanged(current, next, key);
     checkFieldNames(next, "INVALID_PATCH");
     assertNoStrayId(next, key, "INVALID_PATCH"); // FIELDS_RESERVED: a patch cannot give `_id` a meaning either
-    next = dropReservedFields(next, ctx.server.extensions.handledFields, warnOf(ctx));
+    next = dropReservedChanges(current, next, ctx.server.extensions.handledFields, warnOf(ctx)); // FIELDS_RESERVED_UNSUPPORTED
     next = await ctx.server.extensions.beforeWrite({ operation: "patchById", collection: ctx.info.slug, previous: current, next }, { warn: warnOf(ctx) });
     const target = idOf(current, key) ?? id;
     const outcomes = await write(ctx, [unit(ctx, { kind: "replace", collection: ctx.info.slug, key, id: target, resource: next }, [target])], mode);

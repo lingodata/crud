@@ -111,6 +111,15 @@ describe("replaceByQuery", () => {
     assert.equal(r.meta.modifiedCount, 0);
     assert.deepEqual(s.snapshot("pairs"), [{ a: 1, b: 2, x: 0 }, { a: 1, b: 3, x: 0 }]);
   });
+  test("FIELDS_RESERVED_UNSUPPORTED: patchByQuery reports a dropped _meta once for the operation", async () => {
+    const { exec, snapshot } = setup({ seed: { items: [{ _id: "a", n: 1 }, { _id: "b", n: 1 }, { _id: "c", n: 1, _meta: { v: 1 } }] } });
+    const r = okList(await exec({ operation: "patchByQuery", collection: "items", query: sql("n = 1"), patch: { type: "merge-patch", doc: { n: 2, _meta: { v: 2 } } } }));
+    assert.deepEqual(codes(r.meta.warnings), ["FIELD_IGNORED:_meta"]);
+    assert.deepEqual(snapshot(), [{ _id: "a", n: 2 }, { _id: "b", n: 2 }, { _id: "c", n: 2, _meta: { v: 1 } }]);
+    // a stored _meta the patch leaves untouched: no Warning
+    const quiet = okList(await exec({ operation: "patchByQuery", collection: "items", query: sql("n = 2"), patch: { type: "merge-patch", doc: { n: 3 } }, meta: { strict: { strict: true } } }));
+    assert.deepEqual(quiet.meta.warnings, []);
+  });
   test("PARAM_EXPECT_MATCH on replaceByQuery", async () => {
     const { exec } = setup({ seed: seed() });
     failed(await exec({ operation: "replaceByQuery", collection: "items", query: odd, resource: {}, params: { expectMatch: 1 } }), "EXPECT_MISMATCH");
