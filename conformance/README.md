@@ -96,7 +96,7 @@ Matchers appear in `expect`, `error.data` and `meta`, at any depth. They are nev
 ## 7. Operations
 
 - **Pure** (no provider): run against `@crud-api/core` directly; documented in the table below.
-- **Engine**: `execute`, run against `@crud-api/memory` seeded with `fixtures`.
+- **Engine**: `execute` and `inspectNative`, run against `@crud-api/memory` seeded with `fixtures`.
 - **Later phases**: `http` (phase 4) and `mcp` (phase 5).
 
 ### Pure operations
@@ -139,6 +139,7 @@ The output of an operation is compared in one of two ways: **described** (a host
 | `op` | `input` | `expect` / `error` |
 |---|---|---|
 | `execute` | An `OperationRequest` as JSON: `{ operation, collection, id?, resources?, resource?, patch?, newId?, query?, params?, meta? }`. `resources` (one Resource or a list) and `resource` use the description language. Everything else is plain JSON, passed as it is: `patch` (`{ "type": "json-patch", "ops": [...] }` or `{ "type": "merge-patch", "doc": {...} }`; a JSON Patch `value` or a Merge Patch member is never decoded, so an object with a `type` member stays that object), `query` (`{ format, text }`), `params` and `meta` (`accept`, `returnPreference`, `strict` as `{ "strict": true, "allow": [codes] }`, `require` as `{ "<spec>": "<range>" }`, `correlationId`). A fresh provider is created from `options.provider` and seeded with `fixtures` for every case. | `{ result, meta, state?, ordered? }` (section 4), or `error` (section 2) with the optional `meta`. The runner receives an `OperationResult`: `ok: false` is compared with `error`; a thrown exception is a failure of the case whatever it expects. |
+| `inspectNative` | `{ collection, resource, path }`: `resource` in the description language, `path` a list of segments (`["shipping", "at"]`). `fixtures` and `options` as for `execute`. The Resource is created through the engine, then the provider's `testing.inspectNative(collection, id, path)` tells how the value at `path` is stored (REPR_NATIVE_STORAGE, D91). | `{ ecsonTag, warnings? }`: `ecsonTag` is the ECSON tag the stored value reads back as without decoding (`"$date"`), or `null` for its plain JSON form (REPR_DOWNGRADE); `warnings` are the Warnings of the create, compared as in section 4 (omitted means none). `nativeType` is never compared. With the kit, a provider without `testing.inspectNative` skips these cases (`testing.inspectNative missing`). |
 
 ## 8. Layout
 
