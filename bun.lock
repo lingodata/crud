@@ -12,6 +12,21 @@
         "typescript": "^7.0.2",
       },
     },
+    "packages/conformance": {
+      "name": "@crud-api/conformance",
+      "version": "0.1.0",
+      "dependencies": {
+        "@crud-api/core": "workspace:^",
+        "@ecson/references": "^0.1.1",
+        "@unquery/core": "^0.1.2",
+      },
+      "devDependencies": {
+        "@crud-api/memory": "workspace:^",
+      },
+      "peerDependencies": {
+        "@ecson/core": "^0.1.1",
+      },
+    },
     "packages/core": {
       "name": "@crud-api/core",
       "version": "0.1.0",
@@ -36,6 +51,8 @@
     },
   },
   "packages": {
+    "@crud-api/conformance": ["@crud-api/conformance@workspace:packages/conformance"],
+
     "@crud-api/core": ["@crud-api/core@workspace:packages/core"],
 
     "@crud-api/memory": ["@crud-api/memory@workspace:packages/memory"],

@@ -1,0 +1,57 @@
+{
+  "name": "@crud-api/conformance",
+  "version": "0.1.0",
+  "description": "Conformance kit of the CRUD API reference implementation: the host value description language, the vector comparisons and engine case runner, shared by provider conformance tests and Protocol adapter vectors",
+  "keywords": [
+    "crud",
+    "api",
+    "conformance",
+    "test-vectors",
+    "testing",
+    "lingodata"
+  ],
+  "homepage": "https://lingodata.3gr.am/crud/",
+  "bugs": {
+    "url": "https://github.com/lingodata/crud/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lingodata/crud.git",
+    "directory": "packages/conformance"
+  },
+  "license": "Apache-2.0",
+  "author": "Gustavo Gondim",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "@crud-api/source": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@crud-api/core": "workspace:^",
+    "@ecson/references": "^0.1.1",
+    "@unquery/core": "^0.1.2"
+  },
+  "peerDependencies": {
+    "@ecson/core": "^0.1.1"
+  },
+  "devDependencies": {
+    "@crud-api/memory": "workspace:^"
+  }
+}

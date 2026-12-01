@@ -5,7 +5,8 @@
     "types": ["node"],
     "paths": {
       "@crud-api/core": ["./packages/core/src/index.ts"],
-      "@crud-api/memory": ["./packages/memory/src/index.ts"]
+      "@crud-api/memory": ["./packages/memory/src/index.ts"],
+      "@crud-api/conformance": ["./packages/conformance/src/index.ts"]
     }
   },
   "include": ["packages/*/src/**/*.ts", "packages/*/test/**/*.ts", "conformance/**/*.ts", "scripts/**/*.ts", "test-support/**/*.ts"]
