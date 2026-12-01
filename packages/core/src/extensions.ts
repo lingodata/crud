@@ -40,7 +40,7 @@ export interface Extension {
     input: { readonly operation: OperationName; readonly collection: string; readonly previous: Resource | null; readonly next: Resource },
     ctx: HookCtx,
   ): Resource | Promise<Resource>;
-  /** Called on the Resources read by `get` and `list`, before projection. */
+  /** Called on the Resources read by `get` and `list`, after the provider's projection push-down and before the core's own projection (D74). */
   afterRead?(input: { readonly collection: string; readonly resources: Resource[] }, ctx: HookCtx): Resource[] | Promise<Resource[]>;
 }
 
