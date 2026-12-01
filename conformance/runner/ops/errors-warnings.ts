@@ -2,7 +2,7 @@
 import { CodeRegistry, CrudError, strictPolicy, toProblemDetails, WarningSink } from "@crud-api/core";
 import type { StrictPreference, Warning } from "@crud-api/core";
 import { assert } from "../../../test-support/harness.ts";
-import { matchesJson } from "../describe.ts";
+import { matchesJson } from "@crud-api/conformance";
 import type { OperationHandler } from "../registry.ts";
 import { compareJson, inputOf, isRecord, jsonOp } from "./util.ts";
 

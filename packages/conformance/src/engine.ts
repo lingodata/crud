@@ -1,0 +1,252 @@
+// Engine cases (op `execute`, conformance README sections 3, 4, 6 and 7), against any provider with a testing
+// harness: the case's `fixtures` are seeded with the Collection info of `options.provider.collections`, the server is
+// built from `options.server`, `options.clock` and `options.ids`, and the result, meta and `state` are compared.
+// Moved from the repository runner; the translation of `options.provider` into a provider stays with whoever creates
+// the provider (the repository runner for `@crud-api/memory`, D88).
+import { createCrudServer } from "@crud-api/core";
+import type { CollectionInfo, CrudServer, CrudServerOptions, Extension, KeySpec, OperationRequest, OperationResult, Path, Provider, Resource, TestHarness } from "@crud-api/core";
+import { createCodec } from "@ecson/core";
+import type { Codec } from "@ecson/core";
+import { references } from "@ecson/references";
+import { parsePath } from "@unquery/core";
+import { check, compareError, compareMeta, ConformanceMismatch, show } from "./compare.ts";
+import { fromDescription, matches } from "./describe.ts";
+import type { DescriptionOptions } from "./describe.ts";
+import type { VectorCase, VectorFile } from "./vectors.ts";
+
+/** A case's `options.provider`, as JSON (conformance README, section 6). */
+export type ProviderConfig = Readonly<Record<string, unknown>>;
+
+/** Options of `prepareEngineCase` and `runEngineCase`. */
+export interface EngineCaseOptions {
+  /** Extensions enabled in the server of every case. */
+  readonly extensions?: readonly Extension[];
+}
+
+/** A provider seeded with a case's `fixtures` and the server built for the case, ready to run its request. */
+export interface PreparedEngineCase {
+  readonly server: CrudServer;
+  readonly provider: Provider;
+  /** How the case's descriptions are read and compared: the named codec of `options.server.codec`, when any (D88). */
+  readonly descriptionOptions: DescriptionOptions;
+  /** The originals of the INTERNAL errors the server reported through `onError` (design 6.9), for failure messages. */
+  readonly internalErrors: readonly unknown[];
+  /**
+   * `expect.state` / `error.state`: each listed Collection must hold exactly the described Resources (any order unless
+   * `ordered`); `null` means the Collection does not exist. Read through `provider.testing.snapshot`; `where` names
+   * the member in failure messages (default `"expect.state"`). Throws `ConformanceMismatch`.
+   */
+  compareState(expectedState: unknown, ordered: boolean, where?: string): void;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * `key` of an operation input or of `options.provider.collections`: `"_id"` (or missing) is the `_id` key, a list of
+ * field path texts (UnQuery PATH_DOT_NOTATION, such as `"store"` or `"_id.store"`) is a composite key, in key order.
+ */
+export function keySpecOf(key: unknown): KeySpec {
+  if (key === undefined || key === "_id") return { kind: "id" };
+  if (!Array.isArray(key) || key.length === 0 || !key.every((p) => typeof p === "string")) {
+    throw new Error('key must be "_id" or a non-empty list of field path texts');
+  }
+  return { kind: "composite", paths: key.map((text: string): Path => parsePath(text).map(String)) };
+}
+
+/** `options.provider` of a case (`{}` when omitted); throws when it is not an object (a bug of the case). */
+export function providerConfigOf(testCase: Pick<VectorCase, "options">): ProviderConfig {
+  const value = testCase.options?.provider;
+  if (value === undefined) return {};
+  if (!isRecord(value)) throw new Error("options.provider must be an object");
+  return value;
+}
+
+/**
+ * `options.provider.collections`: `{ "<slug>": { key?, atomic?, idKinds? } }`, as the Collection info passed to
+ * `testing.seed` (`key` written like the `key` of the pure operations).
+ */
+function collectionInfos(config: ProviderConfig): Map<string, Partial<Omit<CollectionInfo, "slug">>> {
+  const collections = config.collections;
+  const infos = new Map<string, Partial<Omit<CollectionInfo, "slug">>>();
+  if (collections === undefined) return infos;
+  if (!isRecord(collections)) throw new Error("options.provider.collections must be an object");
+  for (const [slug, c] of Object.entries(collections)) {
+    const entry = isRecord(c) ? c : {};
+    const info: { key: KeySpec; atomic?: boolean; idKinds?: CollectionInfo["idKinds"] } = { key: keySpecOf(entry.key) };
+    if (entry.atomic !== undefined) info.atomic = entry.atomic as boolean;
+    if (entry.idKinds !== undefined) info.idKinds = entry.idKinds as CollectionInfo["idKinds"];
+    infos.set(slug, info);
+  }
+  return infos;
+}
+
+/** `options.server.codec`: the only named codec is `"references"` (the core types plus `@ecson/references`, D82). */
+function namedCodec(name: unknown): Codec {
+  if (name === "references") return createCodec({ types: [references] });
+  throw new Error(`options.server.codec must be "references", got ${JSON.stringify(name)}`);
+}
+
+/** The instant used when a case gives no `options.clock`: 2025-12-01T00:00:00Z (D84). */
+const DEFAULT_CLOCK = 1_764_547_200_000;
+
+/** `options.clock`: an ISO 8601 instant or epoch milliseconds. */
+function clockOf(value: unknown): () => number {
+  if (value === undefined) return () => DEFAULT_CLOCK;
+  const ms = typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(ms)) throw new Error("options.clock must be an ISO 8601 instant or epoch milliseconds");
+  return () => ms;
+}
+
+/** A deterministic random source (bytes 1, 2, 3, ... across calls), so that generated UUIDv7 values are reproducible (D84). */
+function counterRandom(): (bytes: Uint8Array) => Uint8Array {
+  let n = 0;
+  return (bytes) => {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = ++n & 0xff;
+    return bytes;
+  };
+}
+
+/** `options.ids`: the IDs handed out in order; running out is a bug of the case. */
+function idSource(value: unknown): (() => string) | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || !value.every((id) => typeof id === "string")) throw new Error("options.ids must be a list of strings");
+  const queue = [...value];
+  return () => {
+    const next = queue.shift();
+    if (next === undefined) throw new Error("options.ids: the case needs more IDs than it lists");
+    return next;
+  };
+}
+
+/** The request of the case: Resources in the description language, everything else plain JSON (patches included). */
+function requestOf(input: unknown, options: DescriptionOptions): OperationRequest {
+  if (!isRecord(input)) throw new Error("execute: input must be an object");
+  const i = structuredClone(input);
+  const request: Record<string, unknown> = { ...i };
+  if (i.resources !== undefined) request.resources = fromDescription(i.resources, options);
+  if (i.resource !== undefined) request.resource = fromDescription(i.resource, options);
+  return request as unknown as OperationRequest;
+}
+
+/** Whether the actual Resources match the described ones, in order or as a multiset. */
+function resourcesMatch(actual: readonly unknown[], expected: readonly unknown[], ordered: boolean, options: DescriptionOptions): boolean {
+  if (actual.length !== expected.length) return false;
+  if (ordered) return expected.every((d, i) => matches(actual[i], d, options));
+  const used = new Array<boolean>(actual.length).fill(false);
+  const assign = (i: number): boolean => {
+    if (i === expected.length) return true;
+    for (let j = 0; j < actual.length; j++) {
+      if (used[j] || !matches(actual[j], expected[i], options)) continue;
+      used[j] = true;
+      if (assign(i + 1)) return true;
+      used[j] = false;
+    }
+    return false;
+  };
+  return assign(0);
+}
+
+function harnessOf(provider: Provider): TestHarness {
+  if (provider.testing === undefined) throw new Error(`provider ${provider.name} has no testing harness (seed and snapshot)`);
+  return provider.testing;
+}
+
+/**
+ * Prepares an engine-like case (`execute`, and the Protocol vector ops that drive a server through an adapter):
+ * seeds `fixtures` into `provider` through `testing.seed`, with the Collection info of `options.provider.collections`
+ * (a Collection listed there without fixtures is seeded empty, so it exists as with `createMemoryProvider`), decoded
+ * with the case's named codec (`options.server.codec`, D88); then builds the server from `options.server` (codec by
+ * name), `options.clock`, `options.ids`, a deterministic random source and `options.extensions`. `provider` must be
+ * fresh: created for this case from `options.provider`.
+ */
+export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, provider: Provider, options: EngineCaseOptions = {}): Promise<PreparedEngineCase> {
+  const opts = testCase.options ?? {};
+  const testing = harnessOf(provider);
+  const { codec: codecName, ...serverRest } = isRecord(opts.server) ? opts.server : ({} as Record<string, unknown>);
+  const codec = codecName === undefined ? undefined : namedCodec(codecName);
+  const descriptionOptions: DescriptionOptions = codec === undefined ? {} : { codec };
+
+  const infos = collectionInfos(providerConfigOf(testCase));
+  const fixtures = testCase.fixtures ?? {};
+  for (const slug of new Set([...infos.keys(), ...Object.keys(fixtures)])) {
+    const resources = (fixtures[slug] ?? []).map((r) => fromDescription(r, descriptionOptions) as Resource);
+    const info = infos.get(slug);
+    if (info === undefined) testing.seed(slug, resources);
+    else testing.seed(slug, resources, info);
+  }
+
+  const internalErrors: unknown[] = [];
+  const serverOptions: CrudServerOptions = {
+    ...(serverRest as Partial<CrudServerOptions>),
+    ...(codec === undefined ? {} : { codec }),
+    ...(options.extensions === undefined ? {} : { extensions: options.extensions }),
+    provider,
+    clock: clockOf(opts.clock),
+    random: counterRandom(),
+    onError: (error) => internalErrors.push(error),
+  };
+  const generateId = idSource(opts.ids);
+  if (generateId !== undefined) serverOptions.generateId = generateId;
+  const server = createCrudServer(serverOptions);
+
+  const compareState = (expected: unknown, ordered: boolean, where = "expect.state"): void => {
+    if (expected === undefined) return;
+    if (!isRecord(expected)) throw new Error(`${where} must be an object of Collections`);
+    for (const [slug, want] of Object.entries(expected)) {
+      const got = testing.snapshot(slug);
+      if (want === null) {
+        check(got === undefined, `${where}.${slug}: expected no Collection, got ${show(got, descriptionOptions)}`);
+        continue;
+      }
+      check(Array.isArray(want), `${where}.${slug} must be a list of Resources or null`);
+      check(got !== undefined, `${where}.${slug}: the Collection does not exist`);
+      check(resourcesMatch(got, want, ordered, descriptionOptions), `${where}.${slug}: expected ${JSON.stringify(want)}${ordered ? " (ordered)" : ""}\n   got ${show(got, descriptionOptions)}`);
+    }
+  };
+
+  return { server, provider, descriptionOptions, internalErrors, compareState };
+}
+
+/**
+ * Runs an engine case (`execute`): input an `OperationRequest` as JSON (`resources` and `resource` in the description
+ * language; `patch`, `query`, `params` and `meta` plain JSON); expect `{ result, meta, state?, ordered? }` or `error`
+ * (`{ rule, code, target?, data?, state?, meta?, ordered? }`). Resolves when the case passes; throws
+ * `ConformanceMismatch` when it does not (a thrown exception, rather than a result, is a failure whatever the case
+ * expects), or an `Error` when the case itself is invalid.
+ */
+export async function runEngineCase(testCase: VectorCase, file: VectorFile, provider: Provider, options: EngineCaseOptions = {}): Promise<void> {
+  const prepared = await prepareEngineCase(testCase, file, provider, options);
+  const { server, internalErrors, descriptionOptions } = prepared;
+  const request = requestOf(testCase.input, descriptionOptions);
+
+  let result: OperationResult;
+  try {
+    result = await server.execute(request);
+  } catch (error) {
+    // `execute` reports failures as results; a throw is an engine bug.
+    throw new ConformanceMismatch(`execute threw instead of returning a result: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+  }
+  if (!result.ok) {
+    const failure = result.error;
+    const cause = internalErrors.length > 0 ? `; original: ${internalErrors.map((e) => (e instanceof Error ? e.message : String(e))).join(" | ")}` : "";
+    const expected = testCase.error as (VectorCase["error"] & { meta?: unknown; ordered?: boolean }) | undefined;
+    if (expected === undefined) {
+      throw new ConformanceMismatch(`expected success, got ${failure.code} (rule ${String(failure.rule)}): ${failure.message}${cause}; meta ${JSON.stringify(result.meta)}`);
+    }
+    try {
+      prepared.compareState(expected.state, expected.ordered === true, "error.state");
+      if (expected.meta !== undefined) compareMeta(result.meta, expected.meta);
+    } catch (mismatch) {
+      throw new ConformanceMismatch(`${failure.code} (rule ${String(failure.rule)}) as expected, but ${mismatch instanceof Error ? mismatch.message : String(mismatch)}`);
+    }
+    compareError(failure, expected); // code, rule, target and data
+    return;
+  }
+  const actual = { resources: result.resources, meta: result.meta };
+  check(testCase.error === undefined, `expected error ${testCase.error?.code}, got ${show(actual, descriptionOptions)}`);
+  const want = isRecord(testCase.expect) ? testCase.expect : {};
+  prepared.compareState(want.state, want.ordered === true, "expect.state");
+  check("result" in want, "an execute case needs expect.result (null when no Resources are returned)");
+  check(matches(actual.resources, want.result, descriptionOptions), `result: expected ${JSON.stringify(want.result)}\n   got ${show(actual.resources, descriptionOptions)}`);
+  compareMeta(actual.meta, want.meta);
+}

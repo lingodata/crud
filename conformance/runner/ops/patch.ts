@@ -2,7 +2,7 @@
 import { applyJsonPatch, applyMergePatch, assertKeyUnchanged } from "@crud-api/core";
 import { assert } from "../../../test-support/harness.ts";
 import type { OperationHandler } from "../registry.ts";
-import { fromDescription, hostEquals } from "../describe.ts";
+import { fromDescription, hostEquals } from "@crud-api/conformance";
 import { inputOf, keySpecOf } from "./util.ts";
 
 // Runs `apply` on a described document; the document is never modified, whether the patch applies or fails (RFC 6902

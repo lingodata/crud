@@ -1,80 +1,10 @@
 import { assert, harness } from "../../test-support/harness.ts";
-import { compareError, compareExpect, compareMeta, operations, warningsMatch } from "./registry.ts";
+import { operations } from "./registry.ts";
 
 const { describe, test } = harness(import.meta.url);
 
-class Failure extends Error {
-  readonly code: string;
-  readonly rule: string;
-  readonly target: string;
-  readonly data: Record<string, unknown>;
-  constructor(code: string, rule: string, target: string, data: Record<string, unknown>) {
-    super("message that is never compared");
-    this.code = code;
-    this.rule = rule;
-    this.target = target;
-    this.data = data;
-  }
-}
-
 describe("registry", () => {
   test("operations is a plain table of handlers", () => {
-    for (const handler of Object.values(operations)) assert.equal(typeof handler.run, "function");
-  });
-});
-
-describe("compareExpect", () => {
-  test("matches descriptions, matchers included", () => {
-    compareExpect({ n: 1 }, { type: "object", value: { n: 1 } });
-    compareExpect("018f4a52-7b3c-7abc-8def-0123456789ab", { type: "match", kind: "uuidv7" });
-    assert.throws(() => compareExpect({ n: 2 }, { type: "object", value: { n: 1 } }), /expected/);
-  });
-});
-
-describe("warningsMatch", () => {
-  const actual = [
-    { code: "LIMIT_REDUCED", message: "m1", parameter: "limit" },
-    { code: "REPR_DOWNGRADE", message: "m2", path: ["a"] },
-  ];
-  test("multiset of listed members, message and unlisted members ignored", () => {
-    assert.ok(warningsMatch(actual, [{ code: "REPR_DOWNGRADE" }, { code: "LIMIT_REDUCED", parameter: "limit" }]));
-    assert.ok(warningsMatch([], []));
-  });
-  test("counts, codes and listed members must agree", () => {
-    assert.equal(warningsMatch(actual, [{ code: "LIMIT_REDUCED" }]), false);
-    assert.equal(warningsMatch(actual, [{ code: "LIMIT_REDUCED" }, { code: "LIMIT_REDUCED" }]), false);
-    assert.equal(warningsMatch(actual, [{ code: "LIMIT_REDUCED", parameter: "offset" }, { code: "REPR_DOWNGRADE" }]), false);
-  });
-  test("a less specific expectation does not steal a more specific warning", () => {
-    const two = [{ code: "X", a: 1 }, { code: "X", a: 2 }];
-    assert.ok(warningsMatch(two, [{ code: "X" }, { code: "X", a: 1 }]));
-  });
-});
-
-describe("compareMeta", () => {
-  test("subset, except warnings", () => {
-    compareMeta({ matchedCount: 2, upserted: false, warnings: [] }, { matchedCount: 2 });
-    assert.throws(() => compareMeta({ matchedCount: 2, warnings: [] }, { matchedCount: 3 }), /matchedCount/);
-    assert.throws(() => compareMeta({ warnings: [{ code: "X", message: "m" }] }, {}), /warnings/);
-    compareMeta({ warnings: [{ code: "X", message: "m" }] }, { warnings: [{ code: "X" }] });
-    compareMeta({ correlationId: "abc" }, { correlationId: { type: "match", kind: "any" } });
-  });
-});
-
-describe("compareError", () => {
-  test("code and rule are compared, target and data when listed", () => {
-    const error = new Failure("NOT_FOUND", "RES_NOT_FOUND", "resource", { supported: ["0.2.0"], warnings: [{ code: "W", message: "m", x: 1 }] });
-    compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND" });
-    compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND", target: "resource", data: { supported: ["0.2.0"], warnings: [{ code: "W" }] } });
-    assert.throws(() => compareError(error, { rule: "RES_NOT_FOUND", code: "CONFLICT" }));
-    assert.throws(() => compareError(error, { rule: "OTHER", code: "NOT_FOUND" }));
-    assert.throws(() => compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND", target: "collection" }));
-    assert.throws(() => compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND", data: { supported: ["0.3.0"] } }));
-    assert.throws(() => compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND", data: { warnings: [] } }));
-    assert.throws(() => compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND", data: { missing: 1 } }));
-  });
-  test("a failure without a code is not a CrudError", () => {
-    assert.throws(() => compareError(new Error("x"), { rule: "R", code: "INTERNAL" }), /CrudError/);
-    assert.throws(() => compareError("x", { rule: "R", code: "INTERNAL" }), /CrudError/);
+    for (const handler of Object.values(operations)) assert.equal(typeof (handler.run ?? handler.runCase), "function");
   });
 });

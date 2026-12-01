@@ -1,0 +1,59 @@
+// `options.provider` of a vector case (conformance README, section 6) as the options of `createMemoryProvider`: the
+// memory-specific half of the engine cases, kept in the repository runner so that `@crud-api/conformance` does not
+// depend on `@crud-api/memory` (D88).
+import { CrudError, idOf } from "@crud-api/core";
+import { createMemoryProvider } from "@crud-api/memory";
+import type { MemoryCollectionOptions, MemoryOptions, MemoryProvider, WriteRequest } from "@crud-api/memory";
+import { keySpecOf } from "@crud-api/conformance";
+import type { ProviderConfig } from "@crud-api/conformance";
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * `options.provider.failWrites`, declarative: a list of `{ id, code, rule?, on? }`. A write of the Resource whose ID
+ * text is `id` (in a primitive of kind `on`, any kind when omitted) fails with `CrudError(code, { rule })`.
+ */
+function failWritesOf(value: unknown): MemoryOptions["failWrites"] {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new Error("options.provider.failWrites must be a list of { id, code, rule?, on? }");
+  const entries = value.map((entry) => {
+    if (!isRecord(entry) || typeof entry.id !== "string" || typeof entry.code !== "string") {
+      throw new Error("options.provider.failWrites entries are { id, code, rule?, on? }");
+    }
+    return entry as { id: string; code: string; rule?: string; on?: WriteRequest["kind"] };
+  });
+  return (request, resource) => {
+    const id = idOf(resource, request.key);
+    const entry = entries.find((e) => e.id === id && (e.on === undefined || e.on === request.kind));
+    if (entry === undefined) return undefined;
+    return new CrudError(entry.code, `simulated failure writing ${entry.id}`, entry.rule !== undefined ? { rule: entry.rule } : {});
+  };
+}
+
+/**
+ * `options.provider`: the options of `createMemoryProvider`, as JSON. `failWrites` is declarative (above), and the
+ * `key` of each entry of `collections` is written like the `key` of the pure operations (`"_id"` or a list of field
+ * path texts). Function options (`nativeQuery`) cannot be written in JSON.
+ */
+function providerOptions(config: ProviderConfig): MemoryOptions {
+  const { failWrites, collections, ...rest } = config;
+  const options: Record<string, unknown> = { ...rest };
+  const fail = failWritesOf(failWrites);
+  if (fail !== undefined) options.failWrites = fail;
+  if (collections !== undefined) {
+    if (!isRecord(collections)) throw new Error("options.provider.collections must be an object");
+    options.collections = Object.fromEntries(
+      Object.entries(collections).map(([slug, c]) => {
+        const entry = (isRecord(c) ? c : {}) as Record<string, unknown>;
+        const out: MemoryCollectionOptions = { ...entry, key: keySpecOf(entry.key) } as MemoryCollectionOptions;
+        return [slug, out];
+      }),
+    );
+  }
+  return options as MemoryOptions;
+}
+
+/** A fresh `@crud-api/memory` provider honouring a case's `options.provider` (D84). */
+export function memoryProviderFor(config: ProviderConfig): MemoryProvider {
+  return createMemoryProvider(providerOptions(config));
+}

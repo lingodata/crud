@@ -1,7 +1,7 @@
 // Pure operations: field lists, Projection Parameter (Base 3.3.1, 3.3.2).
 import { applyProjection, normalizeProjection, parseFieldList } from "@crud-api/core";
 import type { OperationHandler } from "../registry.ts";
-import { fromDescription } from "../describe.ts";
+import { fromDescription } from "@crud-api/conformance";
 import { inputOf, jsonOp, keySpecOf } from "./util.ts";
 
 const fieldsOf = (input: Record<string, unknown>): string | string[] => {

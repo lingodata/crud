@@ -2,7 +2,7 @@
 import { normalizePagination } from "@crud-api/core";
 import type { PaginationCaps, PaginationInput, Warning } from "@crud-api/core";
 import { assert } from "../../../test-support/harness.ts";
-import { warningsMatch } from "../registry.ts";
+import { warningsMatch } from "@crud-api/conformance";
 import type { OperationHandler } from "../registry.ts";
 import { compareJson, inputOf, isRecord } from "./util.ts";
 

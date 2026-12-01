@@ -1,6 +1,6 @@
 import { OpaqueTemporal, UnknownTag } from "@ecson/core";
-import { assert, harness } from "../../test-support/harness.ts";
-import { fromDescription, hostEquals, matches, matchesJson, matchesKind, toDescription } from "./describe.ts";
+import { assert, harness } from "../../../test-support/harness.ts";
+import { fromDescription, hostEquals, matches, matchesJson, matchesKind, toDescription } from "@crud-api/conformance";
 
 const { test } = harness(import.meta.url);
 

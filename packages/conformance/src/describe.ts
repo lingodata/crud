@@ -2,8 +2,20 @@
 // (common vector format, sections 3 and 4), ported from UnQuery's runner, plus the matcher
 // descriptions of the CRUD additions (README, section 3) and `toDescription` for failure
 // messages. Temporal and unknown tags are built through @ecson/core `decode`: the description
-// names the value, ECSON only constructs it.
-import { decode, OpaqueTemporal, UnknownTag } from "@ecson/core";
+// names the value, ECSON only constructs it. With a codec (`DescriptionOptions`), a tag the codec
+// knows names the codec's host value (a `$rel` names a `Rel`), and values of such types compare by
+// their ECSON tree (D88).
+import { decode, isTypedValue, OpaqueTemporal, UnknownTag } from "@ecson/core";
+import type { Codec, JsonValue } from "@ecson/core";
+
+/**
+ * How descriptions are read and compared. `codec`: the Server codec of the case (`options.server.codec`); an
+ * `unknown` description whose tag it knows builds the codec's host value, and host values of its extension types
+ * are equal when their ECSON trees are (D88). Without it, the core type set only.
+ */
+export interface DescriptionOptions {
+  readonly codec?: Codec;
+}
 
 const TEMPORAL_KINDS = ["Instant", "ZonedDateTime", "PlainDateTime", "PlainDate", "PlainTime", "PlainYearMonth", "PlainMonthDay", "Duration"];
 
@@ -105,13 +117,14 @@ function hostValue(name: unknown): unknown {
 }
 
 /** Builds the host value that the description `d` names (common format, section 4). */
-export function fromDescription(d: unknown): unknown {
+export function fromDescription(d: unknown, options: DescriptionOptions = {}): unknown {
+  const from = (x: unknown): unknown => fromDescription(x, options);
   if (d === null || typeof d === "boolean" || typeof d === "string") return d;
   if (typeof d === "number") {
     if (!Number.isFinite(d) || Object.is(d, -0)) throw new Error(`description: number ${String(d)} must be written as { "type": "number" }`);
     return d;
   }
-  if (Array.isArray(d)) return d.map(fromDescription);
+  if (Array.isArray(d)) return d.map(from);
   if (!isRecord(d)) throw new Error("description: unsupported JSON value");
   switch (d.type) {
     case "object": {
@@ -119,15 +132,15 @@ export function fromDescription(d: unknown): unknown {
       if (d.entries !== undefined) {
         for (const entry of list(d, "entries")) {
           if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string") throw new Error("description: object entries are [key, description] pairs");
-          own(out, entry[0], fromDescription(entry[1]));
+          own(out, entry[0], from(entry[1]));
         }
       } else if (isRecord(d.value)) {
-        for (const key of Object.keys(d.value)) own(out, key, fromDescription(d.value[key]));
+        for (const key of Object.keys(d.value)) own(out, key, from(d.value[key]));
       } else throw new Error('description: object needs "entries" or "value"');
       return out;
     }
     case "array":
-      return list(d, "values").map(fromDescription);
+      return list(d, "values").map(from);
     case "undefined":
       return undefined;
     case "number": {
@@ -147,12 +160,12 @@ export function fromDescription(d: unknown): unknown {
     case "regexp":
       return new RegExp(d.source as string, d.flags as string | undefined);
     case "set":
-      return new Set(list(d, "values").map(fromDescription));
+      return new Set(list(d, "values").map(from));
     case "map":
       return new Map(
         list(d, "entries").map((e) => {
           if (!Array.isArray(e) || e.length !== 2) throw new Error("description: map entries are [key, value] pairs");
-          return [fromDescription(e[0]), fromDescription(e[1])] as const;
+          return [from(e[0]), from(e[1])] as const;
         }),
       );
     case "bytes":
@@ -164,12 +177,13 @@ export function fromDescription(d: unknown): unknown {
     case "unknown": {
       const value = decode({ [d.tag as string]: d.value } as never);
       if (!(value instanceof UnknownTag)) throw new Error(`description: tag ${String(d.tag)} is known to ECSON, not an unknown tag`);
-      return value;
+      // D88: a tag of the case's codec (`$rel` with `references`) builds that codec's host value.
+      return options.codec === undefined ? value : options.codec.decode({ [d.tag as string]: d.value } as never);
     }
     case "host":
       return hostValue(d.name);
     case "toJSON":
-      return new WithToJSON(fromDescription(d.value));
+      return new WithToJSON(from(d.value));
     case "match":
       throw new Error("description: a matcher compares values, it cannot build one (use it in expect, not in input or fixtures)");
     default:
@@ -202,17 +216,28 @@ const isPlain = (v: unknown): v is Record<string, unknown> => {
   return proto === Object.prototype || proto === null;
 };
 
-function sameSequence(a: readonly unknown[], b: readonly unknown[]): boolean {
-  return a.length === b.length && a.every((x, i) => hostEquals(x, b[i]));
+function sameSequence(a: readonly unknown[], b: readonly unknown[], options: DescriptionOptions): boolean {
+  return a.length === b.length && a.every((x, i) => hostEquals(x, b[i], options));
+}
+
+/** D88: the ECSON tree of a host value of a codec type (a typed value), undefined for anything else. */
+function typedTree(v: unknown, codec: Codec): JsonValue | undefined {
+  try {
+    const tree = codec.encode(v);
+    return isTypedValue(tree) ? tree : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
  * Structural equality of host values: NaN equals NaN, -0 differs from 0, dates by time value
  * (invalid equal), symbols by registry key or description, bytes by kind and content, arrays,
  * sets and maps in order, plain objects by members in any order, Temporal by kind and string
- * (native and opaque alike), unknown tags by tag and raw JSON.
+ * (native and opaque alike), unknown tags by tag and raw JSON. With `options.codec`, other non-plain objects
+ * (extension types such as `Rel`) are equal when the codec encodes both to the same typed value (D88).
  */
-export function hostEquals(a: unknown, b: unknown): boolean {
+export function hostEquals(a: unknown, b: unknown, options: DescriptionOptions = {}): boolean {
   if (typeof a === "symbol" || typeof b === "symbol") {
     if (typeof a !== "symbol" || typeof b !== "symbol") return false;
     const keyA = Symbol.keyFor(a);
@@ -226,7 +251,7 @@ export function hostEquals(a: unknown, b: unknown): boolean {
   if (a instanceof UnknownTag || b instanceof UnknownTag) {
     return a instanceof UnknownTag && b instanceof UnknownTag && a.tag === b.tag && hostEquals(a.value, b.value);
   }
-  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && sameSequence(a, b);
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && sameSequence(a, b, options);
   if (a instanceof Date || b instanceof Date) {
     if (!(a instanceof Date) || !(b instanceof Date)) return false;
     return Object.is(a.getTime(), b.getTime());
@@ -234,9 +259,9 @@ export function hostEquals(a: unknown, b: unknown): boolean {
   if (a instanceof RegExp || b instanceof RegExp) {
     return a instanceof RegExp && b instanceof RegExp && a.source === b.source && a.flags === b.flags;
   }
-  if (a instanceof Set || b instanceof Set) return a instanceof Set && b instanceof Set && sameSequence([...a], [...b]);
+  if (a instanceof Set || b instanceof Set) return a instanceof Set && b instanceof Set && sameSequence([...a], [...b], options);
   if (a instanceof Map || b instanceof Map) {
-    return a instanceof Map && b instanceof Map && a.size === b.size && sameSequence([...a].flat(), [...b].flat());
+    return a instanceof Map && b instanceof Map && a.size === b.size && sameSequence([...a].flat(), [...b].flat(), options);
   }
   const bytesA = bytesView(a);
   const bytesB = bytesView(b);
@@ -244,9 +269,15 @@ export function hostEquals(a: unknown, b: unknown): boolean {
     if (bytesA === undefined || bytesB === undefined || a.constructor !== b.constructor) return false;
     return bytesA.length === bytesB.length && bytesA.every((v, i) => v === bytesB[i]);
   }
+  if (options.codec !== undefined && (!isPlain(a) || !isPlain(b))) {
+    // D88: extension host values (a `Rel`) by their ECSON tree.
+    const treeA = typedTree(a, options.codec);
+    const treeB = typedTree(b, options.codec);
+    return treeA !== undefined && treeB !== undefined && hostEquals(treeA, treeB);
+  }
   if (!isPlain(a) || !isPlain(b)) return false;
   const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && hostEquals(a[k], b[k]));
+  return keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && hostEquals(a[k], b[k], options));
 }
 
 // ---- matchers (CRUD additions to the host value description language) ----
@@ -287,8 +318,8 @@ export function matchesKind(actual: unknown, kind: unknown): boolean {
 
 const isMatcher = (d: unknown): d is { type: "match"; kind: unknown } => isRecord(d) && d.type === "match";
 
-function sameSequenceMatching(actual: readonly unknown[], expected: readonly unknown[]): boolean {
-  return actual.length === expected.length && expected.every((d, i) => matches(actual[i], d));
+function sameSequenceMatching(actual: readonly unknown[], expected: readonly unknown[], options: DescriptionOptions): boolean {
+  return actual.length === expected.length && expected.every((d, i) => matches(actual[i], d, options));
 }
 
 /**
@@ -296,15 +327,16 @@ function sameSequenceMatching(actual: readonly unknown[], expected: readonly unk
  * fromDescription(d))`, except that matcher descriptions (`{ "type": "match", "kind": ... }`)
  * may appear anywhere in `d`, including inside objects, arrays, sets and maps. Plain objects are
  * compared by members in any order (the member sets must be equal), arrays, sets and maps in order.
+ * `options` as for `fromDescription` and `hostEquals`.
  */
-export function matches(actual: unknown, d: unknown): boolean {
-  if (Array.isArray(d)) return Array.isArray(actual) && sameSequenceMatching(actual, d);
-  if (!isRecord(d)) return hostEquals(actual, fromDescription(d));
+export function matches(actual: unknown, d: unknown, options: DescriptionOptions = {}): boolean {
+  if (Array.isArray(d)) return Array.isArray(actual) && sameSequenceMatching(actual, d, options);
+  if (!isRecord(d)) return hostEquals(actual, fromDescription(d, options), options);
   switch (d.type) {
     case "match":
       return matchesKind(actual, d.kind);
     case "array":
-      return Array.isArray(actual) && sameSequenceMatching(actual, list(d, "values"));
+      return Array.isArray(actual) && sameSequenceMatching(actual, list(d, "values"), options);
     case "object": {
       if (!isPlain(actual)) return false;
       let entries: [string, unknown][];
@@ -315,19 +347,19 @@ export function matches(actual: unknown, d: unknown): boolean {
         });
       } else if (isRecord(d.value)) entries = Object.keys(d.value).map((k) => [k, (d.value as Record<string, unknown>)[k]]);
       else throw new Error('description: object needs "entries" or "value"');
-      return Object.keys(actual).length === entries.length && entries.every(([k, v]) => Object.hasOwn(actual, k) && matches(actual[k], v));
+      return Object.keys(actual).length === entries.length && entries.every(([k, v]) => Object.hasOwn(actual, k) && matches(actual[k], v, options));
     }
     case "set":
-      return actual instanceof Set && sameSequenceMatching([...actual], list(d, "values"));
+      return actual instanceof Set && sameSequenceMatching([...actual], list(d, "values"), options);
     case "map": {
       if (!(actual instanceof Map)) return false;
       const entries = list(d, "entries");
       if (entries.some((e) => !Array.isArray(e) || e.length !== 2)) throw new Error("description: map entries are [key, value] pairs");
       const flat = (entries as unknown[][]).flat();
-      return actual.size === entries.length && sameSequenceMatching([...actual].flat(), flat);
+      return actual.size === entries.length && sameSequenceMatching([...actual].flat(), flat, options);
     }
     default:
-      return hostEquals(actual, fromDescription(d));
+      return hostEquals(actual, fromDescription(d, options), options);
   }
 }
 
@@ -358,9 +390,11 @@ function base64Of(bytes: Uint8Array): string {
 /**
  * The description of a host value: the inverse of `fromDescription` for every value in the
  * language, best effort for values outside it (a `host` description with the constructor name;
- * `fromDescription` rejects those). Meant for readable failure messages.
+ * `fromDescription` rejects those). Meant for readable failure messages. With `options.codec`, a host value of an
+ * extension type is described as the `unknown` description of its typed value, which that codec reads back (D88).
  */
-export function toDescription(value: unknown): unknown {
+export function toDescription(value: unknown, options: DescriptionOptions = {}): unknown {
+  const to = (v: unknown): unknown => toDescription(v, options);
   if (value === null || typeof value === "boolean" || typeof value === "string") return value;
   if (value === undefined) return { type: "undefined" };
   if (typeof value === "number") {
@@ -373,11 +407,11 @@ export function toDescription(value: unknown): unknown {
   const temporal = temporalParts(value);
   if (temporal !== undefined) return { type: "temporal", kind: temporal.kind, value: temporal.text };
   if (value instanceof UnknownTag) return { type: "unknown", tag: value.tag, value: value.value };
-  if (Array.isArray(value)) return value.map(toDescription);
+  if (Array.isArray(value)) return value.map(to);
   if (value instanceof Date) return { type: "date", value: Number.isNaN(value.getTime()) ? null : value.toISOString() };
   if (value instanceof RegExp) return { type: "regexp", source: value.source, flags: value.flags };
-  if (value instanceof Set) return { type: "set", values: [...value].map(toDescription) };
-  if (value instanceof Map) return { type: "map", entries: [...value].map(([k, v]) => [toDescription(k), toDescription(v)]) };
+  if (value instanceof Set) return { type: "set", values: [...value].map(to) };
+  if (value instanceof Map) return { type: "map", entries: [...value].map(([k, v]) => [to(k), to(v)]) };
   const bytes = bytesView(value);
   if (bytes !== undefined) {
     const kind = value instanceof ArrayBuffer ? "ArrayBuffer" : (value as { constructor: { name: string } }).constructor.name;
@@ -385,8 +419,13 @@ export function toDescription(value: unknown): unknown {
   }
   if (isPlain(value)) {
     const members: Record<string, unknown> = {};
-    for (const key of Object.keys(value)) own(members, key, toDescription(value[key]));
+    for (const key of Object.keys(value)) own(members, key, to(value[key]));
     return { type: "object", value: members };
+  }
+  const tree = options.codec === undefined ? undefined : typedTree(value, options.codec);
+  if (tree !== undefined) {
+    const [tag, raw] = Object.entries(tree as Record<string, JsonValue>)[0] as [string, JsonValue];
+    return { type: "unknown", tag, value: raw };
   }
   return { type: "host", name: "object", constructor: (value as { constructor?: { name?: string } }).constructor?.name ?? null };
 }

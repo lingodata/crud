@@ -1,8 +1,8 @@
 import { assert, harness } from "../../test-support/harness.ts";
-import { compareError, compareExpect, operations } from "./registry.ts";
+import { compareError, compareExpect, toDescription } from "@crud-api/conformance";
+import { operations } from "./registry.ts";
 import { loadRules } from "./rules.ts";
 import { loadVectorFiles, repoRoot, skipReason } from "./vectors.ts";
-import { toDescription } from "./describe.ts";
 
 const { test } = harness(import.meta.url);
 
@@ -21,6 +21,8 @@ for (const file of files) {
       continue;
     }
     test(`${file.file} > ${c.name}`, async () => {
+      if (handler.runCase !== undefined) return handler.runCase(c, file); // compares the whole case itself
+      if (handler.run === undefined) throw new Error(`operation ${c.op} has neither run nor runCase`);
       let actual: unknown;
       try {
         actual = await handler.run(c.input, c.options, c, file);

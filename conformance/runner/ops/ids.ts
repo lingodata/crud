@@ -1,7 +1,7 @@
 // Pure operations: Resource IDs (Base 3.1.3).
 import { assertValidId, createUuidV7, formatCompositeId, idKindOf, parseCompositeId, uuidBase64urlToHex, uuidHexToBase64url } from "@crud-api/core";
 import type { OperationHandler } from "../registry.ts";
-import { fromDescription } from "../describe.ts";
+import { fromDescription } from "@crud-api/conformance";
 import { inputOf, keySpecOf, pathsOf } from "./util.ts";
 
 const bytesOfBase64 = (text: unknown): Uint8Array => Uint8Array.from(atob(String(text)), (c) => c.charCodeAt(0));
@@ -47,7 +47,7 @@ const idKindOp: OperationHandler = {
 const formatCompositeIdOp: OperationHandler = {
   run(input) {
     const i = inputOf(input, "formatCompositeId");
-    return formatCompositeId((i.values as unknown[]).map(fromDescription), pathsOf(i.key));
+    return formatCompositeId((i.values as unknown[]).map((d) => fromDescription(d)), pathsOf(i.key));
   },
 };
 

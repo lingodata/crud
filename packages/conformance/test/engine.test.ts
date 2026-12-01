@@ -1,0 +1,151 @@
+import { assert, harness } from "../../../test-support/harness.ts";
+import { ConformanceMismatch, prepareEngineCase, providerConfigOf, runEngineCase } from "@crud-api/conformance";
+import type { VectorCase, VectorFile } from "@crud-api/conformance";
+import { createMemoryProvider } from "@crud-api/memory";
+import { UnknownTag } from "@ecson/core";
+import { Rel } from "@ecson/references";
+
+const { describe, test } = harness(import.meta.url);
+
+const file: VectorFile = { format: 1, spec: "crud-base", specVersion: "0.2.0", title: "engine tests", cases: [] };
+
+const item = (id: string, extra: Record<string, unknown> = {}) => ({ type: "object", value: { _id: id, ...extra } });
+const relOf = (id: string) => ({ type: "unknown", tag: "$rel", value: { collection: "users", id } });
+
+function caseOf(partial: Partial<VectorCase>): VectorCase {
+  return { name: "case", rule: "RES_RESOURCES_FOUND", op: "execute", input: { operation: "get", collection: "items", id: "a" }, ...partial };
+}
+
+const mismatch = (pattern: RegExp) => (e: unknown) => e instanceof ConformanceMismatch && pattern.test(e.message);
+
+describe("runEngineCase", () => {
+  test("passes a case whose result, meta and state match", async () => {
+    await runEngineCase(
+      caseOf({ fixtures: { items: [item("a", { n: 1 })] }, expect: { result: item("a", { n: 1 }), meta: {}, state: { items: [item("a", { n: 1 })], other: null } } }),
+      file,
+      createMemoryProvider(),
+    );
+  });
+
+  test("passes an expected failure (code, rule, target) and its error.state", async () => {
+    await runEngineCase(
+      caseOf({ fixtures: { items: [] }, error: { rule: "RES_MATCHING_REQUIRED", code: "NOT_FOUND", target: "resource", state: { items: [] } } }),
+      file,
+      createMemoryProvider(),
+    );
+  });
+
+  test("a different result is a ConformanceMismatch", async () => {
+    const testCase = caseOf({ fixtures: { items: [item("a", { n: 1 })] }, expect: { result: item("a", { n: 2 }), meta: {} } });
+    await assert.rejects(runEngineCase(testCase, file, createMemoryProvider()), mismatch(/^result: expected .*\n {3}got /s));
+  });
+
+  test("meta and state mismatches name the member", async () => {
+    const meta = caseOf({ fixtures: { items: [item("a")] }, expect: { result: item("a"), meta: { representation: "json" } } });
+    await assert.rejects(runEngineCase(meta, file, createMemoryProvider()), mismatch(/^meta\.representation: expected "json"/));
+    const state = caseOf({ fixtures: { items: [item("a")] }, expect: { result: item("a"), meta: {}, state: { items: [] } } });
+    await assert.rejects(runEngineCase(state, file, createMemoryProvider()), mismatch(/^expect\.state\.items: expected \[\]/));
+    const missing = caseOf({ fixtures: { items: [item("a")] }, expect: { result: item("a"), meta: {}, state: { items: null } } });
+    await assert.rejects(runEngineCase(missing, file, createMemoryProvider()), mismatch(/^expect\.state\.items: expected no Collection/));
+    const absent = caseOf({ fixtures: { items: [item("a")] }, expect: { result: item("a"), meta: {}, state: { other: [] } } });
+    await assert.rejects(runEngineCase(absent, file, createMemoryProvider()), mismatch(/^expect\.state\.other: the Collection does not exist/));
+  });
+
+  test("success when a failure is expected, and the opposite, are mismatches", async () => {
+    const success = caseOf({ fixtures: { items: [item("a")] }, error: { rule: "RES_MATCHING_REQUIRED", code: "NOT_FOUND" } });
+    await assert.rejects(runEngineCase(success, file, createMemoryProvider()), mismatch(/^expected error NOT_FOUND, got \{"type":"object"/));
+    const failure = caseOf({ fixtures: { items: [] }, expect: { result: null, meta: {} } });
+    await assert.rejects(runEngineCase(failure, file, createMemoryProvider()), mismatch(/^expected success, got NOT_FOUND \(rule RES_MATCHING_REQUIRED\)/));
+  });
+
+  test("a failure with other code, or a wrong error.state, is a mismatch", async () => {
+    const code = caseOf({ fixtures: { items: [] }, error: { rule: "RES_CONFLICT", code: "CONFLICT" } });
+    await assert.rejects(runEngineCase(code, file, createMemoryProvider()), mismatch(/^error code \(rule RES_MATCHING_REQUIRED\)/));
+    const state = caseOf({ fixtures: { items: [] }, error: { rule: "RES_MATCHING_REQUIRED", code: "NOT_FOUND", state: { items: [item("x")] } } });
+    await assert.rejects(runEngineCase(state, file, createMemoryProvider()), mismatch(/^NOT_FOUND \(rule RES_MATCHING_REQUIRED\) as expected, but error\.state\.items: expected/));
+  });
+
+  test("a case without expect.result is reported", async () => {
+    const testCase = caseOf({ fixtures: { items: [item("a")] }, expect: { meta: {} } });
+    await assert.rejects(runEngineCase(testCase, file, createMemoryProvider()), mismatch(/needs expect\.result/));
+  });
+
+  test("options.clock and options.ids reach the server", async () => {
+    await runEngineCase(
+      caseOf({
+        input: { operation: "create", collection: "items", resources: [{ type: "object", value: { n: 1 } }] },
+        fixtures: { items: [] },
+        options: { ids: ["new-1"], clock: "2026-01-01T00:00:00Z" },
+        expect: { result: [item("new-1", { n: 1 })], meta: { ids: ["new-1"] }, state: { items: [item("new-1", { n: 1 })] } },
+      }),
+      file,
+      createMemoryProvider(),
+    );
+  });
+});
+
+describe("prepareEngineCase", () => {
+  test("seeds options.provider.collections info, so any provider gets the key; listed Collections exist", async () => {
+    const provider = createMemoryProvider(); // knows nothing of the key: the info comes with seed
+    const testCase = caseOf({
+      input: { operation: "get", collection: "orders", id: "store=12&number=345" },
+      fixtures: { orders: [{ type: "object", value: { store: 12, number: 345, total: 9 } }] },
+      options: { provider: { collections: { orders: { key: ["store", "number"] }, empty: { atomic: true } } } },
+      expect: { result: { type: "object", value: { store: 12, number: 345, total: 9 } }, meta: {}, state: { empty: [] } },
+    });
+    await runEngineCase(testCase, file, provider);
+    assert.deepEqual(await provider.collection("empty", {}), { slug: "empty", key: { kind: "id" }, atomic: true });
+  });
+
+  test("a $rel fixture is a Rel with options.server.codec references, an UnknownTag without (D88)", async () => {
+    const fixtures = { items: [item("a", { owner: relOf("u1") })] };
+    const withCodec = await prepareEngineCase(caseOf({ fixtures, options: { server: { codec: "references" } } }), file, createMemoryProvider());
+    assert.ok(withCodec.provider.testing?.snapshot("items")?.[0]?.owner instanceof Rel);
+    assert.ok(withCodec.descriptionOptions.codec !== undefined);
+    assert.equal(withCodec.server.codec, withCodec.descriptionOptions.codec);
+    withCodec.compareState({ items: [item("a", { owner: relOf("u1") })] }, false);
+    assert.throws(() => withCodec.compareState({ items: [item("a", { owner: relOf("u2") })] }, false, "error.state"), mismatch(/^error\.state\.items: expected .*\n {3}got .*"tag":"\$rel","value":\{"collection":"users","id":"u1"\}/s));
+
+    const without = await prepareEngineCase(caseOf({ fixtures }), file, createMemoryProvider());
+    assert.ok(without.provider.testing?.snapshot("items")?.[0]?.owner instanceof UnknownTag);
+    assert.deepEqual(without.descriptionOptions, {});
+  });
+
+  test("compareState: ordered and multiset comparison", async () => {
+    const prepared = await prepareEngineCase(caseOf({ fixtures: { items: [item("a"), item("b")] } }), file, createMemoryProvider());
+    prepared.compareState({ items: [item("b"), item("a")] }, false);
+    prepared.compareState({ items: [item("a"), item("b")] }, true);
+    assert.throws(() => prepared.compareState({ items: [item("b"), item("a")] }, true), mismatch(/\(ordered\)/));
+    assert.throws(() => prepared.compareState({ items: [item("a")] }, false), mismatch(/^expect\.state\.items/));
+    assert.throws(() => prepared.compareState([], false), /must be an object of Collections/);
+    prepared.compareState(undefined, false);
+  });
+
+  test("extensions reach the server; internal errors are collected", async () => {
+    const extension = { name: "sample", spec: "sample", versions: ["0.1.0"] };
+    const prepared = await prepareEngineCase(caseOf({}), file, createMemoryProvider(), { extensions: [extension] });
+    assert.deepEqual(prepared.server.description.extensions, ["sample"]);
+    assert.deepEqual(prepared.internalErrors, []);
+  });
+
+  test("bugs of the case are plain errors, not mismatches", async () => {
+    await assert.rejects(prepareEngineCase(caseOf({ options: { server: { codec: "bson" } } }), file, createMemoryProvider()), (e: unknown) => !(e instanceof ConformanceMismatch) && /options\.server\.codec must be "references"/.test(String(e)));
+    await assert.rejects(prepareEngineCase(caseOf({ options: { clock: "soon" } }), file, createMemoryProvider()), /options\.clock/);
+    await assert.rejects(prepareEngineCase(caseOf({ options: { ids: [1] } }), file, createMemoryProvider()), /options\.ids must be a list of strings/);
+    await assert.rejects(prepareEngineCase(caseOf({ options: { provider: { collections: [] } } }), file, createMemoryProvider()), /collections must be an object/);
+    await assert.rejects(prepareEngineCase(caseOf({ options: { provider: { collections: { o: { key: [] } } } } }), file, createMemoryProvider()), /key must be/);
+    const noHarness = { ...createMemoryProvider(), testing: undefined, name: "bare" };
+    await assert.rejects(prepareEngineCase(caseOf({}), file, noHarness), /provider bare has no testing harness/);
+    await assert.rejects(runEngineCase(caseOf({ input: 5, expect: { result: null, meta: {} } }), file, createMemoryProvider()), /execute: input must be an object/);
+    const ids = caseOf({ input: { operation: "create", collection: "items", resources: [{ type: "object", value: {} }, { type: "object", value: {} }] }, fixtures: { items: [] }, options: { ids: ["one"] }, expect: { result: null, meta: {} } });
+    await assert.rejects(runEngineCase(ids, file, createMemoryProvider()), /expected success, got INTERNAL.*original: options\.ids: the case needs more IDs than it lists/s);
+  });
+});
+
+describe("providerConfigOf", () => {
+  test("options.provider, {} when omitted, an error when not an object", () => {
+    assert.deepEqual(providerConfigOf({}), {});
+    assert.deepEqual(providerConfigOf({ options: { provider: { count: false } } }), { count: false });
+    assert.throws(() => providerConfigOf({ options: { provider: [] } }), /options\.provider must be an object/);
+  });
+});

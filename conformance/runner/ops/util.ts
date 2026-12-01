@@ -1,8 +1,8 @@
 // Helpers shared by the pure operations (conformance README, "Operations").
 import { parsePath } from "@unquery/core";
-import type { KeySpec, Path } from "@crud-api/core";
+import type { Path } from "@crud-api/core";
 import { assert } from "../../../test-support/harness.ts";
-import { matchesJson } from "../describe.ts";
+import { matchesJson } from "@crud-api/conformance";
 import type { OperationHandler } from "../registry.ts";
 
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -13,17 +13,8 @@ export function inputOf(input: unknown, op: string): Record<string, unknown> {
   return input;
 }
 
-/**
- * `key` of an operation input: `"_id"` (or missing) is the `_id` key, a list of field path texts (UnQuery
- * PATH_DOT_NOTATION, such as `"store"` or `"_id.store"`) is a composite key, in key order.
- */
-export function keySpecOf(key: unknown): KeySpec {
-  if (key === undefined || key === "_id") return { kind: "id" };
-  if (!Array.isArray(key) || key.length === 0 || !key.every((p) => typeof p === "string")) {
-    throw new Error('key must be "_id" or a non-empty list of field path texts');
-  }
-  return { kind: "composite", paths: key.map((text: string): Path => parsePath(text).map(String)) };
-}
+// `key` of an operation input: one implementation, shared with the engine cases of the kit.
+export { keySpecOf } from "@crud-api/conformance";
 
 /** Field paths of an input list of path texts. */
 export function pathsOf(texts: unknown): Path[] {
@@ -37,6 +28,6 @@ export function compareJson(actual: unknown, expected: unknown): void {
 }
 
 /** A handler whose output is plain JSON (compared with `compareJson`). */
-export function jsonOp(run: OperationHandler["run"]): OperationHandler {
+export function jsonOp(run: NonNullable<OperationHandler["run"]>): OperationHandler {
   return { run, compare: compareJson };
 }

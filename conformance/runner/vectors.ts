@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { VectorCase, VectorFile } from "@crud-api/conformance";
 
 /** Specification ids a vector file may declare, with the version of that specification (README, section 1). */
 export const SPEC_IDS: Readonly<Record<string, string>> = {
@@ -14,40 +15,8 @@ export const SPEC_IDS: Readonly<Record<string, string>> = {
   "@crud-api/mcp": "0.2.0",
 };
 
-export interface VectorError {
-  /** Rule code the failure is attributed to. */
-  rule: string;
-  /** CRUD error code (INVALID_INPUT, NOT_FOUND, ...). */
-  code: string;
-  /** NOT_FOUND target. */
-  target?: string;
-  /** Subset of the extra Problem Details members (warnings, unqueryCode, supported, ...). */
-  data?: Record<string, unknown>;
-  /** Collections after the failed case, in the host value description language. */
-  state?: Record<string, unknown>;
-}
-
-export interface VectorCase {
-  name: string;
-  rule: string | string[];
-  op: string;
-  input: unknown;
-  expect?: unknown;
-  error?: VectorError;
-  /** Collections before the case: { "orders": [<description>, ...] }. */
-  fixtures?: Record<string, unknown[]>;
-  options?: Record<string, unknown>;
-  requires?: string[];
-  note?: string;
-}
-
-export interface VectorFile {
-  format: 1;
-  spec: string;
-  specVersion: string;
-  title: string;
-  cases: VectorCase[];
-}
+// The pure types live in the kit; this module adds what reads the disk.
+export type { VectorCase, VectorError, VectorFile } from "@crud-api/conformance";
 
 export interface LoadedVectorFile extends VectorFile {
   /** Path relative to the conformance directory, with forward slashes. */

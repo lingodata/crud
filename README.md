@@ -27,6 +27,7 @@ TypeScript packages in `packages/` (Bun workspaces, ESM, Node 24, Bun and Deno),
 
 - `@crud-api/core`: data model, `createCrudServer` engine, provider contract, negotiation, field lists, projection, sorting, pagination, JSON Patch and JSON Merge Patch, Resource IDs, errors, Warnings and the strict policy.
 - `@crud-api/memory`: in-memory provider, only for tests, examples and prototypes (no persistence).
+- `@crud-api/conformance`: conformance kit: the host value description language, the vector comparisons and the engine case runner, for provider and adapter conformance tests.
 
 Conformance vectors in the family's common format live in `conformance/` ([coverage report](conformance/COVERAGE.md)). Decisions: [`docs/decisions.md`](docs/decisions.md); problems found in the specs: [`docs/spec-issues.md`](docs/spec-issues.md). Design: [`docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md`](docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md).
 

@@ -2,7 +2,7 @@
 import { compareResources, compareSortValues, parseFieldList, sortKeys } from "@crud-api/core";
 import { assert } from "../../../test-support/harness.ts";
 import type { OperationHandler } from "../registry.ts";
-import { fromDescription } from "../describe.ts";
+import { fromDescription } from "@crud-api/conformance";
 import { inputOf, jsonOp, keySpecOf } from "./util.ts";
 
 const sign = (n: number): number => (n < 0 ? -1 : n > 0 ? 1 : 0);
@@ -29,7 +29,7 @@ const sortCompareOp: OperationHandler = {
   run(input) {
     const values = inputOf(input, "sortCompare").values;
     if (!Array.isArray(values)) throw new Error("sortCompare: values must be a list");
-    const list = values.map(fromDescription);
+    const list = values.map((d) => fromDescription(d));
     for (let a = 0; a < list.length; a++) {
       for (let b = 0; b < list.length; b++) {
         assert.equal(sign(compareSortValues(list[a], list[b])), sign(b === a ? 0 : a < b ? -1 : 1), `values[${a}] against values[${b}] (SORTING_TYPES, SORTING_SAME_TYPE)`);
@@ -61,7 +61,7 @@ const sortResourcesOp: OperationHandler = {
   run(input) {
     const i = inputOf(input, "sortResources");
     if (!Array.isArray(i.resources)) throw new Error("sortResources: resources must be a list");
-    const resources = i.resources.map(fromDescription) as Record<string, unknown>[];
+    const resources = i.resources.map((d) => fromDescription(d)) as Record<string, unknown>[];
     return resources.sort(compareResources(sortKeys(sortItems(i.sort), keySpecOf(i.key))));
   },
 };

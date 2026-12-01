@@ -90,7 +90,7 @@ Matchers appear in `expect`, `error.data` and `meta`, at any depth. They are nev
   - `collections`: `{ "<slug>": { key?, atomic?, idKinds? } }`, where `key` is written like the `key` of the pure operations (section 7): `"_id"` or a list of field path texts.
   - `failWrites`: declarative, a list of `{ id, code, rule?, on? }`. The write of the Resource whose Resource ID text is `id` (in a primitive of kind `on`: `insert`, `replace` or `remove`; any kind when omitted) fails with a `CrudError` of that `code` and `rule`, as if the Data source refused it. Example: `[{ "id": "b", "code": "CONFLICT", "rule": "RES_CONFLICT" }]`.
   Options that are functions (`nativeQuery`) cannot be written in JSON.
-- `server`: options passed to `createCrudServer`: `limits`, `customParams`, `specs`, `representations`, ... `codec` is a name, not an object: `"references"` (the only one) builds the Server codec with the type set of `@ecson/references`, so a `$rel` in a Search Query operand is read as a `Rel` and compared by the evaluator (D82).
+- `server`: options passed to `createCrudServer`: `limits`, `customParams`, `specs`, `representations`, ... `codec` is a name, not an object: `"references"` (the only one) builds the Server codec with the type set of `@ecson/references`, so a `$rel` in a Search Query operand is read as a `Rel` and compared by the evaluator (D82). The same codec reads the descriptions of the case: in `fixtures`, input `resources` and expected values, an `unknown` description whose tag it knows names its host value (`{ "type": "unknown", "tag": "$rel", ... }` is a `Rel`), and such values compare by their typed value (D88).
 
 ## 7. Operations
 
@@ -155,9 +155,11 @@ conformance/
     views/*.json                   @crud-api/views
     http/*.json                    @crud-api/http
     mcp/*.json                     @crud-api/mcp
-  runner/                          loaders, description language, registry, tests
+  runner/                          loaders, registry of operations, memory provider options, tests
   third-party/                     vendored suites, never read as vectors
 ```
+
+The description language, the comparisons and the engine case runner are the package `@crud-api/conformance` (`packages/conformance/`), so that provider packages and the Protocol adapters reuse them; `runner/` loads the files from disk and builds the `@crud-api/memory` provider of each engine case (`runner/memory-config.ts`).
 
 `not-testable.json` has three maps from rule code to a reason: `notTestable` (process rules and design advice, client-side rules, no vector can check them), `unsupported` (optional rules this implementation does not support) and `deferred` (rules covered by a later phase, for example `"phase 4: HTTP adapter"`).
 
