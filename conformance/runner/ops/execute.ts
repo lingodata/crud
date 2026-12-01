@@ -2,6 +2,9 @@
 // provider seeded with the case's `fixtures`.
 import { createCrudServer, CrudError, idOf } from "@crud-api/core";
 import type { CrudServerOptions, OperationRequest, OperationResult, Resource, ResultMeta } from "@crud-api/core";
+import { createCodec } from "@ecson/core";
+import type { Codec } from "@ecson/core";
+import { references } from "@ecson/references";
 import { createMemoryProvider } from "@crud-api/memory";
 import type { MemoryCollectionOptions, MemoryOptions, MemoryProvider, WriteRequest } from "@crud-api/memory";
 import { assert } from "../../../test-support/harness.ts";
@@ -10,6 +13,12 @@ import { compareMeta } from "../registry.ts";
 import type { OperationHandler } from "../registry.ts";
 import type { VectorCase } from "../vectors.ts";
 import { inputOf, isRecord, keySpecOf } from "./util.ts";
+
+/** `options.server.codec`: the only named codec is `"references"` (the core types plus `@ecson/references`, D82). */
+function namedCodec(name: unknown): Codec {
+  if (name === "references") return createCodec({ types: [references] });
+  throw new Error(`options.server.codec must be "references", got ${JSON.stringify(name)}`);
+}
 
 /** The instant used when a case gives no `options.clock`: 2025-12-01T00:00:00Z. */
 const DEFAULT_CLOCK = 1_764_547_200_000;
@@ -156,8 +165,10 @@ const executeOp: OperationHandler = {
       provider.testing.seed(slug, resources.map((r) => fromDescription(r) as Resource));
     }
     const internal: unknown[] = [];
+    const { codec: codecName, ...serverRest } = isRecord(opts.server) ? opts.server : ({} as Record<string, unknown>);
     const serverOptions: CrudServerOptions = {
-      ...((isRecord(opts.server) ? opts.server : {}) as Partial<CrudServerOptions>),
+      ...(serverRest as Partial<CrudServerOptions>),
+      ...(codecName === undefined ? {} : { codec: namedCodec(codecName) }),
       provider,
       clock: clockOf(opts.clock),
       random: counterRandom(),

@@ -90,7 +90,7 @@ Matchers appear in `expect`, `error.data` and `meta`, at any depth. They are nev
   - `collections`: `{ "<slug>": { key?, atomic?, idKinds? } }`, where `key` is written like the `key` of the pure operations (section 7): `"_id"` or a list of field path texts.
   - `failWrites`: declarative, a list of `{ id, code, rule?, on? }`. The write of the Resource whose Resource ID text is `id` (in a primitive of kind `on`: `insert`, `replace` or `remove`; any kind when omitted) fails with a `CrudError` of that `code` and `rule`, as if the Data source refused it. Example: `[{ "id": "b", "code": "CONFLICT", "rule": "RES_CONFLICT" }]`.
   Options that are functions (`nativeQuery`) cannot be written in JSON.
-- `server`: options passed to `createCrudServer`: `limits`, `customParams`, `specs`, `representations`, ...
+- `server`: options passed to `createCrudServer`: `limits`, `customParams`, `specs`, `representations`, ... `codec` is a name, not an object: `"references"` (the only one) builds the Server codec with the type set of `@ecson/references`, so a `$rel` in a Search Query operand is read as a `Rel` and compared by the evaluator (D82).
 
 ## 7. Operations
 

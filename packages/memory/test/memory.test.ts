@@ -516,6 +516,28 @@ describe("REPR_DOWNGRADE (nativeTypes, TYPE_DOWNGRADED)", () => {
     assert.ok(native.testing.snapshot("items")?.[0]?.owner instanceof Rel);
   });
 
+  test("the Server's codec reaches the UnQuery evaluator (D82): a Search Query operand of an extension type matches", async () => {
+    const codec = createCodec({ types: [references] });
+    const mine = new Rel({ collection: "users", id: "u1" });
+    const filter = parseJsonFilter({ owner: { $rel: { collection: "users", id: "u1" } } }, { ecson: codec });
+    // nativeTypes "all" keeps the Rel as a host value; the downgraded form (not native) is the same tree in plain JSON.
+    for (const nativeTypes of ["all" as const, ["$date"]]) {
+      const p = createMemoryProvider({ nativeTypes, collections: { items: {} } });
+      p.testing.seed("items", [{ _id: "a", owner: mine }, { _id: "b", owner: new Rel({ collection: "users", id: "u2" }) }, { _id: "c" }]);
+      const ctx = { ...sink(), codec };
+      assert.deepEqual(ids(resourcesOf(await p.execute(p.prepare(find("items", { filter }), ctx), ctx))), ["a"]);
+    }
+  });
+
+  test("without the Server's codec an extension operand is still refused, never matched approximately (D82)", async () => {
+    const codec = createCodec({ types: [references] });
+    const filter = parseJsonFilter({ owner: { $rel: { collection: "users", id: "u1" } } }, { ecson: codec });
+    const p = createMemoryProvider({ collections: { items: {} } });
+    const error = await fails(() => p.prepare(find("items", { filter }), sink()));
+    assert.ok(error instanceof CrudError);
+    assert.equal(error.code, "INVALID_INPUT");
+  });
+
   test("Field names needing quotes are formatted with the UnQuery path syntax", () => {
     const p = createMemoryProvider({ nativeTypes: [], collections: { items: {} } });
     const ctx = sink();

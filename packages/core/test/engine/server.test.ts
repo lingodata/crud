@@ -130,7 +130,7 @@ describe("design 6.4: the Server's ECSON codec (D75)", () => {
     const plain = okList(await core.exec({ operation: "list", collection: "items", params: { sort: "owner" } }));
     assert.equal(plain.resources[0]?._id, "y");
   });
-  test("SUB_SEARCH_QUERY: ECSON values of a Search Query are read with the Server's codec; an evaluator without it refuses them", async () => {
+  test("SUB_SEARCH_QUERY: ECSON values of a Search Query are read with the Server's codec and the evaluator matches them (D82)", async () => {
     const holdsRel = (value: unknown): boolean =>
       value instanceof Rel || (typeof value === "object" && value !== null && Object.values(value).some(holdsRel));
     for (const [options, expected] of [[{ codec }, true], [{}, false]] as const) {
@@ -143,10 +143,9 @@ describe("design 6.4: the Server's ECSON codec (D75)", () => {
       };
       const r = await s.exec({ operation: "list", collection: "items", query: { format: "application/vnd.unquery+json", text: '{"owner":{"$rel":{"collection":"users","id":"a"}}}' } });
       assert.equal(holdsRel(filter), expected);
-      // The UnQuery evaluator of the memory provider has no codec: a Rel operand is refused, never approximated
-      // (JSON_OPERANDS_IN_MODEL); without the codec the operand is an UnknownTag, which it accepts.
-      if (expected) assert.equal(failed(r, "INVALID_INPUT").error.data.unqueryCode, "JSON_OPERANDS_IN_MODEL");
-      else ok(r);
+      // D82: the memory provider hands the Server's codec to the UnQuery evaluator, so a Rel operand matches exactly;
+      // without the codec the operand is an UnknownTag, which matches nothing here (no stored Rel is an unknown tag).
+      assert.deepEqual(okList(r).resources.map((x) => x._id), expected ? ["z"] : []);
     }
   });
   test("ID_COMP_KEY_URLENCODED: a composite key holding a Rel is written, read and conflicts with the Server's codec", async () => {

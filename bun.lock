@@ -8,7 +8,7 @@
         "@ecson/references": "^0.1.1",
         "@types/node": "^24",
         "@types/semver": "^7.8.0",
-        "@unquery/core": "^0.1.1",
+        "@unquery/core": "^0.1.2",
         "typescript": "^7.0.2",
       },
     },
@@ -16,7 +16,7 @@
       "name": "@crud-api/core",
       "version": "0.1.0",
       "dependencies": {
-        "@unquery/core": "^0.1.1",
+        "@unquery/core": "^0.1.2",
         "semver": "^7.8.6",
       },
       "peerDependencies": {
@@ -28,7 +28,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
-        "@unquery/core": "^0.1.1",
+        "@unquery/core": "^0.1.2",
       },
       "peerDependencies": {
         "@ecson/core": "^0.1.1",
@@ -88,7 +88,7 @@
 
     "@typescript/typescript-win32-x64": ["@typescript/typescript-win32-x64@7.0.2", "", { "os": "win32", "cpu": "x64" }, "sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g=="],
 
-    "@unquery/core": ["@unquery/core@0.1.1", "", { "dependencies": { "@ecson/core": "^0.1.0" } }, "sha512-/DKbtg9+4DI1Vm+yzJrsByLPrfZmpdVGK1HJ9USLyfCrc1zmhDZxUb8vTAtofvauEsdwmLpM2lBxxKuyOLqzBA=="],
+    "@unquery/core": ["@unquery/core@0.1.2", "", { "dependencies": { "@ecson/core": "^0.1.0" } }, "sha512-2aWwvxJMKd8kwfvynAd8e58FCo960Of0usiBNpRtX3Sv10dWGFRzr+W0zZnYYA2eelzyYC5aYuAdsK6eUvRvfw=="],
 
     "semver": ["semver@7.8.6", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw=="],
 

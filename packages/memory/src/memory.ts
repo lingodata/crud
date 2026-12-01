@@ -268,7 +268,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
 
   // ---- prepare: pure, synchronous, no state access ----
 
-  function prepareFind(request: PrimitiveRequest & { kind: "find" }): FindPlan {
+  function prepareFind(request: PrimitiveRequest & { kind: "find" }, ctx: PrepareCtx): FindPlan {
     let filter = request.filter;
     if (request.native !== undefined) {
       const { format, text } = request.native;
@@ -283,7 +283,8 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
       const f = filter;
       // UnQuery PROVIDER_EXACT_OR_FAIL: operators outside the declaration fail (UNSUPPORTED), never approximated.
       assertOperators(f, capabilities.operators, name);
-      matcher = mapped(() => createMatcher(f));
+      // D82: the Server's codec (absent: the core type set) lets the evaluator compare extension types (a Rel) exactly.
+      matcher = mapped(() => createMatcher(f, ctx.codec !== undefined ? { ecson: ctx.codec } : undefined));
     }
     const page = request.page;
     if (page.limit !== null && !(Number.isSafeInteger(page.limit) && page.limit >= 0)) throw new RangeError("page.limit must be null or a non-negative integer");
@@ -322,7 +323,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
     const base = { [BRAND]: true as const, request, warnings: [] as readonly Warning[] };
     switch (request.kind) {
       case "find":
-        return Object.freeze({ ...base, find: prepareFind(request) });
+        return Object.freeze({ ...base, find: prepareFind(request, ctx) });
       case "findByIds":
       case "remove":
         return Object.freeze(base);

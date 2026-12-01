@@ -45,7 +45,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@unquery/core": "^0.1.1",
+    "@unquery/core": "^0.1.2",
     "semver": "^7.8.6"
   },
   "peerDependencies": {
