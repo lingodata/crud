@@ -163,6 +163,18 @@ describe("Collections (COLLECTION_NOT_FOUND, COLLECTION_CREATE_IMPLICIT, design 
     assert.deepEqual(p.testing.snapshot("notes"), [{ _id: "n1" }]);
   });
 
+  test("COLLECTION_CREATE_IMPLICIT, D51: dropEmptyCollection removes only an empty Collection", async () => {
+    const p = createMemoryProvider({ implicitCollections: true });
+    await p.createCollection?.("notes", {});
+    await p.createCollection?.("kept", {});
+    await run(p, insert("kept", [{ _id: "k1" }]));
+    assert.equal(await p.dropEmptyCollection?.("notes", {}), true);
+    assert.equal(await p.collection("notes", {}), null);
+    assert.equal(await p.dropEmptyCollection?.("kept", {}), false);
+    assert.equal(await p.dropEmptyCollection?.("missing", {}), false);
+    assert.deepEqual(await p.listCollections?.({}), ["kept"]);
+  });
+
   test("system Collections always exist when systemCollections is true, and are created on first insert", async () => {
     assert.ok(isSystemCollection("@schema") && isSystemCollection("@operations") && isSystemCollection("orders/@views"));
     assert.ok(!isSystemCollection("orders"));
@@ -586,6 +598,25 @@ describe("transaction (WRITE_ATOMIC_TRANSACTIONAL, copy-on-write)", () => {
       "CONFLICT",
     );
     assert.deepEqual(ids(p.testing.snapshot("items") ?? []), ["a", "b", "c"]);
+  });
+
+  test("COLLECTION_CREATE_IMPLICIT: createCollection inside a transaction commits and rolls back with it (D51)", async () => {
+    const p = createMemoryProvider({ implicitCollections: true });
+    await fails(() =>
+      p.transaction!(async (tx) => {
+        assert.deepEqual(await tx.createCollection?.("notes", {}), { slug: "notes", key: ID_KEY });
+        const ctx = sink();
+        await tx.execute(tx.prepare(insert("notes", [{ _id: "n1" }]), ctx), ctx);
+        throw new Error("boom");
+      }, {}),
+    );
+    assert.equal(await p.collection("notes", {}), null);
+    await p.transaction!(async (tx) => {
+      await tx.createCollection?.("notes", {});
+      const ctx = sink();
+      await tx.execute(tx.prepare(insert("notes", [{ _id: "n1" }]), ctx), ctx);
+    }, {});
+    assert.deepEqual(p.testing.snapshot("notes"), [{ _id: "n1" }]);
   });
 
   test("the transaction object cannot be used after it ends", async () => {

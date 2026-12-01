@@ -15,6 +15,7 @@ import {
   notFound,
   readByIds,
   readOne,
+  undoImplicitCollection,
   unit,
   warnOf,
   type OpContext,
@@ -109,13 +110,21 @@ export async function create(ctx: OpContext, subject: readonly Resource[]): Prom
   const units =
     mode === "partial" ? resources.map((r, i) => unit(ctx, request([r]), [ids[i]])) : [unit(ctx, request(resources), ids)];
   checkStrict(ctx);
-  await ensureCollection(ctx);
-  return inWriteScope(ctx, atom, async () => {
-    const outcomes = await executeWrites(ctx, units, mode);
-    const out = mode === "partial" ? written(outcomes) : inSubjectOrder(ctx, ids, written(outcomes));
-    checkStrict(ctx); // Warnings known only after writing (WRITE_STRICT_LATE_WARNINGS): undone inside a transaction
-    return out;
-  });
+  let out: Resource[];
+  try {
+    out = await inWriteScope(ctx, atom, async () => {
+      await ensureCollection(ctx); // COLLECTION_CREATE_IMPLICIT, inside the transaction when there is one (D51)
+      const outcomes = await executeWrites(ctx, units, mode);
+      const result = mode === "partial" ? written(outcomes) : inSubjectOrder(ctx, ids, written(outcomes));
+      checkStrict(ctx); // Warnings known only after writing (WRITE_STRICT_LATE_WARNINGS): undone inside a transaction
+      return result;
+    });
+  } catch (error) {
+    await undoImplicitCollection(ctx); // D51: a create that fails creates nothing
+    throw error;
+  }
+  await undoImplicitCollection(ctx); // a partial create that wrote nothing creates no Collection either
+  return out;
 }
 
 /**

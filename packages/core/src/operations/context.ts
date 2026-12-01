@@ -6,7 +6,7 @@ import type { ExtensionRegistry } from "../extensions.ts";
 import { idOf } from "../ids.ts";
 import { applyJsonPatch, applyMergePatch } from "../patch.ts";
 import type { OperationRequest } from "../operation.ts";
-import type { CollectionInfo, ExecCtx, Prepared, PrepareCtx, PrimitiveRequest, PrimitiveResult, Provider, ProviderCapabilities } from "../provider.ts";
+import type { CollectionInfo, Ctx, ExecCtx, Prepared, PrepareCtx, PrimitiveRequest, PrimitiveResult, Provider, ProviderCapabilities } from "../provider.ts";
 import { sortKeys } from "../sorting.ts";
 import { canonicalId } from "../subject.ts";
 import type { OperationName, Page, Projection, Representation, Resource, ResourceId, SortKey } from "../types.ts";
@@ -34,6 +34,7 @@ export interface ServerState {
 export interface Io {
   prepare(request: PrimitiveRequest, ctx: PrepareCtx): Prepared;
   execute(prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult>;
+  createCollection?(slug: string, ctx: Ctx): Promise<CollectionInfo>;
 }
 
 /** Parameters after step 6 of design 6.3. */
@@ -71,6 +72,8 @@ export interface OpContext {
   readonly caps: ProviderCapabilities;
   /** COLLECTION_CREATE_IMPLICIT: the Collection is created right before the first write (D51). */
   pendingCreate: boolean;
+  /** The implicit Collection was created outside a transaction: undone when the `create` writes nothing. */
+  createdOutsideScope?: boolean;
   readonly strict: StrictPreference;
   readonly sink: WarningSink;
   readonly params: ParsedParams;
@@ -296,15 +299,43 @@ export async function inWriteScope<T>(ctx: OpContext, atomicity: Atomicity, body
   }
 }
 
-/** COLLECTION_CREATE_IMPLICIT: creates the Collection right before the first write, after every check passed (D51). */
+/**
+ * COLLECTION_CREATE_IMPLICIT: creates the Collection right before the first write, after every check passed (D51).
+ * Inside a transaction whose primitives can create Collections, the creation is part of it and rolls back with it;
+ * otherwise the provider creates it and `undoImplicitCollection` removes it again when the `create` writes nothing.
+ */
 export async function ensureCollection(ctx: OpContext): Promise<void> {
   if (!ctx.pendingCreate) return;
-  const create = ctx.server.provider.createCollection;
-  if (create === undefined) throw new Error("implicit creation needs provider.createCollection");
-  const info = await create.call(ctx.server.provider, ctx.info.slug, {});
+  const provider = ctx.server.provider;
+  const io = ctx.io;
+  let info: CollectionInfo;
+  if (io !== provider && io.createCollection !== undefined) {
+    info = await io.createCollection(ctx.info.slug, {});
+  } else {
+    if (provider.createCollection === undefined) throw new Error("implicit creation needs provider.createCollection");
+    info = await provider.createCollection(ctx.info.slug, {});
+    ctx.createdOutsideScope = true;
+  }
   if (info.key.kind !== ctx.info.key.kind) throw new Error(`createCollection returned a ${info.key.kind} key; implicit Collections use _id`);
   ctx.info = info;
   ctx.pendingCreate = false;
+}
+
+/**
+ * D51: "a create that fails creates nothing". Removes a Collection created outside a transaction by
+ * `ensureCollection` when nothing was written in it, through `dropEmptyCollection` (which keeps a Collection that
+ * holds Resources). A failure here goes to `onError` and never hides the failure of the operation.
+ */
+export async function undoImplicitCollection(ctx: OpContext): Promise<void> {
+  if (ctx.createdOutsideScope !== true || (ctx.counters.modifiedCount ?? 0) > 0) return;
+  ctx.createdOutsideScope = false;
+  const provider = ctx.server.provider;
+  if (provider.dropEmptyCollection === undefined) return;
+  try {
+    await provider.dropEmptyCollection(ctx.info.slug, {});
+  } catch (error) {
+    reportError(ctx.server, error);
+  }
 }
 
 /** The patch of an operation (SUB_JSON_PATCH, SUB_MERGE_PATCH). */

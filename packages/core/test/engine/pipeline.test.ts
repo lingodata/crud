@@ -97,6 +97,34 @@ describe("step 4: Collection", () => {
     failed(await exec({ operation: "create", collection: "fresh", resources: { a: 1 }, params: { custom: { x: 1 } }, meta: { strict: { strict: true } } }), "STRICT_WARNINGS");
     assert.equal(provider.testing.snapshot("fresh"), undefined);
   });
+  test("COLLECTION_CREATE_IMPLICIT, D51: a create rolled back by a late Warning or a failing insert creates no Collection", async () => {
+    const strict = { strict: true } as const;
+    const late = setup({ seed, memory: { implicitCollections: true, nativeTypes: [], lateWarnings: true } });
+    const r = failed(await late.exec({ operation: "create", collection: "fresh", resources: { _id: "x", d: new Date(0) }, meta: { strict } }), "STRICT_WARNINGS");
+    assert.equal(r.meta.modifiedCount, 0);
+    assert.equal(late.provider.testing.snapshot("fresh"), undefined);
+    const after = failed(await late.exec({ operation: "get", collection: "fresh", id: "x" }), "NOT_FOUND", "COLLECTION_NOT_FOUND");
+    assert.equal(after.error.target, "collection");
+    const failing = setup({ seed, memory: { implicitCollections: true, failWrites: () => new CrudError("UNSUPPORTED", "no") } });
+    failed(await failing.exec({ operation: "create", collection: "fresh", resources: [{ _id: "x" }, { _id: "y" }] }), "UNSUPPORTED");
+    assert.equal(failing.provider.testing.snapshot("fresh"), undefined);
+  });
+  test("COLLECTION_CREATE_IMPLICIT, D51: without a transaction, a create that writes nothing removes the Collection again", async () => {
+    const memory = { implicitCollections: true, transactions: false, failWrites: () => new CrudError("UNSUPPORTED", "no") };
+    const single = setup({ seed, memory });
+    failed(await single.exec({ operation: "create", collection: "fresh", resources: { _id: "x" } }), "UNSUPPORTED");
+    assert.equal(single.provider.testing.snapshot("fresh"), undefined);
+    // partial: every Resource failed, the operation succeeds with nothing written and no Collection
+    const partial = setup({ seed, memory });
+    const r = okList(await partial.exec({ operation: "create", collection: "fresh", resources: [{ _id: "x" }, { _id: "y" }] }));
+    assert.deepEqual(r.resources, []);
+    assert.equal(partial.provider.testing.snapshot("fresh"), undefined);
+    failed(await partial.exec({ operation: "list", collection: "fresh" }), "NOT_FOUND", "COLLECTION_NOT_FOUND");
+    // a create that writes keeps it
+    const fine = setup({ seed, memory: { implicitCollections: true, transactions: false } });
+    okList(await fine.exec({ operation: "create", collection: "fresh", resources: { _id: "x" } }));
+    assert.deepEqual(fine.provider.testing.snapshot("fresh"), [{ _id: "x" }]);
+  });
   test("COLLECTION_CREATE_IMPLICIT: without the capability, create fails with NOT_FOUND target collection", async () => {
     const { exec } = setup({ seed });
     const r = failed(await exec({ operation: "create", collection: "fresh", resources: { a: 1 } }), "NOT_FOUND", "COLLECTION_NOT_FOUND");

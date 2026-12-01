@@ -98,6 +98,12 @@ export interface Prepared {
 export interface ProviderTx {
   prepare(request: PrimitiveRequest, ctx: PrepareCtx): Prepared;
   execute(prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult>;
+  /**
+   * COLLECTION_CREATE_IMPLICIT inside the transaction: the Collection is created with the writes of `fn` and rolled
+   * back with them, so a `create` that fails creates nothing (D51). Optional: without it, the core creates the
+   * Collection with `Provider.createCollection` and undoes it with `dropEmptyCollection`.
+   */
+  createCollection?(slug: string, ctx: Ctx): Promise<CollectionInfo>;
 }
 
 /** Seeding and inspection used only by tests and the conformance kit (design 10.4). */
@@ -114,6 +120,12 @@ export interface Provider {
   listCollections?(ctx: Ctx): Promise<string[]>;
   /** COLLECTION_CREATE_IMPLICIT, when `capabilities.implicitCollections`. */
   createCollection?(slug: string, ctx: Ctx): Promise<CollectionInfo>;
+  /**
+   * Removes the Collection only when it holds no Resource, and tells whether it did. The core calls it to undo an
+   * implicit creation made outside a transaction when the `create` then wrote nothing (COLLECTION_CREATE_IMPLICIT,
+   * D51). Optional: without it, such a Collection stays, empty.
+   */
+  dropEmptyCollection?(slug: string, ctx: Ctx): Promise<boolean>;
   /** Pure, synchronous, no I/O: translates the request or throws a CrudError (UNSUPPORTED) when it cannot be exact. */
   prepare(request: PrimitiveRequest, ctx: PrepareCtx): Prepared;
   execute(prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult>;

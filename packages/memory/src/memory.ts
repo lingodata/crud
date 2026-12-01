@@ -442,6 +442,15 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
       return store.info;
     },
 
+    // Undoes an implicit creation made outside a transaction (D51): only an empty Collection is removed.
+    async dropEmptyCollection(slug: string, _ctx: Ctx): Promise<boolean> {
+      const existing = state.get(slug);
+      if (existing === undefined || existing.docs.size > 0) return false;
+      state.delete(slug);
+      version++;
+      return true;
+    },
+
     prepare,
 
     async execute(prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult> {
@@ -508,6 +517,15 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         execute: async (prepared, execCtx) => {
           guard();
           return (await executeOn(working, prepared, execCtx)).result;
+        },
+        // COLLECTION_CREATE_IMPLICIT inside the transaction: created in the working copy, so it rolls back (D51).
+        createCollection: async (slug) => {
+          guard();
+          const existing = working.get(slug);
+          if (existing !== undefined) return existing.info;
+          const store = newStore(freezeInfo(slug));
+          working.set(slug, store);
+          return store.info;
         },
       };
       try {
