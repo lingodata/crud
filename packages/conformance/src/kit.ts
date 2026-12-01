@@ -1,9 +1,12 @@
-// The provider conformance kit (design 10.4, D90): runs the bundled engine vectors against a provider factory. Each
-// case gets a fresh provider created from its `options.provider`; a case the provider cannot honour is skipped with
-// the reason, never reported as passed.
+// The provider conformance kit (design 10.4, D90, D91): runs the bundled engine and native storage vectors, then the
+// harness checks, against a provider factory. Each case gets a fresh provider created from its `options.provider`; a
+// case the provider cannot honour is skipped with the reason, never reported as passed.
+import { conformance as base } from "@crud-api/core";
 import type { Extension, Provider } from "@crud-api/core";
+import { harnessChecks } from "./checks.ts";
+import type { HarnessCheck } from "./checks.ts";
 import { ConformanceMismatch } from "./compare.ts";
-import { providerConfigOf, runEngineCase } from "./engine.ts";
+import { providerConfigOf, runEngineCase, runInspectNativeCase } from "./engine.ts";
 import type { EngineCaseOptions, ProviderConfig } from "./engine.ts";
 import { missingHostCapabilities, requirementsOf, unmetRequirements } from "./requirements.ts";
 import { vectorFiles } from "./vectors.generated.ts";
@@ -45,16 +48,35 @@ export interface ConformanceReport {
   skippedRules: string[];
 }
 
-/** Runs one case against a provider created for it; resolves when it passes, throws otherwise (as `runEngineCase`). */
-type CaseRunner = (testCase: VectorCase, file: VectorFile, provider: Provider, options: EngineCaseOptions) => Promise<void>;
+/** How the kit runs the cases of one operation. */
+interface CaseRunner {
+  /** Runs one case against a provider created for it; resolves when it passes, throws otherwise (as `runEngineCase`). */
+  run(testCase: VectorCase, file: VectorFile, provider: Provider, options: EngineCaseOptions): Promise<void>;
+  /** What the provider lacks to run such a case (the skip reason), checked after the requirements; none by default. */
+  missing?(provider: Provider): string | undefined;
+}
 
 /**
- * The operations the kit runs, by `op`: the engine cases. Every other operation (pure functions, Protocol adapters)
- * is not a provider's business and is neither run nor counted. Task 5 adds `inspectNative`.
+ * The operations the kit runs, by `op`: the engine cases and the native storage cases. Every other operation (pure
+ * functions, Protocol adapters) is not the provider's business and is neither run nor counted.
  */
 const caseRunners: Readonly<Record<string, CaseRunner>> = Object.freeze({
-  execute: runEngineCase,
+  execute: { run: runEngineCase },
+  // REPR_NATIVE_STORAGE: `inspectNative` is optional in the harness; without it the cases are skipped (D91).
+  inspectNative: {
+    run: runInspectNativeCase,
+    missing: (provider: Provider) => (typeof provider.testing?.inspectNative === "function" ? undefined : "testing.inspectNative missing"),
+  },
 });
+
+/**
+ * The harness checks as the kit presents them to `filter` and in reports (D91): cases of op `check`, named
+ * `check: <name>`, citing the check's rules, with its configuration as `options.provider`, in the file `checks`.
+ */
+function checksFile(checks: readonly HarnessCheck[]): BundledVectorFile {
+  const cases = checks.map((check): VectorCase => ({ name: `check: ${check.name}`, rule: [...check.rules], op: "check", input: null, options: { provider: { ...check.config } } }));
+  return { file: "checks", format: 1, spec: base.spec, specVersion: base.version, title: "Provider harness checks (design 10.4)", cases };
+}
 
 type Attempt = { status: "passed" } | { status: "skipped"; reason: string } | { status: "failed"; reason: string; error: unknown };
 
@@ -64,32 +86,52 @@ const failure = (error: unknown, prefix = ""): Attempt => ({
   error,
 });
 
-/** `rule` and `error.rule` of a case, without duplicates. */
+/** The `rule` and `error.rule` of a case, without duplicates. */
 function citedRules(testCase: VectorCase): string[] {
   const rules = new Set(Array.isArray(testCase.rule) ? testCase.rule : [testCase.rule]);
   if (testCase.error !== undefined && typeof testCase.error.rule === "string") rules.add(testCase.error.rule);
   return [...rules];
 }
 
-/** The cases the kit runs: an operation it knows, kept by `filter`. */
-function selectedCases(files: readonly BundledVectorFile[], options: ProviderConformanceOptions): { file: BundledVectorFile; testCase: VectorCase }[] {
-  const selected: { file: BundledVectorFile; testCase: VectorCase }[] = [];
+/** A case the kit runs, with its runner and the name of its test. */
+interface Selected {
+  file: BundledVectorFile;
+  testCase: VectorCase;
+  runner: CaseRunner;
+  testName: string;
+}
+
+/**
+ * The cases the kit runs: those of an operation it knows, then the harness checks (once per run, after the cases,
+ * D91), all kept by `filter`.
+ */
+function selectedCases(files: readonly BundledVectorFile[], options: ProviderConformanceOptions, checks: readonly HarnessCheck[]): Selected[] {
+  const selected: Selected[] = [];
   for (const file of files) {
     for (const testCase of file.cases) {
       if (!Object.hasOwn(caseRunners, testCase.op)) continue;
       if (options.filter !== undefined && !options.filter(testCase, file)) continue;
-      selected.push({ file, testCase });
+      selected.push({ file, testCase, runner: caseRunners[testCase.op] as CaseRunner, testName: `${file.file} > ${testCase.name}` });
     }
+  }
+  if (checks.length > 0) {
+    const file = checksFile(checks);
+    checks.forEach((check, i) => {
+      const testCase = file.cases[i] as VectorCase;
+      if (options.filter !== undefined && !options.filter(testCase, file)) return;
+      selected.push({ file, testCase, runner: { run: (_c, _f, provider) => check.run(provider) }, testName: testCase.name });
+    });
   }
   return selected;
 }
 
 /**
  * Runs one case (D90): host capabilities (`requires`) first, then the requirements of `options.provider`, the
- * factory (null skips), the unmet requirements against the created provider (skip with the list), and only then the
- * case. A thrown error anywhere, the case's own bugs included, is a failure: nothing passes unless it ran and matched.
+ * factory (null skips), the unmet requirements against the created provider (skip with the list), what the
+ * operation needs from the provider (`missing`, D91), and only then the case. A thrown error anywhere, the case's own
+ * bugs included, is a failure: nothing passes unless it ran and matched.
  */
-async function attempt(testCase: VectorCase, file: VectorFile, options: ProviderConformanceOptions): Promise<Attempt> {
+async function attempt({ testCase, file, runner }: Selected, options: ProviderConformanceOptions): Promise<Attempt> {
   const missing = missingHostCapabilities(testCase);
   if (missing.length > 0) return { status: "skipped", reason: `requires ${missing.join(", ")}` };
   let config: ProviderConfig;
@@ -97,6 +139,9 @@ async function attempt(testCase: VectorCase, file: VectorFile, options: Provider
   try {
     config = providerConfigOf(testCase);
     requirements = requirementsOf(config);
+    // D91: a harness check needs `testing.seed` and `testing.snapshot` as any case, but a provider without them fails
+    // the check with that reason instead of being skipped: the checks are properties every provider must have.
+    if (testCase.op === "check") requirements = requirements.filter((r) => r.kind !== "harness");
   } catch (error) {
     return failure(error);
   }
@@ -110,8 +155,9 @@ async function attempt(testCase: VectorCase, file: VectorFile, options: Provider
   try {
     const unmet = unmetRequirements(requirements, provider.capabilities(), provider);
     if (unmet.length > 0) return { status: "skipped", reason: `unmet requirements: ${unmet.join("; ")}` };
-    const run = caseRunners[testCase.op] as CaseRunner;
-    await run(testCase, file, provider, options.extensions === undefined ? {} : { extensions: options.extensions });
+    const lacking = runner.missing?.(provider);
+    if (lacking !== undefined) return { status: "skipped", reason: lacking };
+    await runner.run(testCase, file, provider, options.extensions === undefined ? {} : { extensions: options.extensions });
     return { status: "passed" };
   } catch (error) {
     return failure(error);
@@ -119,12 +165,13 @@ async function attempt(testCase: VectorCase, file: VectorFile, options: Provider
 }
 
 /** `runProviderConformance` over the given vector files (the bundle, or files of a test). */
-export async function runVectorFiles(files: readonly BundledVectorFile[], options: ProviderConformanceOptions): Promise<ConformanceReport> {
+export async function runVectorFiles(files: readonly BundledVectorFile[], options: ProviderConformanceOptions, checks: readonly HarnessCheck[] = []): Promise<ConformanceReport> {
   const report: ConformanceReport = { passed: 0, failed: 0, skipped: 0, outcomes: [], skippedRules: [] };
   const passedRules = new Set<string>();
   const otherRules = new Set<string>();
-  for (const { file, testCase } of selectedCases(files, options)) {
-    const result = await attempt(testCase, file, options);
+  for (const selected of selectedCases(files, options, checks)) {
+    const { file, testCase } = selected;
+    const result = await attempt(selected, options);
     const rules = citedRules(testCase);
     const outcome: CaseOutcome = { file: file.file, name: testCase.name, rules, status: result.status };
     if (result.status !== "passed") outcome.reason = result.reason;
@@ -141,10 +188,11 @@ export function defineVectorFiles(
   files: readonly BundledVectorFile[],
   options: ProviderConformanceOptions,
   test: (name: string, fn: () => Promise<void>) => void,
+  checks: readonly HarnessCheck[] = [],
 ): void {
-  for (const { file, testCase } of selectedCases(files, options)) {
-    test(`${file.file} > ${testCase.name}`, async () => {
-      const result = await attempt(testCase, file, options);
+  for (const selected of selectedCases(files, options, checks)) {
+    test(selected.testName, async () => {
+      const result = await attempt(selected, options);
       if (result.status === "failed") throw result.error;
       // D90 (as D17): test runners share no skip API, so a skipped case's test passes and says why, once.
       if (result.status === "skipped") console.log(`skipped: ${result.reason}`);
@@ -153,21 +201,23 @@ export function defineVectorFiles(
 }
 
 /**
- * Runs every engine case of the bundled vectors (`vectorFiles`) kept by `filter` against providers from
- * `createProvider`, one fresh provider per case, and reports each case as passed, failed (with the mismatch) or
- * skipped (with the unmet requirements). Never throws for a case: failures are in the report.
+ * Runs every engine and native storage case of the bundled vectors (`vectorFiles`) kept by `filter` against providers
+ * from `createProvider`, one fresh provider per case, then the harness checks (`check: <name>`, D91), and reports each
+ * as passed, failed (with the mismatch) or skipped (with the unmet requirements). Never throws for a case: failures
+ * are in the report.
  */
 export function runProviderConformance(options: ProviderConformanceOptions): Promise<ConformanceReport> {
-  return runVectorFiles(vectorFiles, options);
+  return runVectorFiles(vectorFiles, options, harnessChecks);
 }
 
 /**
- * Registers one test per engine case of the bundled vectors kept by `filter`, through `test` (`node:test`,
+ * Registers one test per engine and native storage case of the bundled vectors kept by `filter` (`<file> > <case>`),
+ * then one per harness check (`check: <name>`, D91), through `test` (`node:test`,
  * `bun:test` or `Deno.test`: the kit imports no test runner). Tests are registered synchronously, so call it at the
  * top level of a test module. Each test creates the provider and runs the case when it runs: a failure rejects with
  * the `ConformanceMismatch` (or the error thrown); a skipped case passes after logging `skipped: <reason>` (D90).
  * `runProviderConformance` gives the authoritative count of skipped cases.
  */
 export function defineProviderConformance(options: ProviderConformanceOptions, test: (name: string, fn: () => Promise<void>) => void): void {
-  defineVectorFiles(vectorFiles, options, test);
+  defineVectorFiles(vectorFiles, options, test, harnessChecks);
 }

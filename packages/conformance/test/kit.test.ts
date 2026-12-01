@@ -237,14 +237,14 @@ describe("defineVectorFiles", () => {
     assert.deepEqual(logged, [["skipped: provider cannot honour configuration"]]);
   });
 
-  test("defineProviderConformance registers one test per bundled engine case", () => {
+  test("defineProviderConformance registers one test per bundled engine and native storage case, then one per check", () => {
     const { tests, test: register } = collect();
     defineProviderConformance({ createProvider: memory }, register);
-    const engineCases = vectorFiles.flatMap((f) => f.cases.filter((c) => c.op === "execute").map((c) => `${f.file} > ${c.name}`));
-    assert.ok(engineCases.length > 0);
+    const kitCases = vectorFiles.flatMap((f) => f.cases.filter((c) => c.op === "execute" || c.op === "inspectNative").map((c) => `${f.file} > ${c.name}`));
+    assert.ok(kitCases.length > 0);
     assert.deepEqual(
       tests.map((t) => t.name),
-      engineCases,
+      [...kitCases, "check: prepare purity", "check: insert order"],
     );
   });
 });

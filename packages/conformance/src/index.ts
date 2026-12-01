@@ -2,7 +2,7 @@ export { conformance } from "./conformance.ts";
 export { fromDescription, hostEquals, matches, matchesJson, matchesKind, MATCHER_KINDS, toDescription } from "./describe.ts";
 export type { DescriptionOptions, MatcherKind } from "./describe.ts";
 export { compareError, compareExpect, compareMeta, ConformanceMismatch, warningsMatch } from "./compare.ts";
-export { keySpecOf, prepareEngineCase, providerConfigOf, runEngineCase } from "./engine.ts";
+export { keySpecOf, prepareEngineCase, providerConfigOf, runEngineCase, runInspectNativeCase } from "./engine.ts";
 export type { EngineCaseOptions, PreparedEngineCase, ProviderConfig } from "./engine.ts";
 export type { BundledVectorFile, VectorCase, VectorError, VectorFile } from "./vectors.ts";
 export { vectorFiles } from "./vectors.generated.ts";
@@ -10,3 +10,5 @@ export { hostCapabilities, missingHostCapabilities, requirementsOf, unmetRequire
 export type { Requirement } from "./requirements.ts";
 export { defineProviderConformance, runProviderConformance } from "./kit.ts";
 export type { CaseOutcome, ConformanceReport, ProviderConformanceOptions } from "./kit.ts";
+export { checkInsertOrder, checkPreparePurity, harnessChecks } from "./checks.ts";
+export type { HarnessCheck } from "./checks.ts";

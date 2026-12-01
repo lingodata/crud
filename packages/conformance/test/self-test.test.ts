@@ -9,16 +9,19 @@ import { memoryProviderFor } from "../../../conformance/runner/memory-config.ts"
 
 const { describe, test } = harness(import.meta.url);
 
-const engineCases = vectorFiles.reduce((n, f) => n + f.cases.filter((c) => c.op === "execute").length, 0);
+/** The cases the kit runs (engine and native storage), and the harness checks after them (D91). */
+const kitCases = vectorFiles.reduce((n, f) => n + f.cases.filter((c) => c.op === "execute" || c.op === "inspectNative").length, 0);
+const CHECKS = ["check: prepare purity", "check: insert order"];
 
 describe("self-test against @crud-api/memory", () => {
-  test("every engine case passes: 0 failed, 0 skipped", async () => {
+  test("every engine and native storage case and every harness check passes: 0 failed, 0 skipped", async () => {
     const report = await runProviderConformance({ createProvider: memoryProviderFor });
     const notPassed = report.outcomes.filter((o) => o.status !== "passed").map((o) => `${o.file} > ${o.name}: ${o.status} (${o.reason})`);
     assert.deepEqual(notPassed, []);
     assert.equal(report.failed, 0);
     assert.equal(report.skipped, 0);
-    assert.equal(report.passed, engineCases);
+    assert.equal(report.passed, kitCases + CHECKS.length);
+    assert.deepEqual(report.outcomes.slice(-CHECKS.length).map((o) => o.name), CHECKS);
     assert.deepEqual(report.skippedRules, []);
   });
 
@@ -38,7 +41,7 @@ describe("self-test against @crud-api/memory", () => {
 
   test("a factory returning null skips every case", async () => {
     const report = await runProviderConformance({ createProvider: () => null });
-    assert.equal(report.skipped, engineCases);
+    assert.equal(report.skipped, kitCases + CHECKS.length);
     assert.equal(report.passed + report.failed, 0);
     assert.ok(report.outcomes.every((o) => o.reason === "provider cannot honour configuration"));
   });
@@ -51,6 +54,6 @@ defineProviderConformance({ createProvider: memoryProviderFor }, (name, fn) => {
   test(`kit > ${name}`, fn);
 });
 
-test("defineProviderConformance registered one test per engine case", () => {
-  assert.equal(registered, engineCases);
+test("defineProviderConformance registered one test per engine and native storage case and per check", () => {
+  assert.equal(registered, kitCases + CHECKS.length);
 });

@@ -9,7 +9,7 @@ import { createCodec } from "@ecson/core";
 import type { Codec } from "@ecson/core";
 import { references } from "@ecson/references";
 import { parsePath } from "@unquery/core";
-import { check, compareError, compareMeta, ConformanceMismatch, show } from "./compare.ts";
+import { check, compareError, compareMeta, ConformanceMismatch, show, warningsMatch } from "./compare.ts";
 import { fromDescription, matches } from "./describe.ts";
 import type { DescriptionOptions } from "./describe.ts";
 import type { VectorCase, VectorFile } from "./vectors.ts";
@@ -249,4 +249,46 @@ export async function runEngineCase(testCase: VectorCase, file: VectorFile, prov
   check("result" in want, "an execute case needs expect.result (null when no Resources are returned)");
   check(matches(actual.resources, want.result, descriptionOptions), `result: expected ${JSON.stringify(want.result)}\n   got ${show(actual.resources, descriptionOptions)}`);
   compareMeta(actual.meta, want.meta);
+}
+
+/**
+ * Runs a native storage case (`inspectNative`, REPR_NATIVE_STORAGE): input `{ collection, resource, path }`
+ * (`resource` in the description language, `path` a list of segments); the case is prepared as an engine case
+ * (`fixtures`, `options.provider`, `options.server`), the Resource is created through the server, then
+ * `testing.inspectNative(collection, id, path)` is asked how the value at `path` is stored. Expect
+ * `{ ecsonTag, warnings? }`: `ecsonTag` the tag (a string) or `null` for the plain JSON form (REPR_DOWNGRADE);
+ * `warnings` the Warnings of the create, compared like `meta.warnings` (omitted means none). `nativeType` is free
+ * text, never compared. Resolves when the case passes; throws `ConformanceMismatch` when it does not, or an `Error`
+ * when the case is invalid or the provider has no `testing.inspectNative` (the kit skips such providers, D91).
+ */
+export async function runInspectNativeCase(testCase: VectorCase, file: VectorFile, provider: Provider, options: EngineCaseOptions = {}): Promise<void> {
+  const inspect = provider.testing?.inspectNative;
+  if (typeof inspect !== "function") throw new Error("testing.inspectNative missing");
+  const input = testCase.input;
+  if (!isRecord(input) || typeof input.collection !== "string" || input.resource === undefined) {
+    throw new Error("inspectNative: input must be { collection, resource, path }");
+  }
+  const path = input.path;
+  if (!Array.isArray(path) || !path.every((segment) => typeof segment === "string")) throw new Error("inspectNative: path must be a list of strings");
+  const want = isRecord(testCase.expect) ? testCase.expect : {};
+  if (!(typeof want.ecsonTag === "string" || want.ecsonTag === null)) throw new Error("inspectNative: expect.ecsonTag must be a string or null");
+  if (want.warnings !== undefined && !Array.isArray(want.warnings)) throw new Error("inspectNative: expect.warnings must be a list");
+
+  const prepared = await prepareEngineCase(testCase, file, provider, options);
+  const resource = fromDescription(input.resource, prepared.descriptionOptions) as Resource;
+  const result = await prepared.server.execute({ operation: "create", collection: input.collection, resources: [resource] } as OperationRequest);
+  if (!result.ok) {
+    const cause = prepared.internalErrors.length > 0 ? `; original: ${prepared.internalErrors.map((e) => (e instanceof Error ? e.message : String(e))).join(" | ")}` : "";
+    throw new ConformanceMismatch(`create failed: ${result.error.code} (rule ${String(result.error.rule)}): ${result.error.message}${cause}`);
+  }
+  const id = result.meta.ids?.[0];
+  check(id !== undefined, "create returned no Resource ID (meta.ids)");
+  const native = await inspect.call(provider.testing, input.collection, id, path as string[]);
+  check(
+    native.ecsonTag === want.ecsonTag,
+    `ecsonTag: expected ${JSON.stringify(want.ecsonTag)}, got ${JSON.stringify(native.ecsonTag)} (nativeType ${native.nativeType})`,
+  );
+  const reported = result.meta.warnings ?? [];
+  const listed = (want.warnings as unknown[] | undefined) ?? [];
+  check(warningsMatch(reported, listed), `warnings: expected ${JSON.stringify(listed)}, got ${show(reported)}`);
 }
