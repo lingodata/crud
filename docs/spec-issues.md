@@ -171,3 +171,10 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the rule does not say whether a partial `create` in which every write failed (a success with nothing written) creates the Collection.
 - **Interpretation:** it does not (D78).
 - **Proposal:** state that only a written Resource creates the Collection.
+
+## S25 `QUERY` with a native Search Query format and query string conditions
+
+- **Rule:** `HTTP_QUERY_METHOD`, `SEARCH_QUERY_FORMATS`.
+- **Problem:** conditions in the query string "are combined with the body with `and`", but a body in a native format declared by the Server (`SEARCH_QUERY_FORMATS`) is not an UnQuery model, so it cannot be combined exactly with UnQuery conditions.
+- **Interpretation:** the request fails with `UNSUPPORTED` (principle 5, D87).
+- **Proposal:** state that conditions in the query string are allowed only with UnQuery bodies, or say how a native format combines them.

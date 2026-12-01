@@ -27,7 +27,7 @@ else console.log(page.error.code, page.error.message);
 
 ## The engine
 
-An `OperationRequest` is protocol-neutral: `operation` (one of the ten Base operations), `collection`, the Subject (`id`, `resources`, `resource`, `patch`, `newId`, `query`), `params` (`fields`, `sort`, `page`, `offset`, `cursor`, `limit`, `expectMatch`, `denyUpsert`, `custom`) and `meta` (`accept`, `returnPreference`, `strict`, `require`, `correlationId`, `principal`). Values are host values of the ECSON model; the core converts nothing and never serializes.
+An `OperationRequest` is protocol-neutral: `operation` (one of the ten Base operations), `collection`, the Subject (`id`, `resources`, `resource`, `patch`, `newId`, `query`), `params` (`fields`, `sort`, `page`, `offset`, `cursor`, `limit`, `expectMatch`, `denyUpsert`, `custom`) and `meta` (`accept`, `returnPreference`, `strict`, `require`, `correlationId`, `principal`), plus the adapter's `warnings`. Values are host values of the ECSON model; the core converts nothing and never serializes.
 
 Each operation goes through the steps of the design, and the first failure stops it:
 
@@ -60,9 +60,17 @@ Only then does anything get written. Reads and writes are composed from provider
 - `onError`: receives the original of every `INTERNAL` error, which never reaches the Client; a throwing `onError` is ignored.
 - `codec`: the ECSON codec (`@ecson/core` `createCodec`) with the types of the enabled extensions, such as `@ecson/references`; used for sorting, composite keys and Search Queries, and passed to the provider as `ctx.codec`. Default: the core type set. Exposed as `server.codec`.
 
+### For Protocol adapters
+
+- `query` is text in a negotiated format (`{ format, text }`), the same text combined with conditions read elsewhere (`{ format, text, and }`, where `and` is an UnQuery model, such as the query string of an HTTP `QUERY` request), or a model the adapter already built (`{ filter }`). Limits and the provider's operators apply to the final model; a native format cannot be combined with `and` (`UNSUPPORTED`).
+- `warnings` carries the Warnings the adapter found while reading the request (an unknown control parameter, a condition on a single-Resource endpoint). They come first in `meta.warnings`, and under the strict preference the operation fails with `STRICT_WARNINGS` before any provider call.
+- `server.registerProtocol({ name, warningCodes, errorCodes })` registers the codes a Protocol specification defines (`CONDITION_IGNORED` for HTTP). It is idempotent, and throws (registering nothing) on a Base code or a code another extension or Protocol owns.
+- `server.description` lists the specifications, extensions, `customParams`, `queryFormats` (UnQuery JSON, UnQuery SQL, then the provider's) and `representations`.
+- `meta.ids` lists the canonical IDs written by `create`, `clone`, `patchById`, `replaceById` and `deleteById`, in Subject order, also with `returnPreference: "minimal"` (for `Location` header fields).
+
 ## Providers
 
-A provider implements `Provider` (`capabilities`, `collection`, `createCollection`, `dropEmptyCollection`, `prepare`, `execute`, `transaction`, `testing`). `prepare` is pure and synchronous: it translates a primitive and reports the Warnings that depend only on the input, so that the core can fail before writing. Both `prepare` and `execute` receive the Server's ECSON codec as `ctx.codec`. An implicit Collection is created inside the transaction when the transaction object has `createCollection`; otherwise it is created before the writes and removed again with `dropEmptyCollection` when the `create` writes nothing. Capabilities declare what the provider can do exactly (operators, pagination, sorting, counts, transactions, ID kinds, native types, implicit and system Collections, `lateWarnings`); the core rejects anything outside them.
+A provider implements `Provider` (`capabilities`, `collection`, `createCollection`, `dropEmptyCollection`, `prepare`, `execute`, `transaction`, `testing`; `testing.inspectNative` optionally tells how a stored value is kept, for the conformance kit). `prepare` is pure and synchronous: it translates a primitive and reports the Warnings that depend only on the input, so that the core can fail before writing. Both `prepare` and `execute` receive the Server's ECSON codec as `ctx.codec`. An implicit Collection is created inside the transaction when the transaction object has `createCollection`; otherwise it is created before the writes and removed again with `dropEmptyCollection` when the `create` writes nothing. Capabilities declare what the provider can do exactly (operators, pagination, sorting, counts, transactions, ID kinds, native types, implicit and system Collections, `lateWarnings`); the core rejects anything outside them.
 
 ## Conformance
 

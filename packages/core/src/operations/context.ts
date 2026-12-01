@@ -185,7 +185,12 @@ export async function findAll(ctx: OpContext, query: ParsedQuery): Promise<Resou
 
 /** META_WARN_PREFERENCE: fails with STRICT_WARNINGS, the failing Warnings in `data.warnings` (design S6). */
 export function checkStrict(ctx: OpContext): void {
-  const { fail, failing } = strictPolicy(ctx.sink.list, ctx.strict);
+  assertStrict(ctx.sink, ctx.strict);
+}
+
+/** The strict policy on the Warnings of a sink, before the operation context exists (D85). */
+export function assertStrict(sink: WarningSink, preference: StrictPreference): void {
+  const { fail, failing } = strictPolicy(sink.list, preference);
   if (fail) {
     throw new CrudError("STRICT_WARNINGS", `the operation produced ${failing.length} Warning(s) and the Client declared the strict preference`, {
       rule: "META_WARN_PREFERENCE",

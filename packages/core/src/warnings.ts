@@ -52,6 +52,19 @@ export class CodeRegistry {
     register(this.#warnings, BASE_WARNING_CODES, owner, codes, "Warning");
   }
 
+  /**
+   * Registers error and Warning codes together: both lists are checked before anything is registered, so a call that
+   * throws leaves the registry unchanged (D85). Registering the same codes again for the same owner is a no-op.
+   */
+  registerCodes(owner: string, codes: { readonly errorCodes?: readonly string[]; readonly warningCodes?: readonly string[] }): void {
+    const errors = codes.errorCodes ?? [];
+    const warnings = codes.warningCodes ?? [];
+    checkCodes(this.#errors, BASE_ERROR_CODES, owner, errors, "error");
+    checkCodes(this.#warnings, BASE_WARNING_CODES, owner, warnings, "Warning");
+    for (const code of errors) this.#errors.set(code, owner);
+    for (const code of warnings) this.#warnings.set(code, owner);
+  }
+
   isKnownError(code: string): boolean {
     return BASE_ERROR_CODES.has(code) || this.#errors.has(code) || isNamespacedCode(code);
   }
@@ -68,16 +81,21 @@ function register(
   codes: readonly string[],
   kind: string,
 ): void {
+  checkCodes(table, base, owner, codes, kind);
+  for (const code of codes) table.set(code, owner);
+}
+
+/** D20: every code is checked before any is registered, so a failed registration registers nothing (D85). */
+function checkCodes(table: Map<string, string>, base: ReadonlySet<string>, owner: string, codes: readonly string[], kind: string): void {
   for (const code of codes) {
     if (base.has(code)) throw new Error(`${owner}: the ${kind} code ${code} is a Base code and cannot be reused`);
     const previous = table.get(code);
     if (previous !== undefined && previous !== owner) {
       throw new Error(`${owner}: the ${kind} code ${code} is already registered by ${previous}`);
     }
-    if (!/^[A-Z][A-Z0-9_]*$/.test(code) && !isNamespacedCode(code)) {
+    if (typeof code !== "string" || (!/^[A-Z][A-Z0-9_]*$/.test(code) && !isNamespacedCode(code))) {
       throw new Error(`${owner}: invalid ${kind} code ${JSON.stringify(code)}`);
     }
-    table.set(code, owner);
   }
 }
 

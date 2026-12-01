@@ -1,4 +1,5 @@
 // The protocol-neutral operation: request, result and the pipeline of design 6.3.
+import { and, type Filter } from "@unquery/core";
 import { CrudError } from "./errors.ts";
 import { parseFieldList } from "./field-list.ts";
 import { isSlug, idOf, setKey, stripKey } from "./ids.ts";
@@ -12,7 +13,7 @@ import { sortKeys } from "./sorting.ts";
 import { assertClientId, assertNoStrayId, assertResource, assertSubjectId, canonicalId, checkFieldNames, dropReservedFields } from "./subject.ts";
 import { ID_KEY, OPERATIONS, type OperationName, type Projection, type Representation, type Resource, type ResourceId } from "./types.ts";
 import { LENIENT, WarningSink, type StrictPreference, type Warning } from "./warnings.ts";
-import { toCrudError, warnOf, type Counters, type OpContext, type ParsedParams, type ParsedQuery, type PatchInput, type ServerState } from "./operations/context.ts";
+import { assertStrict, toCrudError, warnOf, type Counters, type OpContext, type ParsedParams, type ParsedQuery, type PatchInput, type ServerState } from "./operations/context.ts";
 import { get, list } from "./operations/read.ts";
 import { clone, create } from "./operations/create.ts";
 import { deleteById, patchById, replaceById } from "./operations/by-id.ts";
@@ -32,8 +33,12 @@ export interface OperationRequest {
   patch?: { type: "json-patch"; ops: unknown } | { type: "merge-patch"; doc: unknown };
   /** Resource ID of the copy made by `clone`, "as the Protocol defines" (SUB_CLONE). */
   newId?: ResourceId;
-  /** Search Query of `list` and the ByQuery operations; absent or null means none (SUB_EMPTY). */
-  query?: { format?: string; text: string } | null;
+  /**
+   * Search Query of `list` and the ByQuery operations; absent or null means none (SUB_EMPTY). Text in a negotiated
+   * format, optionally combined with `and` with conditions the Protocol read elsewhere (HTTP_QUERY_METHOD: the query
+   * string of a `QUERY` request), or an UnQuery model already built by the adapter (D26, D87).
+   */
+  query?: { format?: string; text: string; and?: Filter } | { filter: Filter } | null;
   params?: {
     fields?: string | string[];
     sort?: string | string[];
@@ -53,6 +58,12 @@ export interface OperationRequest {
     correlationId?: string;
     principal?: unknown;
   };
+  /**
+   * Warnings the Protocol adapter found while reading the request (HTTP_UNKNOWN_CONTROL, HTTP_CONDITIONS_BY_ID,
+   * MCP_ARGS_CUSTOM). They come first in `meta.warnings` and under the strict preference fail before any provider
+   * call (D85). Codes must be Base, registered (`registerProtocol`) or namespaced, else the result is INTERNAL (D19).
+   */
+  warnings?: readonly Warning[];
 }
 
 /** Operation Metadata of the Output (section 3.4). */
@@ -67,6 +78,11 @@ export interface ResultMeta {
   nextCursor?: string | null;
   hasNext?: boolean;
   returnApplied?: "minimal" | "representation";
+  /**
+   * Canonical IDs of the Resources written by `create`, `clone`, `patchById`, `replaceById` and `deleteById`, in
+   * Subject order, also when no Resource is returned (HTTP_LOCATION, HTTP_CLONE with `return=minimal`; D86).
+   */
+  ids?: ResourceId[];
 }
 
 /** The Output: the Resources (get: one Resource; list and writes: a list; null when none is returned) or an error. */
@@ -77,6 +93,13 @@ export type OperationResult =
 const WRITES: ReadonlySet<OperationName> = new Set(["create", "clone", "patchById", "patchByQuery", "replaceById", "replaceByQuery", "deleteById", "deleteByQuery"]);
 const BY_QUERY: ReadonlySet<OperationName> = new Set(["patchByQuery", "replaceByQuery", "deleteByQuery"]);
 const DELETES: ReadonlySet<OperationName> = new Set(["deleteById", "deleteByQuery"]);
+/** Writes whose written Resource IDs go to `meta.ids` (D86). */
+const WRITES_BY_ID: ReadonlySet<OperationName> = new Set(["create", "clone", "patchById", "replaceById", "deleteById"]);
+
+/** The Search Query is an UnQuery model built by the adapter (D87). */
+function isModel(query: NonNullable<OperationRequest["query"]>): query is { filter: Filter } {
+  return Object.hasOwn(query, "filter");
+}
 
 /**
  * Parameters each operation recognizes (step 6): Projection (PARAM_PROJECTION, PARAM_PROJECTION_WRITE), Sorting
@@ -275,16 +298,44 @@ function parseQuery(ctx: OpContext, format: string | undefined): ParsedQuery | n
     }
     return null; // SUB_EMPTY
   }
-  const chosen = format as string;
-  if (chosen === UNQUERY_JSON || chosen === UNQUERY_SQL) {
-    const limits = ctx.server.limits.query;
-    // design 6.4: ECSON values of the Search Query read with the Server's codec (D75)
-    const filter = parseSearchQuery({ format: chosen, text: query.text }, { ...(limits !== undefined ? { limits } : {}), ecson: ctx.server.codec });
-    assertOperators(filter, ctx.caps.operators); // UnQuery OPS_UNSUPPORTED_FAIL
-    return { filter };
+  const limits = ctx.server.limits.query;
+  // design 6.4: ECSON values of the Search Query are read with the Server's codec (D75)
+  const options = { ...(limits !== undefined ? { limits } : {}), ecson: ctx.server.codec };
+  let filter: Filter;
+  if (isModel(query)) {
+    filter = parseSearchQuery({ filter: query.filter }, options); // D26: limits still apply to a built model
+  } else {
+    const chosen = format as string;
+    if (chosen !== UNQUERY_JSON && chosen !== UNQUERY_SQL) {
+      if (typeof query.text !== "string") throw new CrudError("INVALID_INPUT", "the Search Query text must be a string", { rule: "SUB_SEARCH_QUERY" });
+      if (query.and !== undefined) {
+        // D87: a native Search Query cannot be combined exactly with UnQuery conditions (principle 5).
+        throw new CrudError("UNSUPPORTED", `a Search Query in ${chosen} cannot be combined with other conditions`, { rule: "SEARCH_QUERY_FORMATS" });
+      }
+      return { filter: null, native: { format: chosen, text: query.text } }; // SEARCH_QUERY_FORMATS
+    }
+    filter = parseSearchQuery({ format: chosen, text: query.text }, options);
+    if (query.and !== undefined) {
+      // HTTP_QUERY_METHOD: combined with `and`, flattening top-level conjunctions (same meaning, no extra depth), and
+      // the combined Search Query checked as a whole (D87).
+      const parts = [filter, query.and].flatMap((f) => (f.type === "and" ? f.filters : [f]));
+      filter = parseSearchQuery({ filter: and(parts) }, options);
+    }
   }
-  if (typeof query.text !== "string") throw new CrudError("INVALID_INPUT", "the Search Query text must be a string", { rule: "SUB_SEARCH_QUERY" });
-  return { filter: null, native: { format: chosen, text: query.text } }; // SEARCH_QUERY_FORMATS
+  assertOperators(filter, ctx.caps.operators); // UnQuery OPS_UNSUPPORTED_FAIL
+  return { filter };
+}
+
+/** D86: canonical IDs of the written Resources, in the order of the operation's result (the Subject order). */
+function writtenIds(ctx: OpContext, resources: readonly Resource[]): ResourceId[] {
+  const key = ctx.info.key;
+  const opts = { codec: ctx.server.codec };
+  const ids: ResourceId[] = [];
+  for (const resource of resources) {
+    const id = idOf(resource, key, opts);
+    if (id !== undefined) ids.push(canonicalId(id, key, opts));
+  }
+  return ids;
 }
 
 /** Defaults of the Output metadata when negotiation itself fails. */
@@ -307,6 +358,8 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
   const operation = request.operation;
   const isWrite = WRITES.has(operation);
   try {
+    // D85: the Protocol adapter's Warnings come first; a malformed one is a programming error (INTERNAL, D19).
+    for (const warning of request.warnings ?? []) sink.warn(warning);
     // 1. Specification versions (META_CRUD_RANGE_MATCH, META_CRUD_SPECS).
     meta.specs = negotiateSpecs(server.specs, request.meta?.require);
     // 2. Output representation and Search Query format (META_RES_PREFERENCE, META_RES_FALLBACK, META_RES_TIE).
@@ -314,8 +367,14 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     const provider: Provider = server.provider;
     const caps = provider.capabilities();
     const takesQuery = operation === "list" || BY_QUERY.has(operation);
-    const hasQuery = request.query !== undefined && request.query !== null;
-    const format = takesQuery && hasQuery ? negotiateQueryFormat(request.query?.format, [UNQUERY_JSON, UNQUERY_SQL, ...caps.queryFormats]) : undefined;
+    const query = request.query;
+    // A built model has no format to negotiate (D87).
+    const format =
+      takesQuery && query !== undefined && query !== null && !isModel(query)
+        ? negotiateQueryFormat(query.format, [UNQUERY_JSON, UNQUERY_SQL, ...caps.queryFormats])
+        : undefined;
+    // D85: nothing later can change the Protocol's Warnings, so the strict policy runs on them before any I/O.
+    assertStrict(sink, request.meta?.strict ?? LENIENT);
     // 3. Authorization.
     if (server.authorize !== undefined && !(await server.authorize(request))) {
       throw new CrudError("ACCESS_DENIED", "the Client is not allowed to perform this operation");
@@ -362,8 +421,7 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     // 7. Subject.
     const subject = checkSubject(ctx);
     // 8. Search Query.
-    const query = takesQuery ? parseQuery(ctx, format) : null;
-    ctx.query = query;
+    ctx.query = takesQuery ? parseQuery(ctx, format) : null;
     // 9 to 11 and the execution: each composition runs the hooks, the write policy, `prepare` and the strict policy.
     let resources: Resource[] | Resource;
     switch (subject.kind) {
@@ -387,6 +445,7 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     }
     Object.assign(meta, counters);
     meta.warnings = [...sink.list];
+    if (WRITES_BY_ID.has(operation)) meta.ids = writtenIds(ctx, resources as Resource[]); // HTTP_LOCATION, HTTP_CLONE (D86)
     if (!isWrite) return { ok: true, resources, meta };
     // META_RES_DEFAULT, RES_EMPTY, META_PREFER_STATUS: deletes default to minimal, other writes to representation.
     const preference = request.meta?.returnPreference ?? (DELETES.has(operation) ? "minimal" : "representation");

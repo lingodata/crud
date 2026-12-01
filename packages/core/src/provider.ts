@@ -5,7 +5,7 @@
 
 import type { Codec } from "@ecson/core";
 import type { Filter, Operator } from "@unquery/core";
-import type { IdKind, KeySpec, Page, Projection, Resource, ResourceId, SortKey } from "./types.ts";
+import type { IdKind, KeySpec, Page, Path, Projection, Resource, ResourceId, SortKey } from "./types.ts";
 import type { Warning } from "./warnings.ts";
 
 /** What a provider can do; the core rejects anything outside the declaration before calling `prepare`. */
@@ -118,6 +118,16 @@ export interface ProviderTx {
 export interface TestHarness {
   seed(collection: string, resources: readonly Resource[], info?: Partial<Omit<CollectionInfo, "slug">>): void;
   snapshot(collection: string): Resource[] | undefined;
+  /**
+   * How the value at `path` of a stored Resource is kept by the Data source (REPR_NATIVE_STORAGE): `ecsonTag` is the
+   * ECSON tag the stored value reads back as without decoding (`null` when stored in plain JSON form, REPR_DOWNGRADE),
+   * `nativeType` the Data source type name, free text. Optional: the conformance kit skips the cases that need it.
+   */
+  inspectNative?(
+    collection: string,
+    id: ResourceId,
+    path: Path,
+  ): { readonly ecsonTag: string | null; readonly nativeType: string } | Promise<{ readonly ecsonTag: string | null; readonly nativeType: string }>;
 }
 
 export interface Provider {

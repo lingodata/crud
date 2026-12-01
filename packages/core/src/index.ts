@@ -33,7 +33,7 @@ export { compareResources, compareSortValues, getPath, sortKeys } from "./sortin
 export type { SortOptions } from "./sorting.ts";
 export { applyJsonPatch, applyMergePatch, assertKeyUnchanged, cloneValue, isPlainObject, validateJsonPatch, validateMergePatch } from "./patch.ts";
 export { createCrudServer, BASE_SPEC } from "./server.ts";
-export type { CrudServer, CrudServerOptions, ServerDescription } from "./server.ts";
+export type { CrudServer, CrudServerOptions, ProtocolRegistration, ServerDescription } from "./server.ts";
 export type { OperationRequest, OperationResult, ResultMeta } from "./operation.ts";
 export { ExtensionRegistry, KNOWN_RESERVED_FIELDS } from "./extensions.ts";
 export type { Extension, HookCtx } from "./extensions.ts";

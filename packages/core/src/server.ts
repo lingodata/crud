@@ -7,6 +7,7 @@ import { negotiateRepresentation, negotiateSpecs } from "./negotiation.ts";
 import { executeOperation, type MetaDefaults, type OperationRequest, type OperationResult } from "./operation.ts";
 import type { ServerState } from "./operations/context.ts";
 import type { Provider } from "./provider.ts";
+import { UNQUERY_JSON, UNQUERY_SQL } from "./query.ts";
 import type { Representation, ResourceId } from "./types.ts";
 import { CodeRegistry } from "./warnings.ts";
 
@@ -42,10 +43,25 @@ export interface CrudServerOptions {
   codec?: Codec;
 }
 
-/** What the Server declares: specifications and versions (META_CRUD_SPECS) and enabled extensions. */
+/**
+ * What the Server declares: specifications and versions (META_CRUD_SPECS), enabled extensions, and what Protocol
+ * adapters need to read requests and describe the Server: Custom Parameters (PARAM_CUSTOM), Search Query formats
+ * (SEARCH_QUERY_UNQUERY, SEARCH_QUERY_FORMATS) and Output representations (META_RES_PREFERENCE).
+ */
 export interface ServerDescription {
   readonly specs: Readonly<Record<string, readonly string[]>>;
   readonly extensions: readonly string[];
+  readonly customParams: readonly string[];
+  /** UnQuery JSON, UnQuery SQL, then the native formats of the provider, in negotiation order. */
+  readonly queryFormats: readonly string[];
+  readonly representations: readonly Representation[];
+}
+
+/** A Protocol specification whose adapter runs on this Server, with the codes it defines (WARN_EXTENSION_CODES). */
+export interface ProtocolRegistration {
+  readonly name: string;
+  readonly warningCodes?: readonly string[];
+  readonly errorCodes?: readonly string[];
 }
 
 export interface CrudServer {
@@ -56,6 +72,13 @@ export interface CrudServer {
   readonly codec: Codec;
   /** Runs one operation; failures are results (`ok: false`), never thrown. */
   execute(request: OperationRequest): Promise<OperationResult>;
+  /**
+   * Registers the error and Warning codes a Protocol specification defines (ERROR_EXTENSION_CODES,
+   * WARN_EXTENSION_CODES), such as `CONDITION_IGNORED` for HTTP, so that its adapter can report them. Idempotent for
+   * the same name and codes; throws an `Error`, registering nothing, on a Base code or a code owned by an extension or
+   * another Protocol (D20, D85).
+   */
+  registerProtocol(protocol: ProtocolRegistration): void;
 }
 
 export const BASE_SPEC: Readonly<Record<string, readonly string[]>> = Object.freeze({ base: Object.freeze(["0.2.0"]) });
@@ -94,7 +117,7 @@ export function createCrudServer(options: CrudServerOptions): CrudServer {
     }
   }
 
-  const representations = options.representations ?? ["ecson", "json"];
+  const representations = Object.freeze([...(options.representations ?? ["ecson", "json"])]);
   const defaults: MetaDefaults = {
     specs: negotiateSpecs(specs), // throws on an invalid version: a configuration error
     representation: negotiateRepresentation(undefined, representations),
@@ -125,11 +148,20 @@ export function createCrudServer(options: CrudServerOptions): CrudServer {
   const description: ServerDescription = Object.freeze({
     specs: Object.freeze(Object.fromEntries(Object.entries(specs).map(([name, versions]) => [name, Object.freeze([...versions])]))),
     extensions: Object.freeze(extensions.names),
+    customParams: Object.freeze([...state.customParams]),
+    // The order of step 2 of the pipeline (META_RES_FALLBACK): UnQuery first, then the provider's native formats.
+    queryFormats: Object.freeze([UNQUERY_JSON, UNQUERY_SQL, ...provider.capabilities().queryFormats]),
+    representations,
   });
   return Object.freeze({
     description,
     system,
     codec,
     execute: (request: OperationRequest) => executeOperation(state, defaults, request),
+    registerProtocol(protocol: ProtocolRegistration): void {
+      if (typeof protocol?.name !== "string" || protocol.name === "") throw new Error("a Protocol needs a name");
+      // D85: owners are prefixed so that a Protocol never shares an owner with an extension of the same name.
+      codes.registerCodes(`protocol ${protocol.name}`, protocol);
+    },
   });
 }
