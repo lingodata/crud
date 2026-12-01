@@ -1,0 +1,171 @@
+// What a vector case needs from a provider (D90): one requirement per member of the case's `options.provider`
+// (conformance README, section 6), compared with the provider's `capabilities()` and its testing harness once the
+// provider exists; and what it needs from the host (`requires`, common format section 5).
+import type { Provider, ProviderCapabilities } from "@crud-api/core";
+import type { ProviderConfig } from "./engine.ts";
+import type { VectorCase } from "./vectors.ts";
+
+/** The boolean members of `options.provider` and the capability each one must equal. */
+const BOOLEAN_MEMBERS: Readonly<Record<string, (c: ProviderCapabilities) => boolean>> = {
+  transactions: (c) => c.transactions,
+  count: (c) => c.count,
+  offset: (c) => c.pagination.offset,
+  cursor: (c) => c.pagination.cursor,
+  clientIds: (c) => c.ids.clientIds,
+  implicitCollections: (c) => c.implicitCollections,
+  systemCollections: (c) => c.systemCollections,
+  projection: (c) => c.projection,
+  lateWarnings: (c) => c.lateWarnings ?? false, // absent means false (D50)
+  sortFields: (c) => c.sort.fields,
+  sortNullsLowest: (c) => c.sort.nullsLowest,
+};
+
+/** The numeric members and the capability each one must equal (`undefined` when the provider declares none). */
+const NUMBER_MEMBERS: Readonly<Record<string, (c: ProviderCapabilities) => number | undefined>> = {
+  maxLimit: (c) => c.pagination.maxLimit,
+  defaultLimit: (c) => c.pagination.defaultLimit,
+};
+
+/** The members compared as sets of strings. */
+const SET_MEMBERS: Readonly<Record<string, (c: ProviderCapabilities) => readonly string[] | "all">> = {
+  idKinds: (c) => c.ids.kinds,
+  operators: (c) => [...c.operators],
+  nativeTypes: (c) => (c.nativeTypes === "all" ? "all" : [...c.nativeTypes]),
+};
+
+/**
+ * Members that only the factory can honour (a function in the JavaScript options, or a declarative form the
+ * factory translates): met when `createProvider` returned a provider for the configuration (D90).
+ */
+const CONFIGURABLE_MEMBERS = new Set(["failWrites", "nativeQuery"]);
+
+/** One thing a case needs from the provider created for it. */
+export type Requirement =
+  /** A capability equal to `value`: the boolean members, `maxLimit`, `defaultLimit`, `generator`. */
+  | { readonly kind: "equal"; readonly option: string; readonly value: boolean | number | string }
+  /** The same set of strings: `idKinds`, `operators`, `nativeTypes` (`"all"` only equals `"all"`). */
+  | { readonly kind: "set"; readonly option: string; readonly value: readonly string[] | "all" }
+  /** The same list, in order: `queryFormats`. */
+  | { readonly kind: "list"; readonly option: string; readonly value: readonly string[] }
+  /** A member of the testing harness: `seed` and `snapshot` always, `seed` for `collections`. */
+  | { readonly kind: "harness"; readonly option: string; readonly member: "seed" | "snapshot" }
+  /** Honoured by the factory: met when it returned a provider (`failWrites`, `nativeQuery`). */
+  | { readonly kind: "configurable"; readonly option: string }
+  /** A member the kit does not know: always unmet. */
+  | { readonly kind: "unknown"; readonly option: string };
+
+const isStringList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+
+/**
+ * What a case whose `options.provider` is `config` needs from a provider: the testing harness (`testing.seed`,
+ * `testing.snapshot`) always, then one requirement per member, in member order. Members absent from `config` are
+ * not required: the provider runs the case with its own defaults (D90). Throws an `Error` when a member has the wrong
+ * type (a bug of the case).
+ */
+export function requirementsOf(config: ProviderConfig): Requirement[] {
+  const requirements: Requirement[] = [
+    { kind: "harness", option: "testing.seed", member: "seed" },
+    { kind: "harness", option: "testing.snapshot", member: "snapshot" },
+  ];
+  const invalid = (option: string, expected: string): never => {
+    throw new Error(`options.provider.${option} must be ${expected}`);
+  };
+  for (const [option, value] of Object.entries(config)) {
+    if (value === undefined) continue;
+    if (Object.hasOwn(BOOLEAN_MEMBERS, option)) {
+      if (typeof value !== "boolean") invalid(option, "a boolean");
+      requirements.push({ kind: "equal", option, value: value as boolean });
+    } else if (Object.hasOwn(NUMBER_MEMBERS, option)) {
+      if (typeof value !== "number") invalid(option, "a number");
+      requirements.push({ kind: "equal", option, value: value as number });
+    } else if (option === "generator") {
+      if (value !== "core" && value !== "provider") invalid(option, '"core" or "provider"');
+      requirements.push({ kind: "equal", option, value: value as string });
+    } else if (option === "nativeTypes") {
+      if (value !== "all" && !isStringList(value)) invalid(option, '"all" or a list of strings');
+      requirements.push({ kind: "set", option, value: value as string[] | "all" });
+    } else if (Object.hasOwn(SET_MEMBERS, option)) {
+      if (!isStringList(value)) invalid(option, "a list of strings");
+      requirements.push({ kind: "set", option, value: value as string[] });
+    } else if (option === "queryFormats") {
+      if (!isStringList(value)) invalid(option, "a list of strings");
+      requirements.push({ kind: "list", option, value: value as string[] });
+    } else if (option === "collections") {
+      // Seeded with their Collection info through `testing.seed` (D88).
+      requirements.push({ kind: "harness", option, member: "seed" });
+    } else if (CONFIGURABLE_MEMBERS.has(option)) {
+      requirements.push({ kind: "configurable", option });
+    } else {
+      requirements.push({ kind: "unknown", option });
+    }
+  }
+  return requirements;
+}
+
+const show = (value: unknown): string => (value === undefined ? "none" : JSON.stringify(value));
+
+const sameSet = (a: readonly string[] | "all", b: readonly string[] | "all"): boolean => {
+  if (a === "all" || b === "all") return a === b;
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((x) => right.has(x));
+};
+
+/** The capability a requirement compares with, as declared by the provider. */
+function declared(requirement: Requirement, capabilities: ProviderCapabilities): unknown {
+  const { option } = requirement;
+  if (Object.hasOwn(BOOLEAN_MEMBERS, option)) return (BOOLEAN_MEMBERS[option] as (c: ProviderCapabilities) => boolean)(capabilities);
+  if (Object.hasOwn(NUMBER_MEMBERS, option)) return (NUMBER_MEMBERS[option] as (c: ProviderCapabilities) => number | undefined)(capabilities);
+  if (option === "generator") return capabilities.ids.generator;
+  if (Object.hasOwn(SET_MEMBERS, option)) return (SET_MEMBERS[option] as (c: ProviderCapabilities) => readonly string[] | "all")(capabilities);
+  if (option === "queryFormats") return capabilities.queryFormats;
+  return undefined;
+}
+
+/**
+ * The requirements `provider` does not meet, one message each (`<option>: requested ..., the provider declares ...`),
+ * in order; empty when the case can run. `capabilities` is `provider.capabilities()`, read once by the caller.
+ */
+export function unmetRequirements(requirements: readonly Requirement[], capabilities: ProviderCapabilities, provider: Provider): string[] {
+  const unmet: string[] = [];
+  for (const requirement of requirements) {
+    const { option } = requirement;
+    switch (requirement.kind) {
+      case "equal":
+      case "set":
+      case "list": {
+        const actual = declared(requirement, capabilities);
+        const met =
+          requirement.kind === "equal"
+            ? actual === requirement.value
+            : requirement.kind === "set"
+              ? actual !== undefined && sameSet(requirement.value, actual as readonly string[] | "all")
+              : Array.isArray(actual) && actual.length === requirement.value.length && requirement.value.every((x, i) => actual[i] === x);
+        if (!met) unmet.push(`${option}: requested ${show(requirement.value)}, the provider declares ${show(actual)}`);
+        break;
+      }
+      case "harness":
+        if (provider.testing === undefined) unmet.push(`${option}: the provider has no testing harness`);
+        else if (typeof provider.testing[requirement.member] !== "function") unmet.push(`${option}: the provider has no testing.${requirement.member}`);
+        break;
+      case "configurable":
+        break; // the factory returned a provider for this configuration, so it honours it (D90)
+      case "unknown":
+        unmet.push(`unknown option ${option}`);
+        break;
+    }
+  }
+  return unmet;
+}
+
+/** Capabilities of the host (common format, section 5): what `requires` of a case may name. */
+export const hostCapabilities: Readonly<Record<string, boolean>> = Object.freeze({
+  "temporal-native": (globalThis as { Temporal?: unknown }).Temporal !== undefined,
+  float16array: typeof (globalThis as { Float16Array?: unknown }).Float16Array === "function",
+  buffer: typeof (globalThis as { Buffer?: unknown }).Buffer === "function",
+});
+
+/** The host capabilities `requires` of a case names that `available` lacks (unknown names included), in order. */
+export function missingHostCapabilities(testCase: Pick<VectorCase, "requires">, available: Readonly<Record<string, boolean>> = hostCapabilities): string[] {
+  return (testCase.requires ?? []).filter((capability) => !(Object.hasOwn(available, capability) && available[capability] === true));
+}

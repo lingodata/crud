@@ -36,6 +36,42 @@ await runEngineCase(testCase, file, createMyProvider(providerConfigOf(testCase))
 
 The vector format, the operations and their options are documented in `conformance/README.md` of the repository.
 
+## Provider conformance
+
+A provider package checks itself against the bundled CRUD Base vectors (`vectorFiles`) with a factory that builds a fresh provider for a case's `options.provider`:
+
+```ts
+import { test } from "node:test"; // or bun:test, or Deno.test
+import { defineProviderConformance, runProviderConformance } from "@crud-api/conformance";
+
+const createProvider = (config) => (canHonour(config) ? createMyProvider(config) : null);
+
+// One test per engine case, registered synchronously (call it at the top level of a test module).
+defineProviderConformance({ createProvider }, test);
+
+// Or a report: { passed, failed, skipped, outcomes: [{ file, name, rules, status, reason? }], skippedRules }.
+const report = await runProviderConformance({ createProvider, extensions: [], filter: (testCase, file) => true });
+```
+
+For each engine case (`op: "execute"`) kept by `filter`, in order:
+
+1. Host capabilities: a case whose `requires` names a capability the host lacks (`temporal-native`, `float16array`, `buffer`; `hostCapabilities`, `missingHostCapabilities`) is skipped with `requires <names>`.
+2. `createProvider(config)` is called with the case's `options.provider` (`{}` when omitted). Returning null skips the case with `provider cannot honour configuration`; throwing fails it.
+3. Requirements (`requirementsOf(config)`, `unmetRequirements(requirements, provider.capabilities(), provider)`): the provider must have `testing.seed` and `testing.snapshot`, and every member of `options.provider` must match what the created provider declares:
+   - `transactions`, `count`, `offset`, `cursor`, `clientIds`, `implicitCollections`, `systemCollections`, `projection`, `lateWarnings` (absent means false), `sortFields` (`sort.fields`) and `sortNullsLowest` (`sort.nullsLowest`): the same boolean;
+   - `maxLimit`, `defaultLimit` (`pagination`) and `generator` (`ids.generator`): equal;
+   - `idKinds` (`ids.kinds`), `operators` and `nativeTypes`: the same set (`"all"` only equals `"all"`); `queryFormats`: the same list, in order;
+   - `collections`: seeded through `testing.seed` with their Collection info;
+   - `failWrites` and `nativeQuery`: only the factory can honour them, so returning a provider for such a config is the promise that it does;
+   - any other member is unmet (`unknown option <name>`), never ignored.
+
+   Any unmet requirement skips the case with `unmet requirements: <option>: requested ..., the provider declares ...; ...`. A provider whose capabilities contradict the configuration is therefore skipped, not run.
+4. The case runs (`runEngineCase`, with `extensions`): passed, or failed with the mismatch message. A broken case (an invalid option) also fails: nothing is reported as passed unless it ran and matched.
+
+Members absent from `options.provider` are not required: the provider runs the case with its own defaults. The vectors are written against the defaults of `@crud-api/memory` (the reference configuration), so a provider whose defaults differ (no transactions, no Matched Count, ...) may fail a case that relies on a default without stating it; such a failure is reported, never hidden.
+
+`skippedRules` lists the rules (`rule` and `error.rule`) cited only by skipped or failed cases: the optional rules the provider does not cover. With `defineProviderConformance` a failure rejects the case's test with the `ConformanceMismatch`; a skipped case's test passes after logging `skipped: <reason>`, since test runners share no skip API (use `runProviderConformance` for the count of skipped cases).
+
 ## Conformance
 
 `conformance` declares the kit: the CRUD Base specification `0.2.0` and the vector file format `1` (the family's common format with the CRUD additions).

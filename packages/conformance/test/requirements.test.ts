@@ -1,0 +1,164 @@
+import { assert, harness } from "../../../test-support/harness.ts";
+import { requirementsOf, unmetRequirements } from "@crud-api/conformance";
+import type { Requirement } from "@crud-api/conformance";
+import type { Provider, ProviderCapabilities } from "@crud-api/core";
+import { createMemoryProvider } from "@crud-api/memory";
+import type { MemoryOptions } from "@crud-api/memory";
+import { hostCapabilities, missingHostCapabilities } from "../src/requirements.ts";
+
+const { describe, test } = harness(import.meta.url);
+
+/** The unmet requirements of `config` against a memory provider built from `options`. */
+function unmetFor(config: Record<string, unknown>, options: MemoryOptions = {}): string[] {
+  const provider = createMemoryProvider(options);
+  return unmetRequirements(requirementsOf(config), provider.capabilities(), provider);
+}
+
+/** A provider that declares `capabilities` and has (or lacks) a testing harness. */
+function fakeProvider(capabilities: ProviderCapabilities, testing: Provider["testing"]): Provider {
+  return { ...createMemoryProvider(), capabilities: () => capabilities, testing } as Provider;
+}
+
+describe("requirementsOf", () => {
+  test("a case without options.provider needs only the testing harness", () => {
+    const requirements = requirementsOf({});
+    assert.deepEqual(
+      requirements.map((r) => r.option),
+      ["testing.seed", "testing.snapshot"],
+    );
+    assert.ok(requirements.every((r) => r.kind === "harness"));
+  });
+
+  test("one requirement per member of options.provider", () => {
+    const config = { transactions: false, maxLimit: 2, generator: "provider", idKinds: ["slug"], nativeTypes: ["$date"], operators: ["eq"], queryFormats: ["application/x"], collections: {}, failWrites: [], nativeQuery: {}, wat: 1 };
+    const byOption = new Map(requirementsOf(config).map((r) => [r.option, r] as const));
+    assert.deepEqual(byOption.get("transactions"), { kind: "equal", option: "transactions", value: false });
+    assert.deepEqual(byOption.get("maxLimit"), { kind: "equal", option: "maxLimit", value: 2 });
+    assert.deepEqual(byOption.get("generator"), { kind: "equal", option: "generator", value: "provider" });
+    assert.deepEqual(byOption.get("idKinds"), { kind: "set", option: "idKinds", value: ["slug"] });
+    assert.deepEqual(byOption.get("nativeTypes"), { kind: "set", option: "nativeTypes", value: ["$date"] });
+    assert.deepEqual(byOption.get("operators"), { kind: "set", option: "operators", value: ["eq"] });
+    assert.deepEqual(byOption.get("queryFormats"), { kind: "list", option: "queryFormats", value: ["application/x"] });
+    assert.deepEqual(byOption.get("collections"), { kind: "harness", option: "collections", member: "seed" });
+    assert.deepEqual(byOption.get("failWrites"), { kind: "configurable", option: "failWrites" });
+    assert.deepEqual(byOption.get("nativeQuery"), { kind: "configurable", option: "nativeQuery" });
+    assert.deepEqual(byOption.get("wat"), { kind: "unknown", option: "wat" });
+  });
+
+  test("nativeTypes 'all' is kept as 'all'", () => {
+    const r = requirementsOf({ nativeTypes: "all" }).find((x) => x.option === "nativeTypes");
+    assert.deepEqual(r, { kind: "set", option: "nativeTypes", value: "all" });
+  });
+
+  test("a member of the wrong type is a bug of the case", () => {
+    assert.throws(() => requirementsOf({ transactions: "yes" }), /options\.provider\.transactions must be a boolean/);
+    assert.throws(() => requirementsOf({ maxLimit: "2" }), /options\.provider\.maxLimit must be a number/);
+    assert.throws(() => requirementsOf({ generator: 1 }), /options\.provider\.generator must be "core" or "provider"/);
+    assert.throws(() => requirementsOf({ idKinds: "slug" }), /options\.provider\.idKinds must be a list of strings/);
+    assert.throws(() => requirementsOf({ nativeTypes: 3 }), /options\.provider\.nativeTypes must be "all" or a list of strings/);
+  });
+});
+
+describe("unmetRequirements", () => {
+  test("every boolean member must equal the declared capability", () => {
+    const members: [string, MemoryOptions][] = [
+      ["transactions", { transactions: true }],
+      ["count", { count: true }],
+      ["offset", { offset: true }],
+      ["cursor", { cursor: true }],
+      ["clientIds", { clientIds: true }],
+      ["implicitCollections", { implicitCollections: true }],
+      ["systemCollections", { systemCollections: true }],
+      ["projection", { projection: true }],
+      ["lateWarnings", { lateWarnings: true }],
+      ["sortFields", { sortFields: true }],
+      ["sortNullsLowest", { sortNullsLowest: true }],
+    ];
+    for (const [member, options] of members) {
+      assert.deepEqual(unmetFor({ [member]: true }, options), [], `${member} met`);
+      const unmet = unmetFor({ [member]: false }, options);
+      assert.equal(unmet.length, 1, `${member} unmet`);
+      assert.match(unmet[0] as string, new RegExp(`^${member}: requested false, the provider declares true$`));
+    }
+  });
+
+  test("lateWarnings absent from the capabilities means false", () => {
+    const provider = createMemoryProvider();
+    const { lateWarnings: _, ...rest } = provider.capabilities();
+    const caps = rest as ProviderCapabilities;
+    assert.deepEqual(unmetRequirements(requirementsOf({ lateWarnings: false }), caps, provider), []);
+    assert.equal(unmetRequirements(requirementsOf({ lateWarnings: true }), caps, provider).length, 1);
+  });
+
+  test("maxLimit, defaultLimit and generator must be equal", () => {
+    assert.deepEqual(unmetFor({ maxLimit: 2, defaultLimit: 1, generator: "provider" }, { maxLimit: 2, defaultLimit: 1, generator: "provider" }), []);
+    assert.deepEqual(unmetFor({ maxLimit: 2 }, { maxLimit: 3 }), ["maxLimit: requested 2, the provider declares 3"]);
+    assert.deepEqual(unmetFor({ maxLimit: 2 }), ["maxLimit: requested 2, the provider declares none"]);
+    assert.deepEqual(unmetFor({ defaultLimit: 1 }, { defaultLimit: 5 }), ["defaultLimit: requested 1, the provider declares 5"]);
+    assert.deepEqual(unmetFor({ generator: "provider" }), ['generator: requested "provider", the provider declares "core"']);
+  });
+
+  test("idKinds and operators are compared as sets", () => {
+    assert.deepEqual(unmetFor({ idKinds: ["uuid-hex", "slug"] }, { idKinds: ["slug", "uuid-hex"] }), []);
+    assert.deepEqual(unmetFor({ idKinds: ["slug"] }, { idKinds: ["slug", "uuid-hex"] }), ['idKinds: requested ["slug"], the provider declares ["slug","uuid-hex"]']);
+    assert.deepEqual(unmetFor({ operators: ["eq", "ne"] }, { operators: ["ne", "eq"] }), []);
+    assert.equal(unmetFor({ operators: ["eq"] }, { operators: ["eq", "ne"] }).length, 1);
+  });
+
+  test("nativeTypes: a set of tags, 'all' only equals 'all'", () => {
+    assert.deepEqual(unmetFor({ nativeTypes: ["$date", "$bigint"] }, { nativeTypes: ["$bigint", "$date"] }), []);
+    assert.deepEqual(unmetFor({ nativeTypes: "all" }), []);
+    assert.deepEqual(unmetFor({ nativeTypes: ["$date"] }), ['nativeTypes: requested ["$date"], the provider declares "all"']);
+    assert.deepEqual(unmetFor({ nativeTypes: "all" }, { nativeTypes: ["$date"] }), ['nativeTypes: requested "all", the provider declares ["$date"]']);
+  });
+
+  test("queryFormats is compared as a list, in order", () => {
+    const nativeQuery = () => null;
+    assert.deepEqual(unmetFor({ queryFormats: ["a/x", "b/y"] }, { queryFormats: ["a/x", "b/y"], nativeQuery }), []);
+    assert.equal(unmetFor({ queryFormats: ["a/x", "b/y"] }, { queryFormats: ["b/y", "a/x"], nativeQuery }).length, 1);
+  });
+
+  test("failWrites and nativeQuery are the factory's business: met once it returned a provider", () => {
+    assert.deepEqual(unmetFor({ failWrites: [{ id: "b", code: "CONFLICT" }], nativeQuery: {} }), []);
+  });
+
+  test("unknown members are unmet, never ignored", () => {
+    assert.deepEqual(unmetFor({ wat: true, name: "x" }), ["unknown option wat", "unknown option name"]);
+  });
+
+  test("the testing harness must have seed and snapshot", () => {
+    const caps = createMemoryProvider().capabilities();
+    assert.deepEqual(unmetRequirements(requirementsOf({}), caps, fakeProvider(caps, undefined)), [
+      "testing.seed: the provider has no testing harness",
+      "testing.snapshot: the provider has no testing harness",
+    ]);
+    const noSnapshot = { seed: () => undefined } as unknown as Provider["testing"];
+    assert.deepEqual(unmetRequirements(requirementsOf({ collections: {} }), caps, fakeProvider(caps, noSnapshot)), ["testing.snapshot: the provider has no testing.snapshot"]);
+    const noSeed = { snapshot: () => undefined } as unknown as Provider["testing"];
+    assert.deepEqual(unmetRequirements(requirementsOf({ collections: {} }), caps, fakeProvider(caps, noSeed)), [
+      "testing.seed: the provider has no testing.seed",
+      "collections: the provider has no testing.seed",
+    ]);
+  });
+
+  test("a requirement list built by hand is checked the same way", () => {
+    const requirements: Requirement[] = [{ kind: "equal", option: "transactions", value: false }];
+    assert.equal(unmetFor({}).length, 0);
+    const provider = createMemoryProvider();
+    assert.deepEqual(unmetRequirements(requirements, provider.capabilities(), provider), ["transactions: requested false, the provider declares true"]);
+  });
+});
+
+describe("host capabilities (common format, section 5)", () => {
+  test("missingHostCapabilities lists what the host lacks", () => {
+    assert.deepEqual(missingHostCapabilities({}), []);
+    assert.deepEqual(missingHostCapabilities({ requires: ["temporal-native", "nope"] }, { "temporal-native": true }), ["nope"]);
+    assert.deepEqual(missingHostCapabilities({ requires: ["toString"] }, {}), ["toString"]);
+  });
+
+  test("hostCapabilities detects the host", () => {
+    assert.equal(hostCapabilities["temporal-native"], (globalThis as { Temporal?: unknown }).Temporal !== undefined);
+    assert.equal(typeof hostCapabilities.float16array, "boolean");
+    assert.equal(typeof hostCapabilities.buffer, "boolean");
+  });
+});

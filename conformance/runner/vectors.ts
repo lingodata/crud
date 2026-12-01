@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { hostCapabilities, missingHostCapabilities } from "@crud-api/conformance";
 import type { VectorCase, VectorFile } from "@crud-api/conformance";
 
 /** Specification ids a vector file may declare, with the version of that specification (README, section 1). */
@@ -29,12 +30,8 @@ export const conformanceDir = join(repoRoot, "conformance");
 /** Only this directory is read; conformance/third-party/ is never loaded. */
 export const vectorsDir = join(conformanceDir, "vectors");
 
-/** Capabilities of the host (common format, section 5). */
-export const capabilities: Record<string, boolean> = {
-  "temporal-native": (globalThis as { Temporal?: unknown }).Temporal !== undefined,
-  float16array: typeof (globalThis as { Float16Array?: unknown }).Float16Array === "function",
-  buffer: typeof (globalThis as { Buffer?: unknown }).Buffer === "function",
-};
+/** Capabilities of the host (common format, section 5); the detection lives in the kit, shared with providers. */
+export const capabilities: Readonly<Record<string, boolean>> = hostCapabilities;
 
 export function rulesOf(testCase: Pick<VectorCase, "rule" | "error">): string[] {
   return Array.isArray(testCase.rule) ? testCase.rule : [testCase.rule];
@@ -134,6 +131,6 @@ export function skipReason(
   available: Readonly<Record<string, boolean>> = capabilities,
 ): string | undefined {
   if (!Object.hasOwn(registry, testCase.op)) return `operation ${testCase.op} not registered`;
-  const missing = (testCase.requires ?? []).filter((capability) => !available[capability]);
+  const missing = missingHostCapabilities(testCase, available);
   return missing.length > 0 ? `requires ${missing.join(", ")}` : undefined;
 }

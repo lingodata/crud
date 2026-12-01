@@ -1,0 +1,250 @@
+import { assert, harness } from "../../../test-support/harness.ts";
+import { ConformanceMismatch, defineProviderConformance, runProviderConformance, vectorFiles } from "@crud-api/conformance";
+import type { BundledVectorFile, ProviderConfig, VectorCase } from "@crud-api/conformance";
+import type { Extension, Provider } from "@crud-api/core";
+import { createMemoryProvider } from "@crud-api/memory";
+import { defineVectorFiles, runVectorFiles } from "../src/kit.ts";
+
+const { describe, test } = harness(import.meta.url);
+
+const item = (id: string, extra: Record<string, unknown> = {}) => ({ type: "object", value: { _id: id, ...extra } });
+
+function caseOf(partial: Partial<VectorCase>): VectorCase {
+  return {
+    name: "get a",
+    rule: "RES_RESOURCES_FOUND",
+    op: "execute",
+    input: { operation: "get", collection: "items", id: "a" },
+    fixtures: { items: [item("a")] },
+    expect: { result: item("a"), meta: {} },
+    ...partial,
+  };
+}
+
+const fileOf = (...cases: VectorCase[]): BundledVectorFile => ({ file: "base/kit.json", format: 1, spec: "crud-base", specVersion: "0.2.0", title: "kit tests", cases });
+
+/** A memory provider honouring the members the tests use (transactions only). */
+const memory = (config: ProviderConfig): Provider => createMemoryProvider(config.transactions === false ? { transactions: false } : {});
+
+describe("runVectorFiles", () => {
+  test("a case that matches passes", async () => {
+    const report = await runVectorFiles([fileOf(caseOf({}))], { createProvider: memory });
+    assert.deepEqual(report, {
+      passed: 1,
+      failed: 0,
+      skipped: 0,
+      outcomes: [{ file: "base/kit.json", name: "get a", rules: ["RES_RESOURCES_FOUND"], status: "passed" }],
+      skippedRules: [],
+    });
+  });
+
+  test("a mismatch fails with its message", async () => {
+    const report = await runVectorFiles([fileOf(caseOf({ expect: { result: item("b"), meta: {} } }))], { createProvider: memory });
+    assert.equal(report.failed, 1);
+    const [outcome] = report.outcomes;
+    assert.equal(outcome?.status, "failed");
+    assert.match(outcome?.reason as string, /^result: expected/);
+    assert.deepEqual(report.skippedRules, ["RES_RESOURCES_FOUND"]);
+  });
+
+  test("a factory returning null skips the case", async () => {
+    const report = await runVectorFiles([fileOf(caseOf({}))], { createProvider: () => null });
+    assert.deepEqual(report.outcomes[0], { file: "base/kit.json", name: "get a", rules: ["RES_RESOURCES_FOUND"], status: "skipped", reason: "provider cannot honour configuration" });
+    assert.equal(report.skipped, 1);
+    assert.deepEqual(report.skippedRules, ["RES_RESOURCES_FOUND"]);
+  });
+
+  test("an async factory is awaited", async () => {
+    const report = await runVectorFiles([fileOf(caseOf({}))], { createProvider: async (config) => memory(config) });
+    assert.equal(report.passed, 1);
+  });
+
+  test("a provider contradicting the configuration is skipped with the unmet requirement, not run", async () => {
+    let created = 0;
+    const createProvider = (): Provider => {
+      created++;
+      return createMemoryProvider({ transactions: true }); // ignores options.provider.transactions
+    };
+    const report = await runVectorFiles([fileOf(caseOf({ options: { provider: { transactions: false } } }))], { createProvider });
+    assert.equal(created, 1);
+    assert.deepEqual(report.outcomes[0]?.status, "skipped");
+    assert.equal(report.outcomes[0]?.reason, "unmet requirements: transactions: requested false, the provider declares true");
+    assert.equal(report.passed, 0);
+  });
+
+  test("unknown members of options.provider skip the case", async () => {
+    const report = await runVectorFiles([fileOf(caseOf({ options: { provider: { wat: 1 } } }))], { createProvider: memory });
+    assert.equal(report.outcomes[0]?.reason, "unmet requirements: unknown option wat");
+  });
+
+  test("a provider without a testing harness is skipped", async () => {
+    const report = await runVectorFiles([fileOf(caseOf({}))], { createProvider: () => ({ ...createMemoryProvider(), testing: undefined }) as Provider });
+    assert.equal(report.outcomes[0]?.status, "skipped");
+    assert.match(report.outcomes[0]?.reason as string, /testing\.seed: the provider has no testing harness/);
+  });
+
+  test("a case needing a host capability the host lacks is skipped before creating the provider", async () => {
+    let created = 0;
+    const report = await runVectorFiles([fileOf(caseOf({ requires: ["no-such-host-capability"] }))], {
+      createProvider: (config) => {
+        created++;
+        return memory(config);
+      },
+    });
+    assert.equal(created, 0);
+    assert.deepEqual(report.outcomes[0]?.status, "skipped");
+    assert.equal(report.outcomes[0]?.reason, "requires no-such-host-capability");
+  });
+
+  test("a factory that throws fails the case", async () => {
+    const report = await runVectorFiles([fileOf(caseOf({}))], {
+      createProvider: () => {
+        throw new Error("boom");
+      },
+    });
+    assert.equal(report.outcomes[0]?.status, "failed");
+    assert.equal(report.outcomes[0]?.reason, "createProvider threw: Error: boom");
+  });
+
+  test("an invalid case fails, it never passes", async () => {
+    const report = await runVectorFiles([fileOf(caseOf({ options: { provider: { transactions: "no" } } }))], { createProvider: memory });
+    assert.equal(report.outcomes[0]?.status, "failed");
+    assert.match(report.outcomes[0]?.reason as string, /options\.provider\.transactions must be a boolean/);
+  });
+
+  test("only engine cases run; other operations are not counted", async () => {
+    const pure: VectorCase = { name: "pure", rule: "FIELD_LIST", op: "parseFieldList", input: "a", expect: ["a"] };
+    const report = await runVectorFiles([fileOf(pure, caseOf({}))], { createProvider: memory });
+    assert.deepEqual(
+      report.outcomes.map((o) => o.name),
+      ["get a"],
+    );
+  });
+
+  test("filter keeps a case when it returns true", async () => {
+    const seen: string[] = [];
+    const report = await runVectorFiles([fileOf(caseOf({}), caseOf({ name: "other" }))], {
+      createProvider: memory,
+      filter: (c, f) => {
+        seen.push(`${(f as BundledVectorFile).file}:${c.name}`);
+        return c.name === "other";
+      },
+    });
+    assert.deepEqual(seen, ["base/kit.json:get a", "base/kit.json:other"]);
+    assert.deepEqual(
+      report.outcomes.map((o) => o.name),
+      ["other"],
+    );
+  });
+
+  test("rules cite rule and error.rule; skippedRules are the rules with no passed case, sorted", async () => {
+    const report = await runVectorFiles(
+      [
+        fileOf(
+          caseOf({ name: "ok", rule: ["B_RULE", "A_RULE"] }),
+          caseOf({ name: "skipped", rule: ["A_RULE", "Z_RULE"], options: { provider: { wat: true } } }),
+          caseOf({ name: "fails", rule: "C_RULE", input: { operation: "get", collection: "items", id: "x" }, expect: undefined, error: { rule: "D_RULE", code: "NOT_FOUND" } }),
+        ),
+      ],
+      { createProvider: memory },
+    );
+    assert.deepEqual(
+      report.outcomes.map((o) => [o.name, o.status, o.rules]),
+      [
+        ["ok", "passed", ["B_RULE", "A_RULE"]],
+        ["skipped", "skipped", ["A_RULE", "Z_RULE"]],
+        ["fails", "failed", ["C_RULE", "D_RULE"]],
+      ],
+    );
+    assert.deepEqual(report.skippedRules, ["C_RULE", "D_RULE", "Z_RULE"]);
+  });
+
+  test("extensions reach the server of every case", async () => {
+    const extension: Extension = { name: "test", spec: "@test/ext", versions: ["0.1.0"], afterRead: ({ resources }) => resources.map((r) => ({ ...r, seen: true })) };
+    const report = await runVectorFiles([fileOf(caseOf({}))], { createProvider: memory, extensions: [extension] });
+    assert.equal(report.outcomes[0]?.status, "failed"); // the hook added a member the case does not expect
+    assert.match(report.outcomes[0]?.reason as string, /seen/);
+  });
+});
+
+describe("runProviderConformance", () => {
+  test("runs the bundled vectors", async () => {
+    const first = vectorFiles.find((f) => f.cases.some((c) => c.op === "execute")) as BundledVectorFile;
+    const target = first.cases.find((c) => c.op === "execute") as VectorCase;
+    const report = await runProviderConformance({ createProvider: () => null, filter: (c, f) => c === target && f === first });
+    assert.deepEqual(report.outcomes, [{ file: first.file, name: target.name, rules: report.outcomes[0]?.rules, status: "skipped", reason: "provider cannot honour configuration" }]);
+  });
+});
+
+describe("defineVectorFiles", () => {
+  /** Collects the tests registered through the `test` argument. */
+  function collect(): { tests: { name: string; fn: () => Promise<void> }[]; test: (name: string, fn: () => Promise<void>) => void } {
+    const tests: { name: string; fn: () => Promise<void> }[] = [];
+    return { tests, test: (name, fn) => void tests.push({ name, fn }) };
+  }
+
+  test("registers one test per engine case synchronously, named file > case", () => {
+    const { tests, test: register } = collect();
+    const pure: VectorCase = { name: "pure", rule: "FIELD_LIST", op: "parseFieldList", input: "a", expect: ["a"] };
+    defineVectorFiles([fileOf(caseOf({}), pure, caseOf({ name: "second" }))], { createProvider: memory }, register);
+    assert.deepEqual(
+      tests.map((t) => t.name),
+      ["base/kit.json > get a", "base/kit.json > second"],
+    );
+  });
+
+  test("filter applies at registration", () => {
+    const { tests, test: register } = collect();
+    defineVectorFiles([fileOf(caseOf({}), caseOf({ name: "second" }))], { createProvider: memory, filter: (c) => c.name === "second" }, register);
+    assert.deepEqual(
+      tests.map((t) => t.name),
+      ["base/kit.json > second"],
+    );
+  });
+
+  test("a passing case's test resolves; a failing one rejects with the ConformanceMismatch", async () => {
+    const { tests, test: register } = collect();
+    defineVectorFiles([fileOf(caseOf({}), caseOf({ name: "bad", expect: { result: item("b"), meta: {} } }))], { createProvider: memory }, register);
+    await tests[0]?.fn();
+    await assert.rejects(tests[1]?.fn() as Promise<void>, (e: unknown) => e instanceof ConformanceMismatch && /^result: expected/.test(e.message));
+  });
+
+  test("a factory error rejects the test", async () => {
+    const { tests, test: register } = collect();
+    defineVectorFiles(
+      [fileOf(caseOf({}))],
+      {
+        createProvider: () => {
+          throw new Error("boom");
+        },
+      },
+      register,
+    );
+    await assert.rejects(tests[0]?.fn() as Promise<void>, /boom/);
+  });
+
+  test("a skipped case's test resolves and logs skipped: <reason> once", async () => {
+    const { tests, test: register } = collect();
+    defineVectorFiles([fileOf(caseOf({}))], { createProvider: () => null }, register);
+    const logged: unknown[][] = [];
+    const original = console.log;
+    console.log = (...args: unknown[]) => void logged.push(args);
+    try {
+      await tests[0]?.fn();
+    } finally {
+      console.log = original;
+    }
+    assert.deepEqual(logged, [["skipped: provider cannot honour configuration"]]);
+  });
+
+  test("defineProviderConformance registers one test per bundled engine case", () => {
+    const { tests, test: register } = collect();
+    defineProviderConformance({ createProvider: memory }, register);
+    const engineCases = vectorFiles.flatMap((f) => f.cases.filter((c) => c.op === "execute").map((c) => `${f.file} > ${c.name}`));
+    assert.ok(engineCases.length > 0);
+    assert.deepEqual(
+      tests.map((t) => t.name),
+      engineCases,
+    );
+  });
+});
