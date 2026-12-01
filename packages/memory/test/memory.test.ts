@@ -752,6 +752,22 @@ describe("testing.inspectNative (REPR_NATIVE_STORAGE)", () => {
     });
   }
 
+  test("the stored value decides, not nativeTypes: a Date seeded natively under nativeTypes [] reads $date", async () => {
+    const p = createMemoryProvider({ nativeTypes: [] });
+    p.testing.seed("items", [{ _id: "a", at: new Date(0), tags: new Set(["x"]) }]); // seed stores as given, no downgrade
+    assert.deepEqual(await p.testing.inspectNative("items", "a", ["at"]), { ecsonTag: "$date", nativeType: "Date" });
+    assert.deepEqual(await p.testing.inspectNative("items", "a", ["tags"]), { ecsonTag: "$set", nativeType: "Set" });
+  });
+
+  test("D91: a bigint is the one exception, read through nativeTypes (its plain JSON form is a bigint too)", async () => {
+    const p = createMemoryProvider({ nativeTypes: ["$date"] });
+    p.testing.seed("items", [{ _id: "a", n: 12n }]);
+    assert.deepEqual(await p.testing.inspectNative("items", "a", ["n"]), { ecsonTag: null, nativeType: "bigint" });
+    const all = createMemoryProvider();
+    all.testing.seed("items", [{ _id: "a", n: 12n }]);
+    assert.deepEqual(await all.testing.inspectNative("items", "a", ["n"]), { ecsonTag: "$bigint", nativeType: "bigint" });
+  });
+
   test("plain JSON values have no tag; nested paths and array indexes are followed", async () => {
     const p = createMemoryProvider();
     p.testing.seed("items", [{ _id: "a", s: "x", n: 1, b: true, z: null, o: { list: [1, new Date(0)] } }]);

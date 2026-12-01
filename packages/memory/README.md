@@ -17,7 +17,7 @@ const server = createCrudServer({ provider });
 const result = await server.execute({ operation: "get", collection: "books", id: "dune" });
 ```
 
-`createMemoryProvider(options?)` returns a provider with a `testing` harness: `seed(collection, resources, info?)` creates or fills a Collection (an existing ID is replaced; `info` sets `key`, `atomic`, `idKinds`), and `snapshot(collection)` returns copies of its Resources in insertion order (`undefined` when the Collection does not exist). `inspectNative(collection, id, path)` tells how the value at `path` is stored (REPR_NATIVE_STORAGE): `ecsonTag` is its ECSON tag when its type is among `nativeTypes` (`$date`, `$bigint`, `$set`, ...), `null` for a JSON value or a downgraded one, and `nativeType` its JavaScript type (`Date`, `bigint`, `string`, ...).
+`createMemoryProvider(options?)` returns a provider with a `testing` harness: `seed(collection, resources, info?)` creates or fills a Collection (an existing ID is replaced; `info` sets `key`, `atomic`, `idKinds`), and `snapshot(collection)` returns copies of its Resources in insertion order (`undefined` when the Collection does not exist). `inspectNative(collection, id, path)` tells how the value at `path` is stored (REPR_NATIVE_STORAGE): `ecsonTag` is the ECSON tag of the stored value itself (`$date`, `$bigint`, `$set`, ...), `null` for a JSON value (a downgraded value is stored in its plain JSON form, so it has none), and `nativeType` its JavaScript type (`Date`, `bigint`, `string`, ...). The one exception is a `bigint`: its plain JSON form is a `bigint` too, so it reads `$bigint` only when `$bigint` is among `nativeTypes` (D91).
 
 How it works:
 

@@ -531,10 +531,11 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         if (store !== undefined) return [...store.docs.values()].map((doc) => cloneValue(doc));
         return systemInfo(collection) === null ? undefined : [];
       },
-      // REPR_NATIVE_STORAGE: values are kept as host values, so the tag a stored value reads back as is its ECSON tag
-      // (the Server's codec), and `null` for JSON values. D91: `nativeTypes` decides, because the plain JSON form of
-      // a downgraded `$bigint` is a JSON number of any size, which JavaScript holds as a `bigint` too (ECSON 5.3): a
-      // value whose tag is not native was stored in its plain JSON form (REPR_DOWNGRADE), so it reads back as `null`.
+      // REPR_NATIVE_STORAGE: values are kept as host values, so the tag a stored value reads back as is the ECSON tag
+      // of the stored value itself (the Server's codec), and `null` for JSON values: a downgraded value was stored in
+      // its plain JSON form (REPR_DOWNGRADE), which has no tag. D91: the one exception is `$bigint`, whose plain JSON
+      // form is a JSON number of any size that JavaScript holds as a `bigint` too (ECSON 5.3), so the stored value
+      // cannot tell; only for it `nativeTypes` decides.
       inspectNative(collection, id, path) {
         const store = state.get(collection);
         if (store === undefined) throw new Error(`inspectNative: no Collection ${collection}`);
@@ -542,8 +543,8 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         if (resource === undefined) throw new Error(`inspectNative: no Resource ${id} in ${collection}`);
         const value = valueAt(resource, path);
         const tag = tagOf(value, serverCodec);
-        const native = tag !== undefined && (nativeTypes === "all" || nativeTypes.has(tag));
-        return { ecsonTag: native ? tag : null, nativeType: typeName(value) };
+        const downgradedBigint = tag === "$bigint" && nativeTypes !== "all" && !nativeTypes.has(tag);
+        return { ecsonTag: tag === undefined || downgradedBigint ? null : tag, nativeType: typeName(value) };
       },
     },
   };
