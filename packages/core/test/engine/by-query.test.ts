@@ -2,9 +2,23 @@
 import { assert, harness } from "../../../../test-support/harness.ts";
 import { CrudError } from "../../src/errors.ts";
 import type { Resource } from "../../src/types.ts";
+import type { MemoryProvider } from "../../../memory/src/index.ts";
 import { codes, failed, ids, items, ok, okList, setup, sql } from "./helpers.ts";
 
 const { describe, test } = harness(import.meta.url);
+
+/** Simulates a concurrent delete of `id` right before the first `remove` primitive the engine runs. */
+function vanishBeforeRemove(provider: MemoryProvider, collection: string, id: string): void {
+  const execute = provider.execute.bind(provider);
+  let done = false;
+  provider.execute = async (prepared, ctx) => {
+    if (!done && prepared.request.kind === "remove") {
+      done = true;
+      await execute(provider.prepare({ kind: "remove", collection, key: prepared.request.key, ids: [id] }, { warn: () => {} }), ctx);
+    }
+    return execute(prepared, ctx);
+  };
+}
 
 // r1..r6, odd ones tagged "odd".
 const seed = () => ({ items: items(6, (i) => ({ tag: i % 2 === 1 ? "odd" : "even" })) });
@@ -139,6 +153,28 @@ describe("deleteByQuery", () => {
     const { exec } = setup({ seed: seed() });
     const r = okList(await exec({ operation: "deleteByQuery", collection: "items", query: sql("n <= 2"), meta: { returnPreference: "representation" } }));
     assert.deepEqual(r.resources, [{ _id: "r1", n: 1, tag: "odd" }, { _id: "r2", n: 2, tag: "even" }]);
+  });
+  test("RES_EMPTY: without a transaction, the returned Resources follow what was removed (one remove per Resource)", async () => {
+    const s = setup({ seed: seed(), memory: { transactions: false } });
+    vanishBeforeRemove(s.provider, "items", "r1");
+    const r = okList(await s.exec({ operation: "deleteByQuery", collection: "items", query: odd, meta: { returnPreference: "representation" } }));
+    assert.deepEqual(ids(r.resources), ["r3", "r5"]);
+    assert.equal(r.meta.matchedCount, 3);
+    assert.equal(r.meta.modifiedCount, 2);
+  });
+  test("RES_EMPTY: a batch remove that removed fewer returns its matched Resources; Modified Count counts the removals", async () => {
+    const s = setup({ seed: {}, memory: { transactions: false } });
+    s.provider.testing.seed("items", seed().items, { atomic: true });
+    vanishBeforeRemove(s.provider, "items", "r1");
+    const r = okList(await s.exec({ operation: "deleteByQuery", collection: "items", query: odd, meta: { returnPreference: "representation" } }));
+    assert.deepEqual(ids(r.resources), ["r1", "r3", "r5"]);
+    assert.equal(r.meta.modifiedCount, 2);
+    // a single matched Resource that is gone before its remove: nothing returned
+    const t = setup({ seed: seed(), memory: { transactions: false } });
+    vanishBeforeRemove(t.provider, "items", "r2");
+    const one = okList(await t.exec({ operation: "deleteByQuery", collection: "items", query: sql("n = 2"), meta: { returnPreference: "representation" } }));
+    assert.deepEqual(one.resources, []);
+    assert.equal(one.meta.modifiedCount, 0);
   });
   test("PARAM_EXPECT_MATCH on deleteByQuery", async () => {
     const { exec, snapshot } = setup({ seed: seed() });

@@ -80,7 +80,11 @@ async function byQuery(ctx: OpContext, change: Change): Promise<Resource[]> {
     const outcomes = await executeWrites(ctx, units, mode);
     checkStrict(ctx); // late Warnings (WRITE_STRICT_LATE_WARNINGS)
     if (change.kind === "delete") {
-      const removed = new Set(outcomes.filter((o) => o.error === undefined).flatMap((o) => o.unit.ids));
+      // RES_EMPTY: the returned Resources follow what was removed. Without a transaction a matched Resource may
+      // disappear before its `remove`: a unit that removed nothing returns none, one that removed every ID returns
+      // them all. A batch that removed some cannot tell which without re-reading (principle 5): it returns its matched
+      // Resources (none of them exists any more) while the Modified Count counts only this operation's removals.
+      const removed = new Set(outcomes.flatMap((o) => (o.result?.kind === "remove" && o.result.removed > 0 ? o.unit.ids : [])));
       return matched.filter((_, i) => removed.has(ids[i]));
     }
     return outcomes.flatMap((o) => (o.result?.kind === "replace" ? [o.result.resource] : [])); // RES_RESOURCES_WRITTEN

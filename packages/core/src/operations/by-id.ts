@@ -106,7 +106,11 @@ export async function deleteById(ctx: OpContext, id: ResourceId): Promise<Resour
     const current = await readOne(ctx, id);
     if (current === null) throw notFound(id);
     const target = idOf(current, key) ?? id;
-    await write(ctx, [unit(ctx, { kind: "remove", collection: ctx.info.slug, key, ids: [target] }, [target])], mode);
+    const outcomes = await write(ctx, [unit(ctx, { kind: "remove", collection: ctx.info.slug, key, ids: [target] }, [target])], mode);
+    // RES_MATCHING_REQUIRED: without a transaction the Resource may disappear between the read and the remove; the
+    // Result follows what was removed, so nothing removed is NOT_FOUND.
+    const result = outcomes[0]?.result;
+    if (result?.kind === "remove" && result.removed === 0) throw notFound(id);
     return [current];
   });
 }

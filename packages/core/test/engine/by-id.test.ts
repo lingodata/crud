@@ -3,9 +3,23 @@ import { assert, harness } from "../../../../test-support/harness.ts";
 import { CrudError } from "../../src/errors.ts";
 import type { Extension } from "../../src/extensions.ts";
 import type { Resource } from "../../src/types.ts";
+import type { MemoryProvider } from "../../../memory/src/index.ts";
 import { codes, failed, ids, ok, okList, setup } from "./helpers.ts";
 
 const { describe, test } = harness(import.meta.url);
+
+/** Simulates a concurrent delete of `id` right before the first `remove` primitive the engine runs. */
+function vanishBeforeRemove(provider: MemoryProvider, collection: string, id: string): void {
+  const execute = provider.execute.bind(provider);
+  let done = false;
+  provider.execute = async (prepared, ctx) => {
+    if (!done && prepared.request.kind === "remove") {
+      done = true;
+      await execute(provider.prepare({ kind: "remove", collection, key: prepared.request.key, ids: [id] }, { warn: () => {} }), ctx);
+    }
+    return execute(prepared, ctx);
+  };
+}
 
 const seed = () => ({ items: [{ _id: "a", n: 1, tags: ["x"], nickname: "al" }, { _id: "b", n: 2 }] });
 const cityKey = { kind: "composite" as const, paths: [["country"], ["city"]] };
@@ -187,6 +201,13 @@ describe("deleteById", () => {
   test("RES_MATCHING_REQUIRED: NOT_FOUND target resource", async () => {
     const { exec } = setup({ seed: seed() });
     const r = failed(await exec({ operation: "deleteById", collection: "items", id: "zz" }), "NOT_FOUND", "RES_MATCHING_REQUIRED");
+    assert.equal(r.error.target, "resource");
+    assert.equal(r.meta.modifiedCount, 0);
+  });
+  test("RES_MATCHING_REQUIRED: without a transaction, a Resource removed by someone else after the read is NOT_FOUND", async () => {
+    const s = setup({ seed: seed(), memory: { transactions: false } });
+    vanishBeforeRemove(s.provider, "items", "a");
+    const r = failed(await s.exec({ operation: "deleteById", collection: "items", id: "a", meta: { returnPreference: "representation" } }), "NOT_FOUND", "RES_MATCHING_REQUIRED");
     assert.equal(r.error.target, "resource");
     assert.equal(r.meta.modifiedCount, 0);
   });
