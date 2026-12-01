@@ -57,11 +57,12 @@ Only then does anything get written. Reads and writes are composed from provider
 - `generateId`: replaces the UUIDv7 generator for new Resource IDs.
 - `authorize`: returns false to refuse an operation.
 - `customParams`: Custom Parameters the server recognizes.
-- `onError`: receives the original of every `INTERNAL` error, which never reaches the Client.
+- `onError`: receives the original of every `INTERNAL` error, which never reaches the Client; a throwing `onError` is ignored.
+- `codec`: the ECSON codec (`@ecson/core` `createCodec`) with the types of the enabled extensions, such as `@ecson/references`; used for sorting, composite keys and Search Queries, and passed to the provider as `ctx.codec`. Default: the core type set. Exposed as `server.codec`.
 
 ## Providers
 
-A provider implements `Provider` (`capabilities`, `collection`, `createCollection`, `prepare`, `execute`, `transaction`, `testing`). `prepare` is pure and synchronous: it translates a primitive and reports the Warnings that depend only on the input, so that the core can fail before writing. Capabilities declare what the provider can do exactly (operators, pagination, sorting, counts, transactions, ID kinds, native types, implicit and system Collections, `lateWarnings`); the core rejects anything outside them.
+A provider implements `Provider` (`capabilities`, `collection`, `createCollection`, `dropEmptyCollection`, `prepare`, `execute`, `transaction`, `testing`). `prepare` is pure and synchronous: it translates a primitive and reports the Warnings that depend only on the input, so that the core can fail before writing. Both `prepare` and `execute` receive the Server's ECSON codec as `ctx.codec`. An implicit Collection is created inside the transaction when the transaction object has `createCollection`; otherwise it is created before the writes and removed again with `dropEmptyCollection` when the `create` writes nothing. Capabilities declare what the provider can do exactly (operators, pagination, sorting, counts, transactions, ID kinds, native types, implicit and system Collections, `lateWarnings`); the core rejects anything outside them.
 
 ## Conformance
 

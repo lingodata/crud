@@ -44,7 +44,7 @@ Every capability can be toggled, so tests can reach each branch of the core:
 - `generator`: who generates new IDs, `core` (default; every inserted Resource must have an ID) or `provider` (sequential numeric strings `"1"`, `"2"`, ... per Collection).
 - `idKinds`: Client ID kinds, default `["uuid-hex", "uuid-base64url", "slug"]`.
 - `nativeTypes`: ECSON tags stored natively (such as `["$date", "$bigint"]`), or `"all"` (default).
-- `implicitCollections`: Collections created on the first `create`, default false. `createCollection` is always available for explicit creation.
+- `implicitCollections`: Collections created on the first `create`, default false. `createCollection` is always available for explicit creation; the transaction object has its own `createCollection`, rolled back with it, and `dropEmptyCollection` removes a Collection only when it is empty.
 - `systemCollections`: system Collections accepted, default true.
 - `sortFields`: sorting by Fields, default true.
 - `sortNullsLowest`: null and missing sorted lowest, default true.
