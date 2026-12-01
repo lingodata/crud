@@ -62,6 +62,15 @@ describe("design 6.10: system storage resolution", () => {
     const system = createMemoryProvider();
     assert.equal(createCrudServer({ provider, system, extensions: [ext("views", { needsSystemStorage: true })] }).system, system);
   });
+  test("the server does not start when the given `system` does not declare systemCollections", () => {
+    const provider = createMemoryProvider();
+    const system = createMemoryProvider({ name: "sys", systemCollections: false });
+    assert.throws(
+      () => createCrudServer({ provider, system, extensions: [ext("views", { needsSystemStorage: true })] }),
+      (e: unknown) => e instanceof Error && /views/.test(e.message) && /sys/.test(e.message) && /systemCollections/.test(e.message),
+    );
+    assert.equal(createCrudServer({ provider, system, extensions: [ext("metadata")] }).system, system);
+  });
 });
 
 describe("defaults", () => {

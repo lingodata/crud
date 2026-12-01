@@ -70,11 +70,17 @@ export function createCrudServer(options: CrudServerOptions): CrudServer {
 
   // Design 6.10 (D6): the system storage is `system`, else the data provider when it accepts system Collections.
   const system = options.system ?? (provider.capabilities().systemCollections ? provider : null);
-  if (system === null) {
-    const needing = extensions.list.filter((e) => e.needsSystemStorage === true).map((e) => e.name);
-    if (needing.length > 0) {
+  const needing = extensions.list.filter((e) => e.needsSystemStorage === true).map((e) => e.name);
+  if (needing.length > 0) {
+    if (system === null) {
       throw new Error(
         `extension(s) ${needing.join(", ")} need system storage, but the provider ${provider.name} does not declare the systemCollections capability; pass a provider that does as \`system\``,
+      );
+    }
+    // A `system` given explicitly must accept system Collections too (design 6.10).
+    if (!system.capabilities().systemCollections) {
+      throw new Error(
+        `extension(s) ${needing.join(", ")} need system storage, but the system provider ${system.name} does not declare the systemCollections capability`,
       );
     }
   }
