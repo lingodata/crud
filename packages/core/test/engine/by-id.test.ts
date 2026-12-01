@@ -58,6 +58,15 @@ describe("patchById", () => {
     assert.deepEqual(r.resources, [{ _id: "b", n: 2 }]);
     assert.deepEqual(codes(r.meta.warnings), ["FIELD_IGNORED:_meta"]);
   });
+  test("FIELDS_RESERVED: a patch cannot add `_id` in a Collection whose composite key is at the top level", async () => {
+    const s = setup({ seed: {} });
+    s.provider.testing.seed("pairs", [{ a: 1, b: 2, x: 0 }], { key: { kind: "composite", paths: [["a"], ["b"]] } });
+    for (const patch of [{ type: "merge-patch" as const, doc: { _id: "zzz" } }, { type: "json-patch" as const, ops: [{ op: "add", path: "/_id", value: "zzz" }] }]) {
+      const r = failed(await s.exec({ operation: "patchById", collection: "pairs", id: "a=1&b=2", patch }), "INVALID_PATCH", "FIELDS_RESERVED");
+      assert.equal(r.meta.modifiedCount, 0);
+    }
+    assert.deepEqual(s.snapshot("pairs"), [{ a: 1, b: 2, x: 0 }]);
+  });
   test("design 7: beforeWrite receives the previous state", async () => {
     let previous: Resource | null = null;
     const ext: Extension = { name: "x", spec: "x", versions: ["0.1.0"], beforeWrite: (input) => ((previous = input.previous), { ...input.next, touched: true }) };

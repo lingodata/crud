@@ -271,6 +271,8 @@ describe("clone", () => {
     const p = okList(await s.exec({ operation: "clone", collection: "cities", id: "country=BR&city=SP", patch: { type: "merge-patch", doc: { city: "BH" } } }));
     assert.deepEqual(p.resources[0], { country: "BR", city: "BH", pop: 12 });
     failed(await s.exec({ operation: "clone", collection: "cities", id: "country=BR&city=SP" }), "CONFLICT", "RES_CONFLICT");
+    // FIELDS_RESERVED: the patch of a clone cannot add `_id` when the composite key is at the top level
+    failed(await s.exec({ operation: "clone", collection: "cities", id: "country=BR&city=SP", patch: { type: "merge-patch", doc: { city: "PA", _id: "z" } } }), "INVALID_PATCH", "FIELDS_RESERVED");
   });
   test("PARAM_PROJECTION_WRITE and minimal on clone", async () => {
     const { exec } = setup({ seed });

@@ -136,7 +136,7 @@ export async function clone(ctx: OpContext, sourceId: ResourceId, patch: PatchIn
     let next = patch === undefined ? copy : applyPatch(copy, patch);
     checkFieldNames(next, "INVALID_PATCH"); // D54
     next = dropReservedFields(next, ctx.server.extensions.handledFields, warnOf(ctx));
-    assertNoStrayId(next, key);
+    assertNoStrayId(next, key, patch === undefined ? "INVALID_INPUT" : "INVALID_PATCH"); // FIELDS_RESERVED
 
     // SUB_CLONE: the patch set the Resource ID when the copy's ID differs from the source's.
     const sourceCanonical = canonicalId(sourceId, key);

@@ -104,6 +104,13 @@ describe("replaceByQuery", () => {
     assert.deepEqual(r.resources.map((x) => [x.country, x.city, x.pop]), [["BR", "RJ", 0], ["BR", "SP", 0]]);
     assert.deepEqual(codes(r.meta.warnings), ["ID_IGNORED:country=AR&city=BA"]);
   });
+  test("FIELDS_RESERVED: patchByQuery cannot add `_id` in a Collection whose composite key is at the top level", async () => {
+    const s = setup({ seed: {} });
+    s.provider.testing.seed("pairs", [{ a: 1, b: 2, x: 0 }, { a: 1, b: 3, x: 0 }], { key: { kind: "composite", paths: [["a"], ["b"]] } });
+    const r = failed(await s.exec({ operation: "patchByQuery", collection: "pairs", query: sql("a = 1"), patch: { type: "merge-patch", doc: { _id: "zzz" } } }), "INVALID_PATCH", "FIELDS_RESERVED");
+    assert.equal(r.meta.modifiedCount, 0);
+    assert.deepEqual(s.snapshot("pairs"), [{ a: 1, b: 2, x: 0 }, { a: 1, b: 3, x: 0 }]);
+  });
   test("PARAM_EXPECT_MATCH on replaceByQuery", async () => {
     const { exec } = setup({ seed: seed() });
     failed(await exec({ operation: "replaceByQuery", collection: "items", query: odd, resource: {}, params: { expectMatch: 1 } }), "EXPECT_MISMATCH");

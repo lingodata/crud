@@ -4,7 +4,7 @@
 import { CrudError } from "../errors.ts";
 import { idOf, setKey } from "../ids.ts";
 import { assertKeyUnchanged, cloneValue } from "../patch.ts";
-import { checkFieldNames, dropReservedFields } from "../subject.ts";
+import { assertNoStrayId, checkFieldNames, dropReservedFields } from "../subject.ts";
 import type { Resource, ResourceId } from "../types.ts";
 import { atomicity, decideWriteMode } from "../write-policy.ts";
 import {
@@ -64,6 +64,7 @@ async function byQuery(ctx: OpContext, change: Change): Promise<Resource[]> {
           resource = applyPatch(current, change.patch);
           assertKeyUnchanged(current, resource, key); // PATCH_NO_ID
           checkFieldNames(resource, "INVALID_PATCH");
+          assertNoStrayId(resource, key, "INVALID_PATCH"); // FIELDS_RESERVED
           resource = dropReservedFields(resource, ctx.server.extensions.handledFields, warnOf(ctx));
         } else {
           resource = setKey(cloneValue(change.replacement), key, ids[i] as ResourceId); // REPLACE_QUERY_EACH: keeps each ID

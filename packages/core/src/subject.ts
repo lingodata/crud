@@ -60,10 +60,13 @@ export function keyIsTopLevel(key: KeySpec): boolean {
   return key.kind === "composite" && key.paths.every((path) => path[0] !== "_id");
 }
 
-/** FIELDS_RESERVED, ID_KEY: in a Collection whose composite key is at the top level, `_id` has no meaning. */
-export function assertNoStrayId(resource: Resource, key: KeySpec): void {
+/**
+ * FIELDS_RESERVED, ID_KEY: in a Collection whose composite key is at the top level, `_id` has no meaning. `code` is
+ * INVALID_INPUT for a Subject Resource and INVALID_PATCH for the result of a patch (as D54).
+ */
+export function assertNoStrayId(resource: Resource, key: KeySpec, code: "INVALID_INPUT" | "INVALID_PATCH" = "INVALID_INPUT"): void {
   if (keyIsTopLevel(key) && Object.hasOwn(resource, "_id")) {
-    throw new CrudError("INVALID_INPUT", "this Collection has a composite key at the top level: `_id` is reserved and cannot be sent", {
+    throw new CrudError(code, "this Collection has a composite key at the top level: `_id` is reserved and cannot be sent", {
       rule: "FIELDS_RESERVED",
     });
   }
