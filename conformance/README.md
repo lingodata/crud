@@ -31,13 +31,14 @@ This repository follows the family's **common vector format, version 1**, owned 
 }
 ```
 
-`error` is `{ rule, code, target?, data?, state? }`:
+`error` is `{ rule, code, target?, data?, state?, meta? }`:
 
 - `rule`: the rule code the failure is attributed to (the `rule` of the error the implementation raises).
 - `code`: the CRUD error code (`INVALID_INPUT`, `NOT_FOUND`, `CONFLICT`, ...). It replaces the `category` of the common format, which these vectors do not use.
 - `target`: the target of a `NOT_FOUND` error (`collection`, `resource`, ...). Compared only when listed.
 - `data`: a subset of the extra Problem Details members of the error (`unqueryCode`, `supported`, `warnings`, ...). Only the listed members are compared. `warnings` is compared like the Warnings of `meta` (section 4): as a multiset of `{ code, ...members }` objects.
 - `state`: the Collections after the failed case (same shape as `expect.state`, section 4), for cases that check that a failed write left nothing behind.
+- `meta` (engine cases): the `ResultMeta` of the failed operation, compared like `expect.meta` (section 4), for example `{ "modifiedCount": 0 }` (WRITE_MODIFIED_COUNT) or the `correlationId`. Not compared when omitted.
 
 Messages are never compared. `error.rule` and the rules in `rule` both count for coverage.
 
@@ -49,7 +50,14 @@ Messages are never compared. `error.rule` and the rules in `rule` both count for
 "fixtures": { "orders": [ { "type": "object", "value": { "_id": "a", "total": 10 } } ] }
 ```
 
-Each Collection slug maps to a list of Resources written in the host value description language. Collections not listed do not exist (unless the provider creates them implicitly).
+Each Collection slug maps to a list of Resources written in the host value description language. Collections not listed do not exist (unless the provider creates them implicitly). An empty list is a Collection that exists and is empty.
+
+What varies per Collection (the key, `atomic`, `idKinds`) is not part of `fixtures`: it is declared in `options.provider.collections` (section 6), and the fixtures of that Collection are then seeded under its key:
+
+```json
+"options": { "provider": { "collections": { "orders": { "key": ["store", "number"] } } } },
+"fixtures": { "orders": [ { "type": "object", "value": { "store": 12, "number": 345, "total": 99.9 } } ] }
+```
 
 ## 4. Results of `execute` (engine cases)
 
@@ -59,7 +67,7 @@ Each Collection slug maps to a list of Resources written in the host value descr
 - `meta`: the expected `ResultMeta` as plain JSON. It is compared as a **subset**: only the listed members are compared (`matchedCount`, `modifiedCount`, `upserted`, `nextCursor`, `hasNext`, `representation`, `specs`, `correlationId`, ...). Matcher objects are allowed as values. The exception is `warnings`:
   - when omitted, **no Warnings must be reported**;
   - when present, the reported Warnings must match exactly as a **multiset** of `{ code, ...members }` objects: the `message` is never compared, listed members are compared, unlisted members are ignored.
-- `state`: optional; the full state of the listed Collections after the case (`{ "orders": [<description>, ...] }`, Resources in the description language). Collections not listed are not compared. Resources of a Collection are compared ignoring order, unless `expect` also has `"ordered": true` (`{ "result": ..., "meta": ..., "state": ..., "ordered": true }`), which makes `state` order-sensitive; `error` accepts the same member for `error.state`.
+- `state`: optional; the full state of the listed Collections after the case (`{ "orders": [<description>, ...] }`, Resources in the description language). Collections not listed are not compared; `null` instead of a list means the Collection does not exist (`{ "orders": null }`). Resources of a Collection are compared ignoring order, unless `expect` also has `"ordered": true` (`{ "result": ..., "meta": ..., "state": ..., "ordered": true }`), which makes `state` order-sensitive; `error` accepts the same member for `error.state`.
 
 ## 5. Matchers
 
@@ -76,10 +84,13 @@ Matchers appear in `expect`, `error.data` and `meta`, at any depth. They are nev
 
 `options` of a case (all optional):
 
-- `clock`: the injected clock, an ISO 8601 instant string or epoch milliseconds. Every time the engine reads, such as the timestamp of generated UUIDv7 IDs, comes from it.
-- `ids`: a list of IDs the injected ID source hands out in order, for cases that need exact generated values. Without it, cases use matchers.
-- `provider`: capability options passed to `createMemoryProvider` (operators, pagination, sort, transactions, conditional writes, ID kinds, ...).
-- `server`: options passed to `createCrudServer`: `limits`, `customParams`, `specs`, ...
+- `clock`: the injected clock, an ISO 8601 instant string or epoch milliseconds. Every time the engine reads, such as the timestamp of generated UUIDv7 IDs, comes from it. Default: `2025-12-01T00:00:00Z`. The random source of the engine is deterministic too (bytes 1, 2, 3, ...), so a generated UUIDv7 is reproducible.
+- `ids`: a list of IDs the injected ID source (`generateId` of `createCrudServer`) hands out in order, for cases that need exact generated Resource IDs. Without it, cases use matchers (`uuidv7`). A case that needs more IDs than it lists fails. Correlation IDs never come from it.
+- `provider`: the options of `createMemoryProvider` as JSON (`transactions`, `count`, `offset`, `cursor`, `maxLimit`, `defaultLimit`, `clientIds`, `generator`, `idKinds`, `nativeTypes` as a list of ECSON tags, `implicitCollections`, `sortFields`, `sortNullsLowest`, `projection`, `lateWarnings`, `operators`, ...; see the README of `@crud-api/memory`). Two members differ from the JavaScript options:
+  - `collections`: `{ "<slug>": { key?, atomic?, idKinds? } }`, where `key` is written like the `key` of the pure operations (section 7): `"_id"` or a list of field path texts.
+  - `failWrites`: declarative, a list of `{ id, code, rule?, on? }`. The write of the Resource whose Resource ID text is `id` (in a primitive of kind `on`: `insert`, `replace` or `remove`; any kind when omitted) fails with a `CrudError` of that `code` and `rule`, as if the Data source refused it. Example: `[{ "id": "b", "code": "CONFLICT", "rule": "RES_CONFLICT" }]`.
+  Options that are functions (`nativeQuery`) cannot be written in JSON.
+- `server`: options passed to `createCrudServer`: `limits`, `customParams`, `specs`, `representations`, ...
 
 ## 7. Operations
 
@@ -126,7 +137,7 @@ The output of an operation is compared in one of two ways: **described** (a host
 
 | `op` | `input` | `expect` / `error` |
 |---|---|---|
-| `execute` | An `OperationRequest` as JSON: `{ operation, collection, id?, resources?, resource?, patch?, newId?, query?, params?, meta? }`. Resources and values inside it use the description language. | `{ result, meta, state? }` (section 4), or `error` (section 2). |
+| `execute` | An `OperationRequest` as JSON: `{ operation, collection, id?, resources?, resource?, patch?, newId?, query?, params?, meta? }`. `resources` (one Resource or a list) and `resource` use the description language. Everything else is plain JSON, passed as it is: `patch` (`{ "type": "json-patch", "ops": [...] }` or `{ "type": "merge-patch", "doc": {...} }`; a JSON Patch `value` or a Merge Patch member is never decoded, so an object with a `type` member stays that object), `query` (`{ format, text }`), `params` and `meta` (`accept`, `returnPreference`, `strict` as `{ "strict": true, "allow": [codes] }`, `require` as `{ "<spec>": "<range>" }`, `correlationId`). A fresh provider is created from `options.provider` and seeded with `fixtures` for every case. | `{ result, meta, state?, ordered? }` (section 4), or `error` (section 2) with the optional `meta`. The runner receives an `OperationResult`: `ok: false` is compared with `error`; a thrown exception is a failure of the case whatever it expects. |
 
 ## 8. Layout
 
