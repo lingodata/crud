@@ -181,8 +181,13 @@ const executeOp: OperationHandler = {
       if (expected === undefined) {
         throw new Error(`expected success, got ${failure.code} (rule ${String(failure.rule)}): ${failure.message}${cause}; meta ${JSON.stringify(result.meta)}`);
       }
-      compareState(provider, expected.state, expected.ordered === true, "error.state");
-      if (expected.meta !== undefined) compareMeta(result.meta, expected.meta);
+      try {
+        compareState(provider, expected.state, expected.ordered === true, "error.state");
+        if (expected.meta !== undefined) compareMeta(result.meta, expected.meta);
+      } catch (mismatch) {
+        // Rethrown without `code`, so that the runner shows this message instead of comparing it as the CrudError.
+        throw new Error(`${failure.code} (rule ${String(failure.rule)}) as expected, but ${mismatch instanceof Error ? mismatch.message : String(mismatch)}`);
+      }
       throw failure; // code, rule, target and data are compared by the runner (compareError)
     }
     const want = isRecord(testCase.expect) ? testCase.expect : {};
