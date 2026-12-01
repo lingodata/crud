@@ -3,6 +3,7 @@
 // can collect every input-dependent failure and Warning, apply the strict policy and only then write
 // (WRITE_ATOMIC_STRICT, PARAM_EXPECT_MATCH, META_WARN_PREFERENCE).
 
+import type { Codec } from "@ecson/core";
 import type { Filter, Operator } from "@unquery/core";
 import type { IdKind, KeySpec, Page, Projection, Resource, ResourceId, SortKey } from "./types.ts";
 import type { Warning } from "./warnings.ts";
@@ -56,10 +57,17 @@ export interface Ctx {
 export interface PrepareCtx extends Ctx {
   /** Warnings that depend only on the input, such as TYPE_DOWNGRADED (REPR_DOWNGRADE). */
   warn(warning: Warning): void;
+  /**
+   * The ECSON codec of the Server (design 6.4): the types of the enabled extensions, for sorting (`compareResources`),
+   * composite keys (`idOf`, `setKey`) and ECSON tags. The core always passes it; absent, the core type set applies.
+   */
+  readonly codec?: Codec;
 }
 
 export interface ExecCtx extends Ctx {
   warn(warning: Warning): void;
+  /** As `PrepareCtx.codec`. */
+  readonly codec?: Codec;
 }
 
 export type PrimitiveRequest =

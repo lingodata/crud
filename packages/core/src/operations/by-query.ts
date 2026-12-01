@@ -15,6 +15,7 @@ import {
   inWriteScope,
   unit,
   warnOf,
+  withCodec,
   type OpContext,
   type PatchInput,
   type ParsedQuery,
@@ -48,7 +49,7 @@ async function byQuery(ctx: OpContext, change: Change): Promise<Resource[]> {
       checkStrict(ctx);
       return []; // RES_NO_RESULTS: nothing modified, Modified Count 0
     }
-    const ids = matched.map((r) => idOf(r, key) as ResourceId);
+    const ids = matched.map((r) => idOf(r, key, withCodec(ctx)) as ResourceId);
 
     let units: WriteUnit[];
     if (change.kind === "delete") {
@@ -69,7 +70,7 @@ async function byQuery(ctx: OpContext, change: Change): Promise<Resource[]> {
           // FIELDS_RESERVED_UNSUPPORTED: each Field reported once for the operation, not per matched Resource
           resource = dropReservedChanges(current, resource, ctx.server.extensions.handledFields, warnOf(ctx), reported);
         } else {
-          resource = setKey(cloneValue(change.replacement), key, ids[i] as ResourceId); // REPLACE_QUERY_EACH: keeps each ID
+          resource = setKey(cloneValue(change.replacement), key, ids[i] as ResourceId, withCodec(ctx)); // REPLACE_QUERY_EACH: keeps each ID
         }
         resource = await ctx.server.extensions.beforeWrite({ operation, collection: ctx.info.slug, previous: current, next: resource }, { warn: warnOf(ctx) });
         next.push(resource);

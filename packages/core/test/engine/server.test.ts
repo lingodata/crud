@@ -2,7 +2,10 @@ import { assert, harness } from "../../../../test-support/harness.ts";
 import { createMemoryProvider } from "../../../memory/src/index.ts";
 import type { Extension } from "../../src/extensions.ts";
 import { createCrudServer } from "../../src/server.ts";
-import { counterRandom, NOW, ok, okList, setup } from "./helpers.ts";
+import { createCodec } from "@ecson/core";
+import { references, Rel } from "@ecson/references";
+import { formatCompositeId } from "../../src/ids.ts";
+import { counterRandom, failed, NOW, ok, okList, setup } from "./helpers.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -105,5 +108,59 @@ describe("defaults", () => {
     const server = createCrudServer({ provider: createMemoryProvider(), clock: () => NOW, random: counterRandom() });
     const result = await server.execute({ operation: "get", collection: "missing", id: "x" });
     assert.equal(result.ok, false);
+  });
+});
+
+describe("design 6.4: the Server's ECSON codec (D75)", () => {
+  const codec = createCodec({ types: [references] });
+  const a = new Rel({ collection: "users", id: "a" });
+  const b = new Rel({ collection: "users", id: "b" });
+  const seed = { items: [{ _id: "x", owner: b }, { _id: "y", owner: new Set([1]) }, { _id: "z", owner: a }] };
+
+  test("defaults to the core type set and is exposed on the server", () => {
+    assert.deepEqual(setup().server.codec.tags, createCodec().tags);
+    assert.equal(setup({ server: { codec } }).server.codec, codec);
+  });
+  test("SORTING_TYPES: the provider sorts a Rel Field by its tag $rel with the Server's codec", async () => {
+    const withCodec = setup({ seed, server: { codec } });
+    const sorted = okList(await withCodec.exec({ operation: "list", collection: "items", params: { sort: "owner" } }));
+    assert.deepEqual(sorted.resources.map((r) => r._id), ["z", "x", "y"]); // $rel < $set
+    // without it a Rel is outside the core ECSON model and sorts after every ECSON type
+    const core = setup({ seed });
+    const plain = okList(await core.exec({ operation: "list", collection: "items", params: { sort: "owner" } }));
+    assert.equal(plain.resources[0]?._id, "y");
+  });
+  test("SUB_SEARCH_QUERY: ECSON values of a Search Query are read with the Server's codec; an evaluator without it refuses them", async () => {
+    const holdsRel = (value: unknown): boolean =>
+      value instanceof Rel || (typeof value === "object" && value !== null && Object.values(value).some(holdsRel));
+    for (const [options, expected] of [[{ codec }, true], [{}, false]] as const) {
+      const s = setup({ seed, server: options });
+      let filter: unknown;
+      const prepare = s.provider.prepare.bind(s.provider);
+      s.provider.prepare = (request, ctx) => {
+        if (request.kind === "find") filter = request.filter;
+        return prepare(request, ctx);
+      };
+      const r = await s.exec({ operation: "list", collection: "items", query: { format: "application/vnd.unquery+json", text: '{"owner":{"$rel":{"collection":"users","id":"a"}}}' } });
+      assert.equal(holdsRel(filter), expected);
+      // The UnQuery evaluator of the memory provider has no codec: a Rel operand is refused, never approximated
+      // (JSON_OPERANDS_IN_MODEL); without the codec the operand is an UnknownTag, which it accepts.
+      if (expected) assert.equal(failed(r, "INVALID_INPUT").error.data.unqueryCode, "JSON_OPERANDS_IN_MODEL");
+      else ok(r);
+    }
+  });
+  test("ID_COMP_KEY_URLENCODED: a composite key holding a Rel is written, read and conflicts with the Server's codec", async () => {
+    const s = setup({ seed: {}, server: { codec } });
+    const key = { kind: "composite" as const, paths: [["country"], ["owner"]] };
+    s.provider.testing.seed("grants", [], { key });
+    const created = okList(await s.exec({ operation: "create", collection: "grants", resources: { country: "BR", owner: a, n: 1 } }));
+    assert.ok(created.resources[0]?.owner instanceof Rel);
+    const id = formatCompositeId(["BR", a], key.paths, { codec });
+    const got = ok(await s.exec({ operation: "get", collection: "grants", id }));
+    assert.equal((got.resources as { n: number }).n, 1);
+    failed(await s.exec({ operation: "create", collection: "grants", resources: { country: "BR", owner: a } }), "CONFLICT", "RES_CONFLICT");
+    const patched = okList(await s.exec({ operation: "patchById", collection: "grants", id, patch: { type: "merge-patch", doc: { n: 2 } } }));
+    assert.equal(patched.resources[0]?.n, 2);
+    assert.ok(patched.resources[0]?.owner instanceof Rel);
   });
 });

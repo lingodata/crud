@@ -1,4 +1,5 @@
 // The engine: `createCrudServer` (design 4, 6.10, 7).
+import { createCodec, type Codec } from "@ecson/core";
 import type { Limits } from "@unquery/core";
 import { ExtensionRegistry, type Extension } from "./extensions.ts";
 import { createUuidV7 } from "./ids.ts";
@@ -33,6 +34,12 @@ export interface CrudServerOptions {
   customParams?: readonly string[];
   /** Receives the original of every INTERNAL error, which never reaches the Client (design 6.9). */
   onError?: (error: unknown) => void;
+  /**
+   * The ECSON codec of the Server (design 6.4): the type sets of the enabled extensions (such as `@ecson/references`
+   * for `Rel`), used for sorting, composite keys, Search Queries and passed to the provider. Default `createCodec()`,
+   * the core type set (D75).
+   */
+  codec?: Codec;
 }
 
 /** What the Server declares: specifications and versions (META_CRUD_SPECS) and enabled extensions. */
@@ -45,6 +52,8 @@ export interface CrudServer {
   readonly description: ServerDescription;
   /** The system storage of design 6.10, or null when there is none. */
   readonly system: Provider | null;
+  /** The ECSON codec of the Server (design 6.4). */
+  readonly codec: Codec;
   /** Runs one operation; failures are results (`ok: false`), never thrown. */
   execute(request: OperationRequest): Promise<OperationResult>;
 }
@@ -98,6 +107,7 @@ export function createCrudServer(options: CrudServerOptions): CrudServer {
       return bytes;
     });
   const newUuid = createUuidV7(clock, random); // ID_UUID
+  const codec = options.codec ?? createCodec(); // design 6.4: later phases build it from the enabled extensions
   const state: ServerState = {
     provider,
     extensions,
@@ -110,6 +120,7 @@ export function createCrudServer(options: CrudServerOptions): CrudServer {
     newId: options.generateId ?? newUuid,
     authorize: options.authorize,
     onError: options.onError,
+    codec,
   };
   const description: ServerDescription = Object.freeze({
     specs: Object.freeze(Object.fromEntries(Object.entries(specs).map(([name, versions]) => [name, Object.freeze([...versions])]))),
@@ -118,6 +129,7 @@ export function createCrudServer(options: CrudServerOptions): CrudServer {
   return Object.freeze({
     description,
     system,
+    codec,
     execute: (request: OperationRequest) => executeOperation(state, defaults, request),
   });
 }

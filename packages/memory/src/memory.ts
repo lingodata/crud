@@ -29,6 +29,7 @@ import {
   type TestHarness,
   type Warning,
 } from "@crud-api/core";
+import type { Codec } from "@ecson/core";
 import { createMatcher, evaluatorOperators, UnQueryError, type Filter, type Operator } from "@unquery/core";
 import { downgrade } from "./downgrade.ts";
 
@@ -180,6 +181,9 @@ function mapped<T>(fn: () => T): T {
   }
 }
 
+/** The Server's ECSON codec from the primitive's context (design 6.4); absent, the core type set applies. */
+const codecOf = (ctx: PrepareCtx | ExecCtx): { codec?: Codec } => (ctx.codec !== undefined ? { codec: ctx.codec } : {});
+
 const DEFAULT_KINDS: readonly IdKind[] = Object.freeze(["uuid-hex", "uuid-base64url", "slug"] as IdKind[]);
 
 function positiveInteger(value: number | undefined, name: string): number | undefined {
@@ -300,8 +304,8 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
   function downgraded(resources: readonly Resource[], key: KeySpec, ctx: PrepareCtx): { resources: Resource[]; warnings: Warning[] } {
     const warnings: Warning[] = [];
     const out = resources.map((resource) => {
-      const result = downgrade(resource, nativeTypes);
-      const id = idOf(result.resource, key);
+      const result = downgrade(resource, nativeTypes, ctx.codec);
+      const id = idOf(result.resource, key, codecOf(ctx));
       for (const field of result.fields) {
         const warning: Warning = { code: "TYPE_DOWNGRADED", message: `${field} has no native type here: stored in its plain JSON form`, field };
         if (id !== undefined) warning.id = id;
@@ -324,7 +328,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         return Object.freeze(base);
       case "insert": {
         for (const resource of request.resources) {
-          if (idOf(resource, request.key) !== undefined) continue;
+          if (idOf(resource, request.key, codecOf(ctx)) !== undefined) continue;
           // ID_UUID: with `generator: "core"` the core sends every ID; the provider only generates `_id` keys.
           if (generator === "core") throw new TypeError("insert: a Resource has no Resource ID and the core generates IDs (generator: core)");
           if (request.key.kind !== "id") throw new TypeError("insert: the provider cannot generate a composite key");
@@ -333,7 +337,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
       }
       case "replace": {
         if (request.ifVersion !== undefined) throw new CrudError("UNSUPPORTED", "conditional writes are not supported (capabilities.conditionalWrite)");
-        const own = idOf(request.resource, request.key);
+        const own = idOf(request.resource, request.key, codecOf(ctx));
         if (own !== undefined && own !== request.id) throw new TypeError(`replace: the Resource ID ${own} differs from the target ${request.id}`);
         return Object.freeze({ ...base, ...downgraded([request.resource], request.key, ctx) });
       }
@@ -354,7 +358,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         const plan = p.find as FindPlan;
         let docs = [...storeOf(target, request.collection, request.key, false).docs.values()];
         if (plan.matcher !== null) docs = docs.filter(plan.matcher);
-        if (request.sort.length > 0) docs.sort(compareResources(request.sort)); // stable: insertion order on ties
+        if (request.sort.length > 0) docs.sort(compareResources(request.sort, codecOf(ctx))); // stable: insertion order on ties
         const total = docs.length;
         const end = plan.limit === null ? total : Math.min(total, plan.offset + plan.limit);
         const resources = docs.slice(plan.offset, end).map((doc) => project(doc, request));
@@ -377,15 +381,15 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         const taken = new Set<ResourceId>();
         const rows: [ResourceId, Resource][] = [];
         // Generated IDs never take an ID a Resource of the same request brings, nor one generated before.
-        const reserved = new Set((p.resources ?? []).map((r) => idOf(r, request.key)).filter((id) => id !== undefined));
+        const reserved = new Set((p.resources ?? []).map((r) => idOf(r, request.key, codecOf(ctx))).filter((id) => id !== undefined));
         // All-or-nothing within the primitive: IDs, conflicts and simulated failures checked before writing any.
         for (const prepared of p.resources ?? []) {
-          let id = idOf(prepared, request.key);
+          let id = idOf(prepared, request.key, codecOf(ctx));
           let resource = prepared;
           if (id === undefined) {
             id = generateId(store, reserved);
             reserved.add(id);
-            resource = setKey(prepared, request.key, id);
+            resource = setKey(prepared, request.key, id, codecOf(ctx));
           }
           // RES_CONFLICT: an ID already stored, or twice in the request.
           if (store.docs.has(id) || taken.has(id)) throw new CrudError("CONFLICT", `a Resource with the ID ${id} already exists`, { rule: "RES_CONFLICT", data: { id } });
@@ -403,7 +407,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
           throw new CrudError("NOT_FOUND", `the Resource ${request.id} does not exist`, { target: "resource", rule: "RES_MATCHING_REQUIRED" });
         }
         const prepared = (p.resources as readonly Resource[])[0] as Resource;
-        const resource = idOf(prepared, request.key) === undefined ? setKey(prepared, request.key, request.id) : prepared;
+        const resource = idOf(prepared, request.key, codecOf(ctx)) === undefined ? setKey(prepared, request.key, request.id, codecOf(ctx)) : prepared;
         fail(request, resource);
         store.docs.set(request.id, cloneValue(resource)); // keeps the Resource's position in the Collection
         if (lateWarnings) for (const warning of p.warnings) ctx.warn(warning);

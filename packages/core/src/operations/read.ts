@@ -2,7 +2,7 @@
 import { applyProjection } from "../projection.ts";
 import type { PrimitiveResult } from "../provider.ts";
 import type { Page, Resource, ResourceId } from "../types.ts";
-import { checkStrict, notFound, prepare, read, warnOf, type OpContext } from "./context.ts";
+import { checkStrict, execCtx, notFound, prepare, read, warnOf, type OpContext } from "./context.ts";
 
 function asFind(result: PrimitiveResult): Extract<PrimitiveResult, { kind: "find" | "findByIds" }> {
   if (result.kind !== "find" && result.kind !== "findByIds") throw new Error(`the provider answered a read with a ${result.kind} result`);
@@ -24,7 +24,7 @@ async function finish(ctx: OpContext, resources: Resource[]): Promise<Resource[]
 export async function get(ctx: OpContext, id: ResourceId): Promise<Resource> {
   const prepared = prepare(ctx, { kind: "findByIds", collection: ctx.info.slug, key: ctx.info.key, ids: [id], projection: pushdown(ctx) });
   checkStrict(ctx); // step 11: Warnings so far fail under the strict preference
-  const result = asFind(await ctx.io.execute(prepared, { warn: warnOf(ctx) }));
+  const result = asFind(await ctx.io.execute(prepared, execCtx(ctx)));
   const found = result.resources[0];
   if (found === undefined) throw notFound(id);
   const [resource] = await finish(ctx, [found]);
@@ -59,7 +59,7 @@ export async function list(ctx: OpContext): Promise<Resource[]> {
   const asked: Page = probe ? { ...page, limit: (page.limit as number) + 1 } : page;
   const prepared = prepare(ctx, request(asked, count));
   checkStrict(ctx); // step 11: Warnings so far fail under the strict preference
-  const result = asFind(await ctx.io.execute(prepared, { warn: warnOf(ctx) }));
+  const result = asFind(await ctx.io.execute(prepared, execCtx(ctx)));
   if (result.kind !== "find") throw new Error("the provider answered a find with a findByIds result");
   let resources = result.resources;
   if (count && result.matchedCount !== undefined) ctx.counters.matchedCount = result.matchedCount; // META_MATCHED_COUNT

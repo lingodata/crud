@@ -1,5 +1,6 @@
 // What every operation shares: the state of the server, the context of one operation and the I/O helpers that
 // compose provider primitives (design 6.7) under the write policy (design 6.8).
+import type { Codec } from "@ecson/core";
 import type { Filter, Limits } from "@unquery/core";
 import { CrudError } from "../errors.ts";
 import type { ExtensionRegistry } from "../extensions.ts";
@@ -28,6 +29,8 @@ export interface ServerState {
   readonly newId: () => ResourceId;
   readonly authorize: ((request: OperationRequest) => boolean | Promise<boolean>) | undefined;
   readonly onError: ((error: unknown) => void) | undefined;
+  /** The ECSON codec of the Server (design 6.4, D75): sorting, composite keys, Search Queries, provider contexts. */
+  readonly codec: Codec;
 }
 
 /** The primitives the engine calls: the provider itself, or the `ProviderTx` of a transaction. */
@@ -84,18 +87,22 @@ export interface OpContext {
 
 export const warnOf = (ctx: OpContext) => (warning: Warning): void => ctx.sink.warn(warning);
 
-const prepareCtx = (ctx: OpContext): PrepareCtx => ({ warn: warnOf(ctx) });
-const SILENT: PrepareCtx = { warn: () => {} };
+/** The codec option of the ID and sorting functions (D75). */
+export const withCodec = (ctx: OpContext): { readonly codec: Codec } => ({ codec: ctx.server.codec });
+
+/** The context of a provider primitive: the operation's Warning sink and the Server's codec. */
+export const execCtx = (ctx: OpContext): ExecCtx & PrepareCtx => ({ warn: warnOf(ctx), codec: ctx.server.codec });
+const silent = (ctx: OpContext): PrepareCtx => ({ warn: () => {}, codec: ctx.server.codec });
 
 /** Prepares one primitive with the current I/O, collecting its Warnings. */
 export function prepare(ctx: OpContext, request: PrimitiveRequest): Prepared {
-  return ctx.io.prepare(request, prepareCtx(ctx));
+  return ctx.io.prepare(request, execCtx(ctx));
 }
 
 /** Prepares and executes a read (reads write nothing, so they may run before the strict policy of the writes). */
 export async function read(ctx: OpContext, request: PrimitiveRequest): Promise<PrimitiveResult> {
   const prepared = prepare(ctx, request);
-  return ctx.io.execute(prepared, { warn: warnOf(ctx) });
+  return ctx.io.execute(prepared, execCtx(ctx));
 }
 
 function expectKind<K extends PrimitiveResult["kind"]>(result: PrimitiveResult, kind: K): Extract<PrimitiveResult, { kind: K }> {
@@ -110,15 +117,15 @@ export async function readByIds(ctx: OpContext, ids: readonly ResourceId[]): Pro
   const key = ctx.info.key;
   const result = expectKind(await read(ctx, { kind: "findByIds", collection: ctx.info.slug, key, ids, projection: null }), "findByIds");
   for (const resource of result.resources) {
-    const id = idOf(resource, key);
-    if (id !== undefined) found.set(canonicalId(id, key), resource);
+    const id = idOf(resource, key, withCodec(ctx));
+    if (id !== undefined) found.set(canonicalId(id, key, withCodec(ctx)), resource);
   }
   return found;
 }
 
 /** One Resource by ID, or null (RES_MATCHING_REQUIRED is the caller's). */
 export async function readOne(ctx: OpContext, id: ResourceId): Promise<Resource | null> {
-  return (await readByIds(ctx, [id])).get(canonicalId(id, ctx.info.key)) ?? null;
+  return (await readByIds(ctx, [id])).get(canonicalId(id, ctx.info.key, withCodec(ctx))) ?? null;
 }
 
 export function notFound(id: ResourceId): CrudError {
@@ -142,8 +149,8 @@ export async function findAll(ctx: OpContext, query: ParsedQuery): Promise<Resou
   const collect = (resources: readonly Resource[]): number => {
     let added = 0;
     for (const resource of resources) {
-      const id = idOf(resource, key);
-      const canonical = id === undefined ? undefined : canonicalId(id, key);
+      const id = idOf(resource, key, withCodec(ctx));
+      const canonical = id === undefined ? undefined : canonicalId(id, key, withCodec(ctx));
       if (canonical !== undefined && seen.has(canonical)) continue;
       if (canonical !== undefined) seen.add(canonical);
       matched.push(resource);
@@ -253,9 +260,9 @@ export async function executeWrites(ctx: OpContext, units: readonly WriteUnit[],
   for (const u of units) {
     // `prepare` is pure, so preparing again with the transaction's primitives gives the same result; its Warnings
     // were already collected (D52).
-    const prepared = u.preparedBy === io ? u.prepared : io.prepare(u.request, SILENT);
+    const prepared = u.preparedBy === io ? u.prepared : io.prepare(u.request, silent(ctx));
     try {
-      const result = await io.execute(prepared, { warn: warnOf(ctx) });
+      const result = await io.execute(prepared, execCtx(ctx));
       ctx.counters.modifiedCount = (ctx.counters.modifiedCount ?? 0) + modifiedBy(result);
       outcomes.push({ unit: u, result });
     } catch (error) {

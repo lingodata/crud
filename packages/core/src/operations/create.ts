@@ -18,6 +18,7 @@ import {
   undoImplicitCollection,
   unit,
   warnOf,
+  withCodec,
   type OpContext,
   type PatchInput,
   type WriteOutcome,
@@ -40,17 +41,17 @@ function written(outcomes: readonly WriteOutcome[]): Resource[] {
 function inSubjectOrder(ctx: OpContext, ids: readonly (ResourceId | undefined)[], results: Resource[]): Resource[] {
   const key = ctx.info.key;
   const canonical = (r: Resource): ResourceId | undefined => {
-    const id = idOf(r, key);
-    return id === undefined ? undefined : canonicalId(id, key);
+    const id = idOf(r, key, withCodec(ctx));
+    return id === undefined ? undefined : canonicalId(id, key, withCodec(ctx));
   };
   if (ids.length === results.length && ids.every((id) => id !== undefined)) {
     const byId = new Map(results.map((r) => [canonical(r), r] as const));
-    const ordered = ids.map((id) => byId.get(canonicalId(id as ResourceId, key)));
+    const ordered = ids.map((id) => byId.get(canonicalId(id as ResourceId, key, withCodec(ctx))));
     if (ordered.every((r) => r !== undefined)) return ordered as Resource[];
   }
   const differs = results.some((r, i) => {
     const expected = ids[i];
-    return expected !== undefined && canonical(r) !== canonicalId(expected, key);
+    return expected !== undefined && canonical(r) !== canonicalId(expected, key, withCodec(ctx));
   });
   if (differs) ctx.sink.warn({ code: "ORDER_NOT_PRESERVED", message: "the provider returned the Resources in another order than the Subject" });
   return results;
@@ -78,9 +79,9 @@ export async function create(ctx: OpContext, subject: readonly Resource[]): Prom
   for (const original of subject) {
     let resource = original;
     if (key.kind === "id" && (!Object.hasOwn(resource, "_id") || resource._id === undefined)) {
-      if (ctx.caps.ids.generator === "core") resource = setKey(resource, key, ctx.server.newId()); // ID_UUID
+      if (ctx.caps.ids.generator === "core") resource = setKey(resource, key, ctx.server.newId(), withCodec(ctx)); // ID_UUID
     } else {
-      const id = idOf(resource, key);
+      const id = idOf(resource, key, withCodec(ctx));
       if (id !== undefined) clientIds.push(id);
     }
     resource = await ctx.server.extensions.beforeWrite(
@@ -89,19 +90,19 @@ export async function create(ctx: OpContext, subject: readonly Resource[]): Prom
     );
     resources.push(resource);
   }
-  const ids = resources.map((r) => idOf(r, key));
+  const ids = resources.map((r) => idOf(r, key, withCodec(ctx)));
 
   // RES_CONFLICT: duplicates inside the Subject, then IDs that already exist, before anything is written.
   const seen = new Set<ResourceId>();
   for (const id of ids) {
     if (id === undefined) continue;
-    const canonical = canonicalId(id, key);
+    const canonical = canonicalId(id, key, withCodec(ctx));
     if (seen.has(canonical)) throw conflict(id);
     seen.add(canonical);
   }
   if (!ctx.pendingCreate && clientIds.length > 0) {
     const existing = await readByIds(ctx, clientIds);
-    const first = clientIds.find((id) => existing.has(canonicalId(id, key)));
+    const first = clientIds.find((id) => existing.has(canonicalId(id, key, withCodec(ctx))));
     if (first !== undefined) throw conflict(first);
   }
 
@@ -149,29 +150,29 @@ export async function clone(ctx: OpContext, sourceId: ResourceId, patch: PatchIn
     assertNoStrayId(next, key, patch === undefined ? "INVALID_INPUT" : "INVALID_PATCH"); // FIELDS_RESERVED
 
     // SUB_CLONE: the patch set the Resource ID when the copy's ID differs from the source's.
-    const sourceCanonical = canonicalId(sourceId, key);
+    const sourceCanonical = canonicalId(sourceId, key, withCodec(ctx));
     let patchId: unknown;
     if (key.kind === "id") {
       if (Object.hasOwn(next, "_id") && !valuesEqual(next._id, source._id)) patchId = next._id;
     } else {
-      const id = idOf(next, key);
-      if (id !== undefined && canonicalId(id, key) !== sourceCanonical) patchId = id;
+      const id = idOf(next, key, withCodec(ctx));
+      if (id !== undefined && canonicalId(id, key, withCodec(ctx)) !== sourceCanonical) patchId = id;
     }
     if (patchId !== undefined && newId !== undefined) {
-      const same = typeof patchId === "string" && canonicalId(patchId, key) === canonicalId(newId, key);
+      const same = typeof patchId === "string" && canonicalId(patchId, key, withCodec(ctx)) === canonicalId(newId, key, withCodec(ctx));
       if (!same) throw new CrudError("INVALID_INPUT", "the Resource ID of the copy was sent twice with different values", { rule: "SUB_CLONE" });
     }
     const clientId = patchId ?? newId;
     if (clientId !== undefined) {
       assertClientId(clientId, ctx.info, ctx.caps); // RES_NO_IDS
-      next = setKey(next, key, clientId as ResourceId);
+      next = setKey(next, key, clientId as ResourceId, withCodec(ctx));
     } else if (key.kind === "id") {
       // RES_CLONE: a new Resource ID, generated as in `create`.
-      next = ctx.caps.ids.generator === "core" ? setKey(next, key, ctx.server.newId()) : stripKey(next, key);
+      next = ctx.caps.ids.generator === "core" ? setKey(next, key, ctx.server.newId(), withCodec(ctx)) : stripKey(next, key);
     } // D55: a composite key cannot be generated; the copy keeps the source's key and fails with CONFLICT below.
 
     next = await ctx.server.extensions.beforeWrite({ operation: "clone", collection: ctx.info.slug, previous: null, next }, { warn: warnOf(ctx) });
-    const id = idOf(next, key);
+    const id = idOf(next, key, withCodec(ctx));
     if (id !== undefined && (await readOne(ctx, id)) !== null) throw conflict(id); // RES_CONFLICT
     const units = [unit(ctx, { kind: "insert", collection: ctx.info.slug, key, resources: [next] }, [id])];
     checkStrict(ctx);

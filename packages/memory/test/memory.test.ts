@@ -1,6 +1,7 @@
 import { assert, harness } from "../../../test-support/harness.ts";
 import { CrudError, ID_KEY, OPERATIONS, type KeySpec, type Page, type PrimitiveRequest, type PrimitiveResult, type Resource, type Warning } from "@crud-api/core";
-import { decode, UnknownTag } from "@ecson/core";
+import { createCodec, decode, UnknownTag } from "@ecson/core";
+import { references, Rel } from "@ecson/references";
 import { evaluatorOperators, parseJsonFilter, type Filter } from "@unquery/core";
 import { conformance, createMemoryProvider, isSystemCollection, type MemoryOptions, type MemoryProvider } from "../src/index.ts";
 
@@ -498,6 +499,21 @@ describe("REPR_DOWNGRADE (nativeTypes, TYPE_DOWNGRADED)", () => {
     assert.ok(stored.when instanceof Date);
     assert.deepEqual(stored.deep, { tags: ["x"] });
     assert.deepEqual(stored.list, ["/x/g", "/y/"]);
+  });
+
+  test("the Server's codec in the context (design 6.4): a Rel has its tag $rel, so it is downgraded when not native", async () => {
+    const codec = createCodec({ types: [references] });
+    const rel = new Rel({ collection: "users", id: "u1" });
+    const p = createMemoryProvider({ nativeTypes: ["$date"], collections: { items: {} } });
+    const ctx = { ...sink(), codec };
+    await p.execute(p.prepare(insert("items", [{ _id: "a", owner: rel }]), ctx), ctx);
+    assert.deepEqual(ctx.warnings.map((w) => [w.code, w.field]), [["TYPE_DOWNGRADED", "owner"]]);
+    assert.deepEqual(p.testing.snapshot("items"), [{ _id: "a", owner: codec.toPlain(rel) }]);
+    const native = createMemoryProvider({ nativeTypes: ["$rel"], collections: { items: {} } });
+    const quiet = { ...sink(), codec };
+    await native.execute(native.prepare(insert("items", [{ _id: "a", owner: rel }]), quiet), quiet);
+    assert.deepEqual(quiet.warnings, []);
+    assert.ok(native.testing.snapshot("items")?.[0]?.owner instanceof Rel);
   });
 
   test("Field names needing quotes are formatted with the UnQuery path syntax", () => {

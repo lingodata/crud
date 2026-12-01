@@ -198,11 +198,12 @@ type Subject =
 function checkSubject(ctx: OpContext): Subject {
   const { request, info } = ctx;
   const key = info.key;
+  const opts = { codec: ctx.server.codec }; // design 6.4: composite keys may hold extension types (D75)
   switch (ctx.operation) {
     case "get":
     case "deleteById":
-      assertSubjectId(request.id, key);
-      return { kind: "id", id: canonicalId(request.id, key) };
+      assertSubjectId(request.id, key, opts);
+      return { kind: "id", id: canonicalId(request.id, key, opts) };
     case "create": {
       const input = request.resources;
       // SUB_RESOURCES_CREATE: one Resource or a list.
@@ -211,22 +212,22 @@ function checkSubject(ctx: OpContext): Subject {
       for (const resource of resources) {
         if (key.kind === "id") {
           if (keyPresent(resource, key)) assertClientId(resource._id, info, ctx.caps); // SUB_WITH_IDS, RES_NO_IDS
-        } else if (idOf(resource, key) === undefined) {
+        } else if (idOf(resource, key, opts) === undefined) {
           throw new CrudError("INVALID_INPUT", "every Field of the composite key must have a value", { rule: "ID_COMP_KEY" });
         }
       }
       return { kind: "create", resources };
     }
     case "clone": {
-      assertSubjectId(request.id, key);
+      assertSubjectId(request.id, key, opts);
       const patch = checkPatch(request.patch, false);
-      if (request.newId !== undefined) assertSubjectId(request.newId, key);
-      const newId = request.newId === undefined ? undefined : canonicalId(request.newId, key);
-      return { kind: "clone", id: canonicalId(request.id, key), patch, newId };
+      if (request.newId !== undefined) assertSubjectId(request.newId, key, opts);
+      const newId = request.newId === undefined ? undefined : canonicalId(request.newId, key, opts);
+      return { kind: "clone", id: canonicalId(request.id, key, opts), patch, newId };
     }
     case "patchById":
-      assertSubjectId(request.id, key);
-      return { kind: "patch", id: canonicalId(request.id, key), patch: checkPatch(request.patch, true) as PatchInput };
+      assertSubjectId(request.id, key, opts);
+      return { kind: "patch", id: canonicalId(request.id, key, opts), patch: checkPatch(request.patch, true) as PatchInput };
     case "patchByQuery":
       return { kind: "patch", patch: checkPatch(request.patch, true) as PatchInput };
     case "replaceById": {
@@ -235,26 +236,26 @@ function checkSubject(ctx: OpContext): Subject {
       if (key.kind === "id" && keyPresent(resource, key) && typeof resource._id !== "string") {
         throw new CrudError("INVALID_INPUT", "`_id` must be a Resource ID", { rule: "ID_SLUG" });
       }
-      const inside = idOf(resource, key);
+      const inside = idOf(resource, key, opts);
       if (inside === undefined && keyPresent(resource, key)) {
         throw new CrudError("INVALID_INPUT", "the replacement has only part of the composite key", { rule: "SUB_ID_REPLACE" });
       }
-      if (inside !== undefined) assertSubjectId(inside, key);
-      if (request.id !== undefined) assertSubjectId(request.id, key);
-      if (inside !== undefined && request.id !== undefined && canonicalId(inside, key) !== canonicalId(request.id, key)) {
+      if (inside !== undefined) assertSubjectId(inside, key, opts);
+      if (request.id !== undefined) assertSubjectId(request.id, key, opts);
+      if (inside !== undefined && request.id !== undefined && canonicalId(inside, key, opts) !== canonicalId(request.id, key, opts)) {
         throw new CrudError("INVALID_INPUT", `the replacement has the Resource ID ${inside}, the Subject ${request.id}`, { rule: "SUB_ID_REPLACE" });
       }
       const given = request.id ?? inside;
       if (given === undefined) throw new CrudError("INVALID_INPUT", "the Subject needs the Resource ID of the Resource to replace", { rule: "SUB_ID_REPLACE" });
-      const id = canonicalId(given, key);
-      if (inside === undefined) resource = setKey(resource, key, id);
+      const id = canonicalId(given, key, opts);
+      if (inside === undefined) resource = setKey(resource, key, id, opts);
       return { kind: "replace", id, resource };
     }
     case "replaceByQuery": {
       let resource = checkResource(ctx, request.resource, "SUB_RESOURCE_REPLACE");
       if (keyPresent(resource, key)) {
         // SUB_NO_ID: the Resource ID of the replacement is ignored, with ID_IGNORED (reported once, D61).
-        const id = idOf(resource, key) ?? (key.kind === "id" ? String(resource._id) : "");
+        const id = idOf(resource, key, opts) ?? (key.kind === "id" ? String(resource._id) : "");
         resource = stripKey(resource, key);
         ctx.sink.warn({ code: "ID_IGNORED", message: "the Resource ID of the replacement was ignored: each matched Resource keeps its own", id });
       }
@@ -277,7 +278,8 @@ function parseQuery(ctx: OpContext, format: string | undefined): ParsedQuery | n
   const chosen = format as string;
   if (chosen === UNQUERY_JSON || chosen === UNQUERY_SQL) {
     const limits = ctx.server.limits.query;
-    const filter = parseSearchQuery({ format: chosen, text: query.text }, limits !== undefined ? { limits } : {});
+    // design 6.4: ECSON values of the Search Query read with the Server's codec (D75)
+    const filter = parseSearchQuery({ format: chosen, text: query.text }, { ...(limits !== undefined ? { limits } : {}), ecson: ctx.server.codec });
     assertOperators(filter, ctx.caps.operators); // UnQuery OPS_UNSUPPORTED_FAIL
     return { filter };
   }

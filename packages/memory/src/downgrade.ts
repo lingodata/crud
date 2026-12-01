@@ -2,17 +2,22 @@
 // declared native types is stored in its plain JSON form, and the Field is reported with TYPE_DOWNGRADED.
 
 import { cloneValue, isPlainObject, type Resource } from "@crud-api/core";
-import { encode, isTypedValue, toPlain, UnknownTag } from "@ecson/core";
+import { createCodec, isTypedValue, UnknownTag, type Codec } from "@ecson/core";
 import { formatPath } from "@unquery/core";
 
-/** The ECSON tag of a value, or `undefined` for JSON values (and for values outside the ECSON model). */
-export function tagOf(value: unknown): string | undefined {
+const CORE_CODEC: Codec = createCodec();
+
+/**
+ * The ECSON tag of a value, or `undefined` for JSON values (and for values outside the ECSON model). `codec` is the
+ * Server's (design 6.4), so the types of enabled extensions (`$rel`) have their tag; default the core type set.
+ */
+export function tagOf(value: unknown, codec: Codec = CORE_CODEC): string | undefined {
   if (value === null || typeof value === "string" || typeof value === "boolean") return undefined;
   // A finite number other than -0 is a JSON number; NaN, the infinities and -0 are `$number` (ECSON).
   if (typeof value === "number" && Number.isFinite(value) && !Object.is(value, -0)) return undefined;
   if (value instanceof UnknownTag) return value.tag;
   try {
-    const tree = encode(value);
+    const tree = codec.encode(value);
     return isTypedValue(tree) ? Object.keys(tree)[0] : undefined;
   } catch {
     // Decision: a value the ECSON codec cannot write (a function, a class instance) has no tag; it is copied as it is.
@@ -32,7 +37,7 @@ export interface Downgraded {
  * or `$map` are traversed too, and reported with the path of the Field holding them (field paths have no indexes).
  * Pure: never mutates `resource`.
  */
-export function downgrade(resource: Resource, native: ReadonlySet<string> | "all"): Downgraded {
+export function downgrade(resource: Resource, native: ReadonlySet<string> | "all", codec: Codec = CORE_CODEC): Downgraded {
   if (native === "all") return { resource: cloneValue(resource), fields: [] };
   const fields: string[] = [];
   const report = (path: readonly string[]): void => {
@@ -49,11 +54,11 @@ export function downgrade(resource: Resource, native: ReadonlySet<string> | "all
       return copy;
     }
     if (Array.isArray(value)) return value.map((element) => walk(element, path));
-    const tag = tagOf(value);
+    const tag = tagOf(value, codec);
     if (tag === undefined) return cloneValue(value);
     if (!native.has(tag)) {
       report(path);
-      return toPlain(value);
+      return codec.toPlain(value);
     }
     if (value instanceof Set) return new Set([...value].map((element) => walk(element, path)));
     if (value instanceof Map) return new Map([...value].map(([k, v]) => [walk(k, path), walk(v, path)]));

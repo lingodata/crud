@@ -2,7 +2,7 @@
 import { formatPath, valuesEqual } from "@unquery/core";
 import { CrudError } from "./errors.ts";
 import { KNOWN_RESERVED_FIELDS } from "./extensions.ts";
-import { assertValidId, formatCompositeId, idKindOf, parseCompositeId } from "./ids.ts";
+import { assertValidId, formatCompositeId, idKindOf, parseCompositeId, type IdOptions } from "./ids.ts";
 import { cloneValue, isPlainObject } from "./patch.ts";
 import type { CollectionInfo, ProviderCapabilities } from "./provider.ts";
 import type { KeySpec, Resource, ResourceId } from "./types.ts";
@@ -114,17 +114,17 @@ export function assertNoStrayId(resource: Resource, key: KeySpec, code: "INVALID
 }
 
 /** ID_SLUG, ID_COMP_KEY_URLENCODED: the Resource ID of the Subject is well formed. */
-export function assertSubjectId(id: unknown, key: KeySpec): asserts id is ResourceId {
+export function assertSubjectId(id: unknown, key: KeySpec, options: IdOptions = {}): asserts id is ResourceId {
   if (typeof id !== "string") throw new CrudError("INVALID_INPUT", "the Subject needs a Resource ID", { rule: "SUB_ID" });
-  assertValidId(id, key);
+  assertValidId(id, key, options);
 }
 
 /**
  * The canonical text of a Resource ID: a composite ID has several texts (`%22a%22=1` and `a=1`), so IDs are compared
  * through `formatCompositeId(parseCompositeId(text))` (D30).
  */
-export function canonicalId(id: ResourceId, key: KeySpec): ResourceId {
-  return key.kind === "id" ? id : formatCompositeId(parseCompositeId(id, key.paths), key.paths);
+export function canonicalId(id: ResourceId, key: KeySpec, options: IdOptions = {}): ResourceId {
+  return key.kind === "id" ? id : formatCompositeId(parseCompositeId(id, key.paths, options), key.paths, options);
 }
 
 /**
