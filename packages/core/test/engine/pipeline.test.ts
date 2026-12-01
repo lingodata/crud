@@ -296,6 +296,23 @@ describe("design 6.9: errors and Result metadata", () => {
     };
     failed(await s.exec({ operation: "list", collection: "items" }), "INTERNAL");
   });
+  test("design 6.9: a throwing or rejecting onError never makes execute throw", async () => {
+    for (const onError of [() => { throw new Error("onError bug"); }, () => Promise.reject(new Error("async onError bug"))]) {
+      const s = setup({ seed, server: { onError: onError as (e: unknown) => void } });
+      s.provider.execute = async () => {
+        throw new Error("boom");
+      };
+      failed(await s.exec({ operation: "list", collection: "items" }), "INTERNAL");
+      const w = setup({ seed: { items: [] }, memory: { transactions: false }, server: { onError: onError as (e: unknown) => void } });
+      const execute = w.provider.execute.bind(w.provider);
+      w.provider.execute = async (p, c) => {
+        if (p.request.kind === "insert" && p.request.resources[0]?._id === "x1") throw new Error("boom");
+        return execute(p, c);
+      };
+      const r = okList(await w.exec({ operation: "create", collection: "items", resources: [{ _id: "x1" }, { _id: "x2" }] }));
+      assert.deepEqual(r.meta.warnings.map((x) => [x.code, x.error]), [["WRITE_FAILED", "INTERNAL"]]);
+    }
+  });
   test("a throwing authorize hook is INTERNAL", async () => {
     const { exec, errors } = setup({ seed, server: { authorize: () => { throw new TypeError("bug"); } } });
     failed(await exec({ operation: "list", collection: "items" }), "INTERNAL");

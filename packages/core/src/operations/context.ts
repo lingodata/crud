@@ -184,10 +184,25 @@ export function checkStrict(ctx: OpContext): void {
   }
 }
 
+/**
+ * Hands the original of an INTERNAL error to `onError` (design 6.9). `execute` never throws, so a throwing `onError`,
+ * or one returning a rejected promise, is ignored.
+ */
+export function reportError(server: ServerState, error: unknown): void {
+  const onError = server.onError;
+  if (onError === undefined) return;
+  try {
+    const returned: unknown = onError(error);
+    if (returned instanceof Promise) returned.catch(() => {});
+  } catch {
+    // ignored: the Client already gets INTERNAL, and execute never throws (design 6.9)
+  }
+}
+
 /** A provider failure as a CrudError: its own code, or INTERNAL with a generic detail (design 6.9). */
 export function toCrudError(server: ServerState, error: unknown): CrudError {
   if (error instanceof CrudError && server.codes.isKnownError(error.code)) return error;
-  server.onError?.(error);
+  reportError(server, error);
   return new CrudError("INTERNAL", "the Server or the Data source failed", { cause: error });
 }
 
