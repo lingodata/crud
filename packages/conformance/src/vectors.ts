@@ -10,6 +10,10 @@ export interface VectorError {
   target?: string;
   /** Subset of the extra Problem Details members (warnings, unqueryCode, supported, ...). */
   data?: Record<string, unknown>;
+  /** Subset of the meta of the failed operation (engine cases, D84). */
+  meta?: Record<string, unknown>;
+  /** Compare ordered lists in `state` in order (engine cases). */
+  ordered?: boolean;
   /** Collections after the failed case, in the host value description language. */
   state?: Record<string, unknown>;
 }
@@ -34,4 +38,10 @@ export interface VectorFile {
   specVersion: string;
   title: string;
   cases: VectorCase[];
+}
+
+/** A vector file of the bundle (`vectorFiles`): the file content plus its path relative to `conformance/vectors`. */
+export interface BundledVectorFile extends VectorFile {
+  /** Path relative to `conformance/vectors`, forward slashes (e.g. `base/engine-create.json`). */
+  file: string;
 }

@@ -24,6 +24,8 @@
     "conformance:deno": "deno test -A --no-check --conditions=@crud-api/source \"conformance/**/*.test.ts\"",
     "coverage": "node --conditions=@crud-api/source conformance/runner/coverage.ts",
     "coverage:check": "node --conditions=@crud-api/source conformance/runner/coverage.ts --check",
+    "vectors": "node --conditions=@crud-api/source scripts/bundle-vectors.ts",
+    "vectors:check": "node --conditions=@crud-api/source scripts/bundle-vectors.ts --check",
     "link-local": "sh scripts/link-local.sh",
     "verify": "bun scripts/release.ts verify --all"
   },
@@ -42,6 +44,7 @@
       "test:node",
       "test:bun",
       "test:deno",
+      "vectors:check",
       "coverage:check"
     ]
   }
