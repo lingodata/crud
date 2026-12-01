@@ -157,3 +157,17 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the rule does not say which key such a Collection has.
 - **Interpretation:** `_id` (ID_KEY).
 - **Proposal:** state it.
+
+## S23 A patch that changes a stored reserved Field
+
+- **Rule:** `FIELDS_RESERVED_UNSUPPORTED`.
+- **Problem:** the rule names only "a received value"; it does not say what happens when a patch changes or removes a reserved Field already stored (for example `_meta` stored before the Metadata extension was disabled).
+- **Interpretation:** the change is undone, the stored value kept, and `FIELD_IGNORED` reported (D76).
+- **Proposal:** extend the rule to patches.
+
+## S24 Implicit creation by a create that writes nothing
+
+- **Rule:** `COLLECTION_CREATE_IMPLICIT`.
+- **Problem:** the rule does not say whether a partial `create` in which every write failed (a success with nothing written) creates the Collection.
+- **Interpretation:** it does not (D78).
+- **Proposal:** state that only a written Resource creates the Collection.
