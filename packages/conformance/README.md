@@ -32,6 +32,7 @@ await runEngineCase(testCase, file, createMyProvider(providerConfigOf(testCase))
 
 - `runEngineCase(testCase, file, provider, { extensions? })` runs one `execute` case: it seeds `fixtures` through `provider.testing.seed` (with the Collection info of `options.provider.collections`: `key`, `atomic`, `idKinds`), builds the server from `options.server` (the codec by name: `"references"`), `options.clock`, `options.ids` and a deterministic random source, runs the request and compares `result`, `meta` and `state` (read through `provider.testing.snapshot`), or the expected `error`. It resolves when the case passes and throws a `ConformanceMismatch` otherwise.
 - `prepareEngineCase(testCase, file, provider, { extensions? })` does the first half: it returns `{ server, provider, descriptionOptions, internalErrors, compareState(expectedState, ordered, where?) }`, so a Protocol vector can drive the server through its adapter and compare the Collections afterwards.
+- `runInspectNativeCase(testCase, file, provider, { extensions? })` runs one native storage case (`inspectNative`, REPR_NATIVE_STORAGE): it prepares the case as an engine case, creates `input.resource` in `input.collection` through the server and asks `provider.testing.inspectNative(collection, id, input.path)` how the value is stored; `expect.ecsonTag` is the ECSON tag (`"$date"`) or `null` for the plain JSON form (REPR_DOWNGRADE), `expect.warnings` the Warnings of the create (omitted means none). It throws an `Error` when the harness has no `inspectNative`.
 - The provider must be fresh for each case and honour `options.provider` (`ProviderConfig`, plain JSON); translating it is the provider's business. `keySpecOf` reads a `key` written as `"_id"` or a list of field path texts.
 
 The vector format, the operations and their options are documented in `conformance/README.md` of the repository.
@@ -46,14 +47,14 @@ import { defineProviderConformance, runProviderConformance } from "@crud-api/con
 
 const createProvider = (config) => (canHonour(config) ? createMyProvider(config) : null);
 
-// One test per engine case, registered synchronously (call it at the top level of a test module).
+// One test per case and per harness check, registered synchronously (call it at the top level of a test module).
 defineProviderConformance({ createProvider }, test);
 
 // Or a report: { passed, failed, skipped, outcomes: [{ file, name, rules, status, reason? }], skippedRules }.
 const report = await runProviderConformance({ createProvider, extensions: [], filter: (testCase, file) => true });
 ```
 
-For each engine case (`op: "execute"`) kept by `filter`, in order:
+For each engine case (`op: "execute"`) and native storage case (`op: "inspectNative"`) kept by `filter`, in order:
 
 1. Host capabilities: a case whose `requires` names a capability the host lacks (`temporal-native`, `float16array`, `buffer`; `hostCapabilities`, `missingHostCapabilities`) is skipped with `requires <names>`.
 2. `createProvider(config)` is called with the case's `options.provider` (`{}` when omitted). Returning null skips the case with `provider cannot honour configuration`; throwing fails it.
@@ -66,7 +67,15 @@ For each engine case (`op: "execute"`) kept by `filter`, in order:
    - any other member is unmet (`unknown option <name>`), never ignored.
 
    Any unmet requirement skips the case with `unmet requirements: <option>: requested ..., the provider declares ...; ...`. A provider whose capabilities contradict the configuration is therefore skipped, not run.
-4. The case runs (`runEngineCase`, with `extensions`): passed, or failed with the mismatch message. A broken case (an invalid option) also fails: nothing is reported as passed unless it ran and matched.
+4. A native storage case needs `testing.inspectNative`: without it the case is skipped with `testing.inspectNative missing`.
+5. The case runs (`runEngineCase` or `runInspectNativeCase`, with `extensions`): passed, or failed with the mismatch message. A broken case (an invalid option) also fails: nothing is reported as passed unless it ran and matched.
+
+Then the harness checks run, once each, with a fresh provider for their configuration (the same steps 2 and 3, except that a provider without `testing.seed` and `testing.snapshot` fails the check instead of being skipped). They are reported, and registered as tests, as `check: <name>`, in the file `checks` with op `check` (so `filter` can keep or drop them):
+
+- `check: prepare purity` (rules WRITE_ATOMIC_STRICT, META_WARN_PREFERENCE): a find, findByIds, insert, replace and remove request on a seeded scratch Collection, each prepared twice, must give equal results (functions compared as a marker) or the same error, the same Warnings, never a Promise, and no change seen through `testing.snapshot`.
+- `check: insert order` (rule RES_DETERMINISTIC_WRITES; configuration `{ generator: "provider" }`): one `insert` of three Resources without IDs must return them in request order, each with a distinct generated ID.
+
+`checkPreparePurity(provider)`, `checkInsertOrder(provider)` and `harnessChecks` are exported for a provider's own tests.
 
 Members absent from `options.provider` are not required: the provider runs the case with its own defaults. The vectors are written against the defaults of `@crud-api/memory` (the reference configuration), so a provider whose defaults differ (no transactions, no Matched Count, ...) may fail a case that relies on a default without stating it; such a failure is reported, never hidden.
 
