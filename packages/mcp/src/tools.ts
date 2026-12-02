@@ -1,0 +1,283 @@
+// Tool definitions of the MCP Protocol adapter (MCP section 2, design 8.2): the tools a Server exposes and the
+// capability it advertises. Pure data, no SDK and no I/O; `callTool` (Task 12) and `handle` (Task 13) join them later.
+import { isSlug, negotiateSpecs } from "@crud-api/core";
+import type { CrudServer } from "@crud-api/core";
+
+/** MCP revision this adapter targets (MCP_VERSION). */
+export const MCP_VERSION = "2026-07-28";
+
+/** MCP extension identifier of the CRUD API specifications (MCP_EXTENSION_ID). */
+export const MCP_EXTENSION_ID = "dev.lingodata/crud";
+
+export interface McpToolsOptions {
+  /** Collections that also get tools of their own, `orders.get` to `orders.delete` (MCP_COLLECTION_TOOLS). */
+  collectionTools?: readonly string[];
+}
+
+/** The part of JSON Schema 2020-12 the tools use. */
+export interface JsonSchema {
+  type?: string;
+  description?: string;
+  enum?: string[];
+  items?: JsonSchema;
+  anyOf?: JsonSchema[];
+}
+
+export interface ToolAnnotations {
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+}
+
+/** An MCP tool as `tools/list` returns it (revision 2026-07-28). */
+export interface Tool {
+  name: string;
+  title: string;
+  description: string;
+  /** Never carries `additionalProperties: false` (MCP_ARGS_CUSTOM). */
+  inputSchema: { type: "object"; properties: Record<string, JsonSchema>; required: string[] };
+  annotations?: ToolAnnotations;
+}
+
+export interface CallToolResult {
+  content: { type: "text"; text: string }[];
+  structuredContent: unknown;
+  isError: boolean;
+  _meta?: Record<string, unknown>;
+}
+
+export interface JsonRpcRequest {
+  jsonrpc: "2.0";
+  id?: string | number | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface JsonRpcResponse {
+  jsonrpc: "2.0";
+  id: string | number | null;
+  result?: unknown;
+  error?: { code: number; message: string; data?: unknown };
+}
+
+export interface McpTools {
+  /** What the Server advertises in `server/discover` (MCP_EXTENSION_ID): the highest version of each specification. */
+  capabilities(): { tools: Record<string, never>; extensions: { [MCP_EXTENSION_ID]: { specs: Record<string, string> } } };
+  /** The tools, in a fixed order; a fresh copy on every call. */
+  listTools(): Tool[];
+  callTool(name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>): Promise<CallToolResult>;
+  /** `server/discover`, `tools/list` and `tools/call`; JSON-RPC errors only for MCP errors (MCP_ERROR_PROTOCOL). */
+  handle(message: JsonRpcRequest): Promise<JsonRpcResponse>;
+}
+
+// Argument schemas (MCP_ARGS_FORMATS). `query` is an UnQuery filter: a JSON object, or a string in SQL syntax.
+const STRING: JsonSchema = { type: "string" };
+const OBJECT: JsonSchema = { type: "object" };
+const fieldList = (description: string): JsonSchema => ({ description, anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] });
+const resourceOrList = (description: string): JsonSchema => ({ description, anyOf: [{ type: "object" }, { type: "array", items: { type: "object" } }] });
+
+type Properties = Record<string, JsonSchema>;
+
+const COLLECTION: JsonSchema = { type: "string", description: "Name of the Collection." };
+const ID: JsonSchema = { type: "string", description: "ID of the Resource." };
+const QUERY: JsonSchema = { description: "Search Query: an UnQuery filter as a JSON object, or a string in UnQuery SQL syntax.", anyOf: [OBJECT, STRING] };
+
+// Arguments shared by the read tools, in the order of the MCP_TOOLS table.
+function listProperties(expand: boolean): Properties {
+  return {
+    query: { ...QUERY },
+    fields: fieldList("Fields to return: a comma separated string or an array of field paths."),
+    sort: fieldList("Sort keys: a comma separated string or an array of field paths, `-` before a path for descending order."),
+    page: { type: "integer", description: "Page number." },
+    limit: { type: "integer", description: "Page size." },
+    offset: { type: "integer", description: "Number of Resources to skip." },
+    cursor: { type: "string", description: "Cursor of the page to read, from the previous result." },
+    ...(expand ? { expand: fieldList("Reference fields to expand: a comma separated string or an array of field paths.") } : {}),
+  };
+}
+
+const FIELDS = (): JsonSchema => fieldList("Fields to return: a comma separated string or an array of field paths.");
+const PATCH_FORMAT: JsonSchema = { type: "string", enum: ["json-patch", "merge-patch"], description: "Patch syntax, `json-patch` by default." };
+const EXPECT_MATCH: JsonSchema = { type: "integer", description: "Number of Resources the Search Query must match; the operation fails without writing when it differs." };
+const IF_MATCH: JsonSchema = { type: "string", description: "Expected `_meta.hash` of the Resource; the operation fails without writing when it differs." };
+
+interface Features {
+  expand: boolean;
+  ifMatch: boolean;
+}
+
+/** A tool definition; `scope` reads "a Collection" for the generic tools and `the "orders" Collection` for the others. */
+interface Blueprint {
+  /** Operation suffix of the tool name: `crud.<suffix>` or `<collection>.<suffix>`. */
+  suffix: string;
+  title: string;
+  description(scope: string): string;
+  properties(features: Features): Properties;
+  required: string[];
+  annotations?: ToolAnnotations;
+}
+
+function blueprints(features: Features, views: boolean): Blueprint[] {
+  const list: Blueprint[] = [
+    {
+      suffix: "get",
+      title: "Get a Resource",
+      description: (scope) => `Reads one Resource by ID from ${scope}.`,
+      properties: ({ expand }) => ({ id: { ...ID }, fields: FIELDS(), ...(expand ? { expand: fieldList("Reference fields to expand: a comma separated string or an array of field paths.") } : {}) }),
+      required: ["id"],
+      annotations: { readOnlyHint: true },
+    },
+    {
+      suffix: "list",
+      title: "List Resources",
+      description: (scope) => `Lists the Resources of ${scope} that match a Search Query, sorted and paginated.`,
+      properties: ({ expand }) => listProperties(expand),
+      required: [],
+      annotations: { readOnlyHint: true },
+    },
+  ];
+  if (views) {
+    list.push({
+      suffix: "listByView",
+      title: "List Resources through a View",
+      description: (scope) => `Lists the Resources of ${scope} through a saved View, with the View's parameters.`,
+      properties: ({ expand }) => ({
+        view: { type: "string", description: "Name of the View." },
+        viewParams: { type: "object", description: "Parameters of the View." },
+        ...listProperties(expand),
+      }),
+      required: ["view"],
+      annotations: { readOnlyHint: true },
+    });
+  }
+  list.push(
+    {
+      suffix: "create",
+      title: "Create Resources",
+      description: (scope) => `Creates one Resource or an array of Resources in ${scope}.`,
+      properties: () => ({ resources: resourceOrList("A Resource or an array of Resources, in ECSON."), fields: FIELDS() }),
+      required: ["resources"],
+    },
+    {
+      suffix: "clone",
+      title: "Clone a Resource",
+      description: (scope) => `Creates a new Resource in ${scope} from a copy of an existing one, optionally patched.`,
+      properties: () => ({
+        id: { ...ID, description: "ID of the Resource to copy." },
+        patch: { description: "Patch applied to the copy: a JSON Patch array or a JSON Merge Patch object.", anyOf: [{ type: "array", items: { type: "object" } }, OBJECT] },
+        patchFormat: { ...PATCH_FORMAT },
+        newId: { type: "string", description: "ID of the new Resource; generated when omitted." },
+      }),
+      required: ["id"],
+    },
+    {
+      suffix: "patch",
+      title: "Patch Resources",
+      description: (scope) => `Patches the Resource with the given ID, or every Resource matching a Search Query, in ${scope}; send \`id\` or \`query\`, not both.`,
+      properties: ({ ifMatch }) => ({
+        id: { ...ID },
+        query: { ...QUERY },
+        patch: { description: "A JSON Patch array or a JSON Merge Patch object, in ECSON.", anyOf: [{ type: "array", items: { type: "object" } }, OBJECT] },
+        patchFormat: { ...PATCH_FORMAT },
+        expectMatch: { ...EXPECT_MATCH },
+        ...(ifMatch ? { ifMatch: { ...IF_MATCH } } : {}),
+        fields: FIELDS(),
+      }),
+      required: ["patch"],
+    },
+    {
+      suffix: "replace",
+      title: "Replace Resources",
+      description: (scope) => `Replaces the Resource with the given ID, or every Resource matching a Search Query, in ${scope}; send \`id\` or \`query\`, not both.`,
+      properties: ({ ifMatch }) => ({
+        id: { ...ID },
+        query: { ...QUERY },
+        resource: { type: "object", description: "The new Resource, in ECSON." },
+        expectMatch: { ...EXPECT_MATCH },
+        denyUpsert: { type: "boolean", description: "Fail instead of creating the Resource when the ID does not exist." },
+        ...(ifMatch ? { ifMatch: { ...IF_MATCH } } : {}),
+        fields: FIELDS(),
+      }),
+      required: ["resource"],
+      annotations: { destructiveHint: true, idempotentHint: true },
+    },
+    {
+      suffix: "delete",
+      title: "Delete Resources",
+      description: (scope) => `Deletes the Resource with the given ID, or every Resource matching a Search Query, from ${scope}; send \`id\` or \`query\`, not both.`,
+      properties: ({ ifMatch }) => ({
+        id: { ...ID },
+        query: { ...QUERY },
+        expectMatch: { ...EXPECT_MATCH },
+        ...(ifMatch ? { ifMatch: { ...IF_MATCH } } : {}),
+      }),
+      required: [],
+      annotations: { destructiveHint: true, idempotentHint: true },
+    },
+  );
+  return list;
+}
+
+function build(blueprint: Blueprint, name: string, scope: string, collection: string | null, features: Features): Tool {
+  const properties = blueprint.properties(features);
+  const tool: Tool = {
+    name,
+    title: collection === null ? blueprint.title : `${blueprint.title} of ${collection}`,
+    description: blueprint.description(scope),
+    inputSchema: {
+      type: "object",
+      properties: collection === null ? { collection: { ...COLLECTION }, ...properties } : properties,
+      required: collection === null ? ["collection", ...blueprint.required] : [...blueprint.required],
+    },
+  };
+  if (blueprint.annotations !== undefined) tool.annotations = { ...blueprint.annotations };
+  return tool;
+}
+
+/** MCP_COLLECTION_TOOLS: the Collection name becomes the prefix of a tool name, so it must be a Slug that is not `crud`. */
+function checkCollectionTools(collections: readonly string[]): string[] {
+  const unique: string[] = [];
+  for (const collection of collections) {
+    if (typeof collection !== "string" || !isSlug(collection) || collection === "crud") {
+      throw new Error(`collectionTools: "${String(collection)}" cannot name tools (a Slug that is not "crud" is needed)`);
+    }
+    if (!unique.includes(collection)) unique.push(collection);
+  }
+  return unique;
+}
+
+/**
+ * Creates the tool layer for a Server. Arguments that belong to an extension (`expand`, `ifMatch`, `view`,
+ * `viewParams`, `crud.listByView`) are declared only when the Server supports that extension's specification:
+ * a Base Server declares none (MCP_TOOLS, D102).
+ *
+ * `callTool` and `handle` are placeholders until Tasks 12 and 13: they reject with a "not implemented" error, so the
+ * `McpTools` type of the contract is already complete.
+ */
+export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}): McpTools {
+  const collections = checkCollectionTools(options.collectionTools ?? []);
+  const specs = server.description.specs;
+  const features: Features = { expand: Object.hasOwn(specs, "relationships"), ifMatch: Object.hasOwn(specs, "metadata") };
+  const views = Object.hasOwn(specs, "views");
+
+  return {
+    capabilities() {
+      // The highest version of each specification the Server supports (MCP_SPEC_RANGES, META_CRUD_SPECS).
+      return { tools: {}, extensions: { [MCP_EXTENSION_ID]: { specs: negotiateSpecs(specs) } } };
+    },
+    listTools() {
+      const all = blueprints(features, views);
+      const tools = all.map((blueprint) => build(blueprint, `crud.${blueprint.suffix}`, "a Collection", null, features));
+      for (const collection of collections) {
+        for (const blueprint of all) tools.push(build(blueprint, `${collection}.${blueprint.suffix}`, `the ${collection} Collection`, collection, features));
+      }
+      return tools;
+    },
+    callTool() {
+      return Promise.reject(new Error("callTool is not implemented yet (Task 12)"));
+    },
+    handle() {
+      return Promise.reject(new Error("handle is not implemented yet (Task 13)"));
+    },
+  };
+}

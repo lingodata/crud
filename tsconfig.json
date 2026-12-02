@@ -9,7 +9,8 @@
       "@crud-api/conformance": ["./packages/conformance/src/index.ts"],
       "@crud-api/http": ["./packages/http/src/index.ts"],
       "@crud-api/http/headers": ["./packages/http/src/headers.ts"],
-      "@crud-api/client-http": ["./packages/client-http/src/index.ts"]
+      "@crud-api/client-http": ["./packages/client-http/src/index.ts"],
+      "@crud-api/mcp": ["./packages/mcp/src/index.ts"]
     }
   },
   "include": ["packages/*/src/**/*.ts", "packages/*/test/**/*.ts", "conformance/**/*.ts", "scripts/**/*.ts", "test-support/**/*.ts"]

@@ -1,0 +1,56 @@
+{
+  "name": "@crud-api/mcp",
+  "version": "0.1.0",
+  "description": "MCP Protocol adapter of the CRUD API reference implementation: a dependency-free tool layer for any CrudServer (tool definitions, capabilities, calls)",
+  "keywords": [
+    "crud",
+    "api",
+    "mcp",
+    "model-context-protocol",
+    "tools",
+    "ai",
+    "lingodata"
+  ],
+  "homepage": "https://lingodata.3gr.am/crud/",
+  "bugs": {
+    "url": "https://github.com/lingodata/crud/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lingodata/crud.git",
+    "directory": "packages/mcp"
+  },
+  "license": "Apache-2.0",
+  "author": "Gustavo Gondim",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "@crud-api/source": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@crud-api/core": "workspace:^"
+  },
+  "peerDependencies": {
+    "@ecson/core": "^0.1.1"
+  },
+  "devDependencies": {
+    "@crud-api/memory": "workspace:^"
+  }
+}

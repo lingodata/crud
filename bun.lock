@@ -68,6 +68,19 @@
         "@ecson/core": "^0.1.1",
       },
     },
+    "packages/mcp": {
+      "name": "@crud-api/mcp",
+      "version": "0.1.0",
+      "dependencies": {
+        "@crud-api/core": "workspace:^",
+      },
+      "devDependencies": {
+        "@crud-api/memory": "workspace:^",
+      },
+      "peerDependencies": {
+        "@ecson/core": "^0.1.1",
+      },
+    },
     "packages/memory": {
       "name": "@crud-api/memory",
       "version": "0.1.0",
@@ -88,6 +101,8 @@
     "@crud-api/core": ["@crud-api/core@workspace:packages/core"],
 
     "@crud-api/http": ["@crud-api/http@workspace:packages/http"],
+
+    "@crud-api/mcp": ["@crud-api/mcp@workspace:packages/mcp"],
 
     "@crud-api/memory": ["@crud-api/memory@workspace:packages/memory"],
 
