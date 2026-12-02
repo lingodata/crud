@@ -5,9 +5,9 @@
 // Reading what a Client sends never throws for `Accept` and `Prefer` (malformed parts are ignored, as the rules say),
 // and fails with a CrudError INVALID_INPUT for `CRUD-Require` (review focus 1).
 
-import { CrudError, isUuidHex } from "@crud-api/core";
+import { CrudError, isUuidHex, isWarningMemberName } from "@crud-api/core";
 import type { Accepted, Warning } from "@crud-api/core";
-import { DisplayString, isValidKeyStr, parseDictionary, parseList, serializeDictionary, serializeList, Token } from "structured-headers";
+import { DisplayString, parseDictionary, parseList, serializeDictionary, serializeList, Token } from "structured-headers";
 import type { BareItem, Item, Parameters } from "structured-headers";
 
 const ECSON = ["application", "vnd.ecson+json"] as const;
@@ -228,7 +228,7 @@ const quote = (text: string): string => `"${text.replace(/["\\]/g, (c) => `\\${c
 // RFC 9651 section 3.3.3: a String holds printable ASCII only.
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
-/** A String, or a Display String for text outside printable ASCII (D93, S26). */
+/** A String, or a Display String for text outside printable ASCII (HTTP_WARNING, D93). */
 const text = (value: string): BareItem => (PRINTABLE_ASCII.test(value) ? value : new DisplayString(value));
 
 /**
@@ -248,17 +248,18 @@ function memberText(member: unknown): string | undefined {
 
 /**
  * The `Warning` field (HTTP_WARNING): an SF List of Strings, each the Warning code with a `message` parameter; the
- * other members are String parameters (HTTP_WARNING_DATA), non-string values serialized with `JSON.stringify`
- * (bigints as decimal text), and undefined or unserializable members left out, so it never throws. Text outside
- * printable ASCII becomes a Display String, and a member whose name is not a Structured Field key (lowercase, `docUrl`)
- * is left out: Structured Fields cannot carry them as the rule says (D93, S26). No Warning gives `""` (send no field).
+ * other members are String parameters under the same names (HTTP_WARNING_DATA), non-string values serialized with
+ * `JSON.stringify` (bigints as decimal text), and undefined or unserializable members left out, so it never throws.
+ * Text outside printable ASCII becomes a Display String (D93). A member whose name does not follow WARN_MEMBER_NAMES
+ * never comes from the engine (D114); one passed here directly is left out too, so every parameter name is one the
+ * Client reads. No Warning gives `""` (send no field).
  */
 export function encodeWarnings(warnings: readonly Warning[]): string {
   return serializeList(
     warnings.map((warning): Item => {
       const params: Parameters = new Map([["message", text(String(warning.message))]]);
       for (const [name, member] of Object.entries(warning)) {
-        if (name === "code" || name === "message" || member === undefined || !isValidKeyStr(name)) continue;
+        if (name === "code" || name === "message" || member === undefined || !isWarningMemberName(name)) continue;
         const value = memberText(member);
         if (value !== undefined) params.set(name, text(value)); // functions and symbols stringify to undefined
       }
@@ -279,7 +280,9 @@ function memberValue(value: BareItem): unknown {
  * The Warnings of the `Warning` field lines (HTTP_WARNING: several field lines are one list). Unknown codes are kept
  * (WARN_UNKNOWN_CODES). Lenient with what a Server should not send: a Token code is read as the code, a missing
  * `message` as `""`, Integer, Decimal and Boolean parameters as such; members that are not Strings or Tokens (inner
- * lists, numbers) and parameters of other types are left out. A field that is not an SF List fails with INVALID_INPUT.
+ * lists, numbers) and parameters of other types are left out. Parameters whose names do not follow WARN_MEMBER_NAMES
+ * (`doc.url`, `*x`: valid keys, but no Warning member) are ignored (HTTP_WARNING_DATA, D114). A field that is not an SF
+ * List fails with INVALID_INPUT.
  */
 export function decodeWarnings(fieldLines: readonly string[]): Warning[] {
   const joined = fieldLines.filter((line) => !blank(line)).join(", ");
@@ -301,7 +304,7 @@ export function decodeWarnings(fieldLines: readonly string[]): Warning[] {
       const decoded = memberValue(param);
       if (decoded === undefined || name === "code") continue;
       if (name === "message") warning.message = String(decoded);
-      else warning[name] = decoded;
+      else if (isWarningMemberName(name)) warning[name] = decoded;
     }
     warnings.push(warning);
   }

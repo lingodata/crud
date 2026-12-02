@@ -475,6 +475,24 @@ describe("failures and Warnings", () => {
     assert.equal(result.meta.warnings[2]?.parameter, "@limit");
   });
 
+  test("Warning members whose names do not follow WARN_MEMBER_NAMES are ignored, in the field and in a STRICT_WARNINGS body (HTTP_WARNING_DATA, D114)", async () => {
+    const ok = stub(
+      () =>
+        new Response(null, {
+          status: 204,
+          headers: { warning: '"acme.DOC";message="see the docs";doc.url="a";*x="b";doc_url="c";retry-after="30"' },
+        }),
+    );
+    const result = await ok.deleteById("orders", "x");
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.meta.warnings, [{ code: "acme.DOC", message: "see the docs", doc_url: "c", "retry-after": "30" }]);
+    const problem = { type: "about:blank", title: "Strict warnings", detail: "d", code: "STRICT_WARNINGS", warnings: [{ code: "acme.DOC", message: "m", docUrl: "a", Doc: "b", "1x": "c", doc_url: "d", "retry-after": 30 }, "not an object"] };
+    const strict = stub(() => new Response(JSON.stringify(problem), { status: 422, headers: { "content-type": "application/problem+json" } }));
+    const failed = await strict.deleteById("orders", "x", { strict: true });
+    assert.equal(failed.ok, false);
+    assert.deepEqual(failed.error?.warnings, [{ code: "acme.DOC", message: "m", doc_url: "d", "retry-after": 30 }, "not an object"]);
+  });
+
   test("a malformed Warning field is ignored, never a failure of the call", async () => {
     const client = stub(() => new Response(null, { status: 204, headers: { warning: "this is (not) a list ;;" } }));
     const result = await client.deleteById("orders", "x");

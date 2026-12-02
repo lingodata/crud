@@ -2,7 +2,7 @@
 // specification (`specs/http`). It reads and writes the header fields of HTTP section 4 with the codecs of
 // `../headers.ts` (shared with the Server adapter, D93) and never imports the Server modules (D110).
 
-import { CrudError, createUuidV7, isUuidHex } from "@crud-api/core";
+import { CrudError, createUuidV7, isUuidHex, isWarningMemberName } from "@crud-api/core";
 import type { ProblemDetails, Resource, ResourceId, Warning } from "@crud-api/core";
 import { correlationIdOf, decodeSpecs, decodeWarnings, encodeSpecs, parseLinks } from "../headers.ts";
 import { createCodec } from "@ecson/core";
@@ -217,12 +217,26 @@ function synthesized(response: Response, text: string): ProblemDetails {
   };
 }
 
+/**
+ * The Warnings of a `STRICT_WARNINGS` body (HTTP_STRICT_WARNINGS) without the members a Client must ignore
+ * (WARN_MEMBER_NAMES, D114); entries that are not objects are left as they are.
+ */
+function readWarnings(warnings: unknown): unknown {
+  if (!Array.isArray(warnings)) return warnings;
+  return warnings.map((warning: unknown) => {
+    if (typeof warning !== "object" || warning === null || Array.isArray(warning)) return warning;
+    return Object.fromEntries(Object.entries(warning).filter(([name]) => name === "code" || name === "message" || isWarningMemberName(name)));
+  });
+}
+
 function problemOf(response: Response, text: string): ProblemDetails {
   if (mediaTypeOf(response) === PROBLEM_TYPE) {
     try {
       const body: unknown = JSON.parse(text);
       if (typeof body === "object" && body !== null && !Array.isArray(body) && typeof (body as { code?: unknown }).code === "string") {
-        return body as ProblemDetails;
+        const problem = body as ProblemDetails;
+        if (Object.hasOwn(problem, "warnings")) problem.warnings = readWarnings(problem.warnings);
+        return problem;
       }
     } catch {
       // not Problem Details after all

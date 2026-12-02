@@ -216,14 +216,19 @@ describe("encodeWarnings and decodeWarnings (HTTP_WARNING, HTTP_WARNING_DATA)", 
   test("no Warning: an empty field value", () => {
     assert.equal(encodeWarnings([]), "");
   });
-  test("text outside printable ASCII is sent as a Display String (D93, S26)", () => {
+  test("text outside printable ASCII is sent as a Display String (HTTP_WARNING, D93)", () => {
     const text = encodeWarnings([{ code: "FIELD_IGNORED", message: "campo ignorado: ação", field: "ação\n" }]);
     assert.equal(text, '"FIELD_IGNORED";message=%"campo ignorado: a%c3%a7%c3%a3o";field=%"a%c3%a7%c3%a3o%0a"');
     assert.deepEqual(decodeWarnings([text]), [{ code: "FIELD_IGNORED", message: "campo ignorado: ação", field: "ação\n" }]);
   });
-  test("members whose name is not a Structured Field key are left out (D93, S26)", () => {
-    const text = encodeWarnings([{ code: "X_CUSTOM", message: "m", docUrl: "https://x", "doc-url": "https://y", "9a": "z" }]);
-    assert.equal(text, '"X_CUSTOM";message="m";doc-url="https://y"');
+  test("members whose name does not follow WARN_MEMBER_NAMES are left out, the others keep their names (HTTP_WARNING_DATA, D114)", () => {
+    const text = encodeWarnings([{ code: "X_CUSTOM", message: "m", docUrl: "https://x", "doc-url": "https://y", "9a": "z", "doc.url": "k", "*x": "k", doc_url: "u", "retry-after": 30 }]);
+    assert.equal(text, '"X_CUSTOM";message="m";doc-url="https://y";doc_url="u";retry-after="30"');
+  });
+  test("decode: parameters whose names do not follow WARN_MEMBER_NAMES are ignored (HTTP_WARNING_DATA, D114)", () => {
+    // `doc.url` and `*x` are Structured Field keys but no Warning member names; `message` is the message.
+    const field = '"acme.DOC";message="see";doc.url="a";*x="b";doc_url="c";retry-after="30";x-1=2';
+    assert.deepEqual(decodeWarnings([field]), [{ code: "acme.DOC", message: "see", doc_url: "c", "retry-after": "30", "x-1": 2 }]);
   });
   test("decode: several field lines are equivalent to one", () => {
     const one = decodeWarnings(['"A_CODE";message="a";parameter="@x", "B_CODE";message="b"']);
