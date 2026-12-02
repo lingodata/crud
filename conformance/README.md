@@ -186,6 +186,15 @@ bun run conformance:bun      # Bun
 bun run conformance:deno     # Deno
 bun run coverage             # regenerate conformance/COVERAGE.md
 bun run coverage:check       # fail when COVERAGE.md is stale
+bun run vectors              # regenerate the bundle of vectors of @crud-api/conformance
+bun run vectors:check        # fail when the bundle is stale
+```
+
+`bun run vectors` writes `packages/conformance/src/vectors.generated.ts` from `conformance/vectors/**/*.json` (D89), the copy of the vectors that `@crud-api/conformance` ships as `vectorFiles` for the provider conformance kit; commit it with the vectors that change it. The bundle holds every file, but the kit runs only the engine operations (`execute`, `inspectNative`) and its harness checks; the pure and Protocol operations run in this runner. Providers other than `@crud-api/memory` use the kit, not this runner:
+
+```ts
+import { defineProviderConformance } from "@crud-api/conformance";
+defineProviderConformance({ createProvider: (config) => createMyProvider(config) }, test);
 ```
 
 The runner validates every vector file (format, spec id, unique case names, rule codes that exist in `specs/`), runs each case through the registered operation and reports skipped cases (operation not registered, missing capability) with their reason. Commit `COVERAGE.md` together with the vectors that change it.

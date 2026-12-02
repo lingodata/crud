@@ -88,3 +88,10 @@ Members absent from `options.provider` are not required: the provider runs the c
 ```ts
 import { conformance } from "@crud-api/conformance";
 ```
+
+## Limits
+
+- The kit runs engine cases, native storage cases and the harness checks of the CRUD Base only. Protocol cases (`http`, `mcp`) run in the repository runner against `@crud-api/memory` and are never offered to `filter`, because they need the adapters (D100, D106).
+- `check: prepare purity` watches only its scratch Collection and only synchronously: a `prepare` that changes something else is not seen, and a `prepare` that always throws the same error passes the equality part (D91).
+- `vectorFiles` is generated (`bun run vectors`, checked by `bun run vectors:check`) and written as JSON, so `-0` becomes `0` in it (D89).
+- The vectors are written against the defaults of `@crud-api/memory`; a provider with other defaults may fail a case that relies on one without stating it (D90).

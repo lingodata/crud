@@ -78,3 +78,21 @@ const sdkServer = createSdkServer(mcp, { name: "orders-api", version: "1.0.0" })
 - `createMcpFetchHandler(tools, info)` serves MCP `2026-07-28` with the SDK's `createMcpHandler`, statelessly (one `Server` per request). The SDK answers `server/discover` and checks the protocol headers. Clients of the 2025 revisions (`initialize`) are refused with `-32022` naming `2026-07-28`, since the 2025 wire cannot carry the array `structuredContent` of `crud.list` and other tools.
 - An SDK `Client` must negotiate the modern era: `new Client(info, { versionNegotiation: { mode: { pin: "2026-07-28" } } })` (or `mode: "auto"`) with `StreamableHTTPClientTransport`.
 - The SDK depends on `zod` at run time. The low-level `Server` does not validate arguments against `inputSchema`: the tool layer checks them, so an argument of the wrong type is a tool execution error `INVALID_INPUT`, never a JSON-RPC error (MCP_ERROR_PROTOCOL). Only `arguments` that is not an object fails in the SDK, with `-32602`.
+
+## Conformance
+
+`conformance` declares the MCP Protocol specification `0.2.0` (vector spec id `@crud-api/mcp`, MCP revision `2026-07-28`) over the CRUD Base specification `0.2.0`.
+
+```ts
+import { conformance } from "@crud-api/mcp";
+```
+
+The package implements all the Base rules of the MCP specification; 132 vectors (`conformance/vectors/mcp/`, op `mcp`, run by the repository runner against `handle` over `@crud-api/memory`) cover them, and `conformance/COVERAGE.md` lists each rule.
+
+## Limits
+
+- Only the Base Specification is mapped. Extension arguments are ignored with `PARAM_IGNORED`, `crud.listByView` fails with `UNSUPPORTED` and the request `_meta` key `.async` is ignored; the MCP mapping rules of the extensions (Metadata, Relationships, Schema, Views, Async) are deferred (D103).
+- Only the modern era (`2026-07-28`) is served. A 2025 revision Client (`initialize`) is refused with `-32022`: that wire cannot carry the array `structuredContent` of `crud.list` (D105, D107).
+- A Resource nested deeper than 1000 levels can be written and then not read back, because the encoder refuses it after the write was committed; a query that deep is `INVALID_INPUT` (D104).
+- `structuredContent` of a Server without ECSON is plain JSON, which loses the precision of typed values (S41). The base example of an MCP error and the client side of the extension are open in the specification (S43, S44).
+- The readings chosen for the MCP rules are D102 to D107 in `docs/decisions.md` and S40 to S44 in `docs/spec-issues.md`.

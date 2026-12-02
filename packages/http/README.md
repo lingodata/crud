@@ -66,3 +66,13 @@ Options: `basePath` (default `""`), `queryMethod` (accept `QUERY /:collection`, 
 ```ts
 import { conformance } from "@crud-api/http";
 ```
+
+The package implements all the Base rules of the HTTP specification; 305 end to end vectors (`conformance/vectors/http/`, op `http`, run by the repository runner against `@crud-api/memory`) and 65 header codec vectors (`headers.json`) cover them, and `conformance/COVERAGE.md` lists each rule. The `Warning` and Structured Field codecs also pass the httpwg `structured-field-tests` suite except 52 known serialisation and date entries that none of the codecs reaches (D92).
+
+## Limits
+
+- Only the Base Specification is mapped. The HTTP mapping rules of the extensions (Async, Metadata, Relationships, Schema, Views) are deferred: `@expand`, `@derive`, entity tags, `Prefer: respond-async` and the `/@schema` family are ignored or answered as for any unknown name (D100).
+- Request bodies are read whole into memory with no size limit: set one in the host in front of the handler (D95).
+- Routing follows the URL the runtime builds: `URL` removes dot segments (`%2e%2e` included) before the adapter sees the path, and a lowercase `patch` method is uppercased by Bun's `Request` but not by Node's or Deno's (D94).
+- `401 Unauthorized` is not produced: `ACCESS_DENIED` answers 403 (S31, D96). A plain JSON body with `$` members is not decoded as ECSON (S36).
+- The HTTP specification's gaps and the readings chosen are S25 to S39 in `docs/spec-issues.md` and D93 to D100 in `docs/decisions.md`.
