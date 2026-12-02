@@ -9,7 +9,7 @@ const sign = (n: number): number => (n < 0 ? -1 : n > 0 ? 1 : 0);
 
 function sortItems(sort: unknown): ReturnType<typeof parseFieldList> | null {
   if (sort === null || sort === undefined) return null;
-  if (typeof sort === "string" || (Array.isArray(sort) && sort.every((s) => typeof s === "string"))) return parseFieldList(sort as string | string[]);
+  if (typeof sort === "string" || (Array.isArray(sort) && sort.every((s) => typeof s === "string"))) return parseFieldList(sort as string | string[], { indexes: true }); // SORTING_ARRAY_PATH
   throw new Error("sort must be null, text or a list of strings");
 }
 
