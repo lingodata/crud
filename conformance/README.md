@@ -95,7 +95,7 @@ Matchers appear in `expect`, `error.data` and `meta`, at any depth. They are nev
 
 ## 7. Operations
 
-- **Pure** (no provider): run against `@crud-api/core` directly; documented in the table below.
+- **Pure** (no provider): run against `@crud-api/core` directly, and the header codecs against `@crud-api/http/headers` (spec `@crud-api/http`, `vectors/http/headers.json`); documented in the table below.
 - **Engine**: `execute` and `inspectNative`, run against `@crud-api/memory` seeded with `fixtures`.
 - **Later phases**: `http` (phase 4) and `mcp` (phase 5).
 
@@ -133,6 +133,10 @@ The output of an operation is compared in one of two ways: **described** (a host
 | `parseCompositeId` | `{ text, key: [path text, ...] }` | Described: the list of key values, in key order. Error: `INVALID_INPUT`, rule `ID_COMP_KEY_URLENCODED`. |
 | `normalizePagination` | `{ params: { page?, offset?, cursor?, limit? }, caps: { offset, cursor, maxLimit?, defaultLimit? } }`: `caps` are what the Server and the provider can do together. | `{ page, warnings? }`: `page` (JSON) is `{ kind: "offset", offset, limit }` or `{ kind: "cursor", cursor, limit }` (`null` for no limit, and `cursor: null` for the first page); `warnings` is compared as in section 4 (omitted means none). Errors: `INVALID_INPUT` and `UNSUPPORTED`, rule `PAGINATION_PAGE`, `PAGINATION_OFFSET`, `PAGINATION_CURSOR`, `PAGINATION_LIMIT_MAX` or `PAGINATION_EXCLUSIVE`. |
 | `parseSearchQuery` | `{ format: <media type>, text }`: `application/vnd.unquery+json` or `text/vnd.unquery.sql`. | JSON: the UnQuery model of the filter (`toModelJson` of `@unquery/core`). Errors: `INVALID_INPUT` rule `SUB_SEARCH_QUERY`, `UNSUPPORTED` or `ACCESS_DENIED` rule `SEARCH_QUERY_UNQUERY`, with `data.unqueryCode`; `NEGOTIATION` rule `SEARCH_QUERY_FORMATS` with `data.supported` for another format. |
+| `parseAccept` | The `Accept` field value, or `null` (no field). | JSON: `{ ecson, json }`, the weights of `representationWeights` (HTTP_ACCEPT_WEIGHT). The operation also checks that `parseAccept` agrees (`[]` without a field, else one `Accepted` entry per Representation with the same weights). |
+| `parsePrefer` | The `Prefer` field value, or `null`. | JSON: the object `parsePrefer` returns, `{ return?, handling?, allow?, unknown }` (HTTP_PREFER, HTTP_PREFER_ALLOW). |
+| `encodeWarnings` | A list of Warnings (`{ code, message, ... }`). | JSON: `{ items: [{ code, params: { "<name>": "<text>" } }] }`, the field value parsed back as a Structured Field List, so serialization details are not compared; the operation fails when a member or a parameter value is not a String (HTTP_WARNING_DATA). |
+| `decodeSpecs` | The `CRUD-Require` (or `CRUD-Specs`) field value. | JSON: `{ "<spec>": "<text>" }`. Error: `INVALID_INPUT`, rule `HTTP_CRUD_REQUIRE`. |
 
 ### Engine operations
 
