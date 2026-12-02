@@ -23,7 +23,7 @@ How it works:
 
 - Filtering evaluates the UnQuery filter over the whole Collection with `createMatcher` from `@unquery/core`, so it is exact by construction. A real provider must translate filters to its data source instead.
 - The Server's ECSON codec (type sets of the enabled extensions) reaches `createMatcher` through the context, so a Search Query operand of an extension type (a `Rel`) is compared exactly; without a codec in the context the default codec of `@ecson/core` applies, which knows `$rel`; with a codec that leaves the References type set out such an operand is refused (`INVALID_INPUT`), never matched approximately (D111).
-- Sorting uses the comparator of `@crud-api/core` (null and missing lowest, the Base total order of types).
+- Sorting uses the comparator of `@crud-api/core` (null and missing lowest, the Base total order of types). A sort path with an index sorts by that element; a path that crosses an array without an index sorts as missing, and `find` reports one `SORT_ARRAY_PATH` Warning for each such path found in the matched Resources (SORTING_ARRAY_PATH).
 - Pages are offsets, or cursors: an opaque base64url token of the next offset.
 - Values are stored as host values (`Date`, `bigint`, `Set`, ...), copied on the way in and out. A value whose ECSON tag is not in `nativeTypes` is stored in its plain JSON form and reported with a `TYPE_DOWNGRADED` Warning.
 - `transaction` is copy-on-write: the callback works on a copy of the maps, swapped in when it resolves and discarded when it throws. A write committed outside a transaction while it runs makes the transaction fail (rolled back) instead of being lost.
