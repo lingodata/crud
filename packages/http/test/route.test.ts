@@ -174,6 +174,19 @@ describe("routeOf: reserved segments (HTTP_PATH_RESERVED)", () => {
     assert.deepEqual(result.route, { collection: "orders", id: "@views" });
   });
 
+  test("no second spelling of a reserved route: a decoded / or a non-literal leading @ in a Collection segment is 404 (D94)", () => {
+    for (const path of ["/orders%2F%40views", "/orders%2F@views", "/%40schema/customers", "/orders/@views%2Fx", "/orders%2Fx/a"]) {
+      const result = failure("GET", path);
+      assert.equal(result.status, 404, path);
+      assert.equal(result.error.code, "NOT_FOUND", path);
+      assert.equal(result.error.target, "collection", path);
+      assert.equal(result.error.rule, "HTTP_PATH_RESERVED", path);
+    }
+    // A literal @ that decodes the rest stays reserved; %40 in :id stays data.
+    assert.deepEqual(match("GET", "/orders/@vi%65ws").route, { collection: "orders/@views" });
+    assert.deepEqual(match("GET", "/orders/a%2Fb").route, { collection: "orders", id: "a/b" });
+  });
+
   test("a top-level @ segment stays a Collection the engine answers for (D62)", () => {
     assert.deepEqual(match("GET", "/@schema/customers").route, { collection: "@schema", id: "customers" });
   });

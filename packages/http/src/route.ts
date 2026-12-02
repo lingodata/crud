@@ -57,6 +57,11 @@ function notFound(): RouteFailure {
   return { ok: false, status: 404, error };
 }
 
+function noCollection(): RouteFailure {
+  const error = new CrudError("NOT_FOUND", "no Collection at this path", { target: "collection", rule: "HTTP_PATH_RESERVED" });
+  return { ok: false, status: 404, error };
+}
+
 function decode(segment: string, rule: string, what: string): string | RouteFailure {
   try {
     return decodeURIComponent(segment);
@@ -82,14 +87,19 @@ export function routeOf(method: string, pathname: string, options: RouteOptions 
   // An empty segment (`/orders/`, `//orders`) names no endpoint (D94).
   if (segments.some((segment) => segment === "")) return notFound();
 
-  const head = decode(segments[0] as string, "HTTP_ENDPOINTS", "Collection");
+  const first = segments[0] as string;
+  const head = decode(first, "HTTP_ENDPOINTS", "Collection");
   if (typeof head !== "string") return head;
+  // HTTP_PATH_RESERVED: a decoded `/`, or a leading `@` that was not literal, would be a second spelling of a reserved
+  // route (`/orders%2F%40views` for `/orders/@views`), so it names no endpoint (D94).
+  if (head.includes("/") || (head.startsWith("@") && !first.startsWith("@"))) return noCollection();
   let collection = head;
   let index = 1;
   // HTTP_PATH_RESERVED: only a literal `@` is reserved; `%40` is data, a Resource ID (RFC 3986 section 2.2, D94).
   while (index < segments.length && (segments[index] as string).startsWith("@")) {
     const reserved = decode(segments[index] as string, "HTTP_ENDPOINTS", "reserved");
     if (typeof reserved !== "string") return reserved;
+    if (reserved.includes("/")) return noCollection();
     collection = `${collection}/${reserved}`;
     index += 1;
   }
