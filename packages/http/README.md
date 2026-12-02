@@ -73,6 +73,7 @@ The package implements all the Base rules of the HTTP specification; 305 end to 
 
 - Only the Base Specification is mapped. The HTTP mapping rules of the extensions (Async, Metadata, Relationships, Schema, Views) are deferred: `@expand`, `@derive`, entity tags, `Prefer: respond-async` and the `/@schema` family are ignored or answered as for any unknown name (D100).
 - Request bodies are read whole into memory with no size limit: set one in the host in front of the handler (D95).
+- Nesting depth (D108): `application/json` Resource bodies and patch bodies nesting deeper than 1000 levels (the limit ECSON bodies are parsed with) are 400 (`INVALID_INPUT` or `INVALID_PATCH`, `ecsonCode: "DEPTH_LIMIT"`) before the engine runs, and the engine refuses with 400 a Resource it could not answer back inside a list (deeper than 999 levels). Problem Details are written in plain JSON form, so a `bigint` in `data` is a JSON number (D109).
 - Routing follows the URL the runtime builds: `URL` removes dot segments (`%2e%2e` included) before the adapter sees the path, and a lowercase `patch` method is uppercased by Bun's `Request` but not by Node's or Deno's (D94).
 - `401 Unauthorized` is not produced: `ACCESS_DENIED` answers 403 (S31, D96). A plain JSON body with `$` members is not decoded as ECSON (S36).
 - The HTTP specification's gaps and the readings chosen are S25 to S39 in `docs/spec-issues.md` and D93 to D100 in `docs/decisions.md`.

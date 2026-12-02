@@ -41,7 +41,7 @@ Each operation goes through the steps of the design, and the first failure stops
 8. the Search Query, parsed with UnQuery and checked against the provider's operators;
 9. extension hooks (`beforeWrite`, `afterRead`);
 10. the write policy (`WRITE_ATOMIC_STRICT`, `WRITE_STRICT_LATE_WARNINGS`);
-11. `prepare` of every primitive, then the strict policy on every Warning collected so far.
+11. `prepare` of every primitive, with the depth check of each Resource to write (a Resource the Server could not answer back inside a list, deeper than 999 levels with the ECSON default `DEPTH_LIMIT` of 1000, is `INVALID_INPUT` with `ecsonCode: "DEPTH_LIMIT"`; D108), then the strict policy on every Warning collected so far.
 
 Only then does anything get written. Reads and writes are composed from provider primitives (`find`, `findByIds`, `insert`, `replace`, `remove`): writes by query read the exact matched set once and write each Resource by ID, never re-running the filter. Writes on several Resources run in `provider.transaction()` when the provider has one (all or nothing); without it they are partial in lenient mode (each failure becomes `WRITE_FAILED`) and fail with `UNSUPPORTED` before writing under the strict preference, unless it allows `WRITE_FAILED`.
 
@@ -68,6 +68,7 @@ Only then does anything get written. Reads and writes are composed from provider
 - `server.description` lists the specifications, extensions, `customParams`, `queryFormats` (UnQuery JSON, UnQuery SQL, then the provider's) and `representations`.
 - `meta.limit` is the page size a `list` used (the requested `limit`, the maximum it was reduced to, the default limit, or `null` for a page without limit; D97), so an adapter can build the links of the next page (`Link` header fields).
 - `meta.ids` lists the canonical IDs written by `create`, `clone`, `patchById`, `replaceById` and `deleteById`, in Subject order, also with `returnPreference: "minimal"` (for `Location` header fields).
+- `exceedsDepth(tree, max)`, `DEPTH_LIMIT` and `RESOURCE_MAX_DEPTH` bound the bodies and arguments an adapter reads with the same iterative walk the engine uses, so hostile nesting cannot overflow the stack (D108).
 
 ## Providers
 
