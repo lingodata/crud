@@ -131,7 +131,8 @@ function compareWarnings(response: Response, expected: unknown): void {
 /**
  * The body: every non-empty body must be valid JSON (REPR_JSON, also for ECSON and Problem Details); `noBody` means
  * an empty body; `body` is compared with `matchesJson` for success bodies (ECSON typed values appear as their `$tag`
- * JSON) and as a subset of members for `application/problem+json` (`warnings` as a multiset, messages ignored).
+ * JSON) and as a subset of members for `application/problem+json` (`warnings` as a multiset; every Warning must carry a
+ * string `message`, whose text is not compared).
  */
 export function compareBody(response: Response, text: string, want: Record<string, unknown>): void {
   if (want.noBody === true) {
