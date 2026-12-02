@@ -1,4 +1,4 @@
-import { createCrudServer } from "@crud-api/core";
+import { createCrudServer, CrudError } from "@crud-api/core";
 import type { CrudServer } from "@crud-api/core";
 import { createMemoryProvider } from "@crud-api/memory";
 import * as root from "@crud-api/http";
@@ -223,5 +223,36 @@ describe("createFetchHandler: bodies (review focus 3)", () => {
     });
   });
 
+  test("Problem Details keep typed values of data in their plain JSON form (a bigint in a provider CONFLICT)", async () => {
+    const provider = createMemoryProvider({ collections: { orders: {} } });
+    const server = createCrudServer({ provider });
+    provider.execute = async () => {
+      throw new CrudError("CONFLICT", "dup", { data: { n: 5n, at: new Date("2026-01-01T00:00:00.000Z") } });
+    };
+    const response = await handlerOf({}, server)("POST", "/orders", { headers: { "content-type": "application/json" }, body: '{"_id":"a"}' });
+    assert.equal(response.status, 409);
+    assert.equal(response.headers.get("content-type"), "application/problem+json");
+    const text = await response.text();
+    assert.match(text, /"n":5[,}]/);
+    const body = JSON.parse(text) as { code: string; n: number; at: string };
+    assert.equal(body.code, "CONFLICT");
+    assert.equal(body.at, "2026-01-01T00:00:00.000Z");
+  });
+
+  test("a Problem whose data cannot be serialized at all is the generic INTERNAL 500", async () => {
+    const provider = createMemoryProvider({ collections: { orders: {} } });
+    const server = createCrudServer({ provider });
+    const loop: Record<string, unknown> = {};
+    loop.self = loop;
+    provider.execute = async () => {
+      throw new CrudError("CONFLICT", "dup", { data: { loop } });
+    };
+    const response = await handlerOf({}, server)("POST", "/orders", { headers: { "content-type": "application/json" }, body: '{"_id":"a"}' });
+    assert.equal(response.status, 500);
+    const body = await problem(response);
+    assert.equal(body.code, "INTERNAL");
+    assert.equal(body.detail, "the Server failed to answer the request");
+    assert.equal(body.status, 500);
+  });
 
 });
