@@ -15,8 +15,10 @@ export {
   representationWeights,
 } from "./headers.ts";
 export type { Preferences } from "./headers.ts";
+export { createFetchHandler } from "./handler.ts";
 export { HTTP_PROTOCOL, toOperationRequest } from "./request.ts";
 export type { HttpOptions, HttpRequestMapping } from "./request.ts";
 export type { Route } from "./route.ts";
+export { toResponse } from "./response.ts";
 export { errorStatus } from "./status.ts";
 export type { ErrorStatusContext } from "./status.ts";

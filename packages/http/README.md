@@ -1,6 +1,6 @@
 # @crud-api/http
 
-The HTTP Protocol adapter of the CRUD API reference implementation (HTTP Protocol specification `0.2.0`, `specs/http`). It will map HTTP requests to the operations of a `CrudServer` from `@crud-api/core` and their results back to HTTP responses, as a standard `fetch` handler that runs on Bun, Deno and Node. This version ships the header codecs and the request mapping; the response mapping and the handler come next.
+The HTTP Protocol adapter of the CRUD API reference implementation (HTTP Protocol specification `0.2.0`, `specs/http`). It maps HTTP requests to the operations of a `CrudServer` from `@crud-api/core` and their results back to HTTP responses, as a standard `fetch` handler that runs on Bun, Deno and Node.
 
 ESM only, requires Node 24 or later (also runs on Bun and Deno): the library uses only standard APIs (`Headers`, `TextEncoder`), no `node:*` module. Apache-2.0.
 
@@ -21,12 +21,28 @@ correlationIdOf(new Headers({ traceparent: "00-0190a5f27c3e7b1a9f4e2d8c6b1e4a90-
 
 - `representationWeights(accept)`: the weights `Accept` gives ECSON (`application/vnd.ecson+json`) and plain JSON (`application/json`), from the most specific matching media range (`*/*` and `application/*` match both; an invalid `q` gives its range weight 0; no field gives both weight 1). `parseAccept(accept)` returns them as the `Accepted` entries `negotiateRepresentation` of `@crud-api/core` takes (`[]` without a field). Never throws.
 - `parsePrefer(prefer)`: `return` (`minimal`, `representation`), `handling` (`strict`, `lenient`), `allow` (the codes of the `allow` parameter of `handling=strict`) and `unknown` (names of the preferences not understood), per RFC 7240. Never throws. `formatPreferenceApplied({ return?, handling? })` writes `Preference-Applied` (null when nothing was applied).
-- `encodeWarnings(warnings)`: the `Warning` field, a Structured Field List of Strings, each the Warning code with a `message` parameter and the other members as String parameters (non-string values with `JSON.stringify`). Text outside printable ASCII is sent as a Display String, and members whose name is not a Structured Field key are left out (D93). `decodeWarnings(fieldLines)` reads one or several field lines back, keeping unknown codes; a field that is not a Structured Field List fails with `INVALID_INPUT`.
+- `encodeWarnings(warnings)`: the `Warning` field, a Structured Field List of Strings, each the Warning code with a `message` parameter and the other members as String parameters (non-string values with `JSON.stringify`, bigints as decimal text; never throws). Text outside printable ASCII is sent as a Display String, and members whose name is not a Structured Field key are left out (D93). `decodeWarnings(fieldLines)` reads one or several field lines back, keeping unknown codes; a field that is not a Structured Field List fails with `INVALID_INPUT`.
 - `encodeSpecs(specs)` and `decodeSpecs(text)`: the `CRUD-Specs` and `CRUD-Require` fields, Structured Field Dictionaries of Strings (`base="0.2.0", async="0.1.0"`); `decodeSpecs` fails with `INVALID_INPUT` (rule HTTP_CRUD_REQUIRE) for anything else.
 - `correlationIdOf(headers)`: the `Correlation-ID` when it is `uuid-hex`, else the trace-id of a valid `traceparent` (W3C Trace Context) as `uuid-hex`, else undefined.
 - `formatLinks(links)` and `parseLinks(link)`: the `Link` field (RFC 8288) of paginated responses.
 
 The detailed readings of the rules are decision D93 of `docs/decisions.md`; the httpwg suite's results, including the entries the library is known to fail, are D92.
+
+## Fetch handler
+
+```ts
+import { createCrudServer } from "@crud-api/core";
+import { createMemoryProvider } from "@crud-api/memory";
+import { createFetchHandler } from "@crud-api/http";
+
+const server = createCrudServer({ provider: createMemoryProvider() });
+const handle = createFetchHandler(server, { basePath: "/api" });
+Bun.serve({ fetch: handle }); // or Deno.serve(handle), or any Web Fetch host
+```
+
+`createFetchHandler(server, options?)` registers the HTTP codes on the server (`CONDITION_IGNORED`) once, then answers each request with `toOperationRequest`, `server.execute` and `toResponse`. It never rejects: a thrown value is a 500 Problem Details `INTERNAL` with a generic detail. The two halves are exported for hosts that need to step in between.
+
+`toResponse(server, mapping, result, options?)` maps a result to a `Response`: the success status (200, 201 for `create`, `clone` and an upsert, 204 without Resources), the error status of `errorStatus(error)` with a Problem Details body (`application/problem+json`; `STRICT_WARNINGS` carries its Warnings in `warnings`), the header fields `CRUD-Specs`, `Correlation-ID`, `Warning` (Parameter names as the Client wrote them: `@limit`, `Expect-Match`), `Matched-Count`, `Modified-Count`, `Preference-Applied`, `Location` or `Content-Location`, `Link` (pagination), `Accept-Query`, `Vary: Accept` and `Retry-After` (503), and the body in ECSON or plain JSON as negotiated. The readings of the rules are decisions D96 (status table) and D98 (response mapping).
 
 ## Request mapping
 

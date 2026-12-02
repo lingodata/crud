@@ -227,3 +227,17 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the Protocol must map every error code of the Base and of the extensions it supports, but namespaced custom codes (`acme.QUOTA_EXCEEDED`) and codes of future extensions have no row, so a Server cannot choose their status.
 - **Interpretation:** they are `500 Internal Server Error`, with the code in the Problem Details (D96).
 - **Proposal:** say which status unmapped codes take, or let a custom code declare its status.
+
+## S33 Parameter names in Warnings
+
+- **Rule:** `HTTP_WARNING_DATA`, `WARN_DATA`, `HTTP_CONTROL_PARAMS`.
+- **Problem:** `PARAM_IGNORED` and `LIMIT_REDUCED` carry the Parameter in `parameter`; the Base names Parameters `limit`, `expectMatch` or `denyUpsert`, while the HTTP Client wrote `@limit`, `Expect-Match` or `If-Match`. The example of section 4.7.2 shows `parameter="@limit"`, but no rule says that `parameter` holds the Protocol's name.
+- **Interpretation:** `parameter` holds the name as the Client wrote it in HTTP: `@` plus the name for control and Custom Parameters, the header field name for `Expect-Match` and `If-Match`; a condition key of `CONDITION_IGNORED` stays as written (D98).
+- **Proposal:** state in `HTTP_WARNING_DATA` that `parameter` is the HTTP name of the Parameter (query string key or header field name).
+
+## S34 `Location` of a `deleteById`
+
+- **Rule:** `HTTP_LOCATION`.
+- **Problem:** "a write operation that targets a single Resource" sends its URL in `Content-Location` or `Location`; read literally, this includes `deleteById`, whose URL names a Resource that no longer exists, and `Location` on a `204` or `200` is not what RFC 9110 section 10.2.2 describes (a redirect target or a created resource).
+- **Interpretation:** the literal reading: `deleteById` sends `Location` (`return=minimal`, the default for deletes) or `Content-Location` (`return=representation`, the body being the deleted Resource) (D98).
+- **Proposal:** say whether `HTTP_LOCATION` applies to deletes, or limit it to writes that leave the Resource in place.
