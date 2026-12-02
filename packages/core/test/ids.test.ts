@@ -10,6 +10,7 @@ import {
   formatCompositeId,
   idKindOf,
   idOf,
+  isIdString,
   isSlug,
   isUuidBase64url,
   isUuidHex,
@@ -49,10 +50,33 @@ describe("ID_SLUG", () => {
     }
     for (const id of ["order 1042", "josé", "@views", "", "a.b", "a/b", "a=b"]) assert.equal(isSlug(id), false, id);
   });
+});
 
-  test("assertValidId fails with INVALID_INPUT (ID_SLUG) for a non-Slug", () => {
-    assertValidId("order_1042", ID);
-    for (const id of ["order 1042", "josé", "@views", ""]) assert.throws(() => assertValidId(id, ID), invalidInput("ID_SLUG"));
+describe("ID_STRING, ID_INVALID", () => {
+  test("any non-empty string without control characters is a Resource ID, Slug or not", () => {
+    for (const id of ["order_1042", "order 1042", "josé", "São Paulo", "@views", "a.b", "a/b", "a=1&b=2", "a\u00a0b", "box \u{1f4e6}", "%40", " "]) {
+      assert.equal(isIdString(id), true, id);
+      assertValidId(id, ID);
+    }
+  });
+
+  test("the empty string, control characters (Cc), lone surrogates and non-strings fail with INVALID_INPUT (ID_INVALID)", () => {
+    const controls = ["\u0000", "\t", "\n", "\u001f", "\u007f", "\u0080", "\u0085", "\u009f"].map((c) => `a${c}b`);
+    for (const id of ["", ...controls, "a\ud800", "\udc00b"]) {
+      assert.equal(isIdString(id), false, JSON.stringify(id));
+      assert.throws(() => assertValidId(id, ID), invalidInput("ID_INVALID"));
+    }
+    for (const id of [1042, null, undefined, true, ["a"], { a: "b" }, 1n]) {
+      assert.equal(isIdString(id), false, String(id));
+      assert.throws(() => assertValidId(id, ID), invalidInput("ID_INVALID"));
+    }
+  });
+
+  test("ID_COMP_KEY_TEXT: the key decides whether a text is composite", () => {
+    assertValidId("country=BR&city=SP", ID); // one string for an `_id` key
+    assertValidId("country=BR&city=SP", TOP);
+    assert.throws(() => assertValidId("São Paulo", TOP), invalidInput("ID_COMP_KEY_URLENCODED"));
+    assert.throws(() => assertValidId(12, TOP), invalidInput("ID_COMP_KEY_URLENCODED"));
   });
 });
 
@@ -111,9 +135,9 @@ describe("ID_UUID", () => {
 });
 
 describe("ID_UUID_BASE64URL", () => {
-  // The example of ID_SLUG pairs 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90 with AZCl8nw-exqfTi2Max5KkA (S01); the old
+  // The example of ID_STRING pairs 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90 with AZCl8nw-exqfTi2Max5KkA (S01); the old
   // text AZCl8nw-exqfTi2MaxXkqQ is 0190a5f2-7c3e-7b1a-9f4e-2d8c6b15e4a9.
-  test("the UUIDs of the ID_SLUG example, each in both formats", () => {
+  test("the UUIDs of the ID_STRING example, each in both formats", () => {
     assert.equal(uuidHexToBase64url("0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90"), "AZCl8nw-exqfTi2Max5KkA");
     assert.equal(uuidBase64urlToHex("AZCl8nw-exqfTi2Max5KkA"), "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90");
     assert.equal(uuidBase64urlToHex("AZCl8nw-exqfTi2MaxXkqQ"), "0190a5f2-7c3e-7b1a-9f4e-2d8c6b15e4a9");
@@ -147,19 +171,25 @@ describe("ID_UUID_BASE64URL", () => {
   });
 });
 
-describe("ID kinds (ID_UUID, ID_UUID_BASE64URL, ID_SLUG)", () => {
-  test("both UUID formats are also Slugs", () => {
-    assert.deepEqual(idKindOf("0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90"), ["uuid-hex", "slug"]);
-    assert.deepEqual(idKindOf("AZCl8nw-exqfTi2MaxXkqQ"), ["uuid-base64url", "slug"]);
-    assert.deepEqual(idKindOf("order_1042"), ["slug"]);
-    assert.deepEqual(idKindOf("order 1042"), []);
+describe("ID kinds (ID_UUID, ID_UUID_BASE64URL, ID_SLUG, ID_STRING)", () => {
+  test("both UUID formats are also Slugs, and every valid ID is a string", () => {
+    assert.deepEqual(idKindOf("0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90"), ["uuid-hex", "slug", "string"]);
+    assert.deepEqual(idKindOf("AZCl8nw-exqfTi2MaxXkqQ"), ["uuid-base64url", "slug", "string"]);
+    assert.deepEqual(idKindOf("order_1042"), ["slug", "string"]);
+    assert.deepEqual(idKindOf("order 1042"), ["string"]);
+    assert.deepEqual(idKindOf("São Paulo"), ["string"]);
+    assert.deepEqual(idKindOf(""), []);
+    assert.deepEqual(idKindOf("a\nb"), []);
     assert.equal(matchesKind("AZCl8nw-exqfTi2MaxXkqQ", "slug"), true);
     assert.equal(matchesKind("AZCl8nw-exqfTi2MaxXkqQ", "uuid-hex"), false);
     assert.equal(matchesKind("0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90", "uuid-hex"), true);
+    assert.equal(matchesKind("São Paulo", "string"), true);
+    assert.equal(matchesKind("São Paulo", "slug"), false);
+    assert.equal(matchesKind("", "string"), false);
   });
 
   test("a uuid-base64url need not hold a version 7 UUID", () => {
-    assert.deepEqual(idKindOf("AAAAAAAAAAAAAAAAAAAAAA"), ["uuid-base64url", "slug"]);
+    assert.deepEqual(idKindOf("AAAAAAAAAAAAAAAAAAAAAA"), ["uuid-base64url", "slug", "string"]);
   });
 });
 
@@ -373,7 +403,8 @@ describe("ID_KEY, ID_COMP_KEY_FIELDS: setKey and stripKey", () => {
     const result = setKey(resource, ID, "new");
     assert.deepEqual(result, { _id: "new", name: "a" });
     assert.deepEqual(resource, { name: "a", _id: "old" });
-    assert.throws(() => setKey(resource, ID, "not a slug"), invalidInput("ID_SLUG"));
+    assert.deepEqual(setKey(resource, ID, "not a slug"), { _id: "not a slug", name: "a" }); // ID_STRING
+    assert.throws(() => setKey(resource, ID, ""), invalidInput("ID_INVALID"));
   });
 
   test("setKey sets every composite path from the parsed ID, creating parents", () => {

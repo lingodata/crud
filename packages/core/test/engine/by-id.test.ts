@@ -159,7 +159,8 @@ describe("replaceById", () => {
     okList(await exec({ operation: "replaceById", collection: "items", id: "b", resource: { _id: "b" } }));
     failed(await exec({ operation: "replaceById", collection: "items", id: "a", resource: { _id: "b" } }), "INVALID_INPUT", "SUB_ID_REPLACE");
     failed(await exec({ operation: "replaceById", collection: "items", resource: { k: 1 } }), "INVALID_INPUT", "SUB_ID_REPLACE");
-    failed(await exec({ operation: "replaceById", collection: "items", id: "a", resource: { _id: 1 } }), "INVALID_INPUT", "ID_SLUG");
+    failed(await exec({ operation: "replaceById", collection: "items", id: "a", resource: { _id: 1 } }), "INVALID_INPUT", "ID_INVALID");
+    failed(await exec({ operation: "replaceById", collection: "items", id: "", resource: {} }), "INVALID_INPUT", "ID_INVALID");
   });
   test("SUB_ID_REPLACE: composite IDs compare by canonical text; a partial key is INVALID_INPUT", async () => {
     const s = cities();

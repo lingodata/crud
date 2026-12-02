@@ -13,14 +13,14 @@ export type Path = readonly string[];
  */
 export type SortPath = readonly (string | number)[];
 
-/** A Resource ID in its text form: a Slug (ID_SLUG) or a composite key in its urlencoded form (ID_COMP_KEY_URLENCODED). */
+/** A Resource ID in its text form: a non-empty string (ID_STRING, preferably a Slug) or a composite key in its urlencoded form (ID_COMP_KEY_URLENCODED). */
 export type ResourceId = string;
 
 /** Where a Collection keeps its Resource ID: the `_id` Field (ID_KEY) or an ordered list of field paths (ID_COMP_KEY). */
 export type KeySpec = { readonly kind: "id" } | { readonly kind: "composite"; readonly paths: readonly Path[] };
 
-/** Resource ID types a Collection accepts from Clients (SUB_WITH_IDS, ID_UUID, ID_UUID_BASE64URL, ID_SLUG). */
-export type IdKind = "uuid-hex" | "uuid-base64url" | "slug";
+/** Resource ID types a Collection accepts from Clients (SUB_WITH_IDS, ID_UUID, ID_UUID_BASE64URL, ID_SLUG); `string` is any valid ID (ID_STRING, D113). */
+export type IdKind = "uuid-hex" | "uuid-base64url" | "slug" | "string";
 
 /** Resource Representations of the Output (REPR_ECSON, REPR_PLAIN_JSON). */
 export type Representation = "ecson" | "json";

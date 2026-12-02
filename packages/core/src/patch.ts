@@ -3,6 +3,7 @@
 // bytes, UnknownTag, Temporal, ...) is a leaf value: a pointer cannot go inside it.
 import { formatPath, valuesEqual } from "@unquery/core";
 import { CrudError } from "./errors.ts";
+import { assertValidId } from "./ids.ts";
 import type { KeySpec, Path, Resource } from "./types.ts";
 
 type Obj = Record<string, unknown>;
@@ -301,8 +302,9 @@ function valueAt(resource: unknown, path: Path): unknown {
 
 /**
  * PATCH_NO_ID, ID_COMP_KEY_FIELDS: a patch must not change the Resource ID: `_id`, or every Field
- * of a composite key (paths may go inside `_id`). Removing or changing one fails `INVALID_PATCH`.
- * Not called by `clone` (SUB_CLONE: the patch may set the Resource ID).
+ * of a composite key (paths may go inside `_id`). Removing or changing one fails `INVALID_PATCH`;
+ * setting `_id` to an invalid Resource ID fails `INVALID_INPUT` first (ID_INVALID covers a Resource ID
+ * in a patch, D113). Not called by `clone` (SUB_CLONE: the patch may set the Resource ID).
  */
 export function assertKeyUnchanged(before: Resource, after: Resource, key: KeySpec): void {
   const paths: readonly Path[] = key.kind === "id" ? [["_id"]] : key.paths;
@@ -311,6 +313,7 @@ export function assertKeyUnchanged(before: Resource, after: Resource, key: KeySp
     const b = valueAt(after, path);
     // Both missing counts as unchanged (nothing to protect); present on one side only is a change.
     if (a === MISSING && b === MISSING) continue;
+    if (key.kind === "id" && b !== MISSING && !valuesEqual(a, b)) assertValidId(b, key); // ID_INVALID
     if (a === MISSING || b === MISSING || !valuesEqual(a, b)) {
       throw new CrudError("INVALID_PATCH", `the patch changes the Resource ID (${formatPath(path)})`, { rule: "PATCH_NO_ID" });
     }

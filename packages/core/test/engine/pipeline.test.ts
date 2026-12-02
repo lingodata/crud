@@ -219,9 +219,12 @@ describe("step 6: Parameters", () => {
 });
 
 describe("step 7: Subject", () => {
-  test("ID_SLUG: a Resource ID that is not a Slug is INVALID_INPUT", async () => {
+  test("ID_INVALID: an invalid Resource ID is INVALID_INPUT; a valid one that is not a Slug is looked up", async () => {
     const { exec } = setup({ seed });
-    failed(await exec({ operation: "get", collection: "items", id: "a b" }), "INVALID_INPUT", "ID_SLUG");
+    failed(await exec({ operation: "get", collection: "items", id: "a b" }), "NOT_FOUND", "RES_MATCHING_REQUIRED"); // ID_STRING
+    failed(await exec({ operation: "get", collection: "items", id: "" }), "INVALID_INPUT", "ID_INVALID");
+    failed(await exec({ operation: "get", collection: "items", id: "a\u007f" }), "INVALID_INPUT", "ID_INVALID");
+    failed(await exec({ operation: "get", collection: "items", id: 1 as never }), "INVALID_INPUT", "ID_INVALID");
     failed(await exec({ operation: "get", collection: "items" }), "INVALID_INPUT", "SUB_ID");
   });
   test("ID_COMP_KEY_URLENCODED: a composite ID must be the key pairs in order", async () => {

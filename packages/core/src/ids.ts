@@ -15,9 +15,21 @@ const UUID_HEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 const UUID_BASE64URL = /^[A-Za-z0-9_-]{21}[AQgw]$/;
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/** ID_SLUG: a Slug of section 2.6, `^[a-zA-Z0-9_-]+$`. */
+/** A Slug of section 2.6, `^[a-zA-Z0-9_-]+$`: recommended for Resource IDs (ID_SLUG), required for Collections (COLLECTION_SLUG). */
 export function isSlug(text: string): boolean {
   return SLUG.test(text);
+}
+
+// Unicode general category Cc: C0 controls, DEL and C1 controls.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+/**
+ * ID_STRING: a simple Resource ID is a non-empty string without control characters (Unicode `Cc`, U+0000 to U+001F
+ * and U+007F to U+009F); spaces, `@`, `=`, `&` and letters outside ASCII are allowed. A string with a lone surrogate
+ * is not text (it has no UTF-8 encoding, so no Protocol can carry it) and is refused too (D113).
+ */
+export function isIdString(value: unknown): value is string {
+  return typeof value === "string" && value !== "" && !CONTROL.test(value) && value.isWellFormed();
 }
 
 /** `uuid-hex`: the standard string format of RFC 9562 section 4, lowercase with hyphens (any version and variant). */
@@ -98,15 +110,17 @@ export function uuidBase64urlToHex(text: string): string {
 }
 
 /**
- * The ID kinds (SUB_WITH_IDS, ID_UUID, ID_UUID_BASE64URL, ID_SLUG) a text belongs to, most specific first.
- * Both UUID formats are Slugs, so a UUID text is always also `slug`; a text that is not a Slug has no kind.
+ * The ID kinds (SUB_WITH_IDS, ID_UUID, ID_UUID_BASE64URL, ID_SLUG, ID_STRING) a text belongs to, most specific first.
+ * Both UUID formats are Slugs and every Slug is a valid string, so a UUID text is always also `slug` and `string`; a
+ * text that is not a valid Resource ID (ID_INVALID) has no kind (D113).
  */
 export function idKindOf(id: string): IdKind[] {
-  if (!isSlug(id)) return [];
+  if (!isIdString(id)) return [];
   const kinds: IdKind[] = [];
   if (isUuidHex(id)) kinds.push("uuid-hex");
   if (isUuidBase64url(id)) kinds.push("uuid-base64url");
-  kinds.push("slug");
+  if (isSlug(id)) kinds.push("slug");
+  kinds.push("string");
   return kinds;
 }
 
@@ -119,6 +133,8 @@ export function matchesKind(id: string, kind: IdKind): boolean {
       return isUuidBase64url(id);
     case "slug":
       return isSlug(id);
+    case "string":
+      return isIdString(id);
   }
 }
 
@@ -394,14 +410,27 @@ export function stripKey(resource: Resource, key: KeySpec): Resource {
 }
 
 /**
- * ID_SLUG: a Resource ID of the `_id` key must be a Slug; ID_COMP_KEY_URLENCODED: a composite Resource ID must be
- * the urlencoded pairs of the key paths. Fails with INVALID_INPUT otherwise. `options.codec` as in `parseCompositeId`.
+ * ID_INVALID: a Resource ID of the `_id` key must be a valid string (ID_STRING; a Slug is only recommended, ID_SLUG);
+ * a composite Resource ID must be the urlencoded pairs of the key paths (ID_COMP_KEY_URLENCODED). Which of the two
+ * applies is decided by the key alone, never by the text (ID_COMP_KEY_TEXT): `a=1&b=2` is one string for an `_id`
+ * key. Fails with INVALID_INPUT otherwise. `options.codec` as in `parseCompositeId`.
  */
-export function assertValidId(id: ResourceId, key: KeySpec, options: IdOptions = {}): void {
+export function assertValidId(id: unknown, key: KeySpec, options: IdOptions = {}): asserts id is ResourceId {
   if (key.kind === "id") {
-    if (typeof id !== "string" || !isSlug(id)) throw invalid(`"${String(id)}" is not a Slug`, "ID_SLUG");
+    if (!isIdString(id)) throw invalid(`${describeInvalid(id)} is not a valid Resource ID`, "ID_INVALID");
     return;
   }
-  if (typeof id !== "string") throw invalid(`"${String(id)}" is not a composite Resource ID`, "ID_COMP_KEY_URLENCODED");
+  if (typeof id !== "string") throw invalid(`${describeInvalid(id)} is not a composite Resource ID`, "ID_COMP_KEY_URLENCODED");
   parseCompositeId(id, key.paths, options);
+}
+
+/** An invalid Resource ID for an error message: JSON text when it has one (control characters escaped). */
+function describeInvalid(id: unknown): string {
+  if (typeof id === "string" && id === "") return "the empty string";
+  if (typeof id === "string" && !id.isWellFormed()) return "a string with a lone surrogate";
+  try {
+    return JSON.stringify(id) ?? String(id);
+  } catch {
+    return typeof id === "bigint" ? `${id}n` : "the value"; // bigint, cycles
+  }
 }

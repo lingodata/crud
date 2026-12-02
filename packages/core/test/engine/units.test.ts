@@ -54,11 +54,13 @@ describe("subject: Resource IDs", () => {
   const caps = (ids: Partial<ProviderCapabilities["ids"]> = {}) =>
     ({ ids: { clientIds: true, generator: "core", kinds: ["uuid-hex", "uuid-base64url", "slug"], ...ids } }) as ProviderCapabilities;
   const info: CollectionInfo = { slug: "items", key: ID_KEY };
-  test("RES_NO_IDS: Client IDs need clientIds, a string Slug and an accepted kind", () => {
+  test("ID_INVALID, RES_NO_IDS: Client IDs must be valid, then need clientIds and an accepted kind", () => {
     assertClientId("order_1", info, caps());
     crud(() => assertClientId("order_1", info, caps({ clientIds: false })), "NEGOTIATION", "RES_NO_IDS");
-    crud(() => assertClientId(42, info, caps()), "NEGOTIATION", "RES_NO_IDS");
-    crud(() => assertClientId("a b", info, caps()), "NEGOTIATION", "RES_NO_IDS");
+    crud(() => assertClientId(42, info, caps()), "INVALID_INPUT", "ID_INVALID");
+    crud(() => assertClientId("", info, caps({ clientIds: false })), "INVALID_INPUT", "ID_INVALID");
+    crud(() => assertClientId("a b", info, caps()), "NEGOTIATION", "RES_NO_IDS"); // a valid string, but `string` is not among the kinds
+    assertClientId("a b", info, caps({ kinds: ["string"] }));
     crud(() => assertClientId("order_1", info, caps({ kinds: ["uuid-hex"] })), "NEGOTIATION", "RES_NO_IDS");
     assertClientId("0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90", info, caps({ kinds: ["uuid-hex"] }));
     crud(() => assertClientId("order_1", { ...info, idKinds: ["uuid-base64url"] }, caps()), "NEGOTIATION", "RES_NO_IDS");

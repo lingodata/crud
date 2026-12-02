@@ -113,9 +113,12 @@ export function assertNoStrayId(resource: Resource, key: KeySpec, code: "INVALID
   }
 }
 
-/** ID_SLUG, ID_COMP_KEY_URLENCODED: the Resource ID of the Subject is well formed. */
+/**
+ * SUB_ID, ID_INVALID: the Subject has a Resource ID (SUB_ID when it has none) and it is valid: a string without
+ * control characters for an `_id` key (ID_STRING), the urlencoded pairs for a composite key (ID_COMP_KEY_URLENCODED).
+ */
 export function assertSubjectId(id: unknown, key: KeySpec, options: IdOptions = {}): asserts id is ResourceId {
-  if (typeof id !== "string") throw new CrudError("INVALID_INPUT", "the Subject needs a Resource ID", { rule: "SUB_ID" });
+  if (id === undefined) throw new CrudError("INVALID_INPUT", "the Subject needs a Resource ID", { rule: "SUB_ID" });
   assertValidId(id, key, options);
 }
 
@@ -128,19 +131,18 @@ export function canonicalId(id: ResourceId, key: KeySpec, options: IdOptions = {
 }
 
 /**
- * SUB_WITH_IDS, RES_NO_IDS: a Client `_id` must be a string Slug of a kind the Collection accepts
- * (`info.idKinds ?? capabilities.ids.kinds`), and the provider must accept Client IDs; otherwise NEGOTIATION.
+ * SUB_WITH_IDS, RES_NO_IDS: a Client `_id` must first be a valid Resource ID (ID_INVALID: INVALID_INPUT); then the
+ * provider must accept Client IDs and the ID must be of a kind the Collection accepts (`info.idKinds ??
+ * capabilities.ids.kinds`), otherwise NEGOTIATION: a valid ID the Server cannot give to a new Resource (D113).
  * Composite keys are data the Client always sends, so they are not subject to `clientIds` (D48).
  */
 export function assertClientId(id: unknown, info: CollectionInfo, caps: ProviderCapabilities): void {
   if (info.key.kind !== "id") return;
+  assertValidId(id, info.key);
   const fail = (reason: string): never => {
     throw new CrudError("NEGOTIATION", `the Resource ID ${JSON.stringify(id)} cannot be used: ${reason}`, { rule: "RES_NO_IDS" });
   };
   if (!caps.ids.clientIds) fail("this Collection does not accept Resource IDs sent by the Client");
-  if (typeof id !== "string") fail("a Resource ID is a string"); // ID_SLUG
   const kinds = info.idKinds ?? caps.ids.kinds;
-  const own = idKindOf(id as string);
-  if (own.length === 0) fail("a Resource ID must be a Slug"); // ID_SLUG
-  if (!own.some((kind) => kinds.includes(kind))) fail(`this Collection accepts only ${kinds.join(", ")}`);
+  if (!idKindOf(id).some((kind) => kinds.includes(kind))) fail(`this Collection accepts only ${kinds.join(", ")}`);
 }

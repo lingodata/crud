@@ -3,7 +3,7 @@ import { and, type Filter } from "@unquery/core";
 import { DEPTH_LIMIT, exceedsDepth, RESOURCE_MAX_DEPTH } from "./depth.ts";
 import { CrudError } from "./errors.ts";
 import { parseFieldList } from "./field-list.ts";
-import { isSlug, idOf, setKey, stripKey } from "./ids.ts";
+import { assertValidId, isSlug, idOf, setKey, stripKey } from "./ids.ts";
 import { negotiateQueryFormat, negotiateRepresentation, negotiateSpecs, type Accepted } from "./negotiation.ts";
 import { normalizePagination } from "./pagination.ts";
 import { isPlainObject, validateJsonPatch, validateMergePatch } from "./patch.ts";
@@ -255,7 +255,7 @@ function checkSubject(ctx: OpContext): Subject {
       const resources = list.map((value) => checkResource(ctx, value, "SUB_RESOURCES_CREATE"));
       for (const resource of resources) {
         if (key.kind === "id") {
-          if (keyPresent(resource, key)) assertClientId(resource._id, info, ctx.caps); // SUB_WITH_IDS, RES_NO_IDS
+          if (keyPresent(resource, key)) assertClientId(resource._id, info, ctx.caps); // ID_INVALID, SUB_WITH_IDS, RES_NO_IDS
         } else if (idOf(resource, key, opts) === undefined) {
           throw new CrudError("INVALID_INPUT", "every Field of the composite key must have a value", { rule: "ID_COMP_KEY" });
         }
@@ -277,9 +277,7 @@ function checkSubject(ctx: OpContext): Subject {
     case "replaceById": {
       let resource = checkResource(ctx, request.resource, "SUB_RESOURCE_REPLACE");
       // SUB_ID_REPLACE: the Resource ID inside the replacement or separately; both present and different fail.
-      if (key.kind === "id" && keyPresent(resource, key) && typeof resource._id !== "string") {
-        throw new CrudError("INVALID_INPUT", "`_id` must be a Resource ID", { rule: "ID_SLUG" });
-      }
+      if (key.kind === "id" && keyPresent(resource, key)) assertValidId(resource._id, key); // ID_INVALID
       const inside = idOf(resource, key, opts);
       if (inside === undefined && keyPresent(resource, key)) {
         throw new CrudError("INVALID_INPUT", "the replacement has only part of the composite key", { rule: "SUB_ID_REPLACE" });
@@ -298,8 +296,10 @@ function checkSubject(ctx: OpContext): Subject {
     case "replaceByQuery": {
       let resource = checkResource(ctx, request.resource, "SUB_RESOURCE_REPLACE");
       if (keyPresent(resource, key)) {
+        // ID_INVALID: even an ignored Resource ID must be valid, as any Resource ID an operation receives (D113).
+        if (key.kind === "id") assertValidId(resource._id, key);
         // SUB_NO_ID: the Resource ID of the replacement is ignored, with ID_IGNORED (reported once, D61).
-        const id = idOf(resource, key, opts) ?? (key.kind === "id" ? String(resource._id) : "");
+        const id = idOf(resource, key, opts) ?? "";
         resource = stripKey(resource, key);
         ctx.sink.warn({ code: "ID_IGNORED", message: "the Resource ID of the replacement was ignored: each matched Resource keeps its own", id });
       }

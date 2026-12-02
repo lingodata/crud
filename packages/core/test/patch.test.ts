@@ -290,9 +290,17 @@ describe("PATCH_NO_ID, ID_COMP_KEY_FIELDS", () => {
     assertKeyUnchanged({ _id: "a", x: 1 }, { _id: "a", x: 2 }, id);
     assertKeyUnchanged({ _id: { k: new Date(0) } }, { _id: { k: new Date(0) } }, id);
     noId({ _id: "a" }, { _id: "b" }, id);
+    noId({ _id: "a" }, { _id: "São Paulo" }, id);
     noId({ _id: "a" }, {}, id);
     noId({}, { _id: "a" }, id);
-    noId({ _id: 1 }, { _id: 1n }, id);
+  });
+  test("ID_INVALID: an _id changed to an invalid Resource ID is INVALID_INPUT (D113)", () => {
+    const invalidId = (e: unknown) => e instanceof CrudError && e.code === "INVALID_INPUT" && e.rule === "ID_INVALID";
+    for (const value of [1, 1n, "", "a\nb", null, { k: 1 }]) {
+      assert.throws(() => assertKeyUnchanged({ _id: "a" }, { _id: value }, id), invalidId);
+    }
+    assert.throws(() => assertKeyUnchanged({ _id: 1 }, { _id: 1n }, id), invalidId);
+    assertKeyUnchanged({ _id: 1 }, { _id: 1, x: 2 }, id); // unchanged: the patch did not send it
   });
   test("composite key: every path is checked, also inside _id", () => {
     const key = { kind: "composite", paths: [["store"], ["number"]] } as const;

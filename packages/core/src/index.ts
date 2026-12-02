@@ -24,7 +24,7 @@ export { negotiateQueryFormat, negotiateRepresentation, negotiateSpecs, formatSp
 export type { Accepted } from "./negotiation.ts";
 export { isPaginationRequested, normalizePagination } from "./pagination.ts";
 export type { PaginationCaps, PaginationInput } from "./pagination.ts";
-export { assertValidId, createUuidV7, formatCompositeId, idKindOf, idOf, isSlug, isUuidBase64url, isUuidHex, matchesKind, parseCompositeId, setKey, stripKey, uuidBase64urlToHex, uuidHexToBase64url } from "./ids.ts";
+export { assertValidId, createUuidV7, formatCompositeId, idKindOf, idOf, isIdString, isSlug, isUuidBase64url, isUuidHex, matchesKind, parseCompositeId, setKey, stripKey, uuidBase64urlToHex, uuidHexToBase64url } from "./ids.ts";
 export type { IdOptions } from "./ids.ts";
 export { formatFieldList, formatFieldPath, parseFieldList } from "./field-list.ts";
 export type { FieldListItem, FieldListOptions } from "./field-list.ts";
