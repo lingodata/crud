@@ -175,8 +175,9 @@ describe("runProviderConformance", () => {
     assert.deepEqual(report.outcomes, [{ file: first.file, name: target.name, rules: report.outcomes[0]?.rules, status: "skipped", reason: "provider cannot honour configuration" }]);
   });
 
-  test("Protocol cases (op http) are neither offered to filter, run nor counted", async () => {
+  test("Protocol cases (op http, op mcp) are neither offered to filter, run nor counted", async () => {
     assert.ok(vectorFiles.some((f) => f.cases.some((c) => c.op === "http")), "the bundle has http cases");
+    assert.ok(vectorFiles.some((f) => f.cases.some((c) => c.op === "mcp")), "the bundle has mcp cases");
     const ops = new Set<string>();
     const report = await runProviderConformance({
       createProvider: () => null,

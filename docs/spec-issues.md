@@ -297,3 +297,17 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** `MCP_ARGS_ECSON` reads patches as ECSON, so `{ "at": { "$date": "2026-11-06T12:00:00.000Z" } }` as a Merge Patch writes a date. Over HTTP a patch is labeled `application/merge-patch+json` or `application/json-patch+json`, plain JSON media types, so the same document writes an object with a `$date` member (D95, D84). The same operation stores different values depending on the Protocol, and an HTTP Client has no way to write a typed value with a patch.
 - **Interpretation:** each Protocol as written: MCP decodes the Merge Patch document and the `value` members of JSON Patch operations with the Server's codec; HTTP never decodes patches (D103).
 - **Proposal:** define an ECSON flavour of the patch media types for HTTP (for example a `profile` or an ECSON-labeled patch type), or state in Base section 4.4 whether patch values are read in the Representation of the Input, so both Protocols agree.
+
+## S43 The Base example of an MCP error contradicts the MCP specification
+
+- **Rule:** `ERROR_PROTOCOL_MAPPING`, `MCP_ERROR_TOOL_RESULT`, `MCP_ERROR_PROTOCOL`.
+- **Problem:** the example after the error rules of Base section 3.4.4 says a missing Resource is reported over MCP "with a JSON-RPC error whose data carries the same object, without `status`". The MCP specification says the opposite: a failed CRUD operation is a tool execution error (a tool result with `isError: true` and the Problem Details object in `structuredContent`, `MCP_ERROR_TOOL_RESULT`), and JSON-RPC errors are used only for errors MCP itself defines (`MCP_ERROR_PROTOCOL`).
+- **Interpretation:** the MCP specification decides, since `ERROR_PROTOCOL_MAPPING` leaves the mapping to each Protocol specification: every Base error code is a tool result with `isError: true` (D103, vectors `vectors/mcp/errors.json`).
+- **Proposal:** change the Base example to "over MCP, with a tool result whose `isError` is true and whose `structuredContent` carries the same object, without `status`".
+
+## S44 The client side of the MCP extension
+
+- **Rule:** `MCP_EXTENSION_ID`, `MCP_META_KEYS`.
+- **Problem:** MCP `2026-07-28` negotiates extensions through capabilities on both sides: the server lists them in `server/discover`, the client in `io.modelcontextprotocol/clientCapabilities` on each request, and "if one party supports an extension but the other does not, the supporting party MUST either revert to core protocol behavior or reject the request". `MCP_EXTENSION_ID` says only what the Server advertises; it does not say whether a Client should declare `dev.lingodata/crud`, nor what a Server does with `dev.lingodata/crud.*` request keys or with the tools when the Client does not declare it.
+- **Interpretation:** the Server never requires the Client to declare the extension: the tools and the `dev.lingodata/crud.*` request keys work for every MCP client, as the rationale of section 2.2 wants ("usable by any MCP client"), and the result keys are sent to every Client (D105, D103).
+- **Proposal:** state in section 1.3 that Clients MAY declare `dev.lingodata/crud` (with `{}`) in their capabilities, that Servers MUST NOT require it, and that its fallback is the same behaviour, since the core protocol already carries everything the mapping needs.
