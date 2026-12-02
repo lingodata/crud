@@ -262,3 +262,17 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** "its absence means there is no next page" (cursor `next` link): a Client reads the end of a cursor sequence from a missing `next` link. But the Server sends no `Link` for a page without `@limit` either, and the first request of a cursor sequence has no `@cursor` to tell the Client it is paginating by cursor. A Client that sent neither cannot tell "last page" from "this Server does not paginate by cursor" from the response alone; the Base `nextCursor` (`null` on the last page) has no HTTP header of its own.
 - **Interpretation:** the Client reports `meta.nextCursor` as the cursor of the `next` link; `null` when its request carried `@cursor` and the response has no `next` link; absent in any other case (D101).
 - **Proposal:** have the Server send a `Link` header with `rel="first"` (or a `Pagination` field) on every paginated page, so absence of `next` is distinguishable, or define a response header that carries Base `META_NEXT_CURSOR` (`null` included).
+
+## S38 JSON5 in patch bodies
+
+- **Rule:** `HTTP_JSON5_INPUT`, `REPR_JSON`, `HTTP_CONTENT_TYPE`.
+- **Problem:** `HTTP_JSON5_INPUT` lets a Server read bodies labeled `application/json` or `application/vnd.ecson+json` as JSON5 and says that "no other media type identifies JSON5", while Base `REPR_JSON` recommends accepting JSON5 input without naming media types. Patches are labeled `application/json-patch+json` or `application/merge-patch+json`, so read literally a JSON5 patch must be refused, although it is JSON input of the same Client and the patch is plain JSON either way.
+- **Interpretation:** a Server that accepts JSON5 (`json5`, the default) reads patch bodies of both patch media types as JSON5 too, never decoding typed values (D95, D84); with `json5: false` they are strict JSON. The sentence is read as "no media type of its own identifies JSON5" (there is no `application/json5` label to use). The vector "a JSON5 patch" (`representation.json`) pins it.
+- **Proposal:** state whether `HTTP_JSON5_INPUT` covers the `+json` patch media types, or limit JSON5 to Resource bodies explicitly.
+
+## S39 A write by query that matches nothing
+
+- **Rule:** `HTTP_SUCCESS_STATUS`, `RES_RESOURCES_WRITTEN`, `META_PREFER_STATUS`.
+- **Problem:** `HTTP_SUCCESS_STATUS` says a write responds `200 OK` when the response carries Resources and `204 No Content` when it carries none; a `patchByQuery`, `replaceByQuery` or `deleteByQuery` that matches nothing with the `representation` preference returns an empty list, which carries no Resource but is a result, unlike `return=minimal` (no result at all).
+- **Interpretation:** "carries none" means no Resources returned at all (`return=minimal`, or deletes without `representation`, `RES_EMPTY`): the empty list of a write by query with `representation` is `200 OK` with `[]`, so the Client reads the same body shape whatever matched (D98). The vectors "a write by query matching nothing ... 200 with []" (`endpoints.json`) pin it.
+- **Proposal:** say whether an empty list of written Resources is `200` with `[]` or `204`.
