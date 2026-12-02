@@ -192,3 +192,17 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the endpoint table lists only the methods of the operations, and `UNSUPPORTED` maps to `405` for "a method not supported on the endpoint"; but RFC 9110 section 9.1 requires general-purpose servers to support `HEAD` wherever they support `GET`, and `OPTIONS` (and CORS preflight) are common on any API.
 - **Interpretation:** the adapter routes only the methods of the table; `HEAD` and `OPTIONS` are `405` with `Allow` (D94). A host that needs them handles them before the fetch handler.
 - **Proposal:** state whether `HEAD` is required on the `GET` endpoints (same headers as `GET`, no body) and whether `OPTIONS` answers with `Allow`.
+
+## S28 Conditions and `@q` on operations without a Search Query
+
+- **Rule:** `HTTP_CONDITIONS_BY_ID`, `HTTP_CONTROL_PARAMS`.
+- **Problem:** conditions are ignored with `CONDITION_IGNORED` only on `/:collection/:id` endpoints, but `POST /:collection` (`create`) and `POST /:collection/:id/clone` have no Search Query either, so the rules do not say what a condition there means; nor what `@q` means on any operation without a Search Query.
+- **Interpretation:** on every operation without a Search Query, conditions are `CONDITION_IGNORED` and `@q` is `PARAM_IGNORED`, neither parsed (D95).
+- **Proposal:** extend `HTTP_CONDITIONS_BY_ID` to every operation without a Search Query, and say that `@q` there is an ignored Parameter.
+
+## S29 A control parameter given more than once
+
+- **Rule:** `HTTP_CONTROL_PARAMS`, `HTTP_PARAM_VALUES`.
+- **Problem:** a query string may repeat a key (`@limit=10&@limit=20`); UnQuery combines repeated conditions with `and`, but the rules do not say which value of a repeated control parameter counts.
+- **Interpretation:** a control parameter or Custom Parameter given twice fails with `INVALID_INPUT` (there is no single value); `@q` given twice is combined with `and`, like conditions (D95).
+- **Proposal:** state that a control parameter appears at most once, or which occurrence counts.

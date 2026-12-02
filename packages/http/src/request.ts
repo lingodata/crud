@@ -1,0 +1,355 @@
+// The request half of the HTTP adapter (design 8.1): a Web Fetch `Request` to the core's protocol-neutral
+// `OperationRequest`, or to an early protocol failure (404 and 405 from routing, 400 for malformed protocol input,
+// 415 for request formats) answered with Problem Details before the engine runs.
+
+import { CrudError, mapUnQueryError, negotiateSpecs, validateJsonPatch, validateMergePatch } from "@crud-api/core";
+import type { CrudServer, OperationName, OperationRequest, Warning } from "@crud-api/core";
+import { EcsonError, parsePlain } from "@ecson/core";
+import { parseQueryString, UnQueryError } from "@unquery/core";
+import type { Filter } from "@unquery/core";
+import { correlationIdOf, decodeSpecs, encodeSpecs, parseAccept, parsePrefer } from "./headers.ts";
+import { problemResponse } from "./problem.ts";
+import { routeOf } from "./route.ts";
+import type { Route } from "./route.ts";
+
+export interface HttpOptions {
+  /** Path prefix of the API; requests outside it are 404. Default `""`. */
+  basePath?: string;
+  /** Accept `QUERY /:collection` (HTTP_QUERY_METHOD). Default true. */
+  queryMethod?: boolean;
+  /** Read `application/json` and `application/vnd.ecson+json` bodies as JSON5 (HTTP_JSON5_INPUT, REPR_JSON). Default true. */
+  json5?: boolean;
+}
+
+/**
+ * The operation an HTTP request asks for, with its Route and URL, or the response of an early protocol failure (404 and
+ * 405 from routing, 400, 415). `error` is the failure the response describes (its `rule` is never sent, D95).
+ */
+export type HttpRequestMapping =
+  | { kind: "operation"; operation: OperationRequest; route: Route; url: URL }
+  | { kind: "response"; response: Response; error: CrudError };
+
+/** What the HTTP specification registers on a Server (WARN_EXTENSION_CODES): the `CONDITION_IGNORED` Warning code. */
+export const HTTP_PROTOCOL: { readonly name: string; readonly warningCodes: readonly string[] } = Object.freeze({
+  name: "http",
+  warningCodes: Object.freeze(["CONDITION_IGNORED"]),
+});
+
+type Params = NonNullable<OperationRequest["params"]>;
+type Meta = NonNullable<OperationRequest["meta"]>;
+
+/** An early protocol failure, thrown inside this module and turned into a response by `toOperationRequest`. */
+class Failure {
+  readonly error: CrudError;
+  readonly status: number;
+  readonly headers: Record<string, string>;
+
+  constructor(error: CrudError, status: number, headers: Record<string, string> = {}) {
+    this.error = error;
+    this.status = status;
+    this.headers = headers;
+  }
+}
+
+function failure(status: number, code: string, message: string, rule: string, headers?: Record<string, string>): Failure {
+  return new Failure(new CrudError(code, message, { rule }), status, headers);
+}
+
+/** Sets an own enumerable member, also one named `__proto__`. */
+function define(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Query string (HTTP section 3)
+
+/** Operations with a Search Query (SUB_SEARCH_QUERY, SUB_SEARCH_QUERY_WRITE). */
+const SEARCHES: ReadonlySet<OperationName> = new Set(["list", "patchByQuery", "replaceByQuery", "deleteByQuery"]);
+const WRITES_BY_QUERY: ReadonlySet<OperationName> = new Set(["patchByQuery", "replaceByQuery", "deleteByQuery"]);
+
+// HTTP_CONTROL_PARAMS: the Base control parameters besides `@q`. `@expand` and `@derive` belong to the Relationships and
+// Schema extensions (HTTP_EXTENSION_SECTIONS), so a Base Server treats them as unknown.
+const INTEGER_CONTROLS = { "@page": "page", "@limit": "limit", "@offset": "offset" } as const;
+const TEXT_CONTROLS = { "@cursor": "cursor", "@fields": "fields", "@sort": "sort" } as const;
+const BASE_CONTROLS: readonly string[] = [...Object.keys(INTEGER_CONTROLS), ...Object.keys(TEXT_CONTROLS)];
+
+// HTTP_PARAM_VALUES, HTTP_EXPECT_MATCH: a decimal integer, no sign, no leading zero.
+const DECIMAL = /^(0|[1-9][0-9]*)$/;
+
+function decimal(text: string): number | undefined {
+  if (!DECIMAL.test(text)) return undefined;
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+interface QueryString {
+  /** The Search Query model of the conditions and `@q`; null when there are none (or the operation has no Search Query). */
+  filter: Filter | null;
+  params: Params;
+}
+
+function readQueryString(server: CrudServer, search: URLSearchParams, operation: OperationName, warnings: Warning[]): QueryString {
+  const custom = server.description.customParams.map((name) => `@${name}`);
+  // HTTP_CUSTOM_PARAMS: Custom Parameters are `@` plus their name; one named as a control parameter stays the control.
+  const controls = [...BASE_CONTROLS, ...custom.filter((key) => !BASE_CONTROLS.includes(key))];
+  const searches = SEARCHES.has(operation);
+  const params: Params = {};
+  const given = new Set<string>();
+  const reported = new Set<string>();
+  const report = (code: string, key: string, message: string): void => {
+    if (reported.has(key)) return;
+    reported.add(key);
+    warnings.push({ code, message, parameter: key });
+  };
+  let conditions = false;
+
+  // One pass in query string order, so the Warnings keep it.
+  for (const [key, value] of search) {
+    if (!key.startsWith("@")) {
+      if (searches) conditions = true;
+      // HTTP_CONDITIONS_BY_ID; also on create and clone, which have no Search Query either (S28).
+      else report("CONDITION_IGNORED", key, `the condition ${key} was ignored: the operation has no Search Query`);
+      continue;
+    }
+    if (key === "@q") {
+      if (searches) conditions = true;
+      // The Search Query of an operation that has none: ignored like a Parameter the operation does not recognize (S28).
+      else report("PARAM_IGNORED", key, `the parameter ${key} was ignored: the operation has no Search Query`);
+      continue;
+    }
+    if (!controls.includes(key)) {
+      // HTTP_UNKNOWN_CONTROL (Base PARAM_CUSTOM_UNKNOWN): the key as written.
+      report("PARAM_IGNORED", key, `the parameter ${key} is neither a control parameter nor a Custom Parameter and was ignored`);
+      continue;
+    }
+    // A control parameter given twice has no single value (D95).
+    if (given.has(key)) throw failure(400, "INVALID_INPUT", `the parameter ${key} is given more than once`, "HTTP_PARAM_VALUES");
+    given.add(key);
+    if (Object.hasOwn(INTEGER_CONTROLS, key)) {
+      const number = decimal(value);
+      // HTTP_PARAM_VALUES: the form only; ranges (`@page` from 1, `@limit` from 1) are the engine's PARAM rules.
+      if (number === undefined) throw failure(400, "INVALID_INPUT", `the parameter ${key} must be a decimal integer`, "HTTP_PARAM_VALUES");
+      params[INTEGER_CONTROLS[key as keyof typeof INTEGER_CONTROLS]] = number;
+    } else if (Object.hasOwn(TEXT_CONTROLS, key)) {
+      params[TEXT_CONTROLS[key as keyof typeof TEXT_CONTROLS]] = value;
+    } else {
+      params.custom ??= {};
+      define(params.custom, key.slice(1), value);
+    }
+  }
+
+  if (!searches) return { filter: null, params };
+  let filter: Filter;
+  try {
+    // UnQuery section 4: conditions and `@q` combined with `and`; `controls` keeps the known `@` keys apart.
+    filter = parseQueryString(search, { controls, ecson: server.codec }).filter;
+  } catch (error) {
+    if (error instanceof UnQueryError) {
+      const mapped = mapUnQueryError(error);
+      throw new Failure(mapped, statusOfUnQuery(mapped));
+    }
+    throw error;
+  }
+  return { filter: conditions ? filter : null, params };
+}
+
+/** The status of a mapped UnQuery error (HTTP_ERROR_STATUS): only these codes come out of `mapUnQueryError`. */
+function statusOfUnQuery(error: CrudError): number {
+  if (error.code === "ACCESS_DENIED") return 403;
+  if (error.code === "UNSUPPORTED") return 501;
+  return 400;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Header fields (HTTP section 4)
+
+function readHeaders(headers: Headers, operation: OperationName, params: Params): Meta {
+  const meta: Meta = {};
+  // HTTP_ACCEPT_WEIGHT; no field means nothing declared (HTTP_ACCEPT_ECSON_DEFAULT, META_RES_FALLBACK).
+  const accept = parseAccept(headers.get("accept"));
+  if (accept.length > 0) meta.accept = accept;
+  // HTTP_PREFER, HTTP_PREFER_ALLOW.
+  const prefer = parsePrefer(headers.get("prefer"));
+  if (prefer.return !== undefined) meta.returnPreference = prefer.return;
+  if (prefer.handling === "strict") meta.strict = prefer.allow === undefined ? { strict: true } : { strict: true, allow: prefer.allow };
+  else if (prefer.handling === "lenient") meta.strict = { strict: false };
+  // HTTP_CRUD_REQUIRE: malformed is INVALID_INPUT (decodeSpecs), the ranges are negotiated by the engine.
+  const require = headers.get("crud-require");
+  if (require !== null) {
+    try {
+      meta.require = decodeSpecs(require);
+    } catch (error) {
+      if (error instanceof CrudError) throw new Failure(error, 400);
+      throw error;
+    }
+  }
+  // HTTP_CORRELATION_ID, HTTP_TRACEPARENT.
+  const correlationId = correlationIdOf(headers);
+  if (correlationId !== undefined) meta.correlationId = correlationId;
+  // HTTP_EXPECT_MATCH: passed on every operation; the engine ignores it, with PARAM_IGNORED, where it has no meaning.
+  const expect = headers.get("expect-match");
+  if (expect !== null) {
+    const number = decimal(expect);
+    if (number === undefined) throw failure(400, "INVALID_INPUT", "Expect-Match must be a decimal integer", "HTTP_EXPECT_MATCH");
+    params.expectMatch = number;
+  }
+  // HTTP_DENY_UPSERT: `If-Match: *` on `PUT /:collection/:id`. Entity tags are Metadata (HTTP_META_IF_MATCH, deferred).
+  if (operation === "replaceById" && headers.get("if-match") === "*") params.denyUpsert = true;
+  return meta;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Bodies (HTTP_CONTENT_TYPE, HTTP_PLAIN_JSON, HTTP_JSON5_INPUT)
+
+const ECSON_TYPE = "application/vnd.ecson+json";
+const JSON_TYPE = "application/json";
+const JSON_PATCH = "application/json-patch+json";
+const MERGE_PATCH = "application/merge-patch+json";
+
+const RESOURCE_BODIES: ReadonlySet<OperationName> = new Set(["create", "replaceById", "replaceByQuery"]);
+const PATCH_BODIES: ReadonlySet<OperationName> = new Set(["patchById", "patchByQuery", "clone"]);
+
+/** The media type of `Content-Type`, lowercased, without parameters; "" when absent. */
+function mediaType(headers: Headers): string {
+  return (headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+}
+
+function unsupportedType(type: string, accepted: readonly string[]): Failure {
+  const label = type === "" ? "a request body without Content-Type" : `the media type ${type}`;
+  // RFC 9110 section 15.5.16: `Accept` in a 415 lists the media types the request could have used.
+  return failure(415, "NEGOTIATION", `${label} is not accepted here; use ${accepted.join(", ")}`, "HTTP_CONTENT_TYPE", { Accept: accepted.join(", ") });
+}
+
+/** UTF-8 text of a body (RFC 8259 section 8.1); invalid UTF-8 is unparseable text, failing with `invalid`. */
+function utf8(bytes: Uint8Array, invalid: (message: string) => Failure): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw invalid("the body is not valid UTF-8");
+  }
+}
+
+/** Parses JSON (or JSON5) text with `parse`; ECSON and JSON syntax errors fail with `invalid`. */
+function parsed(parse: () => unknown, invalid: (message: string) => Failure): unknown {
+  try {
+    return parse();
+  } catch (error) {
+    if (error instanceof EcsonError || error instanceof SyntaxError) {
+      const result = invalid(`the body cannot be read: ${error.message}`);
+      if (error instanceof EcsonError) {
+        throw new Failure(new CrudError(result.error.code, result.error.message, { rule: result.error.rule, data: { ecsonCode: error.code }, cause: error }), result.status);
+      }
+      throw result;
+    }
+    throw error;
+  }
+}
+
+async function readBody(server: CrudServer, request: Request, op: OperationRequest, filter: Filter | null, json5: boolean): Promise<void> {
+  const method = request.method;
+  const bytes = request.body === null ? new Uint8Array() : new Uint8Array(await request.arrayBuffer());
+  const type = mediaType(request.headers);
+
+  if (method === "QUERY") {
+    // HTTP_QUERY_METHOD: the Search Query is the body, labeled with its format (HTTP_CONTENT_TYPE).
+    if (bytes.length === 0) throw failure(400, "INVALID_INPUT", "a QUERY request needs a Search Query in its body", "HTTP_QUERY_METHOD");
+    const formats = server.description.queryFormats;
+    const format = formats.find((f) => f.toLowerCase() === type);
+    if (format === undefined) throw unsupportedType(type, formats);
+    const text = utf8(bytes, (message) => failure(400, "INVALID_INPUT", message, "SUB_SEARCH_QUERY"));
+    // The conditions of the query string are combined with the body with `and` (HTTP_QUERY_METHOD, D87).
+    op.query = filter === null ? { format, text } : { format, text, and: filter };
+    return;
+  }
+
+  if (RESOURCE_BODIES.has(op.operation)) {
+    if (bytes.length === 0) throw failure(400, "INVALID_INPUT", "the request needs a body with the Resource", "HTTP_CONTENT_TYPE");
+    // HTTP_PLAIN_JSON: the Server's Resource Representations, each with its media type.
+    const representations = server.description.representations;
+    const accepted = representations.flatMap((r) => (r === "ecson" ? [ECSON_TYPE] : r === "json" ? [JSON_TYPE] : []));
+    if (!accepted.includes(type)) throw unsupportedType(type, accepted);
+    const invalid = (message: string): Failure => failure(400, "INVALID_INPUT", message, "REPR_JSON");
+    const text = utf8(bytes, invalid);
+    // ECSON decodes typed values with the Server's codec; plain JSON never does (REPR_PLAIN_JSON, PLAIN_FORM_READ).
+    const value = parsed(() => (type === ECSON_TYPE ? server.codec.parse(text, { json5 }) : parsePlain(text, { json5 })), invalid);
+    // SUB_RESOURCES_CREATE: an object is one Resource, an array a list; other values are left to the engine.
+    if (op.operation === "create") op.resources = value as OperationRequest["resources"];
+    else op.resource = value as OperationRequest["resource"];
+    return;
+  }
+
+  if (PATCH_BODIES.has(op.operation)) {
+    if (bytes.length === 0) {
+      // HTTP_CLONE: the patch of a clone is optional.
+      if (op.operation === "clone") return;
+      throw failure(400, "INVALID_INPUT", "the request needs a body with the patch", "HTTP_CONTENT_TYPE");
+    }
+    if (type !== JSON_PATCH && type !== MERGE_PATCH) throw unsupportedType(type, [JSON_PATCH, MERGE_PATCH]);
+    const rule = type === JSON_PATCH ? "SUB_JSON_PATCH" : "SUB_MERGE_PATCH";
+    const invalid = (message: string): Failure => failure(400, "INVALID_PATCH", message, rule);
+    const text = utf8(bytes, invalid);
+    // Patch documents are plain JSON (JSON5 when enabled), never decoded (D84).
+    const value = parsed(() => parsePlain(text, { json5 }), invalid);
+    try {
+      // D34: the whole document is validated before the engine, so a malformed patch is 400 (HTTP_ERROR_STATUS) and
+      // the engine's INVALID_PATCH means a patch that cannot be applied (422).
+      if (type === JSON_PATCH) validateJsonPatch(value);
+      else validateMergePatch(value);
+    } catch (error) {
+      if (error instanceof CrudError) throw new Failure(error, 400);
+      throw error;
+    }
+    op.patch = type === JSON_PATCH ? { type: "json-patch", ops: value } : { type: "merge-patch", doc: value };
+  }
+  // GET and DELETE: a body has no meaning (RFC 9110 sections 9.3.1 and 9.3.5) and is not read.
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** The response of an early failure: Problem Details, plus `CRUD-Specs` and the request's Correlation ID if any. */
+function earlyResponse(server: CrudServer, request: Request, failed: Failure): Response {
+  const headers: Record<string, string> = { ...failed.headers };
+  // HTTP_CRUD_SPECS: the versions the Server would answer with when the request declares no requirement.
+  headers["CRUD-Specs"] = encodeSpecs(negotiateSpecs(server.description.specs));
+  const correlationId = correlationIdOf(request.headers);
+  if (correlationId !== undefined) headers["Correlation-ID"] = correlationId; // HTTP_CORRELATION_ID
+  return problemResponse(failed.error, failed.status, headers);
+}
+
+/**
+ * Maps `request` to the operation it asks for (HTTP sections 2 to 4), reading its path, query string, header fields and
+ * body. Protocol failures found on the way are responses (`kind: "response"`); Warnings found while reading the request
+ * (HTTP_UNKNOWN_CONTROL, HTTP_CONDITIONS_BY_ID) go to `operation.warnings` (D85). `CONDITION_IGNORED` must be registered
+ * on the server (`server.registerProtocol(HTTP_PROTOCOL)`) before such an operation runs.
+ */
+export async function toOperationRequest(server: CrudServer, request: Request, options: HttpOptions = {}): Promise<HttpRequestMapping> {
+  const url = new URL(request.url);
+  try {
+    const routed = routeOf(request.method, url.pathname, options);
+    if (!routed.ok) throw new Failure(routed.error, routed.status, routed.allow === undefined ? {} : { Allow: routed.allow.join(", ") });
+    const { operation: name, route } = routed;
+
+    const op: OperationRequest = { operation: name, collection: route.collection };
+    if (route.id !== undefined) op.id = route.id;
+    const warnings: Warning[] = [];
+    const { filter, params } = readQueryString(server, url.searchParams, name, warnings);
+    const meta = readHeaders(request.headers, name, params);
+
+    if (SEARCHES.has(name) && request.method !== "QUERY") {
+      // HTTP_BYQUERY_FILTER_REQUIRED: every Resource needs the explicit empty filter `@q={}`.
+      if (filter === null && WRITES_BY_QUERY.has(name)) {
+        throw failure(400, "INVALID_INPUT", "a write on the Collection needs a condition; send @q={} to affect every Resource", "HTTP_BYQUERY_FILTER_REQUIRED");
+      }
+      op.query = filter === null ? null : { filter }; // D87: the adapter's model
+    }
+    await readBody(server, request, op, filter, options.json5 ?? true);
+
+    if (Object.keys(params).length > 0) op.params = params;
+    if (Object.keys(meta).length > 0) op.meta = meta;
+    if (warnings.length > 0) op.warnings = warnings;
+    return { kind: "operation", operation: op, route, url };
+  } catch (error) {
+    if (error instanceof Failure) return { kind: "response", response: earlyResponse(server, request, error), error: error.error };
+    throw error;
+  }
+}

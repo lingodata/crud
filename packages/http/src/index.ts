@@ -15,3 +15,6 @@ export {
   representationWeights,
 } from "./headers.ts";
 export type { Preferences } from "./headers.ts";
+export { HTTP_PROTOCOL, toOperationRequest } from "./request.ts";
+export type { HttpOptions, HttpRequestMapping } from "./request.ts";
+export type { Route } from "./route.ts";
