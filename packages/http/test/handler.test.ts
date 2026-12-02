@@ -43,6 +43,28 @@ describe("createFetchHandler", () => {
     assert.deepEqual(decodeWarnings([response.headers.get("warning") as string]).map((w) => [w.code, w.parameter]), [["CONDITION_IGNORED", "status"]]);
   });
 
+  test("@sort takes indexed paths; a path through an array gives the Warning SORT_ARRAY_PATH with field (SORTING_ARRAY_PATH)", async () => {
+    const provider = createMemoryProvider({ collections: { orders: {} } });
+    provider.testing.seed("orders", [
+      { _id: "a", lines: [{ q: 5 }, { q: 9 }] },
+      { _id: "b", lines: { q: 7 } },
+      { _id: "c", lines: [{ q: 1 }] },
+    ]);
+    const send = handlerOf({}, createCrudServer({ provider }));
+    const body = async (response: Response): Promise<unknown[]> => (JSON.parse(await response.text()) as { _id: string }[]).map((r) => r._id);
+    for (const target of ["/orders?@sort=lines[0].q", "/orders?@sort=lines%5B0%5D.q"]) {
+      const indexed = await send("GET", target, { headers: { accept: "application/json" } });
+      assert.equal(indexed.status, 200);
+      assert.deepEqual(await body(indexed), ["b", "c", "a"]);
+      assert.equal(indexed.headers.get("warning"), null);
+    }
+    const crossing = await send("GET", "/orders?@sort=-lines.q", { headers: { accept: "application/json" } });
+    assert.deepEqual(await body(crossing), ["b", "a", "c"]);
+    assert.equal(crossing.headers.get("warning"), '"SORT_ARRAY_PATH";message="the sort path lines.q crosses an array without an index, so it sorts as a missing value";field="lines.q"');
+    assert.deepEqual(decodeWarnings([crossing.headers.get("warning") as string]).map((w) => [w.code, w.field]), [["SORT_ARRAY_PATH", "lines.q"]]);
+    assert.equal((await send("GET", "/orders?@fields=lines[0]")).status, 400); // FIELD_LIST_NO_INDEX
+  });
+
   test("routes, executes and maps: a write and a read", async () => {
     const send = handlerOf();
     const created = await send("POST", "/orders", { headers: { "content-type": "application/json" }, body: '{"_id":"a","n":2}' });

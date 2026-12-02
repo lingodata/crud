@@ -203,6 +203,23 @@ describe("arguments (MCP_ARGS_FORMATS, MCP_ARGS_ECSON)", () => {
     assert.deepEqual(ok(await call("crud.get", { collection: "orders", id: "r2", fields: ["status"] })), { _id: "r2", status: "open" });
   });
 
+  test("sort: indexed paths are accepted; a path through an array reports SORT_ARRAY_PATH with field (SORTING_ARRAY_PATH)", async () => {
+    const { call } = setup();
+    for (const [id, lines] of [["r1", [{ q: 3 }]], ["r2", [{ q: 1 }, { q: 9 }]]] as const) {
+      ok(await call("crud.patch", { collection: "orders", id, patch: { lines }, patchFormat: "merge-patch" }));
+    }
+    const indexed = await call("crud.list", { collection: "orders", sort: ["-lines[0].q"], fields: "_id" });
+    assert.deepEqual(ok(indexed), [{ _id: "r1" }, { _id: "r2" }, { _id: "r3" }]);
+    assert.equal(indexed._meta?.[K("warnings")], undefined);
+    const crossing = await call("crud.list", { collection: "orders", sort: "lines.q,_id", fields: "_id" });
+    assert.deepEqual(ok(crossing), [{ _id: "r1" }, { _id: "r2" }, { _id: "r3" }]);
+    assert.deepEqual(
+      (crossing._meta?.[K("warnings")] as { code: string; field?: unknown }[]).map((w) => [w.code, w.field]),
+      [["SORT_ARRAY_PATH", "lines.q"]],
+    );
+    failed(await call("crud.list", { collection: "orders", fields: "lines[0]" }), "INVALID_INPUT"); // FIELD_LIST_NO_INDEX
+  });
+
   test("page, limit and offset are integers", async () => {
     const { call, seen } = setup();
     const result = await call("crud.list", { collection: "orders", sort: "n", limit: 1, offset: 1 });
