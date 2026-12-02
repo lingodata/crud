@@ -111,6 +111,17 @@ describe("list", () => {
     assert.deepEqual(ids(end.resources), ["r4", "r5"]);
     assert.equal(end.meta.hasNext, false);
   });
+  test("meta.limit: the page size the list used (requested, reduced, default, or null without any; D97)", async () => {
+    const { exec } = setup({ seed, server: { limits: { maxLimit: 3, defaultLimit: 2 } } });
+    assert.equal(okList(await exec({ operation: "list", collection: "items", params: { limit: 1 } })).meta.limit, 1);
+    assert.equal(okList(await exec({ operation: "list", collection: "items", params: { limit: 50, offset: 1 } })).meta.limit, 3);
+    assert.equal(okList(await exec({ operation: "list", collection: "items" })).meta.limit, 2);
+    const cursor = setup({ seed, memory: { offset: false } });
+    assert.equal(okList(await cursor.exec({ operation: "list", collection: "items", params: { limit: 2 } })).meta.limit, 2);
+    const unbounded = setup({ seed });
+    assert.equal(okList(await unbounded.exec({ operation: "list", collection: "items" })).meta.limit, null);
+    assert.equal(ok(await unbounded.exec({ operation: "get", collection: "items", id: "r1" })).meta.limit, undefined);
+  });
   test("D64: without a count and at the provider's maximum page size, a second read probes the next page", async () => {
     const { exec } = setup({ seed, memory: { count: false, maxLimit: 2 } });
     const r = okList(await exec({ operation: "list", collection: "items", params: { limit: 2 } }));

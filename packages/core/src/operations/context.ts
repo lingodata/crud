@@ -65,6 +65,7 @@ export interface Counters {
   upserted?: boolean;
   nextCursor?: string | null;
   hasNext?: boolean;
+  limit?: number | null;
 }
 
 export interface OpContext {

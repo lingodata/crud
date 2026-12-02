@@ -63,6 +63,7 @@ export async function list(ctx: OpContext): Promise<Resource[]> {
   if (result.kind !== "find") throw new Error("the provider answered a find with a findByIds result");
   let resources = result.resources;
   if (count && result.matchedCount !== undefined) ctx.counters.matchedCount = result.matchedCount; // META_MATCHED_COUNT
+  ctx.counters.limit = page.limit; // the page size used, for pagination links (HTTP_PAGINATION_LINKS, D97)
   if (page.kind === "offset") {
     if (page.limit === null) ctx.counters.hasNext = false;
     else {

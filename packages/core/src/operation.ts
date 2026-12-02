@@ -79,6 +79,11 @@ export interface ResultMeta {
   hasNext?: boolean;
   returnApplied?: "minimal" | "representation";
   /**
+   * The page size a `list` used: the requested `limit`, reduced to the maximum (PAGINATION_LIMIT_MAX), or the default
+   * limit; null when the page had no limit. Protocols build pagination links with it (HTTP_PAGINATION_LINKS, D97).
+   */
+  limit?: number | null;
+  /**
    * Canonical IDs of the Resources written by `create`, `clone`, `patchById`, `replaceById` and `deleteById`, in
    * Subject order, also when no Resource is returned (HTTP_LOCATION, HTTP_CLONE with `return=minimal`; D86).
    */
