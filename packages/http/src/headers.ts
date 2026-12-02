@@ -232,11 +232,26 @@ const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 const text = (value: string): BareItem => (PRINTABLE_ASCII.test(value) ? value : new DisplayString(value));
 
 /**
+ * The text of a non-message Warning member: strings as they are, bigints as decimal text (also inside objects, as JSON
+ * strings), other values with `JSON.stringify`. A value it cannot serialize (circular, a throwing `toJSON`) gives
+ * undefined, so a Warning never makes the response fail (D93).
+ */
+function memberText(member: unknown): string | undefined {
+  if (typeof member === "string") return member;
+  if (typeof member === "bigint") return member.toString();
+  try {
+    return JSON.stringify(member, (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The `Warning` field (HTTP_WARNING): an SF List of Strings, each the Warning code with a `message` parameter; the
- * other members are String parameters (HTTP_WARNING_DATA), non-string values serialized with `JSON.stringify`, and
- * undefined members left out. Text outside printable ASCII becomes a Display String, and a member whose name is not a
- * Structured Field key (lowercase, `docUrl`) is left out: Structured Fields cannot carry them as the rule says (D93,
- * S26). No Warning gives `""` (send no field).
+ * other members are String parameters (HTTP_WARNING_DATA), non-string values serialized with `JSON.stringify`
+ * (bigints as decimal text), and undefined or unserializable members left out, so it never throws. Text outside
+ * printable ASCII becomes a Display String, and a member whose name is not a Structured Field key (lowercase, `docUrl`)
+ * is left out: Structured Fields cannot carry them as the rule says (D93, S26). No Warning gives `""` (send no field).
  */
 export function encodeWarnings(warnings: readonly Warning[]): string {
   return serializeList(
@@ -244,7 +259,7 @@ export function encodeWarnings(warnings: readonly Warning[]): string {
       const params: Parameters = new Map([["message", text(String(warning.message))]]);
       for (const [name, member] of Object.entries(warning)) {
         if (name === "code" || name === "message" || member === undefined || !isValidKeyStr(name)) continue;
-        const value = typeof member === "string" ? member : JSON.stringify(member);
+        const value = memberText(member);
         if (value !== undefined) params.set(name, text(value)); // functions and symbols stringify to undefined
       }
       return [text(warning.code), params];

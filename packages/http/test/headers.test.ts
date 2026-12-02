@@ -189,6 +189,19 @@ describe("encodeWarnings and decodeWarnings (HTTP_WARNING, HTTP_WARNING_DATA)", 
       ["id", "a1"],
     ]);
   });
+  test("never throws: bigint members are decimal text, members JSON.stringify cannot serialize are left out (D93)", () => {
+    const circular: Record<string, unknown> = { a: 1 };
+    circular.self = circular;
+    const throwing = { toJSON(): never { throw new Error("no"); } };
+    const text = encodeWarnings([{ code: "X_CUSTOM", message: "m", big: 12345678901234567890n, nested: { n: 2n }, loop: circular, bad: throwing, ok: "yes" } as unknown as Warning]);
+    const [, params] = parseList(text)[0] as [string, Map<string, unknown>];
+    assert.deepEqual([...params], [
+      ["message", "m"],
+      ["big", "12345678901234567890"],
+      ["nested", '{"n":"2"}'],
+      ["ok", "yes"],
+    ]);
+  });
   test("non-string members are serialized with JSON.stringify, undefined members are left out", () => {
     const text = encodeWarnings([{ code: "X_CUSTOM", message: "m", id: { store: 12, number: 345 } as unknown as string, max: 100, flag: true, none: null, skip: undefined }]);
     const [, params] = parseList(text)[0] as [string, Map<string, unknown>];
