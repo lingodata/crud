@@ -198,9 +198,9 @@ text: >
   A UUID Resource ID MAY be represented in the
   [`uuid-base64url`](02-terminology.md#26-general-terminology) format
   instead. Both UUID formats are Slugs (`ID_SLUG`). The Collection decides
-  whether its Resource IDs are UUIDs: only then are the two formats of a
-  UUID the same Resource ID; in a Collection that keys Resources by any
-  string, a text that looks like a UUID is just a string.
+  whether its Resource IDs are UUIDs and in which format it represents
+  them; the same UUID in the other format, or in a Collection that keys
+  Resources by any string, is a different Resource ID.
 ```
 
 :::note[Rationale]
