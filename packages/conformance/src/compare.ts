@@ -31,13 +31,14 @@ export function compareExpect(actual: unknown, expected: unknown, options?: Desc
 /**
  * Whether the actual Warnings equal the expected ones as a multiset. An expected Warning is
  * `{ code, ...members }`: its listed members are compared (matchers allowed), the `message`
- * is never compared and unlisted members are ignored.
+ * is never compared, unlisted members are ignored and a listed member must be present, also when its expected
+ * value is a matcher.
  */
 export function warningsMatch(actual: readonly unknown[], expected: readonly unknown[]): boolean {
   if (actual.length !== expected.length) return false;
   const fits = (a: unknown, e: unknown): boolean => {
     if (!isRecord(a) || !isRecord(e)) return false;
-    return Object.keys(e).every((k) => k === "message" || matchesJson(a[k], e[k]));
+    return Object.keys(e).every((k) => k === "message" || (Object.hasOwn(a, k) && matchesJson(a[k], e[k])));
   };
   const used = new Array<boolean>(actual.length).fill(false);
   const assign = (i: number): boolean => {

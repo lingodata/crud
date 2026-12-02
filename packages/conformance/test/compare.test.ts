@@ -43,6 +43,14 @@ describe("warningsMatch", () => {
     const two = [{ code: "X", a: 1 }, { code: "X", a: 2 }];
     assert.ok(warningsMatch(two, [{ code: "X" }, { code: "X", a: 1 }]));
   });
+  test("a listed member must be present, even with a matcher (I3)", () => {
+    const any = { type: "match", kind: "any" };
+    assert.ok(warningsMatch(actual, [{ code: "LIMIT_REDUCED", parameter: any }, { code: "REPR_DOWNGRADE", path: any }]));
+    assert.equal(warningsMatch(actual, [{ code: "LIMIT_REDUCED", field: any }, { code: "REPR_DOWNGRADE" }]), false);
+    assert.equal(warningsMatch([{ code: "X", message: "m" }], [{ code: "X", id: any }]), false);
+    // `message` is never compared, so listing it does not require it either.
+    assert.ok(warningsMatch([{ code: "X" }], [{ code: "X", message: "anything" }]));
+  });
 });
 
 describe("compareMeta", () => {
