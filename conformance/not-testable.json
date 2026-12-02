@@ -34,7 +34,6 @@
     "HTTP_META_IF_MATCH": "phase 7: Metadata",
     "HTTP_IF_MATCH_MISSING": "phase 7: Metadata",
     "HTTP_META_IF_NONE_MATCH": "phase 7: Metadata",
-    "HTTP_ERROR_BODY": "phase 4: HTTP adapter",
     "HTTP_ASYNC_PREFER": "phase 11: Async",
     "HTTP_ASYNC_EXPECT": "phase 11: Async",
     "HTTP_ASYNC_417": "phase 11: Async",
@@ -184,7 +183,6 @@
     "VIEW_COMBO_UNSUPPORTED": "phase 10: Views",
     "VIEW_AGGREGATED": "phase 10: Views",
     "REPR_JSON": "phase 4: HTTP adapter (the JSON5 input label is per Protocol; phase 5: MCP adapter)",
-    "REPR_PLAIN_JSON": "phase 4: HTTP adapter (writing values in their plain JSON form and reading bodies as plain JSON happen when the Protocol adapter serializes; the engine only negotiates the Representation, covered by REPR_ECSON and META_RES_PREFERENCE vectors; phase 5: MCP adapter)",
-    "ERROR_PROTOCOL_MAPPING": "phase 4: HTTP adapter (mapping of each error code; phase 5: MCP adapter)"
+    "REPR_PLAIN_JSON": "phase 4: HTTP adapter (writing values in their plain JSON form and reading bodies as plain JSON happen when the Protocol adapter serializes; the engine only negotiates the Representation, covered by REPR_ECSON and META_RES_PREFERENCE vectors; phase 5: MCP adapter)"
   }
 }
