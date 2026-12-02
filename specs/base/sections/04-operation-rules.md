@@ -170,9 +170,10 @@ text: >
   index, where a segment before the last one resolves to an array (UnQuery
   `PATH_ARRAYS`, for example `items.price` when `items` is an array), MUST
   give a missing value, which sorts as in `SORTING_NULLS`; the Server MUST
-  NOT choose an element, such as the lowest or the highest. When a sorted
-  Resource has such a path, the Server MUST report the `SORT_ARRAY_PATH`
-  Warning with the path in `field`, once per operation for each path.
+  NOT choose an element, such as the lowest or the highest. When a
+  Resource matched by the operation, in the returned page or not, has such
+  a path, the Server MUST report the `SORT_ARRAY_PATH` Warning with the
+  path in `field`, once per operation for each path.
 ```
 
 :::tip[Example]
