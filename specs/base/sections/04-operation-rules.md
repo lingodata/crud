@@ -157,7 +157,26 @@ Objects are compared as text: `{"a":1,"b":0}` comes before `{"a":1}` (`,` is bef
 :::
 
 :::note[Rationale]
-A total order makes the same `list` return the same Resources in the same order on every Server, whatever the Data source. Within a type, it is the order of UnQuery, so that sorting agrees with range filters. Between types, it follows the BSON comparison order of MongoDB where the types exist there (null, numbers, strings, objects, arrays, binary data, ObjectId, booleans, dates), so that schemaless Data sources that keep several types in one Field can sort natively; MongoDB orders arrays by their lowest or highest element instead, so its Providers sort arrays as specified here. Data sources with typed columns never have values of different types in one Field. Numbers are compared across their types by value, as MongoDB and SQL numeric columns do, although UnQuery filters never match a value of one numeric type with an operand of another (UnQuery `NO_COERCION`).
+A total order makes the same `list` return the same Resources in the same order on every Server, whatever the Data source. Within a type, it is the order of UnQuery, so that sorting agrees with range filters. Between types, it follows the BSON comparison order of MongoDB where the types exist there (null, numbers, strings, objects, arrays, binary data, ObjectId, booleans, dates), so that schemaless Data sources that keep several types in one Field can sort natively; MongoDB orders arrays by their lowest or highest element instead, and picks one element of each array for a path that crosses arrays, so its Providers sort arrays as specified here and `SORTING_ARRAY_PATH`. Data sources with typed columns never have values of different types in one Field. Numbers are compared across their types by value, as MongoDB and SQL numeric columns do, although UnQuery filters never match a value of one numeric type with an operand of another (UnQuery `NO_COERCION`).
+:::
+
+```yaml rule
+code: SORTING_ARRAY_PATH
+requirement: MUST
+text: >
+  A field path of the Sorting Parameter with an index (UnQuery
+  `PATH_INDEX`, for example `items[0].price`) MUST sort by the value of
+  the element it selects. A field path that crosses an array without an
+  index, where a segment before the last one resolves to an array (UnQuery
+  `PATH_ARRAYS`, for example `items.price` when `items` is an array), MUST
+  give a missing value, which sorts as in `SORTING_NULLS`; the Server MUST
+  NOT choose an element, such as the lowest or the highest. When a sorted
+  Resource has such a path, the Server MUST report the `SORT_ARRAY_PATH`
+  Warning with the path in `field`, once per operation for each path.
+```
+
+:::tip[Example]
+With `{ "_id": "a", "items": [{ "price": 5 }, { "price": 9 }] }` and `{ "_id": "b", "items": { "price": 7 } }`, sorting by `items[0].price` puts `b` (no element 0, so missing) before `a` (5); sorting by `items.price` gives `a` a missing value and puts it first, and reports `SORT_ARRAY_PATH` with `field` `items.price`.
 :::
 
 ```yaml rule
@@ -282,8 +301,11 @@ text: >
 code: RES_NO_IDS
 requirement: MUST
 text: >
-  If the Server cannot create Resources with the Resource IDs sent by the
-  Client, the operation MUST fail with the `NEGOTIATION` error.
+  If the Server cannot create Resources with the valid Resource IDs
+  (`ID_STRING`) sent by the Client, such as IDs of a kind the Collection
+  does not generate, the operation MUST fail with the `NEGOTIATION` error.
+  An invalid Resource ID fails with the `INVALID_INPUT` error instead
+  (`ID_INVALID`).
 ```
 
 ```yaml rule

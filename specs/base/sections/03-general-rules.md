@@ -143,14 +143,43 @@ text: >
 ```
 
 ```yaml rule
-code: ID_SLUG
+code: ID_STRING
 requirement: MUST
 text: >
-  A Resource ID MUST be represented as a [Slug](02-terminology.md#26-general-terminology), except when it is a composite key.
+  A Resource ID that is not a composite key (a "simple Resource ID") MUST
+  be a non-empty string without control characters (Unicode general
+  category `Cc`: U+0000 to U+001F and U+007F to U+009F). Any other
+  character is allowed, including spaces, `@` and letters outside ASCII.
+```
+
+```yaml rule
+code: ID_SLUG
+requirement: SHOULD
+text: >
+  A simple Resource ID SHOULD be a
+  [Slug](02-terminology.md#26-general-terminology).
+```
+
+```yaml rule
+code: ID_INVALID
+requirement: MUST
+text: >
+  A Resource ID that does not follow `ID_STRING` (empty, with a control
+  character, or not a string), or a composite Resource ID that does not
+  follow `ID_COMP_KEY_URLENCODED`, MUST make any operation that receives
+  it, in the Subject, in a Resource or in a patch, fail with the
+  `INVALID_INPUT` error. A valid Resource ID that the Server cannot give
+  to a new Resource, such as a name in a Collection that only generates
+  UUIDs, fails with the `NEGOTIATION` error (`RES_NO_IDS`); an operation
+  that only looks Resources up by it finds none.
 ```
 
 :::tip[Example]
-Valid Resource IDs: `0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90` (a UUIDv7 in `uuid-hex`), `AZCl8nw-exqfTi2Max5KkA` (the same UUID in `uuid-base64url`), `pt-br`, `order_1042`. Invalid: `order 1042` (space), `josé` (non-ASCII letter), `@views` (starts with `@`).
+Valid Resource IDs: `0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90` (a UUIDv7 in `uuid-hex`), `AZCl8nw-exqfTi2Max5KkA` (the same UUID in `uuid-base64url`), `pt-br` and `order_1042` (Slugs, recommended), and `São Paulo`, `order 1042` and `@home` (not Slugs, still valid). Invalid: `""` (empty), `"line\nbreak"` (a control character) and the number `1042` (not a string).
+:::
+
+:::note[Rationale]
+Many Data sources key Resources by names, such as cities, product codes or e-mail addresses, so a Resource ID may be any text a person can read. Slugs are recommended because they need no encoding in URLs, file names or logs. Each Protocol defines how a Resource ID that is not a Slug is written, such as percent-encoding in HTTP URLs.
 :::
 
 ```yaml rule
@@ -168,7 +197,10 @@ requirement: MAY
 text: >
   A UUID Resource ID MAY be represented in the
   [`uuid-base64url`](02-terminology.md#26-general-terminology) format
-  instead.
+  instead. Both UUID formats are Slugs (`ID_SLUG`). The Collection decides
+  whether its Resource IDs are UUIDs: only then are the two formats of a
+  UUID the same Resource ID; in a Collection that keys Resources by any
+  string, a text that looks like a UUID is just a string.
 ```
 
 :::note[Rationale]
@@ -203,6 +235,19 @@ text: >
   booleans and ECSON values as JSON texts, and a string as itself, or as a
   JSON string when it would otherwise read as JSON or as a SQL predicate
   tail (for example `code="123"`).
+```
+
+```yaml rule
+code: ID_COMP_KEY_TEXT
+requirement: MUST
+text: >
+  Whether a Resource ID written as text is simple or composite MUST be
+  decided by the key of its Collection alone, never by the text. In a
+  Collection with a simple key, a Resource ID such as `a=1&b=2` is a
+  single string; in a Collection with a composite key, every Resource ID
+  is read as the pairs of `ID_COMP_KEY_URLENCODED`, where `=`, `&` and
+  `%` inside a value are percent-encoded. A simple Resource ID that
+  contains `=` or `&` is therefore never ambiguous.
 ```
 
 ```yaml rule
@@ -357,9 +402,10 @@ text: >
 code: FIELD_LIST_NO_INDEX
 requirement: MUST
 text: >
-  This specification does not define array indexes (UnQuery `PATH_INDEX`)
-  in field lists. The Server MUST fail with the `INVALID_INPUT` error for
-  a field list with an item that has an index.
+  This specification defines array indexes (UnQuery `PATH_INDEX`) in
+  field lists only for the Sorting Parameter (`SORTING_ARRAY_PATH`). The
+  Server MUST fail with the `INVALID_INPUT` error for any other field
+  list, such as a Projection Parameter, with an item that has an index.
 ```
 
 ```yaml rule
@@ -612,13 +658,13 @@ When an operation fails, the Server reports one of the error codes below. Each P
 
 | Code | Condition |
 |---|---|
-| `INVALID_INPUT` | The Subject or a Parameter is malformed, such as an invalid Search Query or field list, or malformed or combined pagination Parameters |
+| `INVALID_INPUT` | The Subject or a Parameter is malformed, such as an invalid Resource ID (`ID_INVALID`), Search Query or field list, or malformed or combined pagination Parameters |
 | `INVALID_PATCH` | A patch is malformed or cannot be applied |
 | `NOT_FOUND` | The Resource or Collection does not exist (extensions may add targets, such as `view` or `operation`) |
 | `CONFLICT` | A Resource ID sent by the Client already exists |
 | `EXPECT_MISMATCH` | The number of matched Resources differs from the expected count sent by the Client |
 | `UPSERT_DENIED` | The Resource does not exist and the Client denied its creation |
-| `NEGOTIATION` | The Server does not accept the requested format, specification version or Resource ID type |
+| `NEGOTIATION` | The Server does not accept the requested format or specification version, or cannot use a valid Resource ID sent by the Client (`RES_NO_IDS`) |
 | `UNSUPPORTED` | The Server does not implement the requested operation, operator or feature |
 | `STRICT_WARNINGS` | The Client declared the strict preference and the operation produced Warnings |
 | `ACCESS_DENIED` | The Client is not allowed to perform the operation |
@@ -736,6 +782,22 @@ text: >
   Warning code, and other members, such as documentation URLs.
 ```
 
+```yaml rule
+code: WARN_MEMBER_NAMES
+requirement: MUST
+text: >
+  The names of the members of a Warning other than the code and the
+  message MUST be made only of lowercase ASCII letters, digits, `_` and
+  `-`, starting with a letter, and MUST be the same in every Protocol,
+  without conversion. Servers and extensions MUST NOT produce members with
+  other names. Clients MUST ignore members whose names do not follow this
+  rule. The values of the members are not restricted.
+```
+
+:::note[Rationale]
+These names are also keys of HTTP Structured Fields ([RFC 9651, section 3.1.2](https://www.rfc-editor.org/rfc/rfc9651#section-3.1.2)), so the `Warning` header field carries every member under the same name used by the other Protocols (for example `doc_url`, never `docUrl`).
+:::
+
 | Code | Condition | Members |
 |---|---|---|
 | `PARAM_IGNORED` | A Parameter the Server does not recognize was ignored (`PARAM_CUSTOM_UNKNOWN`) | `parameter` |
@@ -746,6 +808,7 @@ text: >
 | `WRITE_FAILED` | A Resource was not written in a partial write (`WRITE_PARTIAL`) | `error`, `id` when known |
 | `TYPE_DOWNGRADED` | A value was stored in its plain JSON form (`REPR_DOWNGRADE`) | `field` |
 | `DEPRECATED` | The operation used a Parameter, format or feature that the Server will remove | `parameter` when it applies |
+| `SORT_ARRAY_PATH` | A field path of the Sorting Parameter crosses an array without an index, so it sorts as a missing value (`SORTING_ARRAY_PATH`) | `field` |
 
 ```yaml rule
 code: WARN_STANDARD_CODES

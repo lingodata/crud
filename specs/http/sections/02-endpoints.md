@@ -55,9 +55,19 @@ code: HTTP_PATH_ID_ENCODING
 requirement: MUST
 text: >
   The `:id` segment MUST be percent-encoded as required by
-  [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986). Composite Resource IDs
-  (Base `ID_COMP_KEY_URLENCODED`) are encoded as a whole in the segment.
+  [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986): every octet of the
+  UTF-8 encoding of the Resource ID outside the unreserved characters
+  (RFC 3986, section 2.3) and the sub-delimiters MUST be written as `%HH`,
+  and a leading `@` MUST be written as `%40` (`HTTP_PATH_RESERVED`).
+  Composite Resource IDs (Base `ID_COMP_KEY_URLENCODED`) are encoded as a
+  whole in the segment. Servers MUST decode the segment before reading the
+  Resource ID, and MUST fail with the `INVALID_INPUT` error when it is not
+  valid UTF-8 or the decoded Resource ID is invalid (Base `ID_INVALID`).
 ```
+
+:::tip[Example]
+The Resource ID `São Paulo` is addressed as `GET /cities/S%C3%A3o%20Paulo`, and the Resource ID `@home` as `GET /pages/%40home`. JavaScript's `encodeURIComponent` produces these segments.
+:::
 
 :::tip[Example]
 The composite Resource ID `store=12&number=345` is addressed as `GET /orders/store%3D12%26number%3D345`. A `list` with the same Fields as conditions, `GET /orders?store=12&number=345`, matches the same Resource, but returns a list (with zero or one Resource) and never fails with `404`.
@@ -88,7 +98,7 @@ text: >
 ```
 
 :::note
-Resource IDs are Slugs (Base `ID_SLUG`) and never start with `@`. Extensions use this space for their own resources, such as the management of Views (`/:collection/@views`) and of schemas (`/:collection/@schema`, section 7), and, in the future, user interfaces (`/:collection/@ui`).
+A Resource ID that starts with `@` is always sent as `%40` (`HTTP_PATH_ID_ENCODING`), so a segment that starts with a literal `@` is never a Resource ID. Extensions use this space for their own resources, such as the management of Views (`/:collection/@views`) and of schemas (`/:collection/@schema`, section 7), and, in the future, user interfaces (`/:collection/@ui`).
 :::
 
 ## 2.2 The `QUERY` method
@@ -136,7 +146,8 @@ text: >
   `POST /:collection/:id/clone` MAY carry a patch in the body, as a JSON
   Patch ([RFC 6902](https://www.rfc-editor.org/rfc/rfc6902), `application/json-patch+json`)
   or a JSON Merge Patch ([RFC 7396](https://www.rfc-editor.org/rfc/rfc7396),
-  `application/merge-patch+json`), and MUST respond with `201 Created` and
+  `application/merge-patch+json`), or in their ECSON forms
+  (`HTTP_PATCH_ECSON`), and MUST respond with `201 Created` and
   a `Location` header with the URL of the copy. The patch MAY set `_id`
   (or the Fields of a composite key) to choose the Resource ID of the copy
   (Base `SUB_CLONE`, an exception to Base `PATCH_NO_ID`); without it, the

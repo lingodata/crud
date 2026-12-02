@@ -37,9 +37,39 @@ requirement: MUST
 text: >
   Request bodies MUST be labeled with `Content-Type`: a Resource
   Representation for Resources, `application/json-patch+json` or
-  `application/merge-patch+json` for patches, and an UnQuery media type for
-  Search Queries in `QUERY` requests.
+  `application/merge-patch+json` for patches (or their ECSON forms,
+  `HTTP_PATCH_ECSON`), and an UnQuery media type for Search Queries in
+  `QUERY` requests.
 ```
+
+```yaml rule
+code: HTTP_PATCH_ECSON
+requirement: MAY
+text: >
+  Servers and Clients MAY support the media types
+  `application/vnd.ecson.json-patch+json` and
+  `application/vnd.ecson.merge-patch+json`, a JSON Patch and a JSON Merge
+  Patch read as ECSON: the Merge Patch document, and the `value` members
+  of JSON Patch operations, are ECSON serializations, as in MCP (MCP
+  `MCP_ARGS_ECSON`). A patch labeled `application/json-patch+json` or
+  `application/merge-patch+json` MUST be read as plain JSON (Base
+  `REPR_PLAIN_JSON`). A Server that does not support an ECSON patch type
+  fails with the `NEGOTIATION` error (`415 Unsupported Media Type`).
+```
+
+:::tip[Example]
+```http
+PATCH /events/launch HTTP/1.1
+Content-Type: application/vnd.ecson.merge-patch+json
+
+{ "at": { "$date": "2026-11-06T12:00:00.000Z" } }
+```
+This patch sets `at` to a date. Labeled `application/merge-patch+json`, the same body is plain JSON, where `$date` is a Field name, refused with the `INVALID_INPUT` error (Base `FIELDS_NO_PREFIXES`, as in the caution of section 4.1.1).
+:::
+
+:::note[Rationale]
+Without these types, an HTTP Client could not write a typed value with a patch, while an MCP Client can. The names follow the vendor tree of [RFC 6838, section 3.2](https://www.rfc-editor.org/rfc/rfc6838#section-3.2), as `application/vnd.ecson+json` does, with the `+json` suffix ([RFC 6839](https://www.rfc-editor.org/rfc/rfc6839)) because every ECSON patch is valid JSON. Servers may list the patch types they accept in the `Accept-Patch` header field ([RFC 5789, section 3.1](https://www.rfc-editor.org/rfc/rfc5789#section-3.1)).
+:::
 
 ```yaml rule
 code: HTTP_JSON5_INPUT
@@ -47,8 +77,8 @@ requirement: SHOULD
 text: >
   A Server that accepts JSON5 input (Base `REPR_JSON`) SHOULD read request
   bodies labeled `application/json`, `application/vnd.ecson+json`,
-  `application/json-patch+json` or `application/merge-patch+json` as
-  JSON5, which is a superset of JSON (ECSON section 8.2). JSON5 has no
+  `application/json-patch+json` or `application/merge-patch+json`, and the
+  ECSON patch types (`HTTP_PATCH_ECSON`), as JSON5, which is a superset of JSON (ECSON section 8.2). JSON5 has no
   media type of its own. Responses MUST still be valid JSON.
 ```
 
@@ -329,8 +359,11 @@ code: HTTP_WARNING_DATA
 requirement: MUST
 text: >
   The other members of a Warning (Base `WARN_DATA`), such as `parameter`,
-  `field`, `id` and `error`, MUST be sent as parameters of its item, with
-  String values (or Display String values, as in `HTTP_WARNING`).
+  `field`, `id` and `error`, MUST be sent as parameters of its item, under
+  the same names (Base `WARN_MEMBER_NAMES`, which keeps them valid
+  Structured Field keys), with String values (or Display String values,
+  as in `HTTP_WARNING`). Clients MUST ignore parameters whose names do not
+  follow Base `WARN_MEMBER_NAMES`.
   `parameter` holds the name of the Parameter as the Client wrote it in
   HTTP: the query string key (such as `@limit`) or the header field name
   (such as `Expect-Match`).

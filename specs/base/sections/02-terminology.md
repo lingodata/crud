@@ -103,7 +103,7 @@ Each term below is used consistently in this specification. Synonyms used by oth
 - **Resource**: a data object uniquely identified within a Collection. Also called document, record, row, item or object.
 - **Collection**: a set of Resources, identified by a Slug. A Collection does not imply a schema: Resources in the same Collection may have different Fields. Also called resource type, entity, table or database.
 - **Field**: a key-value pair of a Resource. Also called property, attribute or column.
-- **Resource ID**: the value, made of one or more Fields, that uniquely identifies a Resource within its Collection (section 3.1.3).
+- **Resource ID**: the value, made of one or more Fields, that uniquely identifies a Resource within its Collection: a non-empty string, preferably a Slug, or a composite key (section 3.1.3).
 - **Resource Representation**: the format, encoding and serialization used to transport a Resource during an operation, which may differ from how it is stored (section 3.1.4).
 
 :::note[Rationale]
