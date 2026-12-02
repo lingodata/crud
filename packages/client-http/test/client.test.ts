@@ -177,6 +177,25 @@ describe("requests", () => {
     assert.equal(sent[2]?.headers.get("if-match"), null);
   });
 
+  test("a condition key starting with @ is refused before sending: it would be a control parameter (M2)", async () => {
+    const { client, sent } = rig();
+    await assert.rejects(client.list("orders", { conditions: { "@limit": "1" } }), { code: "INVALID_INPUT" });
+    await assert.rejects(client.deleteByQuery("orders", { conditions: { "@q": "{}" } }), { code: "INVALID_INPUT" });
+    assert.equal(sent.length, 0);
+    // A key with `@` elsewhere is a Field path as any other.
+    const list = await client.list("orders", { conditions: { "n@x": "1" } });
+    assert.equal(list.ok, true);
+    assert.equal(sent[0]?.url.search, "?n%40x=1");
+  });
+
+  test("a failed list has no nextCursor, not null (null reads as the last page) (M3)", async () => {
+    const { client } = rig();
+    const missing = await client.list("nope", { cursor: "abc" });
+    assert.equal(missing.ok, false);
+    assert.equal(missing.status, 404);
+    assert.equal(Object.hasOwn(missing.meta, "nextCursor"), false);
+  });
+
   test("an Expect Match that is not a non-negative safe integer is refused before sending", async () => {
     const { client, sent } = rig();
     for (const bad of [-1, 1.5, Number.NaN, 2 ** 53]) {

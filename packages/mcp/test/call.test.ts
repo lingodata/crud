@@ -318,11 +318,21 @@ describe("arguments of the wrong type are tool execution errors (MCP_ERROR_PROTO
     ["crud.patch", { id: "r1", patch: { at: { $date: "nope" } }, patchFormat: "merge-patch" }, "INVALID_PATCH"],
     ["crud.patch", { query: { n: 1 }, patch: { n: 1 }, patchFormat: "merge-patch", expectMatch: "1" }, "INVALID_INPUT"],
     ["crud.replace", { id: "r1", resource: { n: 1 }, denyUpsert: "yes" }, "INVALID_INPUT"],
+    // M4, D103 (2): type-checked by the adapter also where the operation does not use them (HTTP answers 400 for a
+    // malformed Expect-Match on any endpoint).
+    ["crud.patch", { id: "r1", patch: { n: 1 }, patchFormat: "merge-patch", expectMatch: "5" }, "INVALID_INPUT"],
+    ["crud.patch", { id: "r1", patch: { n: 1 }, patchFormat: "merge-patch", expectMatch: 1.5 }, "INVALID_INPUT"],
+    ["crud.delete", { id: "r1", expectMatch: null }, "INVALID_INPUT"],
+    ["crud.replace", { query: { n: 1 }, resource: { n: 1 }, denyUpsert: "yes" }, "INVALID_INPUT"],
+    ["crud.replace", { query: { n: 1 }, resource: { n: 1 }, denyUpsert: 1 }, "INVALID_INPUT"],
   ];
   for (const [name, args, code] of wrong) {
     test(`${name} ${JSON.stringify(args)} fails with ${code}`, async () => {
       const { call } = setup();
-      failed(await call(name, { collection: "orders", ...args }), code);
+      const result = await call(name, { collection: "orders", ...args });
+      failed(result, code);
+      // Nothing was written.
+      if (name !== "crud.get" && name !== "crud.list") assert.equal(result._meta?.[K("modifiedCount")], 0);
     });
   }
 

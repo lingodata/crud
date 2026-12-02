@@ -187,9 +187,14 @@ function toOperation(server: CrudServer, name: string, target: ToolTarget, args:
   for (const key of ["fields", "sort"] as const) if (has(key)) params[key] = fieldList(key, args[key]);
   for (const key of ["page", "limit", "offset"] as const) if (has(key)) params[key] = integer(key, args[key]);
   if (has("cursor")) params.cursor = text("cursor", args.cursor);
-  // MCP_ARGS_PRECONDITIONS: Base PARAM_EXPECT_MATCH and PARAM_DENY_UPSERT, checked by the engine where they apply.
-  if (has("expectMatch")) params.expectMatch = args.expectMatch as number;
-  if (has("denyUpsert")) params.denyUpsert = args.denyUpsert as boolean;
+  // MCP_ARGS_PRECONDITIONS: Base PARAM_EXPECT_MATCH and PARAM_DENY_UPSERT. Their types are checked here, also where
+  // the operation does not use them, as HTTP refuses a malformed Expect-Match on any endpoint (D103 item 2); the
+  // range of `expectMatch` and where each applies stay the engine's.
+  if (has("expectMatch")) params.expectMatch = integer("expectMatch", args.expectMatch);
+  if (has("denyUpsert")) {
+    if (typeof args.denyUpsert !== "boolean") throw invalid("the argument denyUpsert must be a boolean", "MCP_ARGS_FORMATS");
+    params.denyUpsert = args.denyUpsert;
+  }
   if (hasCustom) params.custom = custom;
 
   if (target.suffix === "create") {

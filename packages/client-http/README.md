@@ -30,7 +30,7 @@ else console.error(page.error?.code);
 
 ## Results
 
-A call returns `{ ok, status, resources, error?, meta }` and does not throw for an HTTP outcome: a failure is `ok: false` with the Problem Details in `error` (a `STRICT_WARNINGS` one carries its Warnings in `error.warnings`). `meta` has `specs` (`CRUD-Specs`), `correlationId`, `warnings` (the `Warning` field, with codes the Client does not know kept as they are), `matchedCount`, `modifiedCount`, `upserted` (`replaceById` answered `201`), `nextCursor`, `links` (`Link` by relation) and `location`. The call throws only for what the Client refuses before sending (an `allow` code that cannot be quoted, an invalid `expectMatch`), for a 2xx answer it cannot read, and for a failure of `fetch` itself. Decisions: D101.
+A call returns `{ ok, status, resources, error?, meta }` and does not throw for an HTTP outcome: a failure is `ok: false` with the Problem Details in `error` (a `STRICT_WARNINGS` one carries its Warnings in `error.warnings`). `meta` has `specs` (`CRUD-Specs`), `correlationId`, `warnings` (the `Warning` field, with codes the Client does not know kept as they are), `matchedCount`, `modifiedCount`, `upserted` (`replaceById` answered `201`), `nextCursor` (successful `list` only), `links` (`Link` by relation) and `location`. The call throws only for what the Client refuses before sending (an `allow` code that cannot be quoted, an invalid `expectMatch`, a condition key starting with `@`, which would be a control parameter), for a 2xx answer it cannot read, and for a failure of `fetch` itself. Decisions: D101.
 
 ## Conformance
 

@@ -136,7 +136,11 @@ function invalid(message: string, rule: string): CrudError {
 /** The query string of a call, without `?`: conditions, `@q`, then control parameters and Custom Parameters (HTTP_CONTROL_PARAMS). */
 function queryString(options: ListOptions): string {
   const pairs: string[] = [];
-  for (const [field, text] of Object.entries(options.conditions ?? {})) pairs.push(pair(field, text));
+  for (const [field, text] of Object.entries(options.conditions ?? {})) {
+    // HTTP_CONTROL_PARAMS: a key starting with `@` is a control parameter, so it cannot be sent as a condition.
+    if (field.startsWith("@")) throw invalid(`the condition key ${field} starts with @, which names a control parameter`, "HTTP_CONTROL_PARAMS");
+    pairs.push(pair(field, text));
+  }
   if (options.q !== undefined) pairs.push(pair("@q", options.q));
   const list = (value: string | string[]): string => (typeof value === "string" ? value : value.join(","));
   if (options.fields !== undefined) pairs.push(pair("@fields", list(options.fields)));
@@ -317,7 +321,8 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     const location = response.headers.get("location") ?? response.headers.get("content-location");
     if (location !== null) meta.location = location;
     // The Link `next` of a cursor page carries the cursor of the next page (HTTP_PAGINATION_LINKS).
-    const nextCursor = call.method === "GET" && call.id === undefined ? nextCursorOf(links, new URL(url), opts.cursor !== undefined) : undefined;
+    // Only on a successful list: a null nextCursor reads as the last page.
+    const nextCursor = response.ok && call.method === "GET" && call.id === undefined ? nextCursorOf(links, new URL(url), opts.cursor !== undefined) : undefined;
     if (nextCursor !== undefined) meta.nextCursor = nextCursor;
     if (call.upsert === true && response.ok) meta.upserted = response.status === 201; // HTTP_UPSERTED
 

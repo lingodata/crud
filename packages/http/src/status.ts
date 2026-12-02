@@ -41,7 +41,7 @@ export function retryAfterOf(error: CrudError): number | undefined {
  * namespaced codes) are 500 (S32).
  */
 export function errorStatus(error: CrudError, context: ErrorStatusContext = {}): number {
-  const fixed = FIXED[error.code];
+  const fixed = Object.hasOwn(FIXED, error.code) ? FIXED[error.code] : undefined; // not a member of Object.prototype
   if (fixed !== undefined) return fixed;
   switch (error.code) {
     case "INVALID_PATCH":

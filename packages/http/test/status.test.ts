@@ -61,4 +61,10 @@ describe("errorStatus (HTTP_ERROR_STATUS, ERROR_PROTOCOL_MAPPING)", () => {
     assert.equal(errorStatus(error("acme.QUOTA_EXCEEDED")), 500);
     assert.equal(errorStatus(error("ASYNC_SOMETHING")), 500);
   });
+
+  test("codes named like members of Object.prototype are not in the table (M1)", () => {
+    for (const code of ["toString", "constructor", "__proto__", "hasOwnProperty", "valueOf"]) {
+      assert.equal(errorStatus(error(code)), 500, code);
+    }
+  });
 });
