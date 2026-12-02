@@ -188,10 +188,12 @@ function checkPatch(patch: unknown, required: boolean): PatchInput | undefined {
     throw new CrudError("INVALID_PATCH", "the operation needs a patch", { rule: "SUB_JSON_PATCH" });
   }
   const p = patch as { type?: unknown; ops?: unknown; doc?: unknown };
-  // D108: a patch deeper than a codec reads is refused before it is validated or applied (both recurse).
-  const rule = p.type === "merge-patch" ? "SUB_MERGE_PATCH" : "SUB_JSON_PATCH";
-  if (exceedsDepth(p.type === "merge-patch" ? p.doc : p.ops, DEPTH_LIMIT)) {
-    throw new CrudError("INVALID_PATCH", `the patch nests deeper than ${DEPTH_LIMIT} levels`, { rule, data: { ecsonCode: "DEPTH_LIMIT" } });
+  // D108: a patch deeper than a codec reads is refused before it is validated or applied (both recurse). A JSON Patch
+  // may hold values DEPTH_LIMIT deep inside its list of operations (two more levels).
+  const merge = p.type === "merge-patch";
+  const max = merge ? DEPTH_LIMIT : DEPTH_LIMIT + 2;
+  if (exceedsDepth(merge ? p.doc : p.ops, max)) {
+    throw new CrudError("INVALID_PATCH", `the patch nests deeper than ${max} levels`, { rule: merge ? "SUB_MERGE_PATCH" : "SUB_JSON_PATCH", data: { ecsonCode: "DEPTH_LIMIT" } });
   }
   if (p.type === "json-patch") validateJsonPatch(p.ops);
   else if (p.type === "merge-patch") validateMergePatch(p.doc);

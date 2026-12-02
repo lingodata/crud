@@ -112,6 +112,9 @@ describe("D108 depth of written Resources", () => {
     const s = setup({ seed: { items: [{ _id: "a", n: 1 }] } });
     const r = failed(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "json-patch", ops: [{ op: "add", path: "/v", value: deepObject(200_000) }] } }), "INVALID_PATCH", "SUB_JSON_PATCH");
     assert.equal(r.error.data.ecsonCode, "DEPTH_LIMIT");
+    // A value DEPTH_LIMIT deep (what a codec reads) inside the list of operations passes this check and fails later.
+    const value = failed(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "json-patch", ops: [{ op: "add", path: "/v", value: deepObject(AT + 1) }] } }), "INVALID_INPUT", "REPR_JSON");
+    assert.equal(value.error.data.ecsonCode, "DEPTH_LIMIT");
     const m = failed(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "merge-patch", doc: deepObject(200_000) } }), "INVALID_PATCH", "SUB_MERGE_PATCH");
     assert.equal(m.error.data.ecsonCode, "DEPTH_LIMIT");
     assert.deepEqual(s.errors, []);
