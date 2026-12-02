@@ -248,3 +248,10 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** `HTTP_CLONE` requires `201 Created` "and a `Location` header with the URL of the copy" with no exception, while `HTTP_LOCATION` sends the URL of a single-Resource write in `Content-Location` when the response carries the Resource and in `Location` only otherwise; for a clone with `return=representation` (the default) the two rules disagree. A single-object `create` is also `201 Created`, where RFC 9110 section 15.3.2 expects `Location` for the created resource, but `HTTP_LOCATION` puts its URL in `Content-Location` when the body carries it.
 - **Interpretation:** `clone` always sends `Location`, plus `Content-Location` when the body carries the copy (both rules hold); a single-object `create` follows `HTTP_LOCATION` literally: `Content-Location` with the body, `Location` without (D98).
 - **Proposal:** state that `201 Created` responses always carry `Location`, and `Content-Location` too when the body is the created Resource, for both `create` and `clone`.
+
+## S36 Plain JSON bodies with `$` members
+
+- **Rule:** `HTTP_PLAIN_JSON`, `REPR_PLAIN_JSON`, `REPR_NO_CONVERSION`, `FIELDS_NO_PREFIXES`.
+- **Problem:** the caution of HTTP section 4.1 says that in a body labeled `application/json`, objects such as `{ "$date": "..." }` "are plain objects, not dates", which reads as if they were stored as plain objects; but `FIELDS_NO_PREFIXES` forbids Field names starting with `$` (at every depth, D47), so such an object can never be stored by a Base Server: the Client gets `INVALID_INPUT`, not a Resource with a plain object.
+- **Interpretation:** the body is read as plain JSON and never decoded (`REPR_PLAIN_JSON`), then the Field `$date` fails `FIELDS_NO_PREFIXES` with `400 INVALID_INPUT`; a Merge Patch introducing it fails with `INVALID_PATCH` (D54). The HTTP vectors (`representation.json`) expect exactly this (D100).
+- **Proposal:** say in the caution that such objects are not dates and, being Fields named with `$`, are refused (`FIELDS_NO_PREFIXES`) unless an extension converts them (Schema `SCHEMA_VALUE_CONVERSION`).

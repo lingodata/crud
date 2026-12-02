@@ -174,6 +174,20 @@ describe("runProviderConformance", () => {
     const report = await runProviderConformance({ createProvider: () => null, filter: (c, f) => c === target && f === first });
     assert.deepEqual(report.outcomes, [{ file: first.file, name: target.name, rules: report.outcomes[0]?.rules, status: "skipped", reason: "provider cannot honour configuration" }]);
   });
+
+  test("Protocol cases (op http) are neither offered to filter, run nor counted", async () => {
+    assert.ok(vectorFiles.some((f) => f.cases.some((c) => c.op === "http")), "the bundle has http cases");
+    const ops = new Set<string>();
+    const report = await runProviderConformance({
+      createProvider: () => null,
+      filter: (c) => {
+        ops.add(c.op);
+        return false;
+      },
+    });
+    assert.deepEqual([...ops].sort(), ["check", "execute", "inspectNative"]);
+    assert.deepEqual([report.passed, report.failed, report.skipped, report.outcomes.length], [0, 0, 0, 0]);
+  });
 });
 
 describe("defineVectorFiles", () => {
