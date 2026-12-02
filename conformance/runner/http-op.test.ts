@@ -3,7 +3,7 @@
 import { ConformanceMismatch } from "@crud-api/conformance";
 import type { VectorCase, VectorFile } from "@crud-api/conformance";
 import { assert, harness } from "../../test-support/harness.ts";
-import { httpOps } from "./ops/http.ts";
+import { compareBody, httpOps, requestOf } from "./ops/http.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -36,6 +36,24 @@ describe("http op", () => {
     const missing = { method: "GET", target: "/orders/zz" };
     await run(missing, { status: 404, body: { code: "NOT_FOUND" } });
     await mismatch(run(missing, { status: 404, body: { code: "NOT_FOUND", target: "collection" } }), /body.target/);
+  });
+  test("a listed Problem Details member must be present, even with a matcher", async () => {
+    const missing = { method: "GET", target: "/orders/zz" };
+    await mismatch(run(missing, { status: 404, body: { code: "NOT_FOUND", noSuchMember: { type: "match", kind: "any" } } }), /body.noSuchMember: .*got no member/);
+  });
+  test("every Warning of a Problem Details body carries a string message (HTTP_STRICT_WARNINGS)", () => {
+    const response = new Response(null, { headers: { "content-type": "application/problem+json" } });
+    const want = { status: 422, body: { warnings: [{ code: "PARAM_IGNORED" }] } };
+    compareBody(response, JSON.stringify({ code: "STRICT_WARNINGS", warnings: [{ code: "PARAM_IGNORED", message: "m" }] }), want);
+    assert.throws(
+      () => compareBody(response, JSON.stringify({ code: "STRICT_WARNINGS", warnings: [{ code: "PARAM_IGNORED" }] }), want),
+      (error: unknown) => error instanceof ConformanceMismatch && /without a string code and message/.test(error.message),
+    );
+  });
+  test("a body without Content-Type in the case reaches the adapter without the field", () => {
+    const request = requestOf({ method: "POST", target: "/orders", body: { _id: "b" } });
+    assert.equal(request.headers.get("content-type"), null);
+    assert.equal(requestOf({ method: "POST", target: "/orders", headers: { "content-type": "application/json" }, bodyText: "{}" }).headers.get("content-type"), "application/json");
   });
   test("state", () => mismatch(run({ method: "DELETE", target: "/orders/a" }, { status: 204, noBody: true, state: { orders: fixtures.orders } }), /expect.state/));
   test("an invalid case is an Error, not a pass", async () => {

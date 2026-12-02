@@ -23,7 +23,7 @@ function check(condition: unknown, message: string): asserts condition {
 }
 
 /** `input`: `{ method, target, headers?, body?, bodyText? }` (`body` serialized with `JSON.stringify`, never both). */
-function requestOf(input: unknown): Request {
+export function requestOf(input: unknown): Request {
   if (!isRecord(input) || typeof input.method !== "string" || typeof input.target !== "string") {
     throw new Error("http: input must be { method, target, headers?, body?, bodyText? }");
   }
@@ -40,7 +40,10 @@ function requestOf(input: unknown): Request {
       for (const line of lines as string[]) headers.append(name, line);
     }
   }
-  const body = input.body !== undefined ? JSON.stringify(input.body) : (input.bodyText as string | undefined);
+  const text = input.body !== undefined ? JSON.stringify(input.body) : (input.bodyText as string | undefined);
+  // Bytes, not a string: Fetch labels a string body `text/plain;charset=UTF-8` when the case gives no Content-Type, so
+  // an omitted Content-Type would never reach the adapter as absent. A Uint8Array body gets no implicit type.
+  const body = text === undefined ? undefined : new TextEncoder().encode(text);
   return new Request(`${ORIGIN}${input.target}`, { method: input.method, headers, ...(body === undefined ? {} : { body }) });
 }
 
@@ -130,7 +133,7 @@ function compareWarnings(response: Response, expected: unknown): void {
  * an empty body; `body` is compared with `matchesJson` for success bodies (ECSON typed values appear as their `$tag`
  * JSON) and as a subset of members for `application/problem+json` (`warnings` as a multiset, messages ignored).
  */
-function compareBody(response: Response, text: string, want: Record<string, unknown>): void {
+export function compareBody(response: Response, text: string, want: Record<string, unknown>): void {
   if (want.noBody === true) {
     check(text === "", `expected no body, got ${JSON.stringify(text)}`);
     if (want.body !== undefined) throw new Error("http: expect has both noBody and body");
@@ -154,8 +157,15 @@ function compareBody(response: Response, text: string, want: Record<string, unkn
   if (!isRecord(want.body)) throw new Error("http: expect.body of a Problem Details response must be an object of members");
   check(isRecord(parsed), `body: expected a Problem Details object, got ${text}`);
   for (const [key, member] of Object.entries(want.body)) {
+    // A listed member must be present: a matcher (`any`) would otherwise match an absent member.
+    check(Object.hasOwn(parsed, key), `body.${key}: expected ${JSON.stringify(member)}, got no member`);
     if (key === "warnings") {
-      const reported = Array.isArray(parsed.warnings) ? (parsed.warnings as unknown[]) : [];
+      check(Array.isArray(parsed.warnings), `body.warnings: expected a list, got ${JSON.stringify(parsed.warnings)}`);
+      const reported = parsed.warnings as unknown[];
+      // HTTP_STRICT_WARNINGS: each Warning object carries its `message` (Base WARN_DATA), which warningsMatch ignores.
+      for (const warning of reported) {
+        check(isRecord(warning) && typeof warning.code === "string" && typeof warning.message === "string", `body.warnings: a Warning without a string code and message: ${JSON.stringify(warning)}`);
+      }
       check(Array.isArray(member) && warningsMatch(reported, member), `body.warnings: expected ${JSON.stringify(member)}\n   got ${JSON.stringify(parsed.warnings)}`);
       continue;
     }
