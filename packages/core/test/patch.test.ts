@@ -3,7 +3,8 @@ import { assert, harness } from "../../../test-support/harness.ts";
 const { describe, test } = harness(import.meta.url);
 import { Buffer } from "node:buffer";
 import { OpaqueTemporal, UnknownTag } from "@ecson/core";
-import { applyJsonPatch, applyMergePatch, assertKeyUnchanged, cloneValue, validateJsonPatch, validateMergePatch } from "../src/patch.ts";
+import { applyJsonPatch, applyMergePatch, assertKeyUnchanged, cloneValue, decodePatch, validateJsonPatch, validateMergePatch } from "../src/patch.ts";
+import { createCodec } from "@ecson/core";
 import { CrudError } from "../src/errors.ts";
 import type { Resource } from "../src/types.ts";
 
@@ -202,6 +203,37 @@ describe("SUB_JSON_PATCH, SUB_MERGE_PATCH: well-formedness without a document", 
     validateMergePatch({ a: null });
     invalid(() => validateMergePatch(["c"]), "SUB_MERGE_PATCH");
     invalid(() => validateMergePatch(null), "SUB_MERGE_PATCH");
+  });
+});
+
+describe("decodePatch: patches read as ECSON (MCP_ARGS_ECSON, HTTP_PATCH_ECSON, D115)", () => {
+  const codec = createCodec();
+  const seen: string[] = [];
+  const decode = (tree: unknown, what: string): unknown => {
+    seen.push(what);
+    return codec.decode(tree as never);
+  };
+  test("the whole Merge Patch document is decoded, escaped names included", () => {
+    const patch = decodePatch({ type: "merge-patch", doc: { at: { $date: "2026-11-06T12:00:00.000Z" }, meta: { $$x: 1 }, gone: null } }, decode);
+    assert.equal(patch.type, "merge-patch");
+    const doc = (patch as { doc: Record<string, unknown> }).doc;
+    assert.ok(doc.at instanceof Date && doc.at.toISOString() === "2026-11-06T12:00:00.000Z");
+    assert.deepEqual(doc.meta, { $x: 1 });
+    assert.equal(doc.gone, null);
+  });
+  test("only the value members of JSON Patch operations are decoded, on copies; other members and operations stay", () => {
+    seen.length = 0;
+    const ops = [{ op: "add", path: "/$date", value: { $bigint: "12" } }, { op: "remove", path: "/a" }, { op: "copy", from: "/a", path: "/b" }, "junk"];
+    const patch = decodePatch({ type: "json-patch", ops }, decode) as { ops: unknown[] };
+    assert.deepEqual(patch.ops[0], { op: "add", path: "/$date", value: 12n });
+    assert.equal(patch.ops[1], ops[1]);
+    assert.equal(patch.ops[3], "junk");
+    assert.deepEqual(ops[0], { op: "add", path: "/$date", value: { $bigint: "12" } }, "the input is not changed");
+    assert.deepEqual(seen, ["the value of a patch operation"]);
+  });
+  test("a JSON Patch that is not an array is returned as it is, for SUB_JSON_PATCH to refuse", () => {
+    const patch = { type: "json-patch" as const, ops: { op: "add" } };
+    assert.equal(decodePatch(patch, decode), patch);
   });
 });
 

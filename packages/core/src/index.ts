@@ -32,7 +32,7 @@ export { applyProjection, keyPaths, normalizeProjection, samePath } from "./proj
 export { compareResources, compareSortValues, getPath, sortKeys } from "./sorting.ts";
 export type { SortOptions } from "./sorting.ts";
 export { assertWritableDepth, DEPTH_LIMIT, exceedsDepth, RESOURCE_MAX_DEPTH } from "./depth.ts";
-export { applyJsonPatch, applyMergePatch, assertKeyUnchanged, cloneValue, isPlainObject, validateJsonPatch, validateMergePatch } from "./patch.ts";
+export { applyJsonPatch, applyMergePatch, assertKeyUnchanged, cloneValue, decodePatch, isPlainObject, validateJsonPatch, validateMergePatch } from "./patch.ts";
 export { createCrudServer, BASE_SPEC } from "./server.ts";
 export type { CrudServer, CrudServerOptions, ProtocolRegistration, ServerDescription } from "./server.ts";
 export type { OperationRequest, OperationResult, ResultMeta } from "./operation.ts";

@@ -1,7 +1,7 @@
 // `tools/call` of the MCP Protocol adapter (MCP sections 2 to 4, design 8.2): tool arguments and request `_meta` to the
 // core's protocol-neutral `OperationRequest`, and its `OperationResult` to an MCP tool result. Failed operations are
 // tool execution errors; JSON-RPC errors (`McpProtocolError`) are only for errors MCP defines (MCP_ERROR_PROTOCOL).
-import { CrudError, DEPTH_LIMIT, exceedsDepth, negotiateSpecs, toProblemDetails, UNQUERY_JSON, UNQUERY_SQL } from "@crud-api/core";
+import { CrudError, decodePatch, DEPTH_LIMIT, exceedsDepth, negotiateSpecs, toProblemDetails, UNQUERY_JSON, UNQUERY_SQL } from "@crud-api/core";
 import type { CrudServer, OperationName, OperationRequest, OperationResult, ResultMeta, Warning } from "@crud-api/core";
 import { EcsonError } from "@ecson/core";
 import type { JsonValue } from "@ecson/core";
@@ -115,21 +115,13 @@ function searchQuery(value: unknown): NonNullable<OperationRequest["query"]> {
 
 /**
  * MCP_ARGS_FORMATS, MCP_ARGS_ECSON: `patchFormat` is `json-patch` (default) or `merge-patch`; the `value` members of
- * JSON Patch operations and the whole Merge Patch document are ECSON. The shape of the patch is the engine's
- * (SUB_JSON_PATCH, SUB_MERGE_PATCH: INVALID_PATCH), so a patch of the wrong shape is passed on as it is.
+ * JSON Patch operations and the whole Merge Patch document are ECSON, decoded by the core's `decodePatch`, which HTTP
+ * shares for its ECSON patch types (D115). The shape of the patch is the engine's (SUB_JSON_PATCH, SUB_MERGE_PATCH:
+ * INVALID_PATCH), so a patch of the wrong shape is passed on as it is.
  */
 function patchOf(server: CrudServer, patch: unknown, format: "json-patch" | "merge-patch"): NonNullable<OperationRequest["patch"]> {
-  if (format === "merge-patch") return { type: "merge-patch", doc: decoded(server, patch, "INVALID_PATCH", "the patch") };
-  const ops = Array.isArray(patch)
-    ? patch.map((op: unknown) => {
-        if (!isObject(op) || !Object.hasOwn(op, "value")) return op;
-        const copy: Record<string, unknown> = {};
-        for (const [key, value] of Object.entries(op)) define(copy, key, value);
-        copy.value = decoded(server, op.value, "INVALID_PATCH", "the value of a patch operation");
-        return copy;
-      })
-    : patch;
-  return { type: "json-patch", ops };
+  const input: NonNullable<OperationRequest["patch"]> = format === "merge-patch" ? { type: "merge-patch", doc: patch } : { type: "json-patch", ops: patch };
+  return decodePatch(input, (tree, what) => decoded(server, tree, "INVALID_PATCH", what));
 }
 
 /** The operation of a tool call: `crud.patch`, `crud.replace` and `crud.delete` take `id` or `query` (MCP_TOOLS). */

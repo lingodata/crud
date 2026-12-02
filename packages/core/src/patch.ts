@@ -225,6 +225,30 @@ export function validateJsonPatch(ops: unknown): void {
   validate(ops);
 }
 
+// ---- Patches read as ECSON ----
+
+/**
+ * A patch read as ECSON (MCP_ARGS_ECSON, HTTP_PATCH_ECSON): the whole Merge Patch document, and the `value` member of
+ * each JSON Patch operation that has one, go through `decode` (the Server's codec, with the adapter's own errors);
+ * other members stay as they are. The shape is left to SUB_JSON_PATCH and SUB_MERGE_PATCH, so a patch of the wrong
+ * shape is returned as it is and fails there (D115).
+ */
+export function decodePatch<P extends { type: "json-patch"; ops: unknown } | { type: "merge-patch"; doc: unknown }>(
+  patch: P,
+  decode: (tree: unknown, what: string) => unknown,
+): P {
+  if (patch.type === "merge-patch") return { ...patch, doc: decode(patch.doc, "the patch") };
+  if (!Array.isArray(patch.ops)) return patch;
+  const ops = patch.ops.map((op: unknown) => {
+    if (!isPlainObject(op) || !Object.hasOwn(op, "value")) return op;
+    const copy: Obj = {};
+    for (const [key, value] of Object.entries(op)) define(copy, key, value);
+    copy.value = decode(op.value, "the value of a patch operation");
+    return copy;
+  });
+  return { ...patch, ops };
+}
+
 // ---- JSON Merge Patch (RFC 7396) ----
 
 /** SUB_MERGE_PATCH: a Merge Patch for a Resource must be an object (S03); `INVALID_PATCH` otherwise. */
