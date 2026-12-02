@@ -38,13 +38,26 @@ describe("create", () => {
     const { exec } = setup({ seed, memory: { idKinds: ["uuid-hex"] } });
     okList(await exec({ operation: "create", collection: "items", resources: { _id: "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90" } }));
     failed(await exec({ operation: "create", collection: "items", resources: { _id: "order_1" } }), "NEGOTIATION", "RES_NO_IDS");
+    failed(await exec({ operation: "create", collection: "items", resources: { _id: "São Paulo" } }), "NEGOTIATION", "RES_NO_IDS");
   });
-  test("RES_NO_IDS: a provider that does not accept Client IDs fails with NEGOTIATION; non-string IDs too", async () => {
+  test("ID_STRING: by default any valid string is a Client ID, Slug or not", async () => {
+    const { exec, snapshot } = setup({ seed });
+    okList(await exec({ operation: "create", collection: "items", resources: [{ _id: "São Paulo" }, { _id: "@home" }, { _id: "a=1&b=2" }] }));
+    assert.deepEqual(ids(snapshot()), ["a", "São Paulo", "@home", "a=1&b=2"]);
+  });
+  test("RES_NO_IDS: a provider that does not accept Client IDs fails with NEGOTIATION", async () => {
     const { exec, snapshot } = setup({ seed, memory: { clientIds: false } });
     failed(await exec({ operation: "create", collection: "items", resources: [{ x: 1 }, { _id: "b" }] }), "NEGOTIATION", "RES_NO_IDS");
-    const open = setup({ seed });
-    failed(await open.exec({ operation: "create", collection: "items", resources: { _id: 7 } }), "NEGOTIATION", "RES_NO_IDS");
     assert.equal(snapshot().length, 1);
+  });
+  test("ID_INVALID: an invalid Client ID is INVALID_INPUT, before NEGOTIATION (D113)", async () => {
+    const open = setup({ seed });
+    for (const _id of [7, "", "a\nb", null]) {
+      failed(await open.exec({ operation: "create", collection: "items", resources: [{ _id: "ok" }, { _id }] }), "INVALID_INPUT", "ID_INVALID");
+    }
+    assert.deepEqual(ids(open.snapshot()), ["a"]);
+    const closed = setup({ seed, memory: { clientIds: false } });
+    failed(await closed.exec({ operation: "create", collection: "items", resources: { _id: "" } }), "INVALID_INPUT", "ID_INVALID");
   });
   test("RES_CONFLICT: an existing ID fails with CONFLICT and nothing is written", async () => {
     const { exec, snapshot } = setup({ seed });
@@ -249,7 +262,9 @@ describe("clone", () => {
     failed(await exec({ operation: "clone", collection: "items", id: "a", newId: "b" }), "CONFLICT", "RES_CONFLICT");
     const closed = setup({ seed, memory: { clientIds: false } });
     failed(await closed.exec({ operation: "clone", collection: "items", id: "a", newId: "b" }), "NEGOTIATION", "RES_NO_IDS");
-    failed(await closed.exec({ operation: "clone", collection: "items", id: "a", patch: { type: "merge-patch", doc: { _id: 5 } } }), "NEGOTIATION", "RES_NO_IDS");
+    failed(await closed.exec({ operation: "clone", collection: "items", id: "a", patch: { type: "merge-patch", doc: { _id: "c" } } }), "NEGOTIATION", "RES_NO_IDS");
+    failed(await closed.exec({ operation: "clone", collection: "items", id: "a", patch: { type: "merge-patch", doc: { _id: 5 } } }), "INVALID_INPUT", "ID_INVALID");
+    failed(await closed.exec({ operation: "clone", collection: "items", id: "a", newId: "a\u0000" }), "INVALID_INPUT", "ID_INVALID");
     okList(await closed.exec({ operation: "clone", collection: "items", id: "a" }));
   });
   test("RES_CLONE: generated as in create (generator provider)", async () => {

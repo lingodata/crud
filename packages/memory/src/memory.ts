@@ -68,7 +68,10 @@ export interface MemoryOptions {
   readonly clientIds?: boolean;
   /** Who generates new IDs (ID_UUID); default `core`. With `provider`, IDs are `"1"`, `"2"`, ... per Collection. */
   readonly generator?: "core" | "provider";
-  /** Client ID kinds; default `["uuid-hex", "uuid-base64url", "slug"]`. */
+  /**
+   * Client ID kinds; default `["uuid-hex", "uuid-base64url", "slug", "string"]`: any valid Resource ID (ID_STRING).
+   * `["uuid-hex"]` makes a Collection that takes only UUIDs, so other valid IDs fail with NEGOTIATION (RES_NO_IDS, D113).
+   */
   readonly idKinds?: readonly IdKind[];
   /** ECSON tags stored natively (such as `$date`), or `all` (default); other values are downgraded (REPR_DOWNGRADE). */
   readonly nativeTypes?: "all" | Iterable<string>;
@@ -208,7 +211,7 @@ function mapped<T>(fn: () => T): T {
 /** The Server's ECSON codec from the primitive's context (design 6.4); absent, the default codec of `@ecson/core` applies. */
 const codecOf = (ctx: PrepareCtx | ExecCtx): { codec?: Codec } => (ctx.codec !== undefined ? { codec: ctx.codec } : {});
 
-const DEFAULT_KINDS: readonly IdKind[] = Object.freeze(["uuid-hex", "uuid-base64url", "slug"] as IdKind[]);
+const DEFAULT_KINDS: readonly IdKind[] = Object.freeze(["uuid-hex", "uuid-base64url", "slug", "string"] as IdKind[]);
 
 function positiveInteger(value: number | undefined, name: string): number | undefined {
   if (value !== undefined && !(Number.isSafeInteger(value) && value > 0)) throw new RangeError(`${name} must be a positive integer`);

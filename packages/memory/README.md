@@ -43,7 +43,7 @@ Every capability can be toggled, so tests can reach each branch of the core:
 - `defaultLimit`: the page size suggested when the Client sends none, default none.
 - `clientIds`: Client IDs accepted, default true.
 - `generator`: who generates new IDs, `core` (default; every inserted Resource must have an ID) or `provider` (sequential numeric strings `"1"`, `"2"`, ... per Collection).
-- `idKinds`: Client ID kinds, default `["uuid-hex", "uuid-base64url", "slug"]`.
+- `idKinds`: Client ID kinds, default `["uuid-hex", "uuid-base64url", "slug", "string"]`, where `string` is any valid Resource ID (Base `ID_STRING`, such as `São Paulo`); `["uuid-hex"]` gives a Collection that takes only UUIDs, where any other valid ID fails with `NEGOTIATION` (`RES_NO_IDS`).
 - `nativeTypes`: ECSON tags stored natively (such as `["$date", "$bigint"]`), or `"all"` (default).
 - `implicitCollections`: Collections created on the first `create`, default false. `createCollection` is always available for explicit creation; the transaction object has its own `createCollection`, rolled back with it, and `dropEmptyCollection` removes a Collection only when it is empty.
 - `systemCollections`: system Collections accepted, default true.

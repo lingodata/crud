@@ -77,7 +77,7 @@ describe("capabilities (MemoryOptions)", () => {
         count: true,
         transactions: true,
         conditionalWrite: false,
-        ids: { clientIds: true, generator: "core", kinds: ["uuid-hex", "uuid-base64url", "slug"] },
+        ids: { clientIds: true, generator: "core", kinds: ["uuid-hex", "uuid-base64url", "slug", "string"] },
         nativeTypes: "all",
         implicitCollections: false,
         systemCollections: true,
