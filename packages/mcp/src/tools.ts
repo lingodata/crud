@@ -71,8 +71,7 @@ export interface McpTools {
 }
 
 // Argument schemas (MCP_ARGS_FORMATS). `query` is an UnQuery filter: a JSON object, or a string in SQL syntax.
-const STRING: JsonSchema = { type: "string" };
-const OBJECT: JsonSchema = { type: "object" };
+// Every schema is built by a function, so each `listTools()` call returns objects that share nothing.
 const fieldList = (description: string): JsonSchema => ({ description, anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] });
 const resourceOrList = (description: string): JsonSchema => ({ description, anyOf: [{ type: "object" }, { type: "array", items: { type: "object" } }] });
 
@@ -80,12 +79,13 @@ type Properties = Record<string, JsonSchema>;
 
 const COLLECTION: JsonSchema = { type: "string", description: "Name of the Collection." };
 const ID: JsonSchema = { type: "string", description: "ID of the Resource." };
-const QUERY: JsonSchema = { description: "Search Query: an UnQuery filter as a JSON object, or a string in UnQuery SQL syntax.", anyOf: [OBJECT, STRING] };
+const query = (): JsonSchema => ({ description: "Search Query: an UnQuery filter as a JSON object, or a string in UnQuery SQL syntax.", anyOf: [{ type: "object" }, { type: "string" }] });
+const patch = (description: string): JsonSchema => ({ description, anyOf: [{ type: "array", items: { type: "object" } }, { type: "object" }] });
 
 // Arguments shared by the read tools, in the order of the MCP_TOOLS table.
 function listProperties(expand: boolean): Properties {
   return {
-    query: { ...QUERY },
+    query: query(),
     fields: fieldList("Fields to return: a comma separated string or an array of field paths."),
     sort: fieldList("Sort keys: a comma separated string or an array of field paths, `-` before a path for descending order."),
     page: { type: "integer", description: "Page number." },
@@ -97,7 +97,7 @@ function listProperties(expand: boolean): Properties {
 }
 
 const FIELDS = (): JsonSchema => fieldList("Fields to return: a comma separated string or an array of field paths.");
-const PATCH_FORMAT: JsonSchema = { type: "string", enum: ["json-patch", "merge-patch"], description: "Patch syntax, `json-patch` by default." };
+const patchFormat = (): JsonSchema => ({ type: "string", enum: ["json-patch", "merge-patch"], description: "Patch syntax, `json-patch` by default." });
 const EXPECT_MATCH: JsonSchema = { type: "integer", description: "Number of Resources the Search Query must match; the operation fails without writing when it differs." };
 const IF_MATCH: JsonSchema = { type: "string", description: "Expected `_meta.hash` of the Resource; the operation fails without writing when it differs." };
 
@@ -164,8 +164,8 @@ function blueprints(features: Features, views: boolean): Blueprint[] {
       description: (scope) => `Creates a new Resource in ${scope} from a copy of an existing one, optionally patched.`,
       properties: () => ({
         id: { ...ID, description: "ID of the Resource to copy." },
-        patch: { description: "Patch applied to the copy: a JSON Patch array or a JSON Merge Patch object.", anyOf: [{ type: "array", items: { type: "object" } }, OBJECT] },
-        patchFormat: { ...PATCH_FORMAT },
+        patch: patch("Patch applied to the copy: a JSON Patch array or a JSON Merge Patch object."),
+        patchFormat: patchFormat(),
         newId: { type: "string", description: "ID of the new Resource; generated when omitted." },
       }),
       required: ["id"],
@@ -176,9 +176,9 @@ function blueprints(features: Features, views: boolean): Blueprint[] {
       description: (scope) => `Patches the Resource with the given ID, or every Resource matching a Search Query, in ${scope}; send \`id\` or \`query\`, not both.`,
       properties: ({ ifMatch }) => ({
         id: { ...ID },
-        query: { ...QUERY },
-        patch: { description: "A JSON Patch array or a JSON Merge Patch object, in ECSON.", anyOf: [{ type: "array", items: { type: "object" } }, OBJECT] },
-        patchFormat: { ...PATCH_FORMAT },
+        query: query(),
+        patch: patch("A JSON Patch array or a JSON Merge Patch object, in ECSON."),
+        patchFormat: patchFormat(),
         expectMatch: { ...EXPECT_MATCH },
         ...(ifMatch ? { ifMatch: { ...IF_MATCH } } : {}),
         fields: FIELDS(),
@@ -191,7 +191,7 @@ function blueprints(features: Features, views: boolean): Blueprint[] {
       description: (scope) => `Replaces the Resource with the given ID, or every Resource matching a Search Query, in ${scope}; send \`id\` or \`query\`, not both.`,
       properties: ({ ifMatch }) => ({
         id: { ...ID },
-        query: { ...QUERY },
+        query: query(),
         resource: { type: "object", description: "The new Resource, in ECSON." },
         expectMatch: { ...EXPECT_MATCH },
         denyUpsert: { type: "boolean", description: "Fail instead of creating the Resource when the ID does not exist." },
@@ -207,7 +207,7 @@ function blueprints(features: Features, views: boolean): Blueprint[] {
       description: (scope) => `Deletes the Resource with the given ID, or every Resource matching a Search Query, from ${scope}; send \`id\` or \`query\`, not both.`,
       properties: ({ ifMatch }) => ({
         id: { ...ID },
-        query: { ...QUERY },
+        query: query(),
         expectMatch: { ...EXPECT_MATCH },
         ...(ifMatch ? { ifMatch: { ...IF_MATCH } } : {}),
       }),
@@ -234,12 +234,22 @@ function build(blueprint: Blueprint, name: string, scope: string, collection: st
   return tool;
 }
 
-/** MCP_COLLECTION_TOOLS: the Collection name becomes the prefix of a tool name, so it must be a Slug that is not `crud`. */
-function checkCollectionTools(collections: readonly string[]): string[] {
+/** MCP `2026-07-28` (server/tools, "Tool Names"): tool names SHOULD be 1 to 128 characters long (D102). */
+const TOOL_NAME_MAX = 128;
+
+/**
+ * MCP_COLLECTION_TOOLS: the Collection name becomes the prefix of a tool name, so it must be a Slug that is not `crud`,
+ * short enough that its longest tool name (`<collection>.<longest suffix>`) stays within the MCP limit.
+ */
+function checkCollectionTools(collections: readonly string[], suffixes: readonly string[]): string[] {
   const unique: string[] = [];
+  const longest = Math.max(...suffixes.map((suffix) => suffix.length));
   for (const collection of collections) {
     if (typeof collection !== "string" || !isSlug(collection) || collection === "crud") {
       throw new Error(`collectionTools: "${String(collection)}" cannot name tools (a Slug that is not "crud" is needed)`);
+    }
+    if (collection.length + 1 + longest > TOOL_NAME_MAX) {
+      throw new Error(`collectionTools: "${collection}" is too long: its tool names would exceed ${TOOL_NAME_MAX} characters`);
     }
     if (!unique.includes(collection)) unique.push(collection);
   }
@@ -255,10 +265,10 @@ function checkCollectionTools(collections: readonly string[]): string[] {
  * `McpTools` type of the contract is already complete.
  */
 export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}): McpTools {
-  const collections = checkCollectionTools(options.collectionTools ?? []);
   const specs = server.description.specs;
   const features: Features = { expand: Object.hasOwn(specs, "relationships"), ifMatch: Object.hasOwn(specs, "metadata") };
   const views = Object.hasOwn(specs, "views");
+  const collections = checkCollectionTools(options.collectionTools ?? [], blueprints(features, views).map((blueprint) => blueprint.suffix));
 
   return {
     capabilities() {

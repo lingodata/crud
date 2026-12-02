@@ -49,6 +49,23 @@ describe("listTools (MCP_TOOLS)", () => {
     assert.notEqual(mcp.listTools()[0]?.description, "changed");
   });
 
+  test("no two calls share an object or array, at any depth", () => {
+    const mcp = createMcpTools(serverWith([extension("relationships"), extension("metadata"), extension("views")]), { collectionTools: ["orders"] });
+    const pristine = JSON.stringify(mcp.listTools());
+    // Mutates every object and array of one result; a later result must not see any of it.
+    const vandalize = (value: unknown): void => {
+      if (Array.isArray(value)) {
+        for (const item of value) vandalize(item);
+        value.push("mutated");
+      } else if (typeof value === "object" && value !== null) {
+        for (const item of Object.values(value)) vandalize(item);
+        (value as Record<string, unknown>).mutated = true;
+      }
+    };
+    vandalize(mcp.listTools());
+    assert.equal(JSON.stringify(mcp.listTools()), pristine);
+  });
+
   test("every tool has a title, a one-line description and a JSON Schema object", () => {
     for (const tool of createMcpTools(serverWith()).listTools()) {
       assert.ok(tool.title.length > 0, tool.name);
@@ -93,6 +110,7 @@ describe("listTools (MCP_TOOLS)", () => {
     for (const tool of createMcpTools(serverWith([extension("relationships"), extension("metadata"), extension("views")]), { collectionTools: ["orders"] }).listTools()) {
       assert.ok(!("additionalProperties" in tool.inputSchema), `${tool.name} sets additionalProperties`);
       assert.ok(!JSON.stringify(tool.inputSchema).includes('"additionalProperties":false'), tool.name);
+      assert.ok(!JSON.stringify(tool.inputSchema).includes('"unevaluatedProperties"'), `${tool.name} sets unevaluatedProperties`);
     }
   });
 
@@ -214,6 +232,15 @@ describe("listTools: Collection tools (MCP_COLLECTION_TOOLS)", () => {
 
   test("a Collection name that cannot be part of a tool name is a configuration error", () => {
     for (const bad of ["", "a b", "orders/@views", "@schema", "a.b"]) assert.throws(() => createMcpTools(serverWith(), { collectionTools: [bad] }), /collectionTools/, bad);
+  });
+
+  test("a Collection whose tool names exceed the MCP limit of 128 characters: configuration error", () => {
+    // `.replace`, `.create` and `.delete` are the longest suffixes (7 characters) of a Base Server.
+    assert.equal(createMcpTools(serverWith(), { collectionTools: ["a".repeat(120)] }).listTools().length, 14);
+    assert.throws(() => createMcpTools(serverWith(), { collectionTools: ["a".repeat(121)] }), /collectionTools.*128/);
+    // With Views, `.listByView` (10 characters) is the longest.
+    assert.throws(() => createMcpTools(serverWith([extension("views")]), { collectionTools: ["a".repeat(118)] }), /collectionTools.*128/);
+    assert.equal(createMcpTools(serverWith([extension("views")]), { collectionTools: ["a".repeat(117)] }).listTools().length, 16);
   });
 
   test("a Collection called crud would shadow the generic tools: configuration error", () => {
