@@ -147,7 +147,7 @@ text: >
 ```
 
 :::tip[Example]
-Valid Resource IDs: `0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90` (a UUIDv7 in `uuid-hex`), `AZCl8nw-exqfTi2MaxXkqQ` (the same UUID in `uuid-base64url`), `pt-br`, `order_1042`. Invalid: `order 1042` (space), `josé` (non-ASCII letter), `@views` (starts with `@`).
+Valid Resource IDs: `0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90` (a UUIDv7 in `uuid-hex`), `AZCl8nw-exqfTi2Max5KkA` (the same UUID in `uuid-base64url`), `pt-br`, `order_1042`. Invalid: `order 1042` (space), `josé` (non-ASCII letter), `@views` (starts with `@`).
 :::
 
 ```yaml rule
@@ -677,7 +677,7 @@ text: >
 ```
 
 :::tip[Example]
-Over HTTP, a missing Resource is reported with the status `404 Not Found` and the error data `{ "type": "about:blank", "title": "Not Found", "status": 404, "detail": "Order 0190a5f2-... not found", "code": "NOT_FOUND", "target": "resource" }`; over MCP, with a JSON-RPC error whose data carries the same object, without `status`.
+Over HTTP, a missing Resource is reported with the status `404 Not Found` and the error data `{ "type": "about:blank", "title": "Not Found", "status": 404, "detail": "Order 0190a5f2-... not found", "code": "NOT_FOUND", "target": "resource" }`; over MCP, with a tool result whose `isError` is `true` and whose `structuredContent` carries the same object, without `status`.
 :::
 
 :::note[Rationale]

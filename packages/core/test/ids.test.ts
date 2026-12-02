@@ -111,8 +111,8 @@ describe("ID_UUID", () => {
 });
 
 describe("ID_UUID_BASE64URL", () => {
-  // Spec issue: the example of ID_SLUG pairs 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90 with AZCl8nw-exqfTi2MaxXkqQ, but
-  // that text is 0190a5f2-7c3e-7b1a-9f4e-2d8c6b15e4a9; the base64url of the hex UUID is AZCl8nw-exqfTi2Max5KkA.
+  // The example of ID_SLUG pairs 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90 with AZCl8nw-exqfTi2Max5KkA (S01); the old
+  // text AZCl8nw-exqfTi2MaxXkqQ is 0190a5f2-7c3e-7b1a-9f4e-2d8c6b15e4a9.
   test("the UUIDs of the ID_SLUG example, each in both formats", () => {
     assert.equal(uuidHexToBase64url("0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90"), "AZCl8nw-exqfTi2Max5KkA");
     assert.equal(uuidBase64urlToHex("AZCl8nw-exqfTi2Max5KkA"), "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90");

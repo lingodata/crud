@@ -150,6 +150,10 @@ text: >
   Unicode code point.
 ```
 
+:::tip[Example]
+Objects are compared as text: `{"a":1,"b":0}` comes before `{"a":1}` (`,` is before `}`), `{"n":10}` before `{"n":2}`, and `{}` after every object with members.
+:::
+
 :::note[Rationale]
 A total order makes the same `list` return the same Resources in the same order on every Server, whatever the Data source. Within a type, it is the order of UnQuery, so that sorting agrees with range filters. Between types, it follows the BSON comparison order of MongoDB where the types exist there (null, numbers, strings, objects, arrays, binary data, ObjectId, booleans, dates), so that schemaless Data sources that keep several types in one Field can sort natively; MongoDB orders arrays by their lowest or highest element instead, so its Providers sort arrays as specified here. Data sources with typed columns never have values of different types in one Field. Numbers are compared across their types by value, as MongoDB and SQL numeric columns do, although UnQuery filters never match a value of one numeric type with an operand of another (UnQuery `NO_COERCION`).
 :::
