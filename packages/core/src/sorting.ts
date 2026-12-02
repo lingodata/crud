@@ -7,15 +7,15 @@ import type { KeySpec, Path, Resource, SortKey } from "./types.ts";
 
 /**
  * Options of the comparators. `codec` is the ECSON codec of the Server, built with `createCodec` from the type sets of
- * the enabled extensions (design 6.4), so extension host values (`Rel` of `@ecson/references`, `ObjectId` of
+ * the enabled extensions (design 6.4), so extension host values (`Rel` of the References type set, `ObjectId` of
  * `@ecson/bson`) get their ECSON tag (SORTING_TYPES) and canonical serialization (SORTING_SAME_TYPE). Default: the
- * core ECSON type set alone.
+ * default codec of `@ecson/core` (core, References and Error type sets, D111).
  */
 export interface SortOptions {
   codec?: Codec;
 }
 
-const CORE_CODEC: Codec = createCodec();
+const DEFAULT_CODEC: Codec = createCodec();
 
 /**
  * Sort keys of a `list` operation (SORTING_FIELD_LIST: the `-` modifier means descending). SORTING_DEFAULT: the
@@ -235,7 +235,7 @@ function compareArrays(a: readonly unknown[], b: readonly unknown[], codec: Code
  * canonical serializations come from `options.codec` (see `SortOptions`).
  */
 export function compareSortValues(a: unknown, b: unknown, options: SortOptions = {}): number {
-  return compareWith(a, b, options.codec ?? CORE_CODEC);
+  return compareWith(a, b, options.codec ?? DEFAULT_CODEC);
 }
 
 function compareWith(a: unknown, b: unknown, codec: Codec): number {
@@ -291,7 +291,7 @@ export function getPath(resource: Resource, path: Path): unknown {
  * `options.codec` as in `compareSortValues`.
  */
 export function compareResources(keys: readonly SortKey[], options: SortOptions = {}): (a: Resource, b: Resource) => number {
-  const codec = options.codec ?? CORE_CODEC;
+  const codec = options.codec ?? DEFAULT_CODEC;
   return (a, b) => {
     for (const key of keys) {
       const c = compareWith(getPath(a, key.path), getPath(b, key.path), codec);

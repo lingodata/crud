@@ -45,9 +45,9 @@
   },
   "dependencies": {
     "@crud-api/core": "workspace:^",
-    "@unquery/core": "^0.1.2"
+    "@unquery/core": "^0.2.0"
   },
   "peerDependencies": {
-    "@ecson/core": "^0.1.1"
+    "@ecson/core": "^0.2.0"
   }
 }

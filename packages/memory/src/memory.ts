@@ -204,7 +204,7 @@ function mapped<T>(fn: () => T): T {
   }
 }
 
-/** The Server's ECSON codec from the primitive's context (design 6.4); absent, the core type set applies. */
+/** The Server's ECSON codec from the primitive's context (design 6.4); absent, the default codec of `@ecson/core` applies. */
 const codecOf = (ctx: PrepareCtx | ExecCtx): { codec?: Codec } => (ctx.codec !== undefined ? { codec: ctx.codec } : {});
 
 const DEFAULT_KINDS: readonly IdKind[] = Object.freeze(["uuid-hex", "uuid-base64url", "slug"] as IdKind[]);
@@ -254,7 +254,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
   let state: State = new Map();
   /**
    * The Server's codec, from the context of the last executed primitive (design 6.4): `testing.inspectNative` reads
-   * tags with it, so that extension types (`$rel`) have theirs. Absent until then: the core type set.
+   * tags with it, so that extension types (`$rel`) have theirs. Absent until then: the default codec of `@ecson/core`.
    */
   let serverCodec: Codec | undefined;
   /** Incremented on every committed write, so that a transaction detects writes made outside it. */
@@ -311,7 +311,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
       const f = filter;
       // UnQuery PROVIDER_EXACT_OR_FAIL: operators outside the declaration fail (UNSUPPORTED), never approximated.
       assertOperators(f, capabilities.operators, name);
-      // D82: the Server's codec (absent: the core type set) lets the evaluator compare extension types (a Rel) exactly.
+      // D82: the Server's codec (absent: the default codec of `@ecson/core`) lets the evaluator compare extension types (a Rel) exactly.
       matcher = mapped(() => createMatcher(f, ctx.codec !== undefined ? { ecson: ctx.codec } : undefined));
     }
     const page = request.page;

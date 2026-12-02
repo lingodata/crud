@@ -1,7 +1,6 @@
 import { assert, harness } from "../../../test-support/harness.ts";
 import { CrudError, ID_KEY, OPERATIONS, type KeySpec, type Page, type PrimitiveRequest, type PrimitiveResult, type Resource, type Warning } from "@crud-api/core";
-import { createCodec, decode, UnknownTag } from "@ecson/core";
-import { references, Rel } from "@ecson/references";
+import { createCodec, decode, references, Rel, UnknownTag } from "@ecson/core";
 import { evaluatorOperators, parseJsonFilter, type Filter } from "@unquery/core";
 import { conformance, createMemoryProvider, isSystemCollection, type MemoryOptions, type MemoryProvider } from "../src/index.ts";
 
@@ -529,11 +528,15 @@ describe("REPR_DOWNGRADE (nativeTypes, TYPE_DOWNGRADED)", () => {
     }
   });
 
-  test("without the Server's codec an extension operand is still refused, never matched approximately (D82)", async () => {
+  test("without the Server's codec the default codec applies; without References an extension operand is refused, never matched approximately (D82, D111)", async () => {
     const codec = createCodec({ types: [references] });
     const filter = parseJsonFilter({ owner: { $rel: { collection: "users", id: "u1" } } }, { ecson: codec });
     const p = createMemoryProvider({ collections: { items: {} } });
-    const error = await fails(() => p.prepare(find("items", { filter }), sink()));
+    p.testing.seed("items", [{ _id: "a", owner: new Rel({ collection: "users", id: "u1" }) }, { _id: "b" }]);
+    const ctx = sink();
+    assert.deepEqual(ids(resourcesOf(await p.execute(p.prepare(find("items", { filter }), ctx), ctx))), ["a"]);
+    const core = { ...sink(), codec: createCodec({ typeSets: { references: false, error: false } }) };
+    const error = await fails(() => p.prepare(find("items", { filter }), core));
     assert.ok(error instanceof CrudError);
     assert.equal(error.code, "INVALID_INPUT");
   });

@@ -4,11 +4,10 @@
     "": {
       "name": "crud-monorepo",
       "devDependencies": {
-        "@ecson/core": "^0.1.1",
-        "@ecson/references": "^0.1.1",
+        "@ecson/core": "^0.2.0",
         "@types/node": "^24",
         "@types/semver": "^7.8.0",
-        "@unquery/core": "^0.1.2",
+        "@unquery/core": "^0.2.0",
         "structured-headers": "^2.1.1",
         "typescript": "^7.0.2",
       },
@@ -18,25 +17,24 @@
       "version": "0.1.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
-        "@ecson/references": "^0.1.1",
-        "@unquery/core": "^0.1.2",
+        "@unquery/core": "^0.2.0",
       },
       "devDependencies": {
         "@crud-api/memory": "workspace:^",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.1.1",
+        "@ecson/core": "^0.2.0",
       },
     },
     "packages/core": {
       "name": "@crud-api/core",
       "version": "0.1.0",
       "dependencies": {
-        "@unquery/core": "^0.1.2",
+        "@unquery/core": "^0.2.0",
         "semver": "^7.8.6",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.1.1",
+        "@ecson/core": "^0.2.0",
       },
     },
     "packages/http": {
@@ -44,14 +42,14 @@
       "version": "0.1.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
-        "@unquery/core": "^0.1.2",
+        "@unquery/core": "^0.2.0",
         "structured-headers": "^2.1.1",
       },
       "devDependencies": {
         "@crud-api/memory": "workspace:^",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.1.1",
+        "@ecson/core": "^0.2.0",
       },
     },
     "packages/mcp": {
@@ -66,7 +64,7 @@
         "@modelcontextprotocol/server": "2.4.0",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.1.1",
+        "@ecson/core": "^0.2.0",
         "@modelcontextprotocol/server": "^2.4.0",
       },
       "optionalPeers": [
@@ -78,10 +76,10 @@
       "version": "0.1.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
-        "@unquery/core": "^0.1.2",
+        "@unquery/core": "^0.2.0",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.1.1",
+        "@ecson/core": "^0.2.0",
       },
     },
   },
@@ -96,9 +94,7 @@
 
     "@crud-api/memory": ["@crud-api/memory@workspace:packages/memory"],
 
-    "@ecson/core": ["@ecson/core@0.1.1", "", {}, "sha512-Sy1YgB9QAzLl3ihTcR4O/sCHlEH+iHIIEx7vKY4ywqSP+zUhZkn8ZR2lIn64vRnM8X1BSt6B5NORQLYAL4hKGQ=="],
-
-    "@ecson/references": ["@ecson/references@0.1.1", "", { "dependencies": { "@ecson/core": "^0.1.0" } }, "sha512-nQrYNhKXDpcPxSEcT89XF5nZCRRpZjrfudDKCoEkr6nZ8aPM04094fUUXRa6P5ZkoMl66WXIt6QtsW3GdOHGew=="],
+    "@ecson/core": ["@ecson/core@0.2.0", "", {}, "sha512-a1npPdPZSM9XH47YnhaWOzts8P0VVDWnMikPpxe0/5w+TtkQaqkPVXPiK/riADVvQ6Dldjf0lK6olv3rp7aDXA=="],
 
     "@modelcontextprotocol/client": ["@modelcontextprotocol/client@2.4.0", "", { "dependencies": { "@modelcontextprotocol/core": "2.4.0", "cross-spawn": "^7.0.5", "eventsource": "^3.0.2", "eventsource-parser": "^3.0.8", "jose": "^6.1.3", "pkce-challenge": "^5.0.0", "zod": "^4.2.0" } }, "sha512-LgrD2OphHuG12vfKFKz6SOnq7bKHQmhGJIAYdD+MZBn2npHEyry6uD8zvktodtl5CQM85MO0anUyD9JwmUmxww=="],
 
@@ -150,7 +146,7 @@
 
     "@typescript/typescript-win32-x64": ["@typescript/typescript-win32-x64@7.0.2", "", { "os": "win32", "cpu": "x64" }, "sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g=="],
 
-    "@unquery/core": ["@unquery/core@0.1.2", "", { "dependencies": { "@ecson/core": "^0.1.0" } }, "sha512-2aWwvxJMKd8kwfvynAd8e58FCo960Of0usiBNpRtX3Sv10dWGFRzr+W0zZnYYA2eelzyYC5aYuAdsK6eUvRvfw=="],
+    "@unquery/core": ["@unquery/core@0.2.0", "", { "dependencies": { "@ecson/core": "^0.2.0" } }, "sha512-mdZejf1GoEx62VmzvOlxU8ZsAPhylzLMvK4FdZ//MfL/TN7wc31+hQepybCVnKXzdb34CX/CUXJBSj+biV8JLA=="],
 
     "cross-spawn": ["cross-spawn@7.1.2", "", { "dependencies": { "path-key": "^3.1.0", "shebang-command": "^2.0.0", "which": "^2.0.1" } }, "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg=="],
 

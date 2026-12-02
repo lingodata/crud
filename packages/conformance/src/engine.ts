@@ -7,7 +7,6 @@ import { createCrudServer } from "@crud-api/core";
 import type { CollectionInfo, CrudServer, CrudServerOptions, Extension, KeySpec, OperationRequest, OperationResult, Path, Provider, Resource, TestHarness } from "@crud-api/core";
 import { createCodec } from "@ecson/core";
 import type { Codec } from "@ecson/core";
-import { references } from "@ecson/references";
 import { parsePath } from "@unquery/core";
 import { check, compareError, compareMeta, ConformanceMismatch, show, warningsMatch } from "./compare.ts";
 import { fromDescription, matches } from "./describe.ts";
@@ -27,7 +26,7 @@ export interface EngineCaseOptions {
 export interface PreparedEngineCase {
   readonly server: CrudServer;
   readonly provider: Provider;
-  /** How the case's descriptions are read and compared: the named codec of `options.server.codec`, when any (D88). */
+  /** How the case's descriptions are read and compared: the Server codec of the case (`options.server.codec`, D88, D111). */
   readonly descriptionOptions: DescriptionOptions;
   /** The originals of the INTERNAL errors the server reported through `onError` (design 6.9), for failure messages. */
   readonly internalErrors: readonly unknown[];
@@ -80,10 +79,16 @@ function collectionInfos(config: ProviderConfig): Map<string, Partial<Omit<Colle
   return infos;
 }
 
-/** `options.server.codec`: the only named codec is `"references"` (the core types plus `@ecson/references`, D82). */
+/**
+ * `options.server.codec` (D82, D111): `"references"` or `"core"`. Since `@ecson/core` 0.2.0 the References and Error
+ * type sets are in the default codec, so `"references"` is the default codec (the name stays, so that a vector still
+ * says it needs `$rel`), and `"core"` leaves both sets out, so `$rel` and `$error` are unknown tags. Without a name,
+ * the default codec.
+ */
 function namedCodec(name: unknown): Codec {
-  if (name === "references") return createCodec({ types: [references] });
-  throw new Error(`options.server.codec must be "references", got ${JSON.stringify(name)}`);
+  if (name === undefined || name === "references") return createCodec();
+  if (name === "core") return createCodec({ typeSets: { references: false, error: false } });
+  throw new Error(`options.server.codec must be "references" or "core", got ${JSON.stringify(name)}`);
 }
 
 /** The instant used when a case gives no `options.clock`: 2025-12-01T00:00:00Z (D84). */
@@ -155,7 +160,7 @@ function harnessOf(provider: Provider): TestHarness {
  * Prepares an engine-like case (`execute`, and the Protocol vector ops that drive a server through an adapter):
  * seeds `fixtures` into `provider` through `testing.seed`, with the Collection info of `options.provider.collections`
  * (a Collection listed there without fixtures is seeded empty, so it exists as with `createMemoryProvider`), decoded
- * with the case's named codec (`options.server.codec`, D88); then builds the server from `options.server` (codec by
+ * with the case's Server codec (`options.server.codec`, D88, D111); then builds the server from `options.server` (codec by
  * name), `options.clock`, `options.ids`, a deterministic random source and `options.extensions`. `provider` must be
  * fresh: created for this case from `options.provider`.
  */
@@ -163,8 +168,8 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
   const opts = testCase.options ?? {};
   const testing = harnessOf(provider);
   const { codec: codecName, ...serverRest } = isRecord(opts.server) ? opts.server : ({} as Record<string, unknown>);
-  const codec = codecName === undefined ? undefined : namedCodec(codecName);
-  const descriptionOptions: DescriptionOptions = codec === undefined ? {} : { codec };
+  const codec = namedCodec(codecName);
+  const descriptionOptions: DescriptionOptions = { codec };
 
   const infos = collectionInfos(providerConfigOf(testCase));
   const fixtures = testCase.fixtures ?? {};
@@ -178,7 +183,7 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
   const internalErrors: unknown[] = [];
   const serverOptions: CrudServerOptions = {
     ...(serverRest as Partial<CrudServerOptions>),
-    ...(codec === undefined ? {} : { codec }),
+    codec,
     ...(options.extensions === undefined ? {} : { extensions: options.extensions }),
     provider,
     clock: clockOf(opts.clock),

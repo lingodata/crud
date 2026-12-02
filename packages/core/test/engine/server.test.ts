@@ -2,8 +2,7 @@ import { assert, harness } from "../../../../test-support/harness.ts";
 import { createMemoryProvider } from "../../../memory/src/index.ts";
 import type { Extension } from "../../src/extensions.ts";
 import { createCrudServer } from "../../src/server.ts";
-import { createCodec } from "@ecson/core";
-import { references, Rel } from "@ecson/references";
+import { createCodec, references, Rel } from "@ecson/core";
 import { formatCompositeId } from "../../src/ids.ts";
 import { counterRandom, failed, NOW, ok, okList, setup } from "./helpers.ts";
 
@@ -113,27 +112,33 @@ describe("defaults", () => {
 
 describe("design 6.4: the Server's ECSON codec (D75)", () => {
   const codec = createCodec({ types: [references] });
+  const coreCodec = createCodec({ typeSets: { references: false, error: false } });
   const a = new Rel({ collection: "users", id: "a" });
   const b = new Rel({ collection: "users", id: "b" });
   const seed = { items: [{ _id: "x", owner: b }, { _id: "y", owner: new Set([1]) }, { _id: "z", owner: a }] };
 
-  test("defaults to the core type set and is exposed on the server", () => {
+  test("defaults to the default codec of @ecson/core (with References and Error) and is exposed on the server", () => {
     assert.deepEqual(setup().server.codec.tags, createCodec().tags);
+    assert.ok(setup().server.codec.tags.includes("$rel"));
     assert.equal(setup({ server: { codec } }).server.codec, codec);
   });
   test("SORTING_TYPES: the provider sorts a Rel Field by its tag $rel with the Server's codec", async () => {
     const withCodec = setup({ seed, server: { codec } });
     const sorted = okList(await withCodec.exec({ operation: "list", collection: "items", params: { sort: "owner" } }));
     assert.deepEqual(sorted.resources.map((r) => r._id), ["z", "x", "y"]); // $rel < $set
-    // without it a Rel is outside the core ECSON model and sorts after every ECSON type
-    const core = setup({ seed });
+    // without one, the default codec, which knows `$rel` (D111)
+    const byDefault = setup({ seed });
+    const sortedByDefault = okList(await byDefault.exec({ operation: "list", collection: "items", params: { sort: "owner" } }));
+    assert.deepEqual(sortedByDefault.resources.map((r) => r._id), ["z", "x", "y"]);
+    // with the References type set left out a Rel is outside the ECSON model and sorts after every ECSON type
+    const core = setup({ seed, server: { codec: coreCodec } });
     const plain = okList(await core.exec({ operation: "list", collection: "items", params: { sort: "owner" } }));
     assert.equal(plain.resources[0]?._id, "y");
   });
   test("SUB_SEARCH_QUERY: ECSON values of a Search Query are read with the Server's codec and the evaluator matches them (D82)", async () => {
     const holdsRel = (value: unknown): boolean =>
       value instanceof Rel || (typeof value === "object" && value !== null && Object.values(value).some(holdsRel));
-    for (const [options, expected] of [[{ codec }, true], [{}, false]] as const) {
+    for (const [options, expected] of [[{ codec }, true], [{}, true], [{ codec: coreCodec }, false]] as const) {
       const s = setup({ seed, server: options });
       let filter: unknown;
       const prepare = s.provider.prepare.bind(s.provider);
@@ -144,7 +149,7 @@ describe("design 6.4: the Server's ECSON codec (D75)", () => {
       const r = await s.exec({ operation: "list", collection: "items", query: { format: "application/vnd.unquery+json", text: '{"owner":{"$rel":{"collection":"users","id":"a"}}}' } });
       assert.equal(holdsRel(filter), expected);
       // D82: the memory provider hands the Server's codec to the UnQuery evaluator, so a Rel operand matches exactly;
-      // without the codec the operand is an UnknownTag, which matches nothing here (no stored Rel is an unknown tag).
+      // without References the operand is an UnknownTag, which matches nothing here (no stored Rel is an unknown tag).
       assert.deepEqual(okList(r).resources.map((x) => x._id), expected ? ["z"] : []);
     }
   });

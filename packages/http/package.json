@@ -58,11 +58,11 @@
   },
   "dependencies": {
     "@crud-api/core": "workspace:^",
-    "@unquery/core": "^0.1.2",
+    "@unquery/core": "^0.2.0",
     "structured-headers": "^2.1.1"
   },
   "peerDependencies": {
-    "@ecson/core": "^0.1.1"
+    "@ecson/core": "^0.2.0"
   },
   "devDependencies": {
     "@crud-api/memory": "workspace:^"

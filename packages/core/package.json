@@ -45,10 +45,10 @@
     "access": "public"
   },
   "dependencies": {
-    "@unquery/core": "^0.1.2",
+    "@unquery/core": "^0.2.0",
     "semver": "^7.8.6"
   },
   "peerDependencies": {
-    "@ecson/core": "^0.1.1"
+    "@ecson/core": "^0.2.0"
   }
 }

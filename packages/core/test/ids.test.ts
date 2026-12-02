@@ -2,8 +2,7 @@ import { assert, harness } from "../../../test-support/harness.ts";
 
 const { describe, test } = harness(import.meta.url);
 import { Buffer } from "node:buffer";
-import { createCodec, UnknownTag } from "@ecson/core";
-import { references, Rel } from "@ecson/references";
+import { createCodec, references, Rel, UnknownTag } from "@ecson/core";
 import { CrudError } from "../src/errors.ts";
 import {
   assertValidId,
@@ -328,12 +327,19 @@ describe("ID_COMP_KEY_URLENCODED with the Server's ECSON codec (design 6.4)", ()
     assertValidId(id as string, KEY, { codec });
   });
 
-  test("without the codec the core type set applies: no `$rel` tag is written, an unknown tag is read", () => {
-    // The core codec writes a class instance it does not know as its own Fields, not as `$rel`.
-    const [, plain] = parseCompositeId(formatCompositeId(["BR", rel], KEY.paths), KEY.paths);
+  test("without the codec the default codec applies: a Rel makes a round trip (D111)", () => {
+    const [, owner] = parseCompositeId(formatCompositeId(["BR", rel], KEY.paths), KEY.paths);
+    assert.ok(owner instanceof Rel);
+    assert.equal(formatCompositeId(["BR", rel], KEY.paths), formatCompositeId(["BR", rel], KEY.paths, { codec }));
+  });
+
+  test("with the References type set left out: no `$rel` tag is written, an unknown tag is read (D111)", () => {
+    const core = createCodec({ typeSets: { references: false, error: false } });
+    // A codec without References writes a class instance it does not know as its own Fields, not as `$rel`.
+    const [, plain] = parseCompositeId(formatCompositeId(["BR", rel], KEY.paths, { codec: core }), KEY.paths, { codec: core });
     assert.ok(!(plain instanceof Rel));
     const text = formatCompositeId(["BR", rel], KEY.paths, { codec });
-    const [, owner] = parseCompositeId(text, KEY.paths);
+    const [, owner] = parseCompositeId(text, KEY.paths, { codec: core });
     assert.ok(owner instanceof UnknownTag && owner.tag === "$rel");
   });
 });

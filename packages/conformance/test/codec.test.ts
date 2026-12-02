@@ -1,24 +1,26 @@
 // The description language with the Server codec of a case (D88).
 import { assert, harness } from "../../../test-support/harness.ts";
 import { conformance, fromDescription, hostEquals, keySpecOf, matches, toDescription } from "@crud-api/conformance";
-import { createCodec, UnknownTag } from "@ecson/core";
-import { references, Rel } from "@ecson/references";
+import { createCodec, Rel, UnknownTag } from "@ecson/core";
 
 const { describe, test } = harness(import.meta.url);
 
-const codec = createCodec({ types: [references] });
+// The default codec reads `$rel` since @ecson/core 0.2.0; `core` leaves the References and Error type sets out (D111).
+const codec = createCodec();
+const core = createCodec({ typeSets: { references: false, error: false } });
 const rel = (id: string) => ({ type: "unknown", tag: "$rel", value: { collection: "users", id } });
 
 describe("description options: codec", () => {
   test("an unknown description whose tag the codec knows builds the codec's host value", () => {
     assert.ok(fromDescription(rel("u1"), { codec }) instanceof Rel);
     assert.ok(fromDescription(rel("u1")) instanceof UnknownTag);
+    assert.ok(fromDescription(rel("u1"), { codec: core }) instanceof UnknownTag);
     const nested = fromDescription({ type: "object", value: { list: [rel("u1")], set: { type: "set", values: [rel("u2")] } } }, { codec }) as { list: unknown[]; set: Set<unknown> };
     assert.ok(nested.list[0] instanceof Rel);
     assert.ok([...nested.set][0] instanceof Rel);
     const other = fromDescription({ type: "unknown", tag: "$acme.x", value: 1 }, { codec });
     assert.ok(other instanceof UnknownTag);
-    assert.throws(() => fromDescription({ type: "unknown", tag: "$date", value: "2025-01-01T00:00:00Z" }, { codec }), /known to ECSON/);
+    assert.throws(() => fromDescription({ type: "unknown", tag: "$date", value: "2025-01-01T00:00:00Z" }, { codec }), /core ECSON tag/);
   });
 
   test("extension host values compare by their typed value", () => {

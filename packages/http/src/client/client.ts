@@ -27,7 +27,7 @@ export interface HttpClientOptions {
   fetch?: (request: Request) => Promise<Response>;
   /** Resource Representation asked for in `Accept` (HTTP_ACCEPT): ECSON (default) or plain JSON. Request bodies are always ECSON. */
   accept?: "ecson" | "json";
-  /** ECSON codec of the bodies; default: the core type set. Pass the Server's when it has extension types. */
+  /** ECSON codec of the bodies; default: the default codec of `@ecson/core` (core, References and Error type sets). Pass the Server's when it has extension types. */
   codec?: Codec;
   /** `CRUD-Require` of every request (HTTP_CRUD_REQUIRE): specification name to version range. */
   require?: Record<string, string>;

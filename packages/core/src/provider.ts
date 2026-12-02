@@ -59,7 +59,7 @@ export interface PrepareCtx extends Ctx {
   warn(warning: Warning): void;
   /**
    * The ECSON codec of the Server (design 6.4): the types of the enabled extensions, for sorting (`compareResources`),
-   * composite keys (`idOf`, `setKey`) and ECSON tags. The core always passes it; absent, the core type set applies.
+   * composite keys (`idOf`, `setKey`) and ECSON tags. The core always passes it; absent, the default codec of `@ecson/core` applies.
    */
   readonly codec?: Codec;
 }

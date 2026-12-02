@@ -2,8 +2,7 @@ import { assert, harness } from "../../../test-support/harness.ts";
 import { ConformanceMismatch, prepareEngineCase, providerConfigOf, runEngineCase } from "@crud-api/conformance";
 import type { VectorCase, VectorFile } from "@crud-api/conformance";
 import { createMemoryProvider } from "@crud-api/memory";
-import { UnknownTag } from "@ecson/core";
-import { Rel } from "@ecson/references";
+import { Rel, UnknownTag } from "@ecson/core";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -97,7 +96,7 @@ describe("prepareEngineCase", () => {
     assert.deepEqual(await provider.collection("empty", {}), { slug: "empty", key: { kind: "id" }, atomic: true });
   });
 
-  test("a $rel fixture is a Rel with options.server.codec references, an UnknownTag without (D88)", async () => {
+  test("a $rel fixture is a Rel with options.server.codec references or none, an UnknownTag with core (D88, D111)", async () => {
     const fixtures = { items: [item("a", { owner: relOf("u1") })] };
     const withCodec = await prepareEngineCase(caseOf({ fixtures, options: { server: { codec: "references" } } }), file, createMemoryProvider());
     assert.ok(withCodec.provider.testing?.snapshot("items")?.[0]?.owner instanceof Rel);
@@ -106,9 +105,18 @@ describe("prepareEngineCase", () => {
     withCodec.compareState({ items: [item("a", { owner: relOf("u1") })] }, false);
     assert.throws(() => withCodec.compareState({ items: [item("a", { owner: relOf("u2") })] }, false, "error.state"), mismatch(/^error\.state\.items: expected .*\n {3}got .*"tag":"\$rel","value":\{"collection":"users","id":"u1"\}/s));
 
+    // without a name, the default codec, which reads `$rel` since @ecson/core 0.2.0
     const without = await prepareEngineCase(caseOf({ fixtures }), file, createMemoryProvider());
-    assert.ok(without.provider.testing?.snapshot("items")?.[0]?.owner instanceof UnknownTag);
-    assert.deepEqual(without.descriptionOptions, {});
+    assert.ok(without.provider.testing?.snapshot("items")?.[0]?.owner instanceof Rel);
+    assert.equal(without.server.codec, without.descriptionOptions.codec);
+    without.compareState({ items: [item("a", { owner: relOf("u1") })] }, false);
+
+    // `core` leaves the References type set out: `$rel` is an unknown tag
+    const core = await prepareEngineCase(caseOf({ fixtures, options: { server: { codec: "core" } } }), file, createMemoryProvider());
+    assert.ok(core.provider.testing?.snapshot("items")?.[0]?.owner instanceof UnknownTag);
+    assert.ok(!core.server.codec.tags.includes("$rel"));
+    core.compareState({ items: [item("a", { owner: relOf("u1") })] }, false);
+    await assert.rejects(prepareEngineCase(caseOf({ options: { server: { codec: "bson" } } }), file, createMemoryProvider()), /"references" or "core"/);
   });
 
   test("compareState: ordered and multiset comparison", async () => {

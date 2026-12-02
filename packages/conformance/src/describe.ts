@@ -1,11 +1,11 @@
 // Host value description language and structural comparison of host values
 // (common vector format, sections 3 and 4), ported from UnQuery's runner, plus the matcher
 // descriptions of the CRUD additions (README, section 3) and `toDescription` for failure
-// messages. Temporal and unknown tags are built through @ecson/core `decode`: the description
-// names the value, ECSON only constructs it. With a codec (`DescriptionOptions`), a tag the codec
-// knows names the codec's host value (a `$rel` names a `Rel`), and values of such types compare by
-// their ECSON tree (D88).
-import { decode, isTypedValue, OpaqueTemporal, UnknownTag } from "@ecson/core";
+// messages. Temporal and unknown tags are built through a codec of the core type set only: the
+// description names the value, ECSON only constructs it. With a codec (`DescriptionOptions`), a tag
+// the codec knows names the codec's host value (a `$rel` names a `Rel`), and values of such types
+// compare by their ECSON tree (D88).
+import { createCodec, isTypedValue, OpaqueTemporal, UnknownTag } from "@ecson/core";
 import type { Codec, JsonValue } from "@ecson/core";
 
 /**
@@ -16,6 +16,12 @@ import type { Codec, JsonValue } from "@ecson/core";
 export interface DescriptionOptions {
   readonly codec?: Codec;
 }
+
+/**
+ * The core type set alone (D111): since `@ecson/core` 0.2.0 the default codec also reads `$rel` and `$error`, but an
+ * `unknown` description names a tag outside the core set, whatever the default codec knows.
+ */
+const CORE: Codec = createCodec({ typeSets: { references: false, error: false } });
 
 const TEMPORAL_KINDS = ["Instant", "ZonedDateTime", "PlainDateTime", "PlainDate", "PlainTime", "PlainYearMonth", "PlainMonthDay", "Duration"];
 
@@ -172,11 +178,11 @@ export function fromDescription(d: unknown, options: DescriptionOptions = {}): u
       return bytesOf(d.kind as string, d.base64);
     case "temporal": {
       if (typeof d.kind !== "string" || !TEMPORAL_KINDS.includes(d.kind)) throw new Error(`description: unknown Temporal kind "${String(d.kind)}"`);
-      return decode({ [`$${d.kind.toLowerCase()}`]: d.value } as never);
+      return CORE.decode({ [`$${d.kind.toLowerCase()}`]: d.value } as never);
     }
     case "unknown": {
-      const value = decode({ [d.tag as string]: d.value } as never);
-      if (!(value instanceof UnknownTag)) throw new Error(`description: tag ${String(d.tag)} is known to ECSON, not an unknown tag`);
+      const value = CORE.decode({ [d.tag as string]: d.value } as never);
+      if (!(value instanceof UnknownTag)) throw new Error(`description: tag ${String(d.tag)} is a core ECSON tag, not an unknown tag`);
       // D88: a tag of the case's codec (`$rel` with `references`) builds that codec's host value.
       return options.codec === undefined ? value : options.codec.decode({ [d.tag as string]: d.value } as never);
     }

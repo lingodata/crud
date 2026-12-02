@@ -23,8 +23,8 @@ export interface HarnessCheck {
 /** The Collection the checks seed and inspect. */
 const SCRATCH = "scratch";
 
-/** The Server's codec as the core passes it (design 6.4): the core type set. */
-const CORE_CODEC: Codec = createCodec();
+/** The Server's codec as the core passes it (design 6.4): the default codec of `@ecson/core`. */
+const DEFAULT_CODEC: Codec = createCodec();
 
 function harnessOf(provider: Provider, check: string): TestHarness {
   const testing = provider.testing;
@@ -53,7 +53,7 @@ function comparable(value: unknown, seen = new Set<object>()): unknown {
     if (Array.isArray(value)) return value.map((v) => comparable(v, seen));
     if (!isPlain(value)) {
       try {
-        if (isTypedValue(CORE_CODEC.encode(value))) return value;
+        if (isTypedValue(DEFAULT_CODEC.encode(value))) return value;
       } catch {
         // not an ECSON value: compared by its members below
       }
@@ -72,7 +72,7 @@ type PrepareOutcome = { threw: false; prepared: unknown; warnings: Warning[] } |
 
 function prepareOnce(provider: Provider, request: PrimitiveRequest): PrepareOutcome {
   const warnings: Warning[] = [];
-  const ctx: PrepareCtx = { warn: (w) => void warnings.push(w), codec: CORE_CODEC };
+  const ctx: PrepareCtx = { warn: (w) => void warnings.push(w), codec: DEFAULT_CODEC };
   try {
     const prepared: unknown = provider.prepare(request, ctx);
     if (typeof (prepared as { then?: unknown } | null)?.then === "function") {
@@ -126,7 +126,7 @@ export async function checkInsertOrder(provider: Provider): Promise<void> {
   const testing = harnessOf(provider, "insert order");
   testing.seed(SCRATCH, [], { key: ID_KEY });
   const resources: Resource[] = [{ n: 1 }, { n: 2 }, { n: 3 }];
-  const ctx = { warn: () => {}, codec: CORE_CODEC };
+  const ctx = { warn: () => {}, codec: DEFAULT_CODEC };
   const result = await provider.execute(provider.prepare({ kind: "insert", collection: SCRATCH, key: ID_KEY, resources }, ctx), ctx);
   check(result.kind === "insert", `insert returned a result of kind ${String(result.kind)}`);
   const order = result.resources.map((r) => r.n);
@@ -135,7 +135,7 @@ export async function checkInsertOrder(provider: Provider): Promise<void> {
     `insert returned the Resources in another order than the request: n ${JSON.stringify(order)}, expected [1,2,3]. ` +
       "PrimitiveResult requires the request order: otherwise a strict create on an atomic Collection without transactions is written and then fails with ORDER_NOT_PRESERVED (D74 a)",
   );
-  const ids = result.resources.map((r) => idOf(r, ID_KEY, { codec: CORE_CODEC }));
+  const ids = result.resources.map((r) => idOf(r, ID_KEY, { codec: DEFAULT_CODEC }));
   check(ids.every((id) => id !== undefined) && new Set(ids).size === ids.length, `insert must return the Resources with the IDs the provider generated, distinct: got ${show(result.resources)}`);
 }
 

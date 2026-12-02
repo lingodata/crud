@@ -36,9 +36,9 @@ export interface CrudServerOptions {
   /** Receives the original of every INTERNAL error, which never reaches the Client (design 6.9). */
   onError?: (error: unknown) => void;
   /**
-   * The ECSON codec of the Server (design 6.4): the type sets of the enabled extensions (such as `@ecson/references`
-   * for `Rel`), used for sorting, composite keys, Search Queries and passed to the provider. Default `createCodec()`,
-   * the core type set (D75).
+   * The ECSON codec of the Server (design 6.4): the type sets of the enabled extensions (such as `@ecson/bson`
+   * for `ObjectId`), used for sorting, composite keys, Search Queries and passed to the provider. Default `createCodec()`,
+   * the core, References and Error type sets of `@ecson/core` (D75, D111).
    */
   codec?: Codec;
 }

@@ -53,7 +53,7 @@
     "@crud-api/core": "workspace:^"
   },
   "peerDependencies": {
-    "@ecson/core": "^0.1.1",
+    "@ecson/core": "^0.2.0",
     "@modelcontextprotocol/server": "^2.4.0"
   },
   "peerDependenciesMeta": {

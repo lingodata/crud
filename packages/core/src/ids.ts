@@ -163,14 +163,14 @@ export function createUuidV7(clock: () => number, random: (bytes: Uint8Array) =>
 
 /**
  * Options of the composite key functions. `codec` is the ECSON codec of the Server, built with `createCodec` from the
- * type sets of the enabled extensions (design 6.4): key values of extension types (`Rel` of `@ecson/references`,
- * `ObjectId` of `@ecson/bson`) are written and read with it (ID_COMP_KEY_URLENCODED). Default: the core ECSON type set.
+ * type sets of the enabled extensions (design 6.4): key values of extension types (`Rel` of the References type set,
+ * `ObjectId` of `@ecson/bson`) are written and read with it (ID_COMP_KEY_URLENCODED). Default: the default codec of `@ecson/core` (D111).
  */
 export interface IdOptions {
   codec?: Codec;
 }
 
-const CORE_CODEC: Codec = createCodec();
+const DEFAULT_CODEC: Codec = createCodec();
 
 const PROBE_KEY = "v";
 
@@ -240,10 +240,10 @@ function formatValue(value: unknown, path: Path, codec: Codec): string {
 /**
  * ID_COMP_KEY_URLENCODED: the composite Resource ID text, the `application/x-www-form-urlencoded` serialization of
  * the pairs `formatPath(path)=value` in key order, such as `country=BR&city=SP` or `_id.country=BR&_id.city=SP`.
- * Values of types outside the core ECSON type set need `options.codec` (see `IdOptions`).
+ * Values of types outside the default codec of `@ecson/core` need `options.codec` (see `IdOptions`).
  */
 export function formatCompositeId(values: readonly unknown[], paths: readonly Path[], options: IdOptions = {}): ResourceId {
-  const codec = options.codec ?? CORE_CODEC;
+  const codec = options.codec ?? DEFAULT_CODEC;
   if (values.length !== paths.length) {
     throw new RangeError(`a composite key of ${paths.length} paths needs ${paths.length} values, got ${values.length}`);
   }
@@ -261,7 +261,7 @@ const samePath = (a: readonly (string | number)[], b: Path): boolean => a.length
  * not written as an operator object). Values are decoded with `options.codec` (see `IdOptions`).
  */
 export function parseCompositeId(text: ResourceId, paths: readonly Path[], options: IdOptions = {}): unknown[] {
-  const codec = options.codec ?? CORE_CODEC;
+  const codec = options.codec ?? DEFAULT_CODEC;
   const fail = (reason: string, cause?: unknown): never => {
     throw new CrudError("INVALID_INPUT", `"${text}" is not a Resource ID of this Collection: ${reason}`, {
       rule: "ID_COMP_KEY_URLENCODED",

@@ -3,8 +3,7 @@ import { assert, harness } from "../../../test-support/harness.ts";
 const { describe, test } = harness(import.meta.url);
 import { OpaqueTemporal, UnknownTag } from "@ecson/core";
 import { MISSING } from "@unquery/core";
-import { createCodec } from "@ecson/core";
-import { references, Rel } from "@ecson/references";
+import { createCodec, references, Rel } from "@ecson/core";
 import { parseFieldList } from "../src/field-list.ts";
 import { compareResources, compareSortValues, getPath, sortKeys } from "../src/sorting.ts";
 import type { KeySpec, Resource } from "../src/types.ts";
@@ -430,6 +429,7 @@ describe("compareResources (SORTING_FIELD_LIST, SORTING_NULLS)", () => {
 
 describe("SORTING_TYPES, SORTING_SAME_TYPE with the Server's ECSON codec (design 6.4)", () => {
   const codec = createCodec({ types: [references] });
+  const core = createCodec({ typeSets: { references: false, error: false } });
   const a = new Rel({ collection: "users", id: "a" });
   const b = new Rel({ collection: "users", id: "b" });
   class Point {
@@ -457,9 +457,11 @@ describe("SORTING_TYPES, SORTING_SAME_TYPE with the Server's ECSON codec (design
     assert.equal(compareSortValues([a], [b], { codec }), -1); // inside arrays too
   });
 
-  test("without the codec a Rel is outside the core ECSON model: after every ECSON type", () => {
-    assert.equal(compareSortValues(a, new Set([1])), 1);
+  test("without the codec the default codec gives a Rel its tag; without References it is outside the model (D111)", () => {
+    assert.equal(compareSortValues(a, new Set([1])), -1);
     assert.equal(compareSortValues(a, new Set([1]), { codec }), -1);
+    // a codec without the References type set: a Rel is outside its ECSON model and sorts after every ECSON type
+    assert.equal(compareSortValues(a, new Set([1]), { codec: core }), 1);
   });
 
   test("compareResources passes the codec to every key", () => {
@@ -470,6 +472,7 @@ describe("SORTING_TYPES, SORTING_SAME_TYPE with the Server's ECSON codec (design
     ];
     const compare = compareResources(sortKeys(parseFieldList("owner"), ID), { codec });
     assert.deepEqual([...docs].sort(compare).map((r) => r._id), ["z", "x", "y"]);
-    assert.deepEqual([...docs].sort(compareResources(sortKeys(parseFieldList("owner"), ID))).map((r) => r._id), ["y", "z", "x"]);
+    assert.deepEqual([...docs].sort(compareResources(sortKeys(parseFieldList("owner"), ID))).map((r) => r._id), ["z", "x", "y"]);
+    assert.deepEqual([...docs].sort(compareResources(sortKeys(parseFieldList("owner"), ID), { codec: core })).map((r) => r._id), ["y", "z", "x"]);
   });
 });

@@ -5,13 +5,13 @@ import { cloneValue, isPlainObject, type Resource } from "@crud-api/core";
 import { createCodec, isTypedValue, UnknownTag, type Codec } from "@ecson/core";
 import { formatPath } from "@unquery/core";
 
-const CORE_CODEC: Codec = createCodec();
+const DEFAULT_CODEC: Codec = createCodec();
 
 /**
  * The ECSON tag of a value, or `undefined` for JSON values (and for values outside the ECSON model). `codec` is the
- * Server's (design 6.4), so the types of enabled extensions (`$rel`) have their tag; default the core type set.
+ * Server's (design 6.4), so the types of enabled extensions (`$rel`) have their tag; default the default codec of `@ecson/core`.
  */
-export function tagOf(value: unknown, codec: Codec = CORE_CODEC): string | undefined {
+export function tagOf(value: unknown, codec: Codec = DEFAULT_CODEC): string | undefined {
   if (value === null || typeof value === "string" || typeof value === "boolean") return undefined;
   // A finite number other than -0 is a JSON number; NaN, the infinities and -0 are `$number` (ECSON).
   if (typeof value === "number" && Number.isFinite(value) && !Object.is(value, -0)) return undefined;
@@ -37,7 +37,7 @@ export interface Downgraded {
  * or `$map` are traversed too, and reported with the path of the Field holding them (field paths have no indexes).
  * Pure: never mutates `resource`.
  */
-export function downgrade(resource: Resource, native: ReadonlySet<string> | "all", codec: Codec = CORE_CODEC): Downgraded {
+export function downgrade(resource: Resource, native: ReadonlySet<string> | "all", codec: Codec = DEFAULT_CODEC): Downgraded {
   if (native === "all") return { resource: cloneValue(resource), fields: [] };
   const fields: string[] = [];
   const report = (path: readonly string[]): void => {
