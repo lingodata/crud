@@ -1,5 +1,5 @@
 import { assert, harness } from "../../../test-support/harness.ts";
-import { compareError, compareExpect, compareMeta, ConformanceMismatch, warningsMatch } from "@crud-api/conformance";
+import { compareError, compareExpect, compareMeta, ConformanceMismatch, invalidWarningMembers, warningsMatch } from "@crud-api/conformance";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -61,6 +61,17 @@ describe("compareMeta", () => {
     compareMeta({ warnings: [{ code: "X", message: "m" }] }, { warnings: [{ code: "X" }] });
     compareMeta({ correlationId: "abc" }, { correlationId: { type: "match", kind: "any" } });
   });
+  test("reported Warnings must follow WARN_MEMBER_NAMES, listed or not", () => {
+    compareMeta({ warnings: [{ code: "X", message: "m", doc_url: "u", "retry-after": "1" }] }, { warnings: [{ code: "X" }] });
+    assert.throws(() => compareMeta({ warnings: [{ code: "X", message: "m", docUrl: "u" }] }, { warnings: [{ code: "X" }] }), /WARN_MEMBER_NAMES.*docUrl/);
+  });
+});
+
+describe("invalidWarningMembers (WARN_MEMBER_NAMES)", () => {
+  test("names other than code and message that are not lowercase letters, digits, _ and -, starting with a letter", () => {
+    assert.deepEqual(invalidWarningMembers([{ code: "X", message: "m", docUrl: 1, Doc: 2, "1x": 3, doc_url: 4, "retry-after": 5, "doc.url": 6 }, "not an object"]), ["docUrl", "Doc", "1x", "doc.url"]);
+    assert.deepEqual(invalidWarningMembers([]), []);
+  });
 });
 
 describe("compareError", () => {
@@ -74,6 +85,10 @@ describe("compareError", () => {
     assert.throws(() => compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND", data: { supported: ["0.3.0"] } }));
     assert.throws(() => compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND", data: { warnings: [] } }));
     assert.throws(() => compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND", data: { missing: 1 } }));
+  });
+  test("Warnings in data.warnings must follow WARN_MEMBER_NAMES, listed or not", () => {
+    const error = new Failure("STRICT_WARNINGS", "META_WARN_PREFERENCE", "", { warnings: [{ code: "W", message: "m", Doc: "u" }] });
+    assert.throws(() => compareError(error, { rule: "META_WARN_PREFERENCE", code: "STRICT_WARNINGS" }), /WARN_MEMBER_NAMES/);
   });
   test("a failure without a code is not a CrudError", () => {
     assert.throws(() => compareError(new Error("x"), { rule: "R", code: "INTERNAL" }), /CrudError/);

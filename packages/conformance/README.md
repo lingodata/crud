@@ -20,7 +20,7 @@ matches(value, { type: "object", value: { _id: { type: "match", kind: "any" }, a
 
 ## Comparisons
 
-`compareExpect`, `compareMeta` (a subset, except `warnings`: omitted means none), `compareError` (`code` and `rule`, `target` and a subset of `data` when listed) and `warningsMatch` (a multiset of `{ code, ...members }`, `message` never compared) throw a `ConformanceMismatch` when the actual output does not match. Bugs of the case itself (an invalid option) are plain `Error`s.
+`compareExpect`, `compareMeta` (a subset, except `warnings`: omitted means none), `compareError` (`code` and `rule`, `target` and a subset of `data` when listed) and `warningsMatch` (a multiset of `{ code, ...members }`, `message` never compared) throw a `ConformanceMismatch` when the actual output does not match; `compareMeta` and `compareError` also fail a reported Warning with a member whose name does not follow Base `WARN_MEMBER_NAMES`, listed or not, and `invalidWarningMembers(warnings)` lists such names (D114). Bugs of the case itself (an invalid option) are plain `Error`s.
 
 ## Engine cases
 

@@ -3,7 +3,7 @@
 // (`prepareEngineCase`: `fixtures`, `options.provider`, `options.server`, `options.clock`, `options.ids`) on a fresh
 // `@crud-api/memory` provider, then the `Response` compared with `expect`. Run only by the repository runner: the
 // provider conformance kit runs engine and native storage cases, never Protocol cases.
-import { ConformanceMismatch, matchesJson, prepareEngineCase, providerConfigOf, warningsMatch } from "@crud-api/conformance";
+import { ConformanceMismatch, invalidWarningMembers, matchesJson, prepareEngineCase, providerConfigOf, warningsMatch } from "@crud-api/conformance";
 import type { VectorCase, VectorFile } from "@crud-api/conformance";
 import { createFetchHandler } from "@crud-api/http";
 import type { HttpOptions } from "@crud-api/http";
@@ -109,8 +109,8 @@ function compareWarnings(response: Response, expected: unknown): void {
   if (!Array.isArray(expected)) throw new Error("http: expect.warnings must be a list");
   check(field !== null, `expected the Warning field with ${JSON.stringify(expected)}, got none`);
   // HTTP_WARNING, HTTP_WARNING_DATA: an SF List of Strings, each with a String `message` parameter and String members
-  // (a Display String for text outside printable ASCII, S26). `decodeWarnings` is lenient (Tokens, other types), so
-  // the syntax is checked here first.
+  // (a Display String for text outside printable ASCII) named as Base WARN_MEMBER_NAMES says. `decodeWarnings` is
+  // lenient (Tokens, other types) and ignores other names (D114), so the syntax is checked here first.
   let items;
   try {
     items = parseList(field);
@@ -123,6 +123,8 @@ function compareWarnings(response: Response, expected: unknown): void {
     for (const [name, value] of params) {
       check(typeof value === "string" || value instanceof DisplayString, `Warning ${code}: parameter ${name} is not a String: ${field}`);
     }
+    const invalid = invalidWarningMembers([Object.fromEntries(params)]);
+    check(invalid.length === 0, `Warning ${code}: parameter names WARN_MEMBER_NAMES forbids: ${JSON.stringify(invalid)}: ${field}`);
   }
   const reported = decodeWarnings([field]);
   check(warningsMatch(reported, expected), `warnings: expected ${JSON.stringify(expected)}\n   got ${JSON.stringify(reported)}`);
@@ -167,6 +169,8 @@ export function compareBody(response: Response, text: string, want: Record<strin
       for (const warning of reported) {
         check(isRecord(warning) && typeof warning.code === "string" && typeof warning.message === "string", `body.warnings: a Warning without a string code and message: ${JSON.stringify(warning)}`);
       }
+      const invalid = invalidWarningMembers(reported);
+      check(invalid.length === 0, `body.warnings: member names WARN_MEMBER_NAMES forbids: ${JSON.stringify(invalid)}`);
       check(Array.isArray(member) && warningsMatch(reported, member), `body.warnings: expected ${JSON.stringify(member)}\n   got ${JSON.stringify(parsed.warnings)}`);
       continue;
     }

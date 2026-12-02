@@ -3,7 +3,7 @@
 // (`prepareEngineCase`: `fixtures`, `options.provider`, `options.server`, `options.clock`, `options.ids`) on a fresh
 // `@crud-api/memory` provider; the response, as it travels (`JSON.stringify`, then `JSON.parse`), is compared with
 // `expect.response`. Run only by the repository runner: the provider conformance kit never runs Protocol cases (D106).
-import { ConformanceMismatch, matches, matchesJson, prepareEngineCase, providerConfigOf, toDescription, warningsMatch } from "@crud-api/conformance";
+import { ConformanceMismatch, invalidWarningMembers, matches, matchesJson, prepareEngineCase, providerConfigOf, toDescription, warningsMatch } from "@crud-api/conformance";
 import type { PreparedEngineCase, VectorCase, VectorFile } from "@crud-api/conformance";
 import { createMcpTools } from "@crud-api/mcp";
 import type { McpToolsOptions } from "@crud-api/mcp";
@@ -54,12 +54,17 @@ function compareSubset(actual: unknown, expected: unknown, where: string, specia
   }
 }
 
-/** A list of Warnings compared like `meta.warnings` (D15); each must carry a string `code` and `message` (WARN_DATA). */
+/**
+ * A list of Warnings compared like `meta.warnings` (D15); each must carry a string `code` and `message` (WARN_DATA)
+ * and no member WARN_MEMBER_NAMES forbids.
+ */
 function compareWarnings(actual: unknown, expected: readonly unknown[], where: string): void {
   check(Array.isArray(actual), `${where}: expected a list of Warnings, got ${show(actual)}`);
   for (const warning of actual) {
     check(isRecord(warning) && typeof warning.code === "string" && typeof warning.message === "string", `${where}: a Warning without string code and message: ${show(warning)}`);
   }
+  const invalid = invalidWarningMembers(actual);
+  check(invalid.length === 0, `${where}: member names WARN_MEMBER_NAMES forbids: ${JSON.stringify(invalid)}`);
   check(warningsMatch(actual, expected), `${where}: expected ${show(expected)}\n   got ${show(actual)}`);
 }
 

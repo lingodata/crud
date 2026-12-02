@@ -83,7 +83,7 @@ const problemDetailsOp: OperationHandler = {
 /**
  * `warningSink`: input `{ warnings: [<Warning>, ...], registered?: { "<owner>": [codes] } }`: reports each Warning to the
  * collector of a Server that knows the Base codes, the `registered` Warning codes and namespaced codes; expect (JSON) the
- * collected Warnings, with their members. Errors (a Warning the Server must never emit, a programming error): `INTERNAL`
+ * collected Warnings, with their members (those whose names WARN_MEMBER_NAMES forbids are not collected, D114). Errors (a Warning the Server must never emit, a programming error): `INTERNAL`
  * with the rule `WARN_CUSTOM_CODES` (a code no registry knows), `META_WARN` (no message) or `WARN_STANDARD_CODES` (a member
  * of the Base table missing).
  */
