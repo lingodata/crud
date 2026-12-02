@@ -276,3 +276,24 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** `HTTP_SUCCESS_STATUS` says a write responds `200 OK` when the response carries Resources and `204 No Content` when it carries none; a `patchByQuery`, `replaceByQuery` or `deleteByQuery` that matches nothing with the `representation` preference returns an empty list, which carries no Resource but is a result, unlike `return=minimal` (no result at all).
 - **Interpretation:** "carries none" means no Resources returned at all (`return=minimal`, or deletes without `representation`, `RES_EMPTY`): the empty list of a write by query with `representation` is `200 OK` with `[]`, so the Client reads the same body shape whatever matched (D98). The vectors "a write by query matching nothing ... 200 with []" (`endpoints.json`) pin it.
 - **Proposal:** say whether an empty list of written Resources is `200` with `[]` or `204`.
+
+## S40 Returning a generated Correlation ID over MCP
+
+- **Rule:** `MCP_META_TRACEPARENT`, `META_CORRELATION_ID`.
+- **Problem:** Base `META_CORRELATION_ID` says that when the Client sends no Correlation ID the Server SHOULD generate one and return it. MCP carries the Correlation ID only as the trace-id of `traceparent`, and a `traceparent` also needs a parent-id (a span ID of the sender) and trace flags, which the CRUD Server does not have. The MCP table of `_meta` keys has no result key for the Correlation ID.
+- **Interpretation:** a valid `traceparent` of the request gives the Correlation ID and is echoed in the result `_meta`; without one the Server generates a Correlation ID for its own logs (the engine always has one) but returns none (D103).
+- **Proposal:** add a result key `dev.lingodata/crud.correlationId`, or say that the Server returns a `traceparent` of its own span whose trace-id is the generated Correlation ID.
+
+## S41 MCP results of a Server without ECSON
+
+- **Rule:** `MCP_RESULT_STRUCTURED`, `MCP_ARGS_ECSON`, `META_RES_FALLBACK`.
+- **Problem:** the note of MCP section 2.1 says that results are sent in ECSON, citing Base `META_RES_FALLBACK`, but that rule picks ECSON only when the Server supports it and plain JSON otherwise. `MCP_RESULT_STRUCTURED` says the text item holds the value "serialized as ECSON", which a Server whose only Resource Representation is plain JSON does not produce.
+- **Interpretation:** MCP has no negotiation, so the result follows `META_RES_FALLBACK`: ECSON when the Server supports it, the plain JSON form (ECSON section 5.3) in `structuredContent` and in the text item otherwise. Arguments are still read as ECSON (`MCP_ARGS_ECSON` has no such condition) (D103).
+- **Proposal:** say in `MCP_RESULT_STRUCTURED` that the value is in the Representation `META_RES_FALLBACK` chooses, or require ECSON output from Servers that implement the MCP specification.
+
+## S42 Typed values in patches: MCP decodes them, HTTP does not
+
+- **Rule:** `MCP_ARGS_ECSON`, `HTTP_CONTENT_TYPE`, `SUB_JSON_PATCH`, `SUB_MERGE_PATCH`.
+- **Problem:** `MCP_ARGS_ECSON` reads patches as ECSON, so `{ "at": { "$date": "2026-11-06T12:00:00.000Z" } }` as a Merge Patch writes a date. Over HTTP a patch is labeled `application/merge-patch+json` or `application/json-patch+json`, plain JSON media types, so the same document writes an object with a `$date` member (D95, D84). The same operation stores different values depending on the Protocol, and an HTTP Client has no way to write a typed value with a patch.
+- **Interpretation:** each Protocol as written: MCP decodes the Merge Patch document and the `value` members of JSON Patch operations with the Server's codec; HTTP never decodes patches (D103).
+- **Proposal:** define an ECSON flavour of the patch media types for HTTP (for example a `profile` or an ECSON-labeled patch type), or state in Base section 4.4 whether patch values are read in the Representation of the Input, so both Protocols agree.

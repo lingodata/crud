@@ -1,0 +1,272 @@
+// `tools/call` of the MCP Protocol adapter (MCP sections 2 to 4, design 8.2): tool arguments and request `_meta` to the
+// core's protocol-neutral `OperationRequest`, and its `OperationResult` to an MCP tool result. Failed operations are
+// tool execution errors; JSON-RPC errors (`McpProtocolError`) are only for errors MCP defines (MCP_ERROR_PROTOCOL).
+import { CrudError, negotiateSpecs, toProblemDetails, UNQUERY_JSON, UNQUERY_SQL } from "@crud-api/core";
+import type { CrudServer, OperationName, OperationRequest, OperationResult, ResultMeta, Warning } from "@crud-api/core";
+import { EcsonError } from "@ecson/core";
+import type { JsonValue } from "@ecson/core";
+import { correlationIdOf, isObject, readRequestMeta, resultMeta } from "./meta.ts";
+
+/** JSON-RPC `Invalid params`: the code MCP uses for an unknown tool and a malformed request. */
+export const INVALID_PARAMS = -32602;
+
+/** A JSON-RPC error defined by MCP itself (MCP_ERROR_PROTOCOL): an unknown tool or a malformed `tools/call` request. */
+export class McpProtocolError extends Error {
+  readonly code: number;
+  readonly data: unknown;
+
+  constructor(code: number, message: string, data?: unknown) {
+    super(message);
+    this.name = "McpProtocolError";
+    this.code = code;
+    this.data = data;
+  }
+}
+
+/** The tool result of `tools/call` (MCP `2026-07-28` CallToolResult, without `resultType`, which `handle` adds). */
+export interface CallToolResult {
+  content: { type: "text"; text: string }[];
+  structuredContent: unknown;
+  isError: boolean;
+  _meta?: Record<string, unknown>;
+}
+
+/** What a tool name stands for: the operation suffix (`get` ... `delete`, `listByView`), its Collection, its arguments. */
+export interface ToolTarget {
+  readonly suffix: string;
+  /** The Collection of a Collection tool (MCP_COLLECTION_TOOLS); null for the generic `crud.*` tools. */
+  readonly collection: string | null;
+  /** Every argument the tool declares in its `inputSchema`, extension arguments included. */
+  readonly declared: ReadonlySet<string>;
+}
+
+/** Arguments of the Base tools this adapter maps (MCP_TOOLS table), besides `collection`. */
+const BASE_ARGUMENTS: Readonly<Record<string, readonly string[]>> = {
+  get: ["id", "fields"],
+  list: ["query", "fields", "sort", "page", "limit", "offset", "cursor"],
+  create: ["resources", "fields"],
+  clone: ["id", "patch", "patchFormat", "newId"],
+  patch: ["id", "query", "patch", "patchFormat", "expectMatch", "fields"],
+  replace: ["id", "query", "resource", "expectMatch", "denyUpsert", "fields"],
+  delete: ["id", "query", "expectMatch"],
+};
+
+const WRITE_TOOLS: ReadonlySet<string> = new Set(["create", "clone", "patch", "replace", "delete"]);
+
+const invalid = (message: string, rule: string): CrudError => new CrudError("INVALID_INPUT", message, { rule });
+
+/** Sets an own enumerable member, also one named `__proto__`. */
+function define(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
+}
+
+/**
+ * ECSON tree to host value with the Server's codec (MCP_ARGS_ECSON). A tree ECSON cannot read fails with `code`
+ * (INVALID_INPUT for Resources, INVALID_PATCH for patches), with the ECSON error code in `ecsonCode`, as HTTP does.
+ */
+function decoded(server: CrudServer, tree: unknown, code: string, what: string): unknown {
+  try {
+    return server.codec.decode(tree as JsonValue);
+  } catch (error) {
+    if (error instanceof EcsonError) {
+      throw new CrudError(code, `${what} cannot be read as ECSON: ${error.message}`, { rule: "MCP_ARGS_ECSON", data: { ecsonCode: error.code }, cause: error });
+    }
+    throw error;
+  }
+}
+
+/** MCP_ARGS_FORMATS: `fields` and `sort` are field lists, as a string or an array of field paths. */
+function fieldList(name: string, value: unknown): string | string[] {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value) && value.every((item) => typeof item === "string")) return [...(value as string[])];
+  throw invalid(`the argument ${name} must be a field list: a string or an array of field paths`, "MCP_ARGS_FORMATS");
+}
+
+/** MCP_ARGS_FORMATS: `page`, `limit` and `offset` are JSON integers; their ranges are the engine's (PAGINATION_*). */
+function integer(name: string, value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) throw invalid(`the argument ${name} must be an integer`, "MCP_ARGS_FORMATS");
+  return value;
+}
+
+function text(name: string, value: unknown): string {
+  if (typeof value !== "string") throw invalid(`the argument ${name} must be a string`, "MCP_TOOLS");
+  return value;
+}
+
+/**
+ * MCP_ARGS_FORMATS: `query` is UnQuery JSON as a JSON object, or UnQuery SQL as a string. Its ECSON operands are read
+ * by the engine's parser through the Server's codec (MCP_ARGS_ECSON, design 6.4).
+ */
+function searchQuery(value: unknown): NonNullable<OperationRequest["query"]> {
+  if (typeof value === "string") return { format: UNQUERY_SQL, text: value };
+  if (isObject(value)) return { format: UNQUERY_JSON, text: JSON.stringify(value) };
+  throw invalid("the argument query must be an UnQuery filter: a JSON object, or a string in the SQL syntax", "MCP_ARGS_FORMATS");
+}
+
+/**
+ * MCP_ARGS_FORMATS, MCP_ARGS_ECSON: `patchFormat` is `json-patch` (default) or `merge-patch`; the `value` members of
+ * JSON Patch operations and the whole Merge Patch document are ECSON. The shape of the patch is the engine's
+ * (SUB_JSON_PATCH, SUB_MERGE_PATCH: INVALID_PATCH), so a patch of the wrong shape is passed on as it is.
+ */
+function patchOf(server: CrudServer, patch: unknown, format: "json-patch" | "merge-patch"): NonNullable<OperationRequest["patch"]> {
+  if (format === "merge-patch") return { type: "merge-patch", doc: decoded(server, patch, "INVALID_PATCH", "the patch") };
+  const ops = Array.isArray(patch)
+    ? patch.map((op: unknown) => {
+        if (!isObject(op) || !Object.hasOwn(op, "value")) return op;
+        const copy: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(op)) define(copy, key, value);
+        copy.value = decoded(server, op.value, "INVALID_PATCH", "the value of a patch operation");
+        return copy;
+      })
+    : patch;
+  return { type: "json-patch", ops };
+}
+
+/** The operation of a tool call: `crud.patch`, `crud.replace` and `crud.delete` take `id` or `query` (MCP_TOOLS). */
+function operationOf(name: string, suffix: string, hasId: boolean, hasQuery: boolean): OperationName {
+  switch (suffix) {
+    case "patch":
+    case "replace":
+    case "delete": {
+      if (hasId === hasQuery) throw invalid(`${name} needs either id or query, not ${hasId ? "both" : "neither"}`, "MCP_TOOLS");
+      const by = hasId ? "ById" : "ByQuery";
+      return `${suffix}${by}` as OperationName;
+    }
+    default:
+      return suffix as OperationName;
+  }
+}
+
+/**
+ * Tool arguments to the operation (MCP_TOOLS, MCP_ARGS_FORMATS, MCP_ARGS_ECSON, MCP_ARGS_CUSTOM,
+ * MCP_ARGS_PRECONDITIONS). Unknown arguments are scanned first, so `warnings` is complete when a later check fails.
+ */
+function toOperation(server: CrudServer, name: string, target: ToolTarget, args: Record<string, unknown>, warnings: Warning[]): OperationRequest {
+  const base = BASE_ARGUMENTS[target.suffix] as readonly string[];
+  const known = target.collection === null ? ["collection", ...base] : base;
+  const customParams = server.description.customParams;
+  const custom: Record<string, unknown> = {};
+  let hasCustom = false;
+  for (const [key, value] of Object.entries(args)) {
+    if (value === undefined || known.includes(key)) continue;
+    if (!target.declared.has(key) && customParams.includes(key)) {
+      // MCP_ARGS_CUSTOM: a Custom Parameter is an argument named after it, passed on as sent.
+      define(custom, key, value);
+      hasCustom = true;
+    } else {
+      // MCP_ARGS_CUSTOM (Base PARAM_CUSTOM_UNKNOWN). An extension argument the tool declares (`expand`, `ifMatch`)
+      // has no Base Parameter in the core, so it is ignored the same way (D103).
+      const why = target.declared.has(key) ? `belongs to an extension this Server does not implement` : `is neither an argument of ${name} nor a Custom Parameter`;
+      warnings.push({ code: "PARAM_IGNORED", message: `the argument ${key} ${why} and was ignored`, parameter: key });
+    }
+  }
+
+  // D103: an argument is sent when it is present and not undefined; `null` is a value of the wrong type.
+  const has = (key: string): boolean => known.includes(key) && Object.hasOwn(args, key) && args[key] !== undefined;
+  let collection: string;
+  if (target.collection !== null) collection = target.collection;
+  else if (!has("collection")) throw invalid(`${name} needs the argument collection`, "MCP_TOOLS");
+  else collection = text("collection", args.collection);
+
+  const operation = operationOf(name, target.suffix, has("id"), has("query"));
+  const request: OperationRequest = { operation, collection };
+  if (has("id")) request.id = text("id", args.id);
+  if (has("query")) request.query = searchQuery(args.query);
+
+  const params: NonNullable<OperationRequest["params"]> = {};
+  for (const key of ["fields", "sort"] as const) if (has(key)) params[key] = fieldList(key, args[key]);
+  for (const key of ["page", "limit", "offset"] as const) if (has(key)) params[key] = integer(key, args[key]);
+  if (has("cursor")) params.cursor = text("cursor", args.cursor);
+  // MCP_ARGS_PRECONDITIONS: Base PARAM_EXPECT_MATCH and PARAM_DENY_UPSERT, checked by the engine where they apply.
+  if (has("expectMatch")) params.expectMatch = args.expectMatch as number;
+  if (has("denyUpsert")) params.denyUpsert = args.denyUpsert as boolean;
+  if (hasCustom) params.custom = custom;
+
+  if (target.suffix === "create") {
+    // SUB_RESOURCES_CREATE: a Resource or an array of Resources, in ECSON.
+    if (!has("resources")) throw invalid(`${name} needs the argument resources`, "MCP_TOOLS");
+    if (!isObject(args.resources) && !Array.isArray(args.resources)) throw invalid("the argument resources must be a Resource or an array of Resources", "MCP_TOOLS");
+    request.resources = decoded(server, args.resources, "INVALID_INPUT", "the argument resources") as OperationRequest["resources"];
+  }
+  if (target.suffix === "replace") {
+    if (!has("resource")) throw invalid(`${name} needs the argument resource`, "MCP_TOOLS");
+    if (!isObject(args.resource)) throw invalid("the argument resource must be a Resource", "MCP_TOOLS");
+    request.resource = decoded(server, args.resource, "INVALID_INPUT", "the argument resource") as OperationRequest["resource"];
+  }
+  if (target.suffix === "clone" || target.suffix === "patch") {
+    // MCP_ARGS_FORMATS: a wrong patchFormat fails even without a patch.
+    const format = has("patchFormat") ? args.patchFormat : "json-patch";
+    if (format !== "json-patch" && format !== "merge-patch") throw invalid('the argument patchFormat must be "json-patch" or "merge-patch"', "MCP_ARGS_FORMATS");
+    if (has("patch")) request.patch = patchOf(server, args.patch, format);
+  }
+  if (has("newId")) request.newId = text("newId", args.newId);
+
+  if (Object.keys(params).length > 0) request.params = params;
+  if (warnings.length > 0) request.warnings = warnings;
+  return request;
+}
+
+/** A value as ECSON, both as a JSON tree and as text (MCP_RESULT_STRUCTURED), or in its plain JSON form (META_RES_FALLBACK). */
+function serialized(server: CrudServer, value: unknown, representation: ResultMeta["representation"]): { tree: unknown; text: string } {
+  if (representation === "json") {
+    const text = server.codec.stringifyPlain(value);
+    return { tree: JSON.parse(text), text };
+  }
+  return { tree: server.codec.encode(value), text: server.codec.stringify(value) };
+}
+
+/**
+ * MCP_ERROR_TOOL_RESULT, MCP_STRICT_WARNINGS: the Problem Details object without `status` (the failing Warnings of
+ * STRICT_WARNINGS are in its `warnings` member), in `structuredContent` and as text, with the Metadata of the
+ * failed operation (MCP_ERROR_META).
+ */
+function failure(server: CrudServer, error: CrudError, meta: Record<string, unknown>): CallToolResult {
+  const { tree, text } = serialized(server, toProblemDetails(error), "ecson");
+  return { content: [{ type: "text", text }], structuredContent: tree, isError: true, _meta: meta };
+}
+
+function toResult(server: CrudServer, result: OperationResult, traceparent: string | undefined): CallToolResult {
+  const meta = resultMeta(result.meta, traceparent);
+  if (!result.ok) return failure(server, result.error, meta);
+  // MCP_RESULT_STRUCTURED: no envelope; the Resource, the list, the written list or null.
+  const { tree, text } = serialized(server, result.resources, result.meta.representation);
+  return { content: [{ type: "text", text }], structuredContent: tree, isError: false, _meta: meta };
+}
+
+/** Creates `callTool` for the tools `targets` names (the tools `listTools()` returns). */
+export function createCallTool(server: CrudServer, targets: ReadonlyMap<string, ToolTarget>): (name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>) => Promise<CallToolResult> {
+  return async (name, args, meta) => {
+    const target = typeof name === "string" ? targets.get(name) : undefined;
+    // MCP_ERROR_PROTOCOL: an unknown tool and a malformed request are the errors MCP defines (JSON-RPC -32602).
+    if (target === undefined) throw new McpProtocolError(INVALID_PARAMS, `Unknown tool: ${String(name)}`);
+    if (args !== undefined && !isObject(args)) throw new McpProtocolError(INVALID_PARAMS, "the arguments of tools/call must be an object");
+    if (meta !== undefined && !isObject(meta)) throw new McpProtocolError(INVALID_PARAMS, "the _meta of tools/call must be an object");
+    const requestMeta = meta ?? {};
+    // MCP_META_TRACEPARENT: a valid `traceparent` is echoed, also when the call fails before the engine runs (D103).
+    const traceparent = correlationIdOf(requestMeta.traceparent) === undefined ? undefined : (requestMeta.traceparent as string).trim();
+    const warnings: Warning[] = [];
+    try {
+      const operationMeta = readRequestMeta(requestMeta);
+      if (target.suffix === "listByView") {
+        // D103: the Views extension is not implemented by this adapter, even when the Server declares its specification.
+        throw new CrudError("UNSUPPORTED", "the listByView operation of the Views extension is not supported by this Server", { rule: "MCP_TOOLS" });
+      }
+      const request = toOperation(server, name, target, args ?? {}, warnings);
+      if (Object.keys(operationMeta).length > 0) request.meta = operationMeta;
+      return toResult(server, await server.execute(request), traceparent);
+    } catch (error) {
+      if (!(error instanceof CrudError)) throw error;
+      // The call failed before the engine ran: the Metadata a failed operation of this tool would carry
+      // (MCP_ERROR_META), with the versions the Server answers without requirements, as HTTP early failures do (D103).
+      const early = resultMeta(
+        {
+          specs: negotiateSpecs(server.description.specs),
+          warnings,
+          ...(WRITE_TOOLS.has(target.suffix) ? { modifiedCount: 0 } : {}), // META_MODIFIED_COUNT, WRITE_MODIFIED_COUNT
+        },
+        traceparent,
+      );
+      return failure(server, error, early);
+    }
+  };
+}

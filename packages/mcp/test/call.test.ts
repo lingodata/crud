@@ -1,0 +1,526 @@
+import { createCrudServer, CrudError, UNQUERY_JSON, UNQUERY_SQL } from "@crud-api/core";
+import type { CrudServer, CrudServerOptions, Extension, OperationRequest, OperationResult } from "@crud-api/core";
+import { createMemoryProvider } from "@crud-api/memory";
+import type { MemoryOptions } from "@crud-api/memory";
+import { createMcpTools, McpProtocolError } from "../src/index.ts";
+import type { CallToolResult, McpToolsOptions } from "../src/index.ts";
+import { assert, harness } from "../../../test-support/harness.ts";
+
+const { describe, test } = harness(import.meta.url);
+
+const K = (name: string): string => `dev.lingodata/crud.${name}`;
+const TRACEPARENT = "00-0190a5f27c3e7b1a9f4e2d8c6b1e4a90-00f067aa0ba902b7-01";
+const CORRELATION = "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90";
+const AT = "2026-11-06T12:00:00.000Z";
+
+interface Setup {
+  server?: Partial<CrudServerOptions>;
+  provider?: MemoryOptions;
+  mcp?: McpToolsOptions;
+  extensions?: readonly Extension[];
+}
+
+/** A Server over `orders` with three Resources; `seen` holds the last OperationRequest the engine received. */
+function setup(options: Setup = {}): { call: (name: string, args?: Record<string, unknown>, meta?: Record<string, unknown>) => Promise<CallToolResult>; seen: () => OperationRequest | undefined; server: CrudServer } {
+  const provider = createMemoryProvider({ collections: { orders: {} }, ...options.provider });
+  provider.testing.seed("orders", [
+    { _id: "r1", n: 1, status: "paid", at: new Date(AT) },
+    { _id: "r2", n: 2, status: "open" },
+    { _id: "r3", n: 3, status: "paid" },
+  ]);
+  let last: OperationRequest | undefined;
+  const server = createCrudServer({
+    provider,
+    extensions: options.extensions ?? [],
+    authorize: (request) => {
+      last = request;
+      return true;
+    },
+    ...options.server,
+  });
+  const tools = createMcpTools(server, options.mcp);
+  return { call: (name, args, meta) => tools.callTool(name, args, meta), seen: () => last, server };
+}
+
+const extension = (spec: string): Extension => ({ name: spec, spec, versions: ["0.1.0"] });
+
+/** The text item, parsed: it must hold the same value as `structuredContent`. */
+function textOf(result: CallToolResult): unknown {
+  assert.equal(result.content.length, 1);
+  assert.equal(result.content[0]?.type, "text");
+  return JSON.parse(result.content[0]?.text as string);
+}
+
+function ok(result: CallToolResult): unknown {
+  assert.equal(result.isError, false, JSON.stringify(result.structuredContent));
+  assert.deepEqual(textOf(result), result.structuredContent);
+  return result.structuredContent;
+}
+
+function failed(result: CallToolResult, code: string): Record<string, unknown> {
+  assert.equal(result.isError, true, JSON.stringify(result.structuredContent));
+  const problem = result.structuredContent as Record<string, unknown>;
+  assert.equal(problem.code, code, JSON.stringify(problem));
+  assert.deepEqual(textOf(result), problem);
+  return problem;
+}
+
+const warningsOf = (result: CallToolResult): [string, unknown][] =>
+  ((result._meta?.[K("warnings")] as { code: string; parameter?: unknown }[] | undefined) ?? []).map((w) => [w.code, w.parameter]);
+
+async function rejection(promise: Promise<unknown>): Promise<McpProtocolError> {
+  try {
+    await promise;
+  } catch (error) {
+    assert.ok(error instanceof McpProtocolError, String(error));
+    return error;
+  }
+  throw new Error("expected a JSON-RPC error");
+}
+
+describe("protocol errors (MCP_ERROR_PROTOCOL)", () => {
+  test("an unknown tool is the JSON-RPC error -32602", async () => {
+    const { call } = setup();
+    const error = await rejection(call("crud.nope", { collection: "orders" }));
+    assert.equal(error.code, -32602);
+    assert.match(error.message, /Unknown tool: crud\.nope/);
+  });
+
+  test("tools a Server does not list are unknown: crud.listByView on a Base Server, Collection tools not configured", async () => {
+    const { call } = setup();
+    assert.equal((await rejection(call("crud.listByView", { collection: "orders", view: "v" }))).code, -32602);
+    assert.equal((await rejection(call("orders.get", { id: "r1" }))).code, -32602);
+    assert.equal((await rejection(call("toString", {}))).code, -32602);
+  });
+
+  test("arguments or _meta that are not objects make a malformed request", async () => {
+    const { call } = setup();
+    for (const args of [[], "x", null, 5]) {
+      assert.equal((await rejection(call("crud.get", args as unknown as Record<string, unknown>))).code, -32602, JSON.stringify(args));
+    }
+    assert.equal((await rejection(call("crud.get", { collection: "orders", id: "r1" }, [] as unknown as Record<string, unknown>))).code, -32602);
+  });
+
+  test("arguments may be omitted", async () => {
+    const { call } = setup();
+    // crud.list without arguments still needs `collection`: a tool execution error, not a protocol error.
+    failed(await call("crud.list", undefined), "INVALID_INPUT");
+  });
+});
+
+describe("results (MCP_RESULT_STRUCTURED)", () => {
+  test("crud.get: the Resource in ECSON, with the same value in a text item", async () => {
+    const { call } = setup();
+    const result = await call("crud.get", { collection: "orders", id: "r1" });
+    assert.deepEqual(ok(result), { _id: "r1", n: 1, status: "paid", at: { $date: AT } });
+    assert.match(result.content[0]?.text as string, /"\$date"/);
+    assert.deepEqual(result._meta?.[K("specs")], { base: "0.2.0" });
+  });
+
+  test("crud.list: an array of Resources, without envelope, with the Matched Count", async () => {
+    const { call } = setup();
+    const result = await call("crud.list", { collection: "orders", sort: "n" });
+    assert.deepEqual((ok(result) as { _id: string }[]).map((r) => r._id), ["r1", "r2", "r3"]);
+    assert.equal(result._meta?.[K("matchedCount")], 3);
+  });
+
+  test("writes: the written Resources with representation, null with minimal", async () => {
+    const { call } = setup();
+    const created = await call("crud.create", { collection: "orders", resources: { _id: "r9", n: 9 } });
+    assert.deepEqual(ok(created), [{ _id: "r9", n: 9 }]);
+    const minimal = await call("crud.create", { collection: "orders", resources: [{ _id: "r8" }] }, { [K("prefer")]: "minimal" });
+    assert.equal(ok(minimal), null);
+    assert.equal(minimal.content[0]?.text, "null");
+  });
+
+  test("deletes default to null, with the Modified Count", async () => {
+    const { call } = setup();
+    const result = await call("crud.delete", { collection: "orders", query: { status: "paid" } });
+    assert.equal(ok(result), null);
+    assert.equal(result._meta?.[K("modifiedCount")], 2);
+    assert.equal(result._meta?.[K("matchedCount")], 2);
+  });
+
+  test("crud.replace by ID sends upserted: true when it created the Resource, false otherwise", async () => {
+    const { call } = setup();
+    const created = await call("crud.replace", { collection: "orders", id: "r7", resource: { n: 7 } });
+    assert.deepEqual(ok(created), [{ _id: "r7", n: 7 }]);
+    assert.equal(created._meta?.[K("upserted")], true);
+    const replaced = await call("crud.replace", { collection: "orders", id: "r1", resource: { n: 10 } });
+    ok(replaced);
+    assert.equal(replaced._meta?.[K("upserted")], false);
+    const byQuery = await call("crud.replace", { collection: "orders", query: { n: 2 }, resource: { n: 20 } });
+    ok(byQuery);
+    assert.ok(!(K("upserted") in (byQuery._meta ?? {})));
+  });
+
+  test("nextCursor is sent only as a string", async () => {
+    const { call } = setup({ provider: { offset: false } });
+    const first = await call("crud.list", { collection: "orders", sort: "n", limit: 2 });
+    assert.equal((ok(first) as unknown[]).length, 2);
+    const cursor = first._meta?.[K("nextCursor")];
+    assert.equal(typeof cursor, "string");
+    const last = await call("crud.list", { collection: "orders", sort: "n", limit: 2, cursor });
+    assert.deepEqual((ok(last) as { _id: string }[]).map((r) => r._id), ["r3"]);
+    assert.ok(!(K("nextCursor") in (last._meta ?? {})));
+  });
+
+  test("no warnings key without Warnings", async () => {
+    const { call } = setup();
+    const result = await call("crud.get", { collection: "orders", id: "r2" });
+    assert.ok(!(K("warnings") in (result._meta ?? {})));
+  });
+
+  test("a Server whose only Representation is plain JSON sends values in their plain JSON form (META_RES_FALLBACK)", async () => {
+    const { call } = setup({ server: { representations: ["json"] } });
+    assert.deepEqual(ok(await call("crud.get", { collection: "orders", id: "r1" })), { _id: "r1", n: 1, status: "paid", at: AT });
+  });
+});
+
+describe("arguments (MCP_ARGS_FORMATS, MCP_ARGS_ECSON)", () => {
+  test("query: a JSON object is UnQuery JSON, a string UnQuery SQL", async () => {
+    const { call, seen } = setup();
+    const json = await call("crud.list", { collection: "orders", query: { status: "paid", n: { "@gte": 2 } } });
+    assert.deepEqual((ok(json) as { _id: string }[]).map((r) => r._id), ["r3"]);
+    assert.deepEqual(seen()?.query, { format: UNQUERY_JSON, text: JSON.stringify({ status: "paid", n: { "@gte": 2 } }) });
+    const sql = await call("crud.list", { collection: "orders", query: "status = 'open'" });
+    assert.deepEqual((ok(sql) as { _id: string }[]).map((r) => r._id), ["r2"]);
+    assert.deepEqual(seen()?.query, { format: UNQUERY_SQL, text: "status = 'open'" });
+  });
+
+  test("query operands are ECSON, decoded by the Server's codec", async () => {
+    const { call } = setup();
+    const result = await call("crud.list", { collection: "orders", query: { at: { "@gte": { $date: "2026-01-01T00:00:00.000Z" } } } });
+    assert.deepEqual((ok(result) as { _id: string }[]).map((r) => r._id), ["r1"]);
+  });
+
+  test("fields and sort: strings or arrays of field paths", async () => {
+    const { call } = setup();
+    const asText = await call("crud.list", { collection: "orders", fields: "n", sort: "-n" });
+    assert.deepEqual(ok(asText), [{ _id: "r3", n: 3 }, { _id: "r2", n: 2 }, { _id: "r1", n: 1 }]);
+    const asArray = await call("crud.list", { collection: "orders", fields: ["n"], sort: ["-n"] });
+    assert.deepEqual(ok(asArray), ok(asText));
+    assert.deepEqual(ok(await call("crud.get", { collection: "orders", id: "r2", fields: ["status"] })), { _id: "r2", status: "open" });
+  });
+
+  test("page, limit and offset are integers", async () => {
+    const { call, seen } = setup();
+    const result = await call("crud.list", { collection: "orders", sort: "n", limit: 1, offset: 1 });
+    assert.deepEqual((ok(result) as { _id: string }[]).map((r) => r._id), ["r2"]);
+    const page = await call("crud.list", { collection: "orders", sort: "n", limit: 2, page: 2 });
+    assert.deepEqual((ok(page) as { _id: string }[]).map((r) => r._id), ["r3"]);
+    assert.deepEqual(seen()?.params, { sort: "n", limit: 2, page: 2 });
+  });
+
+  test("Resources are ECSON: typed values are decoded before the write", async () => {
+    const { call } = setup();
+    ok(await call("crud.create", { collection: "orders", resources: { _id: "d1", at: { $date: AT } } }));
+    ok(await call("crud.replace", { collection: "orders", id: "d2", resource: { at: { $date: AT } } }));
+    // A Date operand matches only a Date: the stored values are typed, not `{ $date }` objects.
+    const found = await call("crud.list", { collection: "orders", query: { at: { $date: AT } }, sort: "_id", fields: "_id" });
+    assert.deepEqual(ok(found), [{ _id: "d1" }, { _id: "d2" }, { _id: "r1" }]);
+  });
+
+  test("patches are ECSON: JSON Patch `value` members and Merge Patch documents are decoded", async () => {
+    const { call } = setup();
+    const json = await call("crud.patch", { collection: "orders", id: "r2", patch: [{ op: "add", path: "/at", value: { $date: AT } }] });
+    assert.deepEqual(ok(json), [{ _id: "r2", n: 2, status: "open", at: { $date: AT } }]);
+    const merge = await call("crud.patch", { collection: "orders", id: "r3", patch: { at: { $date: AT }, status: null }, patchFormat: "merge-patch" });
+    assert.deepEqual(ok(merge), [{ _id: "r3", n: 3, at: { $date: AT } }]);
+    const found = await call("crud.list", { collection: "orders", query: { at: { $date: AT } }, fields: "_id", sort: "_id" });
+    assert.deepEqual(ok(found), [{ _id: "r1" }, { _id: "r2" }, { _id: "r3" }]);
+  });
+
+  test("crud.clone takes a patch, its format and the new ID", async () => {
+    const { call } = setup();
+    const result = await call("crud.clone", { collection: "orders", id: "r2", newId: "c1", patch: { n: 5 }, patchFormat: "merge-patch" });
+    assert.deepEqual(ok(result), [{ _id: "c1", n: 5, status: "open" }]);
+    // The patch is optional; its format is checked even without it.
+    assert.deepEqual(ok(await call("crud.clone", { collection: "orders", id: "r2", newId: "c2", patchFormat: "merge-patch" })), [{ _id: "c2", n: 2, status: "open" }]);
+    failed(await call("crud.clone", { collection: "orders", id: "r2", patchFormat: "yaml" }), "INVALID_INPUT");
+  });
+
+  test("crud.patch, crud.replace and crud.delete: id is the ById operation, query the ByQuery one", async () => {
+    const { call, seen } = setup();
+    ok(await call("crud.patch", { collection: "orders", id: "r1", patch: [{ op: "replace", path: "/n", value: 5 }] }));
+    assert.equal(seen()?.operation, "patchById");
+    const byQuery = await call("crud.patch", { collection: "orders", query: { status: "paid" }, patch: { n: 0 }, patchFormat: "merge-patch" });
+    assert.equal(seen()?.operation, "patchByQuery");
+    assert.equal(byQuery._meta?.[K("modifiedCount")], 2);
+    ok(await call("crud.replace", { collection: "orders", query: { n: 2 }, resource: { n: 4 } }));
+    assert.equal(seen()?.operation, "replaceByQuery");
+    ok(await call("crud.delete", { collection: "orders", id: "r2" }));
+    assert.equal(seen()?.operation, "deleteById");
+  });
+
+  test("crud.patch, crud.replace and crud.delete with both or neither of id and query fail with INVALID_INPUT (MCP_TOOLS)", async () => {
+    const { call } = setup();
+    const cases: [string, Record<string, unknown>][] = [
+      ["crud.patch", { patch: { n: 1 }, patchFormat: "merge-patch" }],
+      ["crud.replace", { resource: { n: 1 } }],
+      ["crud.delete", {}],
+    ];
+    for (const [name, rest] of cases) {
+      failed(await call(name, { collection: "orders", ...rest }), "INVALID_INPUT");
+      const both = failed(await call(name, { collection: "orders", id: "r1", query: { n: 1 }, ...rest }), "INVALID_INPUT");
+      assert.match(both.detail as string, /id.*query/);
+    }
+  });
+
+  test("expectMatch and denyUpsert fail without writing (MCP_ARGS_PRECONDITIONS)", async () => {
+    const { call } = setup();
+    const mismatch = await call("crud.delete", { collection: "orders", query: { status: "paid" }, expectMatch: 1 });
+    failed(mismatch, "EXPECT_MISMATCH");
+    assert.equal(mismatch._meta?.[K("modifiedCount")], 0);
+    failed(await call("crud.replace", { collection: "orders", id: "zz", resource: { n: 1 }, denyUpsert: true }), "UPSERT_DENIED");
+    assert.equal((ok(await call("crud.list", { collection: "orders" })) as unknown[]).length, 3);
+    assert.equal(ok(await call("crud.delete", { collection: "orders", query: { status: "paid" }, expectMatch: 2 })), null);
+  });
+
+  test("a Collection tool takes every argument except collection (MCP_COLLECTION_TOOLS)", async () => {
+    const { call } = setup({ mcp: { collectionTools: ["orders"] } });
+    assert.deepEqual(ok(await call("orders.get", { id: "r2", fields: "n" })), { _id: "r2", n: 2 });
+    const extra = await call("orders.get", { id: "r2", collection: "users" });
+    ok(extra);
+    assert.deepEqual(warningsOf(extra), [["PARAM_IGNORED", "collection"]]);
+    const both = failed(await call("orders.delete", { id: "r1", query: { n: 1 } }), "INVALID_INPUT");
+    assert.match(both.detail as string, /^orders\.delete needs/);
+  });
+});
+
+describe("arguments of the wrong type are tool execution errors (MCP_ERROR_PROTOCOL, review focus 4)", () => {
+  const wrong: [string, Record<string, unknown>, string][] = [
+    ["crud.list", { limit: "10" }, "INVALID_INPUT"],
+    ["crud.list", { limit: 1.5 }, "INVALID_INPUT"],
+    ["crud.list", { page: "2" }, "INVALID_INPUT"],
+    ["crud.list", { offset: true }, "INVALID_INPUT"],
+    ["crud.list", { offset: 1e300 }, "INVALID_INPUT"],
+    ["crud.list", { query: 5 }, "INVALID_INPUT"],
+    ["crud.list", { query: [] }, "INVALID_INPUT"],
+    ["crud.list", { query: null }, "INVALID_INPUT"],
+    ["crud.list", { query: "status = " }, "INVALID_INPUT"],
+    ["crud.list", { fields: 5 }, "INVALID_INPUT"],
+    ["crud.list", { fields: ["n", 1] }, "INVALID_INPUT"],
+    ["crud.list", { sort: {} }, "INVALID_INPUT"],
+    ["crud.list", { cursor: 3 }, "INVALID_INPUT"],
+    ["crud.get", { id: 5 }, "INVALID_INPUT"],
+    ["crud.get", {}, "INVALID_INPUT"],
+    ["crud.create", { resources: "x" }, "INVALID_INPUT"],
+    ["crud.create", { resources: null }, "INVALID_INPUT"],
+    ["crud.create", {}, "INVALID_INPUT"],
+    ["crud.create", { resources: { at: { $date: "not a date" } } }, "INVALID_INPUT"],
+    ["crud.replace", { id: "r1", resource: [] }, "INVALID_INPUT"],
+    ["crud.clone", { id: "r1", newId: 5 }, "INVALID_INPUT"],
+    ["crud.patch", { id: "r1", patch: { n: 1 }, patchFormat: "xml" }, "INVALID_INPUT"],
+    ["crud.patch", { id: "r1", patch: "x" }, "INVALID_PATCH"],
+    ["crud.patch", { id: "r1", patch: { n: 1 } }, "INVALID_PATCH"],
+    ["crud.patch", { id: "r1", patch: [{ op: "add", path: "/at", value: { $date: "nope" } }] }, "INVALID_PATCH"],
+    ["crud.patch", { id: "r1", patch: { at: { $date: "nope" } }, patchFormat: "merge-patch" }, "INVALID_PATCH"],
+    ["crud.patch", { query: { n: 1 }, patch: { n: 1 }, patchFormat: "merge-patch", expectMatch: "1" }, "INVALID_INPUT"],
+    ["crud.replace", { id: "r1", resource: { n: 1 }, denyUpsert: "yes" }, "INVALID_INPUT"],
+  ];
+  for (const [name, args, code] of wrong) {
+    test(`${name} ${JSON.stringify(args)} fails with ${code}`, async () => {
+      const { call } = setup();
+      failed(await call(name, { collection: "orders", ...args }), code);
+    });
+  }
+
+  test("collection missing or not a string", async () => {
+    const { call } = setup();
+    failed(await call("crud.get", { id: "r1" }), "INVALID_INPUT");
+    failed(await call("crud.get", { collection: 5, id: "r1" }), "INVALID_INPUT");
+    failed(await call("crud.get", { collection: "nope", id: "r1" }), "NOT_FOUND");
+  });
+
+  test("nothing is written when an argument is malformed", async () => {
+    const { call } = setup();
+    failed(await call("crud.delete", { collection: "orders", query: { n: 1 }, id: "r1" }), "INVALID_INPUT");
+    failed(await call("crud.patch", { collection: "orders", query: 5, patch: { n: 0 }, patchFormat: "merge-patch" }), "INVALID_INPUT");
+    assert.equal((ok(await call("crud.list", { collection: "orders", query: { n: { "@gte": 0 } } })) as unknown[]).length, 3);
+  });
+});
+
+describe("unknown arguments and Custom Parameters (MCP_ARGS_CUSTOM)", () => {
+  test("an argument that is neither of the tool nor a Custom Parameter is ignored with PARAM_IGNORED", async () => {
+    const { call, seen } = setup();
+    const result = await call("crud.get", { collection: "orders", id: "r1", colour: "red", __proto__x: 1 });
+    ok(result);
+    assert.deepEqual(warningsOf(result), [["PARAM_IGNORED", "colour"], ["PARAM_IGNORED", "__proto__x"]]);
+    assert.equal(seen()?.params, undefined);
+  });
+
+  test("arguments of other tools are unknown too: fields on crud.delete, query on crud.get", async () => {
+    const { call } = setup();
+    const deleted = await call("crud.delete", { collection: "orders", id: "r1", fields: "n" });
+    assert.deepEqual(warningsOf(deleted), [["PARAM_IGNORED", "fields"]]);
+    const read = await call("crud.get", { collection: "orders", id: "r2", query: { n: 1 } });
+    assert.deepEqual(warningsOf(read), [["PARAM_IGNORED", "query"]]);
+  });
+
+  test("a Base Parameter the operation does not recognize is reported by the engine: expectMatch on crud.patch by ID", async () => {
+    const { call } = setup();
+    const result = await call("crud.patch", { collection: "orders", id: "r1", patch: { n: 5 }, patchFormat: "merge-patch", expectMatch: 1 });
+    ok(result);
+    assert.deepEqual(warningsOf(result), [["PARAM_IGNORED", "expectMatch"]]);
+  });
+
+  test("a Custom Parameter of the Server reaches the engine, by name, without Warning", async () => {
+    const { call, seen } = setup({ server: { customParams: ["tenant"] } });
+    const result = await call("crud.list", { collection: "orders", tenant: { id: 7 } });
+    ok(result);
+    assert.deepEqual(warningsOf(result), []);
+    assert.deepEqual(seen()?.params, { custom: { tenant: { id: 7 } } });
+  });
+
+  test("with the strict preference an unknown argument fails with STRICT_WARNINGS, the Warning in the Problem, not in _meta (MCP_STRICT_WARNINGS)", async () => {
+    const { call } = setup();
+    const result = await call("crud.delete", { collection: "orders", id: "r1", colour: "red" }, { [K("handling")]: "strict" });
+    const problem = failed(result, "STRICT_WARNINGS");
+    assert.deepEqual((problem.warnings as { code: string; parameter: string }[]).map((w) => [w.code, w.parameter]), [["PARAM_IGNORED", "colour"]]);
+    assert.ok(!(K("warnings") in (result._meta ?? {})));
+    assert.equal(result._meta?.[K("modifiedCount")], 0);
+    assert.equal((ok(await call("crud.list", { collection: "orders" })) as unknown[]).length, 3);
+  });
+
+  test("allowedWarnings keeps the listed codes Warnings under strict", async () => {
+    const { call } = setup();
+    const result = await call("crud.get", { collection: "orders", id: "r1", colour: "red" }, { [K("handling")]: "strict", [K("allowedWarnings")]: ["PARAM_IGNORED"] });
+    ok(result);
+    assert.deepEqual(warningsOf(result), [["PARAM_IGNORED", "colour"]]);
+  });
+
+  test("extension arguments are ignored with PARAM_IGNORED even when declared: this adapter maps the Base only", async () => {
+    const { call } = setup({ extensions: [extension("relationships"), extension("metadata")] });
+    const read = await call("crud.get", { collection: "orders", id: "r1", expand: "customer" });
+    ok(read);
+    assert.deepEqual(warningsOf(read), [["PARAM_IGNORED", "expand"]]);
+    const write = await call("crud.delete", { collection: "orders", id: "r1", ifMatch: "abc" });
+    ok(write);
+    assert.deepEqual(warningsOf(write), [["PARAM_IGNORED", "ifMatch"]]);
+  });
+
+  test("crud.listByView, listed by a Server with Views, fails with UNSUPPORTED", async () => {
+    const { call } = setup({ extensions: [extension("views")] });
+    const problem = failed(await call("crud.listByView", { collection: "orders", view: "v" }), "UNSUPPORTED");
+    assert.ok(!("status" in problem));
+  });
+});
+
+describe("request _meta (MCP_META_KEYS, MCP_META_TRACEPARENT)", () => {
+  test("require, prefer, handling and allowedWarnings reach the operation", async () => {
+    const { call, seen } = setup();
+    ok(await call("crud.create", { collection: "orders", resources: { n: 1 } }, { [K("require")]: { base: "^0.2.0" }, [K("prefer")]: "minimal", [K("handling")]: "strict", [K("allowedWarnings")]: ["ID_IGNORED"] }));
+    assert.deepEqual(seen()?.meta, { require: { base: "^0.2.0" }, returnPreference: "minimal", strict: { strict: true, allow: ["ID_IGNORED"] } });
+    ok(await call("crud.get", { collection: "orders", id: "r1" }, { [K("handling")]: "lenient", [K("prefer")]: "representation" }));
+    assert.deepEqual(seen()?.meta, { returnPreference: "representation", strict: { strict: false } });
+  });
+
+  test("a requirement the Server cannot meet fails with NEGOTIATION", async () => {
+    const { call } = setup();
+    const result = await call("crud.get", { collection: "orders", id: "r1" }, { [K("require")]: { base: "^9.0.0" } });
+    failed(result, "NEGOTIATION");
+    assert.ok(K("specs") in (result._meta ?? {}));
+  });
+
+  test("values of the wrong type fail with INVALID_INPUT", async () => {
+    const { call } = setup();
+    const bad: Record<string, unknown>[] = [
+      { [K("require")]: "base ^0.2.0" },
+      { [K("require")]: { base: 2 } },
+      { [K("require")]: [] },
+      { [K("prefer")]: "full" },
+      { [K("prefer")]: true },
+      { [K("handling")]: "loose" },
+      { [K("allowedWarnings")]: "PARAM_IGNORED" },
+      { [K("allowedWarnings")]: [1] },
+    ];
+    for (const meta of bad) failed(await call("crud.get", { collection: "orders", id: "r1" }, meta), "INVALID_INPUT");
+  });
+
+  test("async is ignored: the Asynchronous operations extension is not mapped", async () => {
+    const { call, seen } = setup();
+    ok(await call("crud.get", { collection: "orders", id: "r1" }, { [K("async")]: "require" }));
+    ok(await call("crud.get", { collection: "orders", id: "r1" }, { [K("async")]: 5 }));
+    assert.equal(seen()?.meta, undefined);
+  });
+
+  test("other keys are ignored", async () => {
+    const { call, seen } = setup();
+    ok(await call("crud.get", { collection: "orders", id: "r1" }, { [K("future")]: 1, "io.modelcontextprotocol/protocolVersion": "2026-07-28", progressToken: 4 }));
+    assert.equal(seen()?.meta, undefined);
+  });
+
+  test("traceparent: its trace-id is the Correlation ID, and it is echoed in the result", async () => {
+    const { call, seen } = setup();
+    const result = await call("crud.get", { collection: "orders", id: "r1" }, { traceparent: TRACEPARENT });
+    ok(result);
+    assert.equal(seen()?.meta?.correlationId, CORRELATION);
+    assert.equal(result._meta?.traceparent, TRACEPARENT);
+    const failure = await call("crud.get", { collection: "orders", id: "zz" }, { traceparent: TRACEPARENT });
+    failed(failure, "NOT_FOUND");
+    assert.equal(failure._meta?.traceparent, TRACEPARENT);
+  });
+
+  test("an invalid traceparent is ignored, as W3C Trace Context says", async () => {
+    const { call, seen } = setup();
+    for (const traceparent of ["nope", 5, "00-00000000000000000000000000000000-00f067aa0ba902b7-01", "ff-0190a5f27c3e7b1a9f4e2d8c6b1e4a90-00f067aa0ba902b7-01", `${TRACEPARENT}-extra`]) {
+      const result = await call("crud.get", { collection: "orders", id: "r1" }, { traceparent });
+      ok(result);
+      assert.equal(seen()?.meta, undefined, String(traceparent));
+      assert.ok(!("traceparent" in (result._meta ?? {})), String(traceparent));
+    }
+  });
+});
+
+describe("tool execution errors (MCP_ERROR_TOOL_RESULT, MCP_ERROR_META)", () => {
+  test("a failed operation: isError, the Problem Details without status, the same object as text", async () => {
+    const { call } = setup();
+    const result = await call("crud.get", { collection: "orders", id: "zz" });
+    const problem = failed(result, "NOT_FOUND");
+    assert.equal(problem.type, "about:blank");
+    assert.equal(problem.title, "Not found");
+    assert.equal(typeof problem.detail, "string");
+    assert.equal(problem.target, "resource");
+    assert.ok(!("status" in problem));
+    assert.deepEqual(result._meta?.[K("specs")], { base: "0.2.0" });
+  });
+
+  test("a failed write on several Resources carries the Modified Count and the other Metadata", async () => {
+    // The engine's counts on failure are its own (WRITE_MODIFIED_COUNT, engine tests); the adapter sends what it gets.
+    const { server } = setup();
+    const warning = { code: "TYPE_DOWNGRADED", message: "stored as plain JSON", field: "at" };
+    const execute = async (): Promise<OperationResult> => ({
+      ok: false,
+      error: new CrudError("INTERNAL", "disk full"),
+      meta: { representation: "ecson", specs: { base: "0.2.0" }, correlationId: CORRELATION, warnings: [warning], matchedCount: 3, modifiedCount: 2, nextCursor: null },
+    });
+    const tools = createMcpTools({ ...server, execute });
+    const result = await tools.callTool("crud.patch", { collection: "orders", query: { status: "paid" }, patch: { n: 0 }, patchFormat: "merge-patch" });
+    failed(result, "INTERNAL");
+    assert.deepEqual(result._meta, { [K("specs")]: { base: "0.2.0" }, [K("matchedCount")]: 3, [K("modifiedCount")]: 2, [K("warnings")]: [warning] });
+  });
+
+  test("an argument error carries the Metadata too: specs, Modified Count of writes, traceparent, Warnings found so far", async () => {
+    const { call } = setup();
+    const write = await call("crud.patch", { collection: "orders", patch: { n: 1 }, colour: "red" }, { traceparent: TRACEPARENT });
+    failed(write, "INVALID_INPUT");
+    const warnings = write._meta?.[K("warnings")] as { code: string; message: string; parameter: string }[];
+    assert.equal(typeof warnings[0]?.message, "string");
+    assert.deepEqual(write._meta, {
+      [K("specs")]: { base: "0.2.0" },
+      [K("modifiedCount")]: 0,
+      [K("warnings")]: [{ code: "PARAM_IGNORED", message: warnings[0]?.message, parameter: "colour" }],
+      traceparent: TRACEPARENT,
+    });
+    const read = await call("crud.list", { collection: "orders", limit: "1" });
+    failed(read, "INVALID_INPUT");
+    assert.deepEqual(read._meta, { [K("specs")]: { base: "0.2.0" } });
+  });
+
+  test("the Problem never carries the internal rule", async () => {
+    const { call } = setup();
+    const problem = failed(await call("crud.list", { collection: "orders", limit: "1" }), "INVALID_INPUT");
+    assert.deepEqual(Object.keys(problem).sort(), ["code", "detail", "title", "type"]);
+  });
+});

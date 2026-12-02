@@ -1,0 +1,89 @@
+// Operation Metadata in MCP `_meta` (MCP section 3): the request keys a Client sends with `tools/call`, and the keys
+// of the tool result, under the `dev.lingodata/crud.` prefix of the MCP extension (MCP_META_KEYS, MCP_EXTENSION_ID).
+import { CrudError } from "@crud-api/core";
+import type { OperationRequest, ResultMeta, StrictPreference } from "@crud-api/core";
+
+/** `_meta` key of a CRUD Metadata field: the MCP extension identifier, a `.` and the name (MCP_META_KEYS). */
+export const metaKey = (name: string): string => `dev.lingodata/crud.${name}`;
+
+/** True for a JSON object (not an array, not null). */
+export function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const invalid = (key: string, expected: string): CrudError =>
+  new CrudError("INVALID_INPUT", `the _meta key ${metaKey(key)} must be ${expected}`, { rule: "MCP_META_KEYS" });
+
+// W3C Trace Context section 3.2: version "-" trace-id "-" parent-id "-" trace-flags, lowercase hex.
+const TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(-.*)?$/;
+
+/**
+ * The Correlation ID a `traceparent` carries: its trace-id formatted as `uuid-hex` (MCP_META_TRACEPARENT), or undefined
+ * when the value is not a valid `traceparent`. W3C Trace Context says an invalid one is ignored, never an error: version
+ * `ff` is invalid, version `00` has exactly four fields (later versions are read by their first four), and an all-zero
+ * trace-id or parent-id is invalid. `traceparent` is a key MCP defines, not one of this specification, so a value of
+ * another type is ignored too (D103).
+ */
+export function correlationIdOf(traceparent: unknown): string | undefined {
+  if (typeof traceparent !== "string") return undefined;
+  const match = TRACEPARENT.exec(traceparent.trim());
+  if (match === null) return undefined;
+  const [, version, traceId = "", parentId = "", , rest] = match;
+  if (version === "ff" || (version === "00" && rest !== undefined)) return undefined;
+  if (/^0+$/.test(traceId) || /^0+$/.test(parentId)) return undefined;
+  return `${traceId.slice(0, 8)}-${traceId.slice(8, 12)}-${traceId.slice(12, 16)}-${traceId.slice(16, 20)}-${traceId.slice(20)}`;
+}
+
+/**
+ * Request `_meta` to the operation's Metadata (MCP_META_KEYS): `require` (Base META_CRUD_REQUIRE), `prefer`
+ * (META_PREFER_REPRESENTATION), `handling` and `allowedWarnings` (META_WARN_PREFERENCE, META_WARN_PREFERENCE_EXCEPT) and
+ * the Correlation ID of `traceparent` (MCP_META_TRACEPARENT). A value of the wrong type fails with INVALID_INPUT.
+ * `async` belongs to the Asynchronous operations extension (MCP section 5, MCP_SPEC_RANGES), which this adapter does
+ * not map, so it is ignored like any other key (D103).
+ */
+export function readRequestMeta(meta: Record<string, unknown>): NonNullable<OperationRequest["meta"]> {
+  const out: NonNullable<OperationRequest["meta"]> = {};
+  const get = (name: string): unknown => (Object.hasOwn(meta, metaKey(name)) ? meta[metaKey(name)] : undefined);
+
+  const require = get("require");
+  if (require !== undefined) {
+    // An object of specification names to node-semver ranges; the ranges themselves are the engine's (NEGOTIATION).
+    if (!isObject(require) || !Object.values(require).every((range) => typeof range === "string")) throw invalid("require", "an object of specification names to version ranges");
+    out.require = { ...(require as Record<string, string>) };
+  }
+
+  const prefer = get("prefer");
+  if (prefer !== undefined) {
+    if (prefer !== "representation" && prefer !== "minimal") throw invalid("prefer", '"representation" or "minimal"');
+    out.returnPreference = prefer;
+  }
+
+  const handling = get("handling");
+  if (handling !== undefined && handling !== "strict" && handling !== "lenient") throw invalid("handling", '"strict" or "lenient"');
+  const allowed = get("allowedWarnings");
+  if (allowed !== undefined && (!Array.isArray(allowed) || !allowed.every((code) => typeof code === "string"))) throw invalid("allowedWarnings", "an array of Warning codes");
+  // META_WARN_PREFERENCE_EXCEPT: `allowedWarnings` qualifies `strict` and means nothing without it.
+  if (handling === "strict") out.strict = allowed === undefined ? { strict: true } : ({ strict: true, allow: [...(allowed as string[])] } satisfies StrictPreference);
+  else if (handling === "lenient") out.strict = { strict: false };
+
+  const correlationId = correlationIdOf(meta.traceparent);
+  if (correlationId !== undefined) out.correlationId = correlationId;
+  return out;
+}
+
+/**
+ * Result `_meta` (MCP_META_KEYS, MCP_ERROR_META): `specs`, the counts, `upserted` when the engine reports it, the
+ * Warnings when there are any (the failing Warnings of STRICT_WARNINGS are never among them, MCP_STRICT_WARNINGS:
+ * the engine keeps them in the error data), `nextCursor` when it is a string, and the request's `traceparent` when it
+ * was valid (MCP_META_TRACEPARENT, D103).
+ */
+export function resultMeta(meta: Pick<ResultMeta, "specs" | "warnings" | "matchedCount" | "modifiedCount" | "upserted" | "nextCursor">, traceparent: string | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = { [metaKey("specs")]: { ...meta.specs } };
+  if (typeof meta.matchedCount === "number") out[metaKey("matchedCount")] = meta.matchedCount;
+  if (typeof meta.modifiedCount === "number") out[metaKey("modifiedCount")] = meta.modifiedCount;
+  if (typeof meta.upserted === "boolean") out[metaKey("upserted")] = meta.upserted;
+  if (meta.warnings.length > 0) out[metaKey("warnings")] = meta.warnings.map((warning) => ({ ...warning }));
+  if (typeof meta.nextCursor === "string") out[metaKey("nextCursor")] = meta.nextCursor;
+  if (traceparent !== undefined) out.traceparent = traceparent;
+  return out;
+}

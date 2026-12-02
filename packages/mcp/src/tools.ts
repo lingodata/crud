@@ -1,7 +1,9 @@
 // Tool definitions of the MCP Protocol adapter (MCP section 2, design 8.2): the tools a Server exposes and the
-// capability it advertises. Pure data, no SDK and no I/O; `callTool` (Task 12) and `handle` (Task 13) join them later.
+// capability it advertises, with `callTool` (call.ts). No SDK; `handle` (Task 13) joins them later.
 import { isSlug, negotiateSpecs } from "@crud-api/core";
 import type { CrudServer } from "@crud-api/core";
+import { createCallTool } from "./call.ts";
+import type { CallToolResult, ToolTarget } from "./call.ts";
 
 /** MCP revision this adapter targets (MCP_VERSION). */
 export const MCP_VERSION = "2026-07-28";
@@ -39,13 +41,6 @@ export interface Tool {
   annotations?: ToolAnnotations;
 }
 
-export interface CallToolResult {
-  content: { type: "text"; text: string }[];
-  structuredContent: unknown;
-  isError: boolean;
-  _meta?: Record<string, unknown>;
-}
-
 export interface JsonRpcRequest {
   jsonrpc: "2.0";
   id?: string | number | null;
@@ -65,6 +60,11 @@ export interface McpTools {
   capabilities(): { tools: Record<string, never>; extensions: { [MCP_EXTENSION_ID]: { specs: Record<string, string> } } };
   /** The tools, in a fixed order; a fresh copy on every call. */
   listTools(): Tool[];
+  /**
+   * Runs a tool (MCP sections 2 to 4). Failed operations, malformed arguments included, are tool results with
+   * `isError: true`; it rejects with `McpProtocolError` only for an unknown tool or a malformed request
+   * (MCP_ERROR_PROTOCOL).
+   */
   callTool(name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>): Promise<CallToolResult>;
   /** `server/discover`, `tools/list` and `tools/call`; JSON-RPC errors only for MCP errors (MCP_ERROR_PROTOCOL). */
   handle(message: JsonRpcRequest): Promise<JsonRpcResponse>;
@@ -261,14 +261,23 @@ function checkCollectionTools(collections: readonly string[], suffixes: readonly
  * `viewParams`, `crud.listByView`) are declared only when the Server supports that extension's specification:
  * a Base Server declares none (MCP_TOOLS, D102).
  *
- * `callTool` and `handle` are placeholders until Tasks 12 and 13: they reject with a "not implemented" error, so the
- * `McpTools` type of the contract is already complete.
+ * `callTool` maps the Base only: declared extension arguments are ignored with PARAM_IGNORED and `crud.listByView`
+ * fails with UNSUPPORTED (D103). `handle` is a placeholder until Task 13: it rejects with a "not implemented" error,
+ * so the `McpTools` type of the contract is already complete.
  */
 export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}): McpTools {
   const specs = server.description.specs;
   const features: Features = { expand: Object.hasOwn(specs, "relationships"), ifMatch: Object.hasOwn(specs, "metadata") };
   const views = Object.hasOwn(specs, "views");
-  const collections = checkCollectionTools(options.collectionTools ?? [], blueprints(features, views).map((blueprint) => blueprint.suffix));
+  const all = blueprints(features, views);
+  const collections = checkCollectionTools(options.collectionTools ?? [], all.map((blueprint) => blueprint.suffix));
+  // The tools `callTool` knows: exactly those `listTools()` returns (MCP_ERROR_PROTOCOL: any other is unknown).
+  const targets = new Map<string, ToolTarget>();
+  for (const blueprint of all) {
+    const declared = new Set(Object.keys(blueprint.properties(features)));
+    targets.set(`crud.${blueprint.suffix}`, { suffix: blueprint.suffix, collection: null, declared: new Set(["collection", ...declared]) });
+    for (const collection of collections) targets.set(`${collection}.${blueprint.suffix}`, { suffix: blueprint.suffix, collection, declared });
+  }
 
   return {
     capabilities() {
@@ -283,9 +292,7 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
       }
       return tools;
     },
-    callTool() {
-      return Promise.reject(new Error("callTool is not implemented yet (Task 12)"));
-    },
+    callTool: createCallTool(server, targets),
     handle() {
       return Promise.reject(new Error("handle is not implemented yet (Task 13)"));
     },
