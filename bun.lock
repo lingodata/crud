@@ -44,7 +44,14 @@
       "version": "0.1.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
+        "@unquery/core": "^0.1.2",
         "structured-headers": "^2.1.1",
+      },
+      "devDependencies": {
+        "@crud-api/memory": "workspace:^",
+      },
+      "peerDependencies": {
+        "@ecson/core": "^0.1.1",
       },
     },
     "packages/memory": {

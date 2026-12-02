@@ -1,0 +1,119 @@
+// Routing (HTTP section 2): request method and path to the operation and its Route, or to a protocol failure.
+// Pure: no server, no headers, no body (request.ts reads those).
+
+import { CrudError } from "@crud-api/core";
+import type { OperationName } from "@crud-api/core";
+
+/** Where an operation applies: the Collection (`orders`, or `orders/@views` for a reserved segment) and the Resource ID. */
+export interface Route {
+  collection: string;
+  /** The decoded `:id` segment (HTTP_PATH_ID_ENCODING). */
+  id?: string;
+  /** True for `POST /:collection/:id/clone` (HTTP_CLONE). */
+  clone?: boolean;
+}
+
+export interface RouteMatch {
+  ok: true;
+  operation: OperationName;
+  route: Route;
+}
+
+/** A path that names no endpoint (404), a method the endpoint does not have (405, with `allow`), or a bad escape (400). */
+export interface RouteFailure {
+  ok: false;
+  status: number;
+  error: CrudError;
+  /** The endpoint's methods, for the `Allow` header field of a 405 (HTTP_ERROR_STATUS). */
+  allow?: string[];
+}
+
+export interface RouteOptions {
+  /** Path prefix of the API, without trailing slash; default `""`. */
+  basePath?: string;
+  /** Route `QUERY /:collection` to `list` (HTTP_QUERY_METHOD); default true. */
+  queryMethod?: boolean;
+}
+
+// HTTP_ENDPOINTS: the Base rows of the table of section 2, in the order `Allow` lists them.
+const COLLECTION_METHODS: readonly (readonly [string, OperationName])[] = [
+  ["GET", "list"],
+  ["QUERY", "list"],
+  ["POST", "create"],
+  ["PATCH", "patchByQuery"],
+  ["PUT", "replaceByQuery"],
+  ["DELETE", "deleteByQuery"],
+];
+const RESOURCE_METHODS: readonly (readonly [string, OperationName])[] = [
+  ["GET", "get"],
+  ["PATCH", "patchById"],
+  ["PUT", "replaceById"],
+  ["DELETE", "deleteById"],
+];
+const CLONE_METHODS: readonly (readonly [string, OperationName])[] = [["POST", "clone"]];
+
+function notFound(): RouteFailure {
+  const error = new CrudError("NOT_FOUND", "no endpoint at this path", { target: "resource", rule: "HTTP_ENDPOINTS" });
+  return { ok: false, status: 404, error };
+}
+
+function decode(segment: string, rule: string, what: string): string | RouteFailure {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    const error = new CrudError("INVALID_INPUT", `the ${what} segment "${segment}" is not correctly percent-encoded`, { rule });
+    return { ok: false, status: 400, error };
+  }
+}
+
+/**
+ * Routes `method` on `pathname` (the URL path as sent, still percent-encoded). The path is split on `/` before any
+ * decoding, so `%2F` never splits a segment (HTTP_PATH_ID_ENCODING); `:id` is then decoded with `decodeURIComponent`
+ * as a whole, composite IDs included. A literal `@` segment right after the Collection is reserved (HTTP_PATH_RESERVED)
+ * and joins it, so `/orders/@views/x` is Resource `x` of the Collection `orders/@views`: the engine answers NOT_FOUND
+ * or UNSUPPORTED for it (D62). Methods are compared case-sensitively (RFC 9110 section 9.1).
+ */
+export function routeOf(method: string, pathname: string, options: RouteOptions = {}): RouteMatch | RouteFailure {
+  const basePath = (options.basePath ?? "").replace(/\/+$/, "");
+  if (pathname !== basePath && !pathname.startsWith(`${basePath}/`)) return notFound();
+  const rest = pathname.slice(basePath.length);
+  if (!rest.startsWith("/")) return notFound();
+  const segments = rest.slice(1).split("/");
+  // An empty segment (`/orders/`, `//orders`) names no endpoint (D94).
+  if (segments.some((segment) => segment === "")) return notFound();
+
+  const head = decode(segments[0] as string, "HTTP_ENDPOINTS", "Collection");
+  if (typeof head !== "string") return head;
+  let collection = head;
+  let index = 1;
+  // HTTP_PATH_RESERVED: only a literal `@` is reserved; `%40` is data, a Resource ID (RFC 3986 section 2.2, D94).
+  while (index < segments.length && (segments[index] as string).startsWith("@")) {
+    const reserved = decode(segments[index] as string, "HTTP_ENDPOINTS", "reserved");
+    if (typeof reserved !== "string") return reserved;
+    collection = `${collection}/${reserved}`;
+    index += 1;
+  }
+  const tail = segments.slice(index);
+
+  let table: readonly (readonly [string, OperationName])[];
+  if (tail.length === 0) table = COLLECTION_METHODS.filter(([m]) => m !== "QUERY" || options.queryMethod !== false);
+  else if (tail.length === 1) table = RESOURCE_METHODS;
+  // `%63lone` is `clone`: percent-encoded unreserved characters are equivalent to them (RFC 3986 section 6.2.2.2).
+  else if (tail.length === 2 && decode(tail[1] as string, "HTTP_ENDPOINTS", "clone") === "clone") table = CLONE_METHODS;
+  else return notFound();
+
+  const entry = table.find(([m]) => m === method);
+  if (entry === undefined) {
+    const error = new CrudError("UNSUPPORTED", `the method ${method} is not supported on this endpoint`, { rule: "HTTP_ERROR_STATUS" });
+    return { ok: false, status: 405, error, allow: table.map(([m]) => m) };
+  }
+
+  const route: Route = { collection };
+  if (tail.length > 0) {
+    const id = decode(tail[0] as string, "HTTP_PATH_ID_ENCODING", "Resource ID");
+    if (typeof id !== "string") return id;
+    route.id = id;
+  }
+  if (tail.length === 2) route.clone = true;
+  return { ok: true, operation: entry[1], route };
+}

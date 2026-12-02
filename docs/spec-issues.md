@@ -185,3 +185,10 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the `Warning` field is a List of Strings with String parameters, but a Structured Field String holds printable ASCII only (RFC 9651 section 3.3.3), while a Warning `message`, a `field` path or another member may hold any text (a message in another language, a Field name with accents, a line break). Parameter names must also be Structured Field keys (lowercase letters, digits, `_`, `-`, `.`, `*`, starting with a lowercase letter or `*`), while `WARN_DATA` allows "other members" with any name (`docUrl`).
 - **Interpretation:** text outside printable ASCII is sent as a Display String (RFC 9651 section 3.3.8, made for this), and Clients read Strings and Display Strings alike; a member whose name is not a key is left out of the field (D93).
 - **Proposal:** allow Display Strings for values with characters outside printable ASCII, and either restrict Warning member names to Structured Field keys or define how other names are carried.
+
+## S27 `HEAD` and `OPTIONS` on the endpoints
+
+- **Rule:** `HTTP_ENDPOINTS`, `HTTP_ERROR_STATUS`.
+- **Problem:** the endpoint table lists only the methods of the operations, and `UNSUPPORTED` maps to `405` for "a method not supported on the endpoint"; but RFC 9110 section 9.1 requires general-purpose servers to support `HEAD` wherever they support `GET`, and `OPTIONS` (and CORS preflight) are common on any API.
+- **Interpretation:** the adapter routes only the methods of the table; `HEAD` and `OPTIONS` are `405` with `Allow` (D94). A host that needs them handles them before the fetch handler.
+- **Proposal:** state whether `HEAD` is required on the `GET` endpoints (same headers as `GET`, no body) and whether `OPTIONS` answers with `Allow`.
