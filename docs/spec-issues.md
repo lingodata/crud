@@ -1,6 +1,6 @@
 # Problems found in the specifications
 
-Ambiguities, contradictions and gaps found in the specifications (`specs/`, Base 0.2.0 and the extensions and Protocols listed in the design) while building the reference implementation. The specifications are not changed here. In each case the implementation follows the most conservative reading, marked in code with the rule code and the `Snn` code. The design's own list (section 16, S1 to S16) is numbered separately; open items of that list are repeated here when the implementation depends on them.
+Ambiguities, contradictions and gaps found in the specifications (`specs/`, Base 0.2.0 and the extensions and Protocols listed in the design) while building the reference implementation. The specifications are not changed here; each item says, in its status, how it was resolved in the specifications or that it is still open. In each case the implementation follows the most conservative reading, marked in code with the rule code and the `Snn` code. The design's own list (section 16, S1 to S16) is numbered separately; open items of that list are repeated here when the implementation depends on them.
 
 Format: rule, problem, interpretation adopted, proposal.
 
@@ -10,6 +10,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the tip presents `0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90` and `AZCl8nw-exqfTi2MaxXkqQ` as the same UUID. They are not: the base64url form of that UUID is `AZCl8nw-exqfTi2Max5KkA`, and `AZCl8nw-exqfTi2MaxXkqQ` decodes to `0190a5f2-7c3e-7b1a-9f4e-2d8c6b15e4a9` (checked with an independent encoder).
 - **Interpretation:** the tests use the correct pairs.
 - **Proposal:** replace the base64url text with `AZCl8nw-exqfTi2Max5KkA`.
+- **Status:** resolved in the specs on 2026-12-02 (5003635): the tip pairs the UUID with `AZCl8nw-exqfTi2Max5KkA`.
 
 ## S02 Invalid or repeated version ranges
 
@@ -17,6 +18,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the rules cover a required specification that is not supported or whose range no supported version satisfies, but not a range that is not valid node-semver syntax, nor a specification required twice (`base@^0.2.0, base@>=0.2.1`). They also do not say how a Client reads a declaration listing several versions of one specification.
 - **Interpretation:** a malformed range or a repeated name is malformed Metadata: `INVALID_INPUT` (rule META_CRUD_REQUIRE). `parseSpecList` reads one range per name; only `formatSpecList` writes several versions of one specification.
 - **Proposal:** state that malformed declarations fail with `INVALID_INPUT`, and whether a name may repeat (intersection of ranges).
+- **Status:** resolved in the specs on 2026-12-02 (3f6413a): `META_CRUD_RANGE_MATCH` fails a range that is not node-semver syntax with `INVALID_INPUT`. A name cannot repeat in the Protocol forms (HTTP Structured Field Dictionary, MCP object), so no rule is needed for it.
 
 ## S03 Patches that produce something other than an object
 
@@ -24,6 +26,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** a JSON Patch on the empty pointer, or a Merge Patch that is not an object (`["c"]`), replaces the whole document with a value that may not be an object; the rules do not say whether the result must still be a Resource.
 - **Interpretation:** a Resource is an object (section 2.5), so such a patch "cannot be applied": `INVALID_PATCH`.
 - **Proposal:** say that the result of a patch must be an object.
+- **Status:** resolved in the specs on 2026-12-02 (6f7f6d0): `PATCH_RESULT`, the result of a patch must be an object, otherwise `INVALID_PATCH`.
 
 ## S04 `test` of JSON Patch on ECSON values
 
@@ -31,6 +34,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** RFC 6902 4.6 defines equality for JSON values only; the rule does not say how `test` compares ECSON values (dates, big integers, maps).
 - **Interpretation:** the equality of UnQuery (`valuesEqual`), with no coercion between types (`1` and `1n` differ).
 - **Proposal:** refer to UnQuery equality (`NO_COERCION`) for `test`.
+- **Status:** resolved in the specs on 2026-12-02 (6f7f6d0): `SUB_JSON_PATCH`, `test` uses UnQuery equality (`EQUALITY_VALUES`, `NO_COERCION`).
 
 ## S05 Removing and re-adding the Resource ID in a patch
 
@@ -38,6 +42,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** "A patch MUST NOT change the Resource ID": a JSON Patch that removes `_id` and adds the same value back does not change it in the result, but its operations touch it.
 - **Interpretation:** only the values before and after are compared, so that patch is accepted.
 - **Proposal:** say that the check is on the result.
+- **Status:** resolved in the specs on 2026-12-02 (6f7f6d0): `PATCH_NO_ID` compares the Resource before and after the patch.
 
 ## S06 Pagination values the Base table does not name
 
@@ -45,6 +50,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the rules do not say what `page` means without `limit`, whether `limit` 0 is valid, whether a maximum applies when the Client sends no `limit` and the Server has no default, nor which error malformed values (`page` 0, negative `offset`, empty `cursor`) give; the error table names only "combined pagination Parameters".
 - **Interpretation:** malformed values are `INVALID_INPUT`, citing the rule of the Parameter; `limit` 0 is malformed; `page` needs a limit (sent, default or maximum), otherwise `INVALID_INPUT`; the maximum bounds the default and applies when nothing is sent, without a Warning.
 - **Proposal:** add "malformed Pagination Parameters" to the `INVALID_INPUT` row and define `page` without `limit`.
+- **Status:** resolved in the specs on 2026-12-02 (3f6413a): `PAGINATION_VALUES` (new) for the values and `page` without a limit; `PAGINATION_LIMIT_MAX` for the cap on the default and on a request without `limit`; the `INVALID_INPUT` row names malformed pagination Parameters.
 
 ## S07 Unknown representation values
 
@@ -52,6 +58,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the rule does not say what to do with representation names the Server does not know, or with preference weights outside 0 to 1 (Protocol-independent part).
 - **Interpretation:** unknown names are not acceptable; weights are compared as given.
 - **Proposal:** none needed for the Base (Protocols parse their own syntax); noted for the HTTP phase (`HTTP_ACCEPT_WEIGHT`).
+- **Status:** resolved on 2026-12-02 without a change: a name the Server does not know is not one it can use (`META_RES_PREFERENCE`), and HTTP compares weights by `HTTP_ACCEPT_WEIGHT` (RFC 9110 section 12.5.1).
 
 ## S08 Sorting by a path that crosses an array
 
@@ -59,6 +66,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** under UnQuery `PATH_ARRAYS` a path through an array has several candidates; the Base does not say which one sorts (MongoDB uses the lowest or the highest element).
 - **Interpretation:** such a path gives a missing value, which sorts as `null`.
 - **Proposal:** define it (for example, as missing, or as the MongoDB minimum and maximum).
+- **Status:** open: a choice for the author (missing value, MongoDB minimum and maximum, or an error).
 
 ## S09 Types SORTING_TYPES does not place
 
@@ -66,6 +74,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** `$undefined` is neither listed nor clearly "missing"; the Rationale says the order follows BSON for "binary data", but only `$bytes` is listed, so BSON `$binary` falls under "other types by tag"; "compared by numeric value" does not say whether a double counts by its exact binary value or by its shortest decimal text.
 - **Interpretation:** `$undefined` sorts as missing (UnQuery NULL_UNDEFINED); `$binary` is another type, ordered by tag; numbers compare by exact value (as MongoDB), so the double `0.1` is greater than the decimal `0.1`.
 - **Proposal:** list `$undefined` with `null`, say whether `$binary` ranks with `$bytes`, and state the exact-value comparison.
+- **Status:** resolved in the specs on 2026-12-02 (3f6413a): `SORTING_NULLS` and `SORTING_TYPES` place `undefined` with `null` (UnQuery `NULL_UNDEFINED`), compare numbers by exact value and name the BSON `$binary` among the other types, ordered by tag, as the rule already said.
 
 ## S10 Canonical order of objects
 
@@ -73,6 +82,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem (observation):** comparing canonical texts by code point puts `{}` after every non-empty object and `{"a":1,"b":0}` before `{"a":1}`, and numbers inside objects and sets follow text order (`{"$set":[10]}` before `{"$set":[2]}`). It is well defined but surprising.
 - **Interpretation:** the literal rule.
 - **Proposal:** an example in the spec.
+- **Status:** resolved in the specs on 2026-12-02 (5003635): an example after `SORTING_SAME_TYPE`.
 
 ## S11 Quoting in other forms of field lists
 
@@ -80,6 +90,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** "Protocols MAY use other forms, such as JSON arrays, with the same meaning" does not say whether the quoting rules apply inside each element.
 - **Interpretation:** the `-` modifier and the quoting of a leading `-` apply; an unquoted `,` is allowed inside an element.
 - **Proposal:** say so.
+- **Status:** resolved in the specs on 2026-12-02 (3f6413a): `FIELD_LIST_TEXT` says how each element of another form is read.
 
 ## S12 RES_NO_IDS against ID_SLUG
 
@@ -87,6 +98,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** a Client `_id` that is not a string or not a Slug fits both the `NEGOTIATION` row ("Resource ID type") and the `INVALID_INPUT` row ("Subject malformed").
 - **Interpretation:** `create` uses `NEGOTIATION` (RES_NO_IDS); `replaceById` uses `INVALID_INPUT` (ID_SLUG).
 - **Proposal:** say which error applies.
+- **Status:** open: a choice for the author (which error a Client `_id` that is not a Slug gives, in `create` and in `replaceById`).
 
 ## S13 When a clone patch sets the ID
 
@@ -94,6 +106,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the rule does not say how to recognize a patch that "sets" the ID of the copy.
 - **Interpretation:** compared with the source: a patch that leaves `_id` equal to the source's has not set it. A composite key cannot be generated, so a copy without a new key fails with `CONFLICT`.
 - **Proposal:** define it.
+- **Status:** resolved in the specs on 2026-12-02 (6f7f6d0): `RES_CLONE` says when a patch sets the Resource ID of the copy, and that a composite key copy without a new key fails with `CONFLICT`.
 
 ## S14 Projection on deletes
 
@@ -101,6 +114,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** deletes define no Projection Parameter, yet return the deleted Resources with `representation`.
 - **Interpretation:** `fields` on a delete is ignored with `PARAM_IGNORED`.
 - **Proposal:** say whether PARAM_PROJECTION_WRITE applies to deletes.
+- **Status:** resolved in the specs on 2026-12-02 (3f6413a): `RES_EMPTY`, deletes take no Projection Parameter; one sent is `PARAM_IGNORED`.
 
 ## S15 WRITE_ATOMIC_STRICT on writes by query
 
@@ -108,6 +122,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** whether a write by query touches "several Resources" is known only after matching.
 - **Interpretation:** decided after the `find`, which writes nothing: under strict without atomicity, a query matching one Resource succeeds and one matching several fails with `UNSUPPORTED`.
 - **Proposal:** state it.
+- **Status:** resolved in the specs on 2026-12-02 (0bae480): `WRITE_ATOMIC_STRICT` says a write is on several Resources when a `create` has more than one or a Search Query matched more than one.
 
 ## S16 A patch by query that applies to some Resources only
 
@@ -115,6 +130,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the rules do not say whether the operation fails with `INVALID_PATCH` or each Resource the patch cannot apply to becomes `WRITE_FAILED`.
 - **Interpretation:** the whole operation fails before writing.
 - **Proposal:** state it.
+- **Status:** resolved in the specs on 2026-12-02 (6f7f6d0): `PATCH_QUERY_ALL` (new), the operation fails with `INVALID_PATCH` before writing.
 
 ## S17 `upserted` when nothing was created
 
@@ -122,6 +138,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the rule requires the Metadata only when the Resource was created.
 - **Interpretation:** `upserted: false` is sent on a plain replace.
 - **Proposal:** say whether it is always present.
+- **Status:** resolved in the specs on 2026-12-02 (0bae480, e0cfe38): `META_UPSERTED` and the MCP `upserted` key allow `false` on a replace.
 
 ## S18 Invalid Field names produced by a patch
 
@@ -129,6 +146,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** no error code is named for a patch whose result has an invalid Field name.
 - **Interpretation:** `INVALID_PATCH` (the patch "cannot be applied").
 - **Proposal:** state it.
+- **Status:** resolved in the specs on 2026-12-02 (6f7f6d0): `PATCH_RESULT`, a result with a Field name that `FIELDS_NAMES` or `FIELDS_NO_PREFIXES` forbids fails with `INVALID_PATCH`.
 
 ## S19 Upsert with an unacceptable Client ID
 
@@ -136,6 +154,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** RES_NO_IDS is stated for `create` only, but the upsert of `replaceById` also creates a Resource with a Client ID.
 - **Interpretation:** it also applies to the upsert.
 - **Proposal:** reference RES_NO_IDS under `replaceById`.
+- **Status:** resolved in the specs on 2026-12-02 (0bae480): `RES_NO_IDS` is referenced under `replaceById`.
 
 ## S20 How often ID_IGNORED is reported
 
@@ -143,6 +162,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** once, or once per matched Resource? And when nothing matches?
 - **Interpretation:** once, always.
 - **Proposal:** state it.
+- **Status:** resolved in the specs on 2026-12-02 (0bae480): `SUB_NO_ID`, `ID_IGNORED` once, whether or not anything matched.
 
 ## S21 WRITE_STRICT_LATE_WARNINGS with an allow list
 
@@ -150,6 +170,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** a Server cannot know in advance whether a late Warning will have an allowed code.
 - **Interpretation:** any strict preference fails without a transaction, whatever the allow list.
 - **Proposal:** say whether a late Warning with an allowed code needs no undo.
+- **Status:** resolved in the specs on 2026-12-02 (0bae480): `WRITE_STRICT_LATE_WARNINGS` does not apply to listed codes; a Server that cannot tell the code of a late Warning before writing applies it to every late Warning, which is what the implementation does.
 
 ## S22 Key of an implicitly created Collection
 
@@ -157,6 +178,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the rule does not say which key such a Collection has.
 - **Interpretation:** `_id` (ID_KEY).
 - **Proposal:** state it.
+- **Status:** resolved in the specs on 2026-12-02 (0bae480): `COLLECTION_CREATE_IMPLICIT`, the Collection is keyed by `_id`.
 
 ## S23 A patch that changes a stored reserved Field
 
@@ -164,6 +186,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the rule names only "a received value"; it does not say what happens when a patch changes or removes a reserved Field already stored (for example `_meta` stored before the Metadata extension was disabled).
 - **Interpretation:** the change is undone, the stored value kept, and `FIELD_IGNORED` reported (D76).
 - **Proposal:** extend the rule to patches.
+- **Status:** resolved in the specs on 2026-12-02 (6f7f6d0): `FIELDS_RESERVED_UNSUPPORTED` covers patches that set, change or remove a stored reserved Field.
 
 ## S24 Implicit creation by a create that writes nothing
 
@@ -171,6 +194,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the rule does not say whether a partial `create` in which every write failed (a success with nothing written) creates the Collection.
 - **Interpretation:** it does not (D78).
 - **Proposal:** state that only a written Resource creates the Collection.
+- **Status:** resolved in the specs on 2026-12-02 (0bae480): `COLLECTION_CREATE_IMPLICIT`, only a `create` that writes a Resource creates the Collection.
 
 ## S25 `QUERY` with a native Search Query format and query string conditions
 
@@ -178,6 +202,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** conditions in the query string "are combined with the body with `and`", but a body in a native format declared by the Server (`SEARCH_QUERY_FORMATS`) is not an UnQuery model, so it cannot be combined exactly with UnQuery conditions.
 - **Interpretation:** the request fails with `UNSUPPORTED` (principle 5, D87).
 - **Proposal:** state that conditions in the query string are allowed only with UnQuery bodies, or say how a native format combines them.
+- **Status:** resolved in the specs on 2026-12-02 (7c585b2): `HTTP_QUERY_METHOD`, conditions in the query string with another Search Query format fail with `UNSUPPORTED`.
 
 ## S26 Warnings whose text or member names Structured Fields cannot carry
 
@@ -185,6 +210,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the `Warning` field is a List of Strings with String parameters, but a Structured Field String holds printable ASCII only (RFC 9651 section 3.3.3), while a Warning `message`, a `field` path or another member may hold any text (a message in another language, a Field name with accents, a line break). Parameter names must also be Structured Field keys (lowercase letters, digits, `_`, `-`, `.`, `*`, starting with a lowercase letter or `*`), while `WARN_DATA` allows "other members" with any name (`docUrl`).
 - **Interpretation:** text outside printable ASCII is sent as a Display String (RFC 9651 section 3.3.8, made for this), and Clients read Strings and Display Strings alike; a member whose name is not a key is left out of the field (D93).
 - **Proposal:** allow Display Strings for values with characters outside printable ASCII, and either restrict Warning member names to Structured Field keys or define how other names are carried.
+- **Status:** partly resolved in the specs on 2026-12-02 (7c585b2): `HTTP_WARNING` and `HTTP_WARNING_DATA` send text outside printable ASCII as Display Strings (RFC 9651 section 3.3.8). Open: member names that are not Structured Field keys, a choice for the author.
 
 ## S27 `HEAD` and `OPTIONS` on the endpoints
 
@@ -192,6 +218,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the endpoint table lists only the methods of the operations, and `UNSUPPORTED` maps to `405` for "a method not supported on the endpoint"; but RFC 9110 section 9.1 requires general-purpose servers to support `HEAD` wherever they support `GET`, and `OPTIONS` (and CORS preflight) are common on any API.
 - **Interpretation:** the adapter routes only the methods of the table; `HEAD` and `OPTIONS` are `405` with `Allow` (D94). A host that needs them handles them before the fetch handler.
 - **Proposal:** state whether `HEAD` is required on the `GET` endpoints (same headers as `GET`, no body) and whether `OPTIONS` answers with `Allow`.
+- **Status:** resolved in the specs on 2026-12-02 (6da0b2f): `HTTP_HEAD` (new), as RFC 9110 sections 9.1 and 9.3.2 ask; other methods outside the table fail with `UNSUPPORTED` unless the Server defines them. The adapter now answers `HEAD` and lists it in `Allow` (D94).
 
 ## S28 Conditions and `@q` on operations without a Search Query
 
@@ -199,6 +226,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** conditions are ignored with `CONDITION_IGNORED` only on `/:collection/:id` endpoints, but `POST /:collection` (`create`) and `POST /:collection/:id/clone` have no Search Query either, so the rules do not say what a condition there means; nor what `@q` means on any operation without a Search Query.
 - **Interpretation:** on every operation without a Search Query, conditions are `CONDITION_IGNORED` and `@q` is `PARAM_IGNORED`, neither parsed (D95).
 - **Proposal:** extend `HTTP_CONDITIONS_BY_ID` to every operation without a Search Query, and say that `@q` there is an ignored Parameter.
+- **Status:** resolved in the specs on 2026-12-02 (7c585b2): `HTTP_CONDITIONS_BY_ID` covers every operation without a Search Query, and `@q` there is `PARAM_IGNORED`.
 
 ## S29 A control parameter given more than once
 
@@ -206,6 +234,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** a query string may repeat a key (`@limit=10&@limit=20`); UnQuery combines repeated conditions with `and`, but the rules do not say which value of a repeated control parameter counts.
 - **Interpretation:** a control parameter or Custom Parameter given twice fails with `INVALID_INPUT` (there is no single value); `@q` given twice is combined with `and`, like conditions (D95).
 - **Proposal:** state that a control parameter appears at most once, or which occurrence counts.
+- **Status:** resolved in the specs on 2026-12-02 (7c585b2): `HTTP_PARAM_VALUES`, a repeated control or Custom Parameter fails with `INVALID_INPUT`; `@q` values are combined with `and`.
 
 ## S30 `NEGOTIATION` for a Resource ID the Data source cannot store
 
@@ -213,6 +242,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the table maps `NEGOTIATION` to `406` for response formats, `415` for request formats and `400` for specification versions, but `RES_NO_IDS` also fails with `NEGOTIATION` when a Resource ID cannot be used, which is none of the three.
 - **Interpretation:** every `NEGOTIATION` that is not about a response or request format is `400 Bad Request` (D96).
 - **Proposal:** add a catch-all row (`400` for other negotiations) or name the status of `RES_NO_IDS`.
+- **Status:** resolved in the specs on 2026-12-02 (7c585b2): the `NEGOTIATION` row maps other negotiations, such as a Resource ID type, to `400`.
 
 ## S31 `401 Unauthorized` needs knowledge the adapter does not have
 
@@ -220,6 +250,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** `ACCESS_DENIED` is `403`, "or `401` when the Client is not authenticated", but authentication happens in the host (the `authorize` hook sees an opaque `principal`) and `ACCESS_DENIED` carries no member that says whether the Client was authenticated; a `401` also needs a `WWW-Authenticate` field the adapter cannot build.
 - **Interpretation:** the adapter answers `403`; a host that authenticates answers `401` itself before the fetch handler (D96).
 - **Proposal:** define an error data member (for example `authenticated: false`) or leave `401` to the host explicitly.
+- **Status:** resolved in the specs on 2026-12-02 (7c585b2): the rule binds the Server as a whole; the `ACCESS_DENIED` row now names the `WWW-Authenticate` field a `401` needs (RFC 9110 section 15.5.2), which only the part that authenticates can send.
 
 ## S32 Extension and custom error codes without a row
 
@@ -227,6 +258,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the Protocol must map every error code of the Base and of the extensions it supports, but namespaced custom codes (`acme.QUOTA_EXCEEDED`) and codes of future extensions have no row, so a Server cannot choose their status.
 - **Interpretation:** they are `500 Internal Server Error`, with the code in the Problem Details (D96).
 - **Proposal:** say which status unmapped codes take, or let a custom code declare its status.
+- **Status:** resolved in the specs on 2026-12-02 (7c585b2): a row for codes a Server defines: the status it chooses for each, or `500`. The adapter chooses none, so it sends `500`.
 
 ## S33 Parameter names in Warnings
 
@@ -234,6 +266,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** `PARAM_IGNORED` and `LIMIT_REDUCED` carry the Parameter in `parameter`; the Base names Parameters `limit`, `expectMatch` or `denyUpsert`, while the HTTP Client wrote `@limit`, `Expect-Match` or `If-Match`. The example of section 4.7.2 shows `parameter="@limit"`, but no rule says that `parameter` holds the Protocol's name.
 - **Interpretation:** `parameter` holds the name as the Client wrote it in HTTP: `@` plus the name for control and Custom Parameters, the header field name for `Expect-Match` and `If-Match`; a condition key of `CONDITION_IGNORED` stays as written (D98).
 - **Proposal:** state in `HTTP_WARNING_DATA` that `parameter` is the HTTP name of the Parameter (query string key or header field name).
+- **Status:** resolved in the specs on 2026-12-02 (7c585b2): `HTTP_WARNING_DATA`, `parameter` holds the HTTP name.
 
 ## S34 `Location` of a `deleteById`
 
@@ -241,6 +274,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** "a write operation that targets a single Resource" sends its URL in `Content-Location` or `Location`; read literally, this includes `deleteById`, whose URL names a Resource that no longer exists, and `Location` on a `204` or `200` is not what RFC 9110 section 10.2.2 describes (a redirect target or a created resource).
 - **Interpretation:** the literal reading: `deleteById` sends `Location` (`return=minimal`, the default for deletes) or `Content-Location` (`return=representation`, the body being the deleted Resource) (D98).
 - **Proposal:** say whether `HTTP_LOCATION` applies to deletes, or limit it to writes that leave the Resource in place.
+- **Status:** resolved in the specs on 2026-12-02 (6da0b2f): `HTTP_LOCATION`, deletes send neither field; the adapter, its tests and the vectors follow (D98).
 
 ## S35 `Location` and `Content-Location` of `clone` and `create`
 
@@ -248,6 +282,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** `HTTP_CLONE` requires `201 Created` "and a `Location` header with the URL of the copy" with no exception, while `HTTP_LOCATION` sends the URL of a single-Resource write in `Content-Location` when the response carries the Resource and in `Location` only otherwise; for a clone with `return=representation` (the default) the two rules disagree. A single-object `create` is also `201 Created`, where RFC 9110 section 15.3.2 expects `Location` for the created resource, but `HTTP_LOCATION` puts its URL in `Content-Location` when the body carries it.
 - **Interpretation:** `clone` always sends `Location`, plus `Content-Location` when the body carries the copy (both rules hold); a single-object `create` follows `HTTP_LOCATION` literally: `Content-Location` with the body, `Location` without (D98).
 - **Proposal:** state that `201 Created` responses always carry `Location`, and `Content-Location` too when the body is the created Resource, for both `create` and `clone`.
+- **Status:** resolved in the specs on 2026-12-02 (6da0b2f): `HTTP_LOCATION`, every `201 Created` carries `Location` (RFC 9110 section 15.3.2), plus `Content-Location` with the body; a single-object `create` now sends both (D98).
 
 ## S36 Plain JSON bodies with `$` members
 
@@ -263,6 +298,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** "its absence means there is no next page" (cursor `next` link): a Client reads the end of a cursor sequence from a missing `next` link. But the Server sends no `Link` for a page without `@limit` either, and the first request of a cursor sequence has no `@cursor` to tell the Client it is paginating by cursor. A Client that sent neither cannot tell "last page" from "this Server does not paginate by cursor" from the response alone; the Base `nextCursor` (`null` on the last page) has no HTTP header of its own.
 - **Interpretation:** the Client reports `meta.nextCursor` as the cursor of the `next` link; `null` when its request carried `@cursor` and the response has no `next` link; absent in any other case (D101).
 - **Proposal:** have the Server send a `Link` header with `rel="first"` (or a `Pagination` field) on every paginated page, so absence of `next` is distinguishable, or define a response header that carries Base `META_NEXT_CURSOR` (`null` included).
+- **Status:** resolved on 2026-12-02 without a change: a last cursor page and an unpaginated response both have no next page, and the missing `next` link says exactly that (`HTTP_PAGINATION_LINKS`).
 
 ## S38 JSON5 in patch bodies
 
@@ -270,6 +306,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** `HTTP_JSON5_INPUT` lets a Server read bodies labeled `application/json` or `application/vnd.ecson+json` as JSON5 and says that "no other media type identifies JSON5", while Base `REPR_JSON` recommends accepting JSON5 input without naming media types. Patches are labeled `application/json-patch+json` or `application/merge-patch+json`, so read literally a JSON5 patch must be refused, although it is JSON input of the same Client and the patch is plain JSON either way.
 - **Interpretation:** a Server that accepts JSON5 (`json5`, the default) reads patch bodies of both patch media types as JSON5 too, never decoding typed values (D95, D84); with `json5: false` they are strict JSON. The sentence is read as "no media type of its own identifies JSON5" (there is no `application/json5` label to use). The vector "a JSON5 patch" (`representation.json`) pins it.
 - **Proposal:** state whether `HTTP_JSON5_INPUT` covers the `+json` patch media types, or limit JSON5 to Resource bodies explicitly.
+- **Status:** resolved in the specs on 2026-12-02 (7c585b2): `HTTP_JSON5_INPUT` lists the two patch media types.
 
 ## S39 A write by query that matches nothing
 
@@ -277,6 +314,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** `HTTP_SUCCESS_STATUS` says a write responds `200 OK` when the response carries Resources and `204 No Content` when it carries none; a `patchByQuery`, `replaceByQuery` or `deleteByQuery` that matches nothing with the `representation` preference returns an empty list, which carries no Resource but is a result, unlike `return=minimal` (no result at all).
 - **Interpretation:** "carries none" means no Resources returned at all (`return=minimal`, or deletes without `representation`, `RES_EMPTY`): the empty list of a write by query with `representation` is `200 OK` with `[]`, so the Client reads the same body shape whatever matched (D98). The vectors "a write by query matching nothing ... 200 with []" (`endpoints.json`) pin it.
 - **Proposal:** say whether an empty list of written Resources is `200` with `[]` or `204`.
+- **Status:** resolved in the specs on 2026-12-02 (7c585b2): `HTTP_SUCCESS_STATUS`, an empty list is `200 OK` with `[]`.
 
 ## S40 Returning a generated Correlation ID over MCP
 
@@ -284,6 +322,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** Base `META_CORRELATION_ID` says that when the Client sends no Correlation ID the Server SHOULD generate one and return it. MCP carries the Correlation ID only as the trace-id of `traceparent`, and a `traceparent` also needs a parent-id (a span ID of the sender) and trace flags, which the CRUD Server does not have. The MCP table of `_meta` keys has no result key for the Correlation ID.
 - **Interpretation:** a valid `traceparent` of the request gives the Correlation ID and is echoed in the result `_meta`; without one the Server generates a Correlation ID for its own logs (the engine always has one) but returns none (D103).
 - **Proposal:** add a result key `dev.lingodata/crud.correlationId`, or say that the Server returns a `traceparent` of its own span whose trace-id is the generated Correlation ID.
+- **Status:** resolved in the specs on 2026-12-02 (e0cfe38): `MCP_META_TRACEPARENT`, without a valid `traceparent` the Server returns its own, with the generated Correlation ID; the adapter does so for every result of the engine (D103).
 
 ## S41 MCP results of a Server without ECSON
 
@@ -291,6 +330,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the note of MCP section 2.1 says that results are sent in ECSON, citing Base `META_RES_FALLBACK`, but that rule picks ECSON only when the Server supports it and plain JSON otherwise. `MCP_RESULT_STRUCTURED` says the text item holds the value "serialized as ECSON", which a Server whose only Resource Representation is plain JSON does not produce.
 - **Interpretation:** MCP has no negotiation, so the result follows `META_RES_FALLBACK`: ECSON when the Server supports it, the plain JSON form (ECSON section 5.3) in `structuredContent` and in the text item otherwise. Arguments are still read as ECSON (`MCP_ARGS_ECSON` has no such condition) (D103).
 - **Proposal:** say in `MCP_RESULT_STRUCTURED` that the value is in the Representation `META_RES_FALLBACK` chooses, or require ECSON output from Servers that implement the MCP specification.
+- **Status:** resolved in the specs on 2026-12-02 (e0cfe38): `MCP_RESULT_STRUCTURED` and the note of section 2.1 follow `META_RES_FALLBACK`.
 
 ## S42 Typed values in patches: MCP decodes them, HTTP does not
 
@@ -298,6 +338,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** `MCP_ARGS_ECSON` reads patches as ECSON, so `{ "at": { "$date": "2026-11-06T12:00:00.000Z" } }` as a Merge Patch writes a date. Over HTTP a patch is labeled `application/merge-patch+json` or `application/json-patch+json`, plain JSON media types, so the same document writes an object with a `$date` member (D95, D84). The same operation stores different values depending on the Protocol, and an HTTP Client has no way to write a typed value with a patch.
 - **Interpretation:** each Protocol as written: MCP decodes the Merge Patch document and the `value` members of JSON Patch operations with the Server's codec; HTTP never decodes patches (D103).
 - **Proposal:** define an ECSON flavour of the patch media types for HTTP (for example a `profile` or an ECSON-labeled patch type), or state in Base section 4.4 whether patch values are read in the Representation of the Input, so both Protocols agree.
+- **Status:** open: a choice for the author (how an HTTP Client writes typed values with a patch, or whether MCP stops decoding them).
 
 ## S43 The Base example of an MCP error contradicts the MCP specification
 
@@ -305,6 +346,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the example after the error rules of Base section 3.4.4 says a missing Resource is reported over MCP "with a JSON-RPC error whose data carries the same object, without `status`". The MCP specification says the opposite: a failed CRUD operation is a tool execution error (a tool result with `isError: true` and the Problem Details object in `structuredContent`, `MCP_ERROR_TOOL_RESULT`), and JSON-RPC errors are used only for errors MCP itself defines (`MCP_ERROR_PROTOCOL`).
 - **Interpretation:** the MCP specification decides, since `ERROR_PROTOCOL_MAPPING` leaves the mapping to each Protocol specification: every Base error code is a tool result with `isError: true` (D103, vectors `vectors/mcp/errors.json`).
 - **Proposal:** change the Base example to "over MCP, with a tool result whose `isError` is true and whose `structuredContent` carries the same object, without `status`".
+- **Status:** resolved in the specs on 2026-12-02 (5003635): the Base example now describes the tool result.
 
 ## S44 The client side of the MCP extension
 
@@ -312,6 +354,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** MCP `2026-07-28` negotiates extensions through capabilities on both sides: the server lists them in `server/discover`, the client in `io.modelcontextprotocol/clientCapabilities` on each request, and "if one party supports an extension but the other does not, the supporting party MUST either revert to core protocol behavior or reject the request". `MCP_EXTENSION_ID` says only what the Server advertises; it does not say whether a Client should declare `dev.lingodata/crud`, nor what a Server does with `dev.lingodata/crud.*` request keys or with the tools when the Client does not declare it.
 - **Interpretation:** the Server never requires the Client to declare the extension: the tools and the `dev.lingodata/crud.*` request keys work for every MCP client, as the rationale of section 2.2 wants ("usable by any MCP client"), and the result keys are sent to every Client (D105, D103).
 - **Proposal:** state in section 1.3 that Clients MAY declare `dev.lingodata/crud` (with `{}`) in their capabilities, that Servers MUST NOT require it, and that its fallback is the same behaviour, since the core protocol already carries everything the mapping needs.
+- **Status:** resolved in the specs on 2026-12-02 (e0cfe38): `MCP_EXTENSION_ID`, Clients MAY declare the extension and Servers MUST NOT require it.
 
 ## S45 No nesting limit for Resources
 
@@ -320,4 +363,3 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Interpretation:** the Server refuses, before any write, a Resource it could not represent inside a list (999 levels with the default ECSON limit), with `INVALID_INPUT` and rule `REPR_JSON`, plus `ecsonCode: "DEPTH_LIMIT"`; bodies and patches deeper than the ECSON limit are refused while they are read (D108).
 - **Proposal:** add to section 3.1.4 that a Server MAY limit the nesting depth of Resources, MUST refuse a write whose Resource exceeds it with `INVALID_INPUT` before writing, and MUST NOT store a Resource it cannot return in every Output that may carry it.
 - **Status:** resolved in the specs on 2026-12-02: `REPR_DEPTH_LIMIT` (a Server MAY limit nesting, as ECSON `DEPTH_LIMIT`; writes over the limit fail with `INVALID_INPUT` before writing).
-
