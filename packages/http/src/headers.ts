@@ -18,6 +18,11 @@ const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 // RFC 9110 section 12.4.2: qvalue = ( "0" [ "." 0*3DIGIT ] ) / ( "1" [ "." 0*3("0") ] ).
 const QVALUE = /^(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)$/;
 
+/** Sets an own enumerable member, also for names such as `__proto__` that plain assignment would not define. */
+const define = (target: Record<string, string>, name: string, value: string): void => {
+  Object.defineProperty(target, name, { value, enumerable: true, writable: true, configurable: true });
+};
+
 const blank = (text: string | null | undefined): text is null | undefined => text === null || text === undefined || text.trim() === "";
 
 /**
@@ -309,7 +314,7 @@ export function decodeSpecs(text: string): Record<string, string> {
   const specs: Record<string, string> = {};
   for (const [name, [value]] of dictionary) {
     if (typeof value !== "string") throw invalidSpecs(`the value of ${name} is not a String`);
-    Object.defineProperty(specs, name, { value, enumerable: true, writable: true, configurable: true });
+    define(specs, name, value);
   }
   return specs;
 }
@@ -364,7 +369,7 @@ export function parseLinks(text: string | null): Record<string, string> {
     const rel = params.map(pair).find((param) => param?.name === "rel")?.value;
     if (rel === undefined) continue;
     for (const type of rel.toLowerCase().split(/[ \t]+/)) {
-      if (type !== "" && !Object.hasOwn(links, type)) Object.defineProperty(links, type, { value: uri.slice(1, -1), enumerable: true, writable: true, configurable: true });
+      if (type !== "" && !Object.hasOwn(links, type)) define(links, type, uri.slice(1, -1));
     }
   }
   return links;

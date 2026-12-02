@@ -326,6 +326,12 @@ describe("formatLinks and parseLinks (RFC 8288, HTTP_PAGINATION_LINKS)", () => {
     assert.deepEqual(parseLinks('</a>; rel="next", </b>; rel="next"'), { next: "/a" });
     assert.deepEqual(parseLinks('</a>; rel="next"; rel="prev"'), { next: "/a" });
   });
+  test("parse: a relation type named __proto__ is an own member, not the prototype", () => {
+    const links = parseLinks('</a>; rel="__proto__"');
+    assert.equal(Object.getPrototypeOf(links), Object.prototype);
+    assert.ok(Object.hasOwn(links, "__proto__"));
+    assert.equal(Object.getOwnPropertyDescriptor(links, "__proto__")?.value, "/a");
+  });
   test("parse: no field and malformed links", () => {
     assert.deepEqual(parseLinks(null), {});
     assert.deepEqual(parseLinks(""), {});
