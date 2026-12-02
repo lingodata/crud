@@ -241,3 +241,10 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** "a write operation that targets a single Resource" sends its URL in `Content-Location` or `Location`; read literally, this includes `deleteById`, whose URL names a Resource that no longer exists, and `Location` on a `204` or `200` is not what RFC 9110 section 10.2.2 describes (a redirect target or a created resource).
 - **Interpretation:** the literal reading: `deleteById` sends `Location` (`return=minimal`, the default for deletes) or `Content-Location` (`return=representation`, the body being the deleted Resource) (D98).
 - **Proposal:** say whether `HTTP_LOCATION` applies to deletes, or limit it to writes that leave the Resource in place.
+
+## S35 `Location` and `Content-Location` of `clone` and `create`
+
+- **Rule:** `HTTP_CLONE`, `HTTP_LOCATION`, `HTTP_SUCCESS_STATUS`.
+- **Problem:** `HTTP_CLONE` requires `201 Created` "and a `Location` header with the URL of the copy" with no exception, while `HTTP_LOCATION` sends the URL of a single-Resource write in `Content-Location` when the response carries the Resource and in `Location` only otherwise; for a clone with `return=representation` (the default) the two rules disagree. A single-object `create` is also `201 Created`, where RFC 9110 section 15.3.2 expects `Location` for the created resource, but `HTTP_LOCATION` puts its URL in `Content-Location` when the body carries it.
+- **Interpretation:** `clone` always sends `Location`, plus `Content-Location` when the body carries the copy (both rules hold); a single-object `create` follows `HTTP_LOCATION` literally: `Content-Location` with the body, `Location` without (D98).
+- **Proposal:** state that `201 Created` responses always carry `Location`, and `Content-Location` too when the body is the created Resource, for both `create` and `clone`.

@@ -257,12 +257,29 @@ describe("toResponse: Location and Content-Location (HTTP_LOCATION, HTTP_CLONE)"
     assert.equal(minimal.headers.get("content-location"), null);
     const cloned = await send("POST", "/orders/r1/clone", { headers: { "content-type": "application/merge-patch+json", prefer: "return=minimal" }, bodyText: '{"_id":"copy"}' });
     assert.equal(cloned.headers.get("location"), `${ORIGIN}/orders/copy`);
+    assert.equal(cloned.headers.get("content-location"), null);
     const patched = await send("PATCH", "/orders/r1", { headers: { "content-type": "application/merge-patch+json" }, bodyText: '{"n":5}' });
     assert.equal(patched.headers.get("content-location"), `${ORIGIN}/orders/r1`);
     const replaced = await send("PUT", "/orders/r2", { body: { n: 7 } });
     assert.equal(replaced.headers.get("content-location"), `${ORIGIN}/orders/r2`);
     const deleted = await send("DELETE", "/orders/r2");
     assert.equal(deleted.headers.get("location"), `${ORIGIN}/orders/r2`);
+  });
+
+  test("clone always sends Location (HTTP_CLONE), plus Content-Location when the body carries the copy (S35)", async () => {
+    const { send } = setup({}, {}, {}, items(1));
+    const withBody = await send("POST", "/orders/r1/clone", { headers: { "content-type": "application/merge-patch+json" }, bodyText: '{"_id":"c1"}' });
+    assert.equal(withBody.status, 201);
+    assert.equal(withBody.headers.get("location"), `${ORIGIN}/orders/c1`);
+    assert.equal(withBody.headers.get("content-location"), `${ORIGIN}/orders/c1`);
+    const minimal = await send("POST", "/orders/r1/clone", { headers: { "content-type": "application/merge-patch+json", prefer: "return=minimal" }, bodyText: '{"_id":"c2"}' });
+    assert.equal(minimal.status, 201);
+    assert.equal(minimal.headers.get("location"), `${ORIGIN}/orders/c2`);
+    assert.equal(minimal.headers.get("content-location"), null);
+    // A single-object create keeps the literal HTTP_LOCATION reading: Content-Location only, with the body.
+    const created = await send("POST", "/orders", { body: { _id: "k" } });
+    assert.equal(created.headers.get("content-location"), `${ORIGIN}/orders/k`);
+    assert.equal(created.headers.get("location"), null);
   });
 
   test("a generated ID, the basePath; none for a list create, reads or ByQuery writes", async () => {

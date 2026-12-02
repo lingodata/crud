@@ -215,10 +215,15 @@ export function toResponse(server: CrudServer, mapping: HttpRequestMapping, resu
   const preferenceApplied = formatPreferenceApplied(applied);
   if (preferenceApplied !== null) headers.set("Preference-Applied", preferenceApplied);
 
-  // HTTP_LOCATION, HTTP_CLONE: the written Resource's URL, in Content-Location when the body carries it (S34).
+  // HTTP_LOCATION: the written Resource's URL, in Content-Location when the body carries it, else Location (S34).
+  // HTTP_CLONE: a clone always sends Location with the copy's URL, plus Content-Location with the body (S35, D98).
   const single = SINGLE_WRITES.has(name) || (name === "create" && !Array.isArray(mapping.operation.resources));
   const id = meta.ids?.[0];
-  if (single && typeof id === "string") headers.set(resources === null ? "Location" : "Content-Location", resourceUrl(mapping, id, options));
+  if (single && typeof id === "string") {
+    const location = resourceUrl(mapping, id, options);
+    if (resources !== null) headers.set("Content-Location", location);
+    if (resources === null || name === "clone") headers.set("Location", location);
+  }
 
   if (name === "list") {
     const link = paginationLinks(mapping, meta);
