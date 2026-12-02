@@ -11,3 +11,4 @@
 - 2026-12-02: HTTP caution on plain JSON bodies aligned with `FIELDS_NO_PREFIXES` (S36); `REPR_DEPTH_LIMIT` (S45).
 - 2026-12-02: the HTTP client moves to the `@crud-api/http/client` subpath and the package `@crud-api/client-http` is removed (D110); `REPR_DEPTH_LIMIT` cited by the depth vectors; the migration to `@ecson/core` 0.2.0 waits for `@unquery/core` 0.2.0 ([session summary](docs/changelog/2026-12-02-http-client-subpath.md)).
 - 2026-12-02: `@ecson/core` 0.2.0 and `@unquery/core` 0.2.0 (one copy, `@ecson/references` dropped), a `"core"` named codec in the conformance kit, and the depth refusal cites `REPR_DEPTH_LIMIT` (D111, D108) ([session summary](docs/changelog/2026-12-02-ecson-0-2-0.md)).
+- 2026-12-02: 0.1.1 of every `@crud-api` package: first release through trusted publishing (OIDC), no code changes.
