@@ -45,6 +45,11 @@ jobs:
         with:
           bun-version: 1.2.19
 
+      # verify runs the tests on Deno too.
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
       # No registry-url: it writes an .npmrc with a placeholder token that prevents the OIDC exchange.
       - uses: actions/setup-node@v4
         with:
