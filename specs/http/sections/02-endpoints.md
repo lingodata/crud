@@ -90,7 +90,10 @@ text: >
   `listByView`, with the Search Query in the request body, labeled with its
   media type (such as `application/vnd.unquery+json` or
   `text/vnd.unquery.sql`). Conditions in the query string, if any, are
-  combined with the body with `and`.
+  combined with the body with `and`. With a body in another Search Query
+  format (Base `SEARCH_QUERY_FORMATS`), which cannot be combined exactly
+  with them, conditions in the query string MUST fail with the
+  `UNSUPPORTED` error.
 ```
 
 :::note
@@ -222,7 +225,9 @@ text: >
   A write responds `200 OK` when the response carries Resources and
   `204 No Content` when it carries none, as with the `minimal` return
   preference (Base `META_PREFER_STATUS`) and with deletes without the
-  `representation` preference (Base `RES_EMPTY`). Asynchronous operations
+  `representation` preference (Base `RES_EMPTY`). An empty list of
+  Resources, such as that of a write by query that matches nothing, is a
+  Result: `200 OK` with `[]`. Asynchronous operations
   respond as specified in section 6, and conditional reads as in section 4.6.
 ```
 

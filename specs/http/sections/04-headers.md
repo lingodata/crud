@@ -46,9 +46,10 @@ code: HTTP_JSON5_INPUT
 requirement: SHOULD
 text: >
   A Server that accepts JSON5 input (Base `REPR_JSON`) SHOULD read request
-  bodies labeled `application/json` or `application/vnd.ecson+json` as
-  JSON5, which is a superset of JSON (ECSON section 8.2). No other media
-  type identifies JSON5. Responses MUST still be valid JSON.
+  bodies labeled `application/json`, `application/vnd.ecson+json`,
+  `application/json-patch+json` or `application/merge-patch+json` as
+  JSON5, which is a superset of JSON (ECSON section 8.2). JSON5 has no
+  media type of its own. Responses MUST still be valid JSON.
 ```
 
 ```yaml rule
@@ -310,7 +311,10 @@ requirement: MUST
 text: >
   Warnings (Base `META_WARN`) MUST be sent in the `Warning` response header
   field as a Structured Field List of Strings, each String being a Warning
-  code with a `message` parameter. Several Warnings MAY be sent in one
+  code with a `message` parameter. Text with characters outside printable
+  ASCII, which a String cannot hold, MUST be sent as a Display String
+  ([RFC 9651, section 3.3.8](https://www.rfc-editor.org/rfc/rfc9651#section-3.3.8)),
+  and Clients MUST read both alike. Several Warnings MAY be sent in one
   field value, separated by commas, or in several `Warning` field lines,
   which are equivalent. The Warnings of a `STRICT_WARNINGS` error are sent
   in the body instead (`HTTP_STRICT_WARNINGS`).
@@ -322,7 +326,10 @@ requirement: MUST
 text: >
   The other members of a Warning (Base `WARN_DATA`), such as `parameter`,
   `field`, `id` and `error`, MUST be sent as parameters of its item, with
-  String values.
+  String values (or Display String values, as in `HTTP_WARNING`).
+  `parameter` holds the name of the Parameter as the Client wrote it in
+  HTTP: the query string key (such as `@limit`) or the header field name
+  (such as `Expect-Match`).
 ```
 
 :::tip[Example]

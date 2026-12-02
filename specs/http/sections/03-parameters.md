@@ -35,7 +35,10 @@ code: HTTP_PARAM_VALUES
 requirement: MUST
 text: >
   Integers MUST be written in decimal and booleans as `true` or `false`.
-  An invalid value MUST fail with the `INVALID_INPUT` error.
+  An invalid value MUST fail with the `INVALID_INPUT` error. A control
+  parameter or Custom Parameter given more than once MUST fail with the
+  `INVALID_INPUT` error, except `@q`, whose values are combined with
+  `and`, as conditions are.
 ```
 
 Preconditions, such as the expected match count and the denial of upserts, are header fields (section 4.8).
@@ -102,16 +105,18 @@ text: >
 A declared View parameter takes precedence over a Field with the same name, as a View name takes precedence over a Resource ID (section 2.1). To filter by such a Field, use `@q`, for example `@q={"year":2025}`.
 :::
 
-## 3.4 Conditions on single Resources
+## 3.4 Conditions on operations without a Search Query
 
 ```yaml rule
 code: HTTP_CONDITIONS_BY_ID
 requirement: MUST
 text: >
-  Conditions in the query string of endpoints on a single Resource
-  (`/:collection/:id`) MUST be ignored and reported as a
-  `CONDITION_IGNORED` Warning, with the key in `parameter`; with the
-  strict preference, the operation fails.
+  Conditions in the query string of operations without a Search Query
+  (the endpoints on a single Resource, `/:collection/:id`, and `create`
+  and `clone`) MUST be ignored and reported as a `CONDITION_IGNORED`
+  Warning, with the key in `parameter`, and `@q` MUST be ignored and
+  reported as a `PARAM_IGNORED` Warning; with the strict preference, the
+  operation fails.
 ```
 
 :::note
@@ -119,5 +124,5 @@ text: >
 :::
 
 :::note[Rationale]
-Single-Resource operations have no Search Query, so conditions there are usually unrelated keys, such as tracking parameters (`utm_source`). Ignoring them keeps links working; the Warning lets Clients notice mistakes.
+Single-Resource operations, `create` and `clone` have no Search Query, so conditions there are usually unrelated keys, such as tracking parameters (`utm_source`). Ignoring them keeps links working; the Warning lets Clients notice mistakes.
 :::

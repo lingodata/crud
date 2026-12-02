@@ -23,13 +23,14 @@ text: >
 | `CONFLICT` | `409 Conflict` |
 | `EXPECT_MISMATCH` | `412 Precondition Failed` |
 | `UPSERT_DENIED` | `412 Precondition Failed` |
-| `NEGOTIATION` | `406 Not Acceptable` for the response format, `415 Unsupported Media Type` for the request format, `400 Bad Request` for specification versions |
+| `NEGOTIATION` | `406 Not Acceptable` for the response format, `415 Unsupported Media Type` for the request format, `400 Bad Request` for specification versions and other negotiations, such as a Resource ID type (Base `RES_NO_IDS`) |
 | `UNSUPPORTED` | `405 Method Not Allowed`, with an `Allow` header field, for a method not supported on the endpoint; `501 Not Implemented` for other features and operators |
 | `STRICT_WARNINGS` | `422 Unprocessable Content` |
-| `ACCESS_DENIED` | `403 Forbidden`, or `401 Unauthorized` when the Client is not authenticated |
+| `ACCESS_DENIED` | `403 Forbidden`, or `401 Unauthorized`, with the `WWW-Authenticate` header field of the authentication scheme ([RFC 9110, section 15.5.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.2)), when the Client is not authenticated |
 | `INTERNAL` | `500 Internal Server Error`, or `503 Service Unavailable`, with `Retry-After`, when the Data source is unavailable |
 | `PRECONDITION_FAILED` (Metadata) | `412 Precondition Failed` |
 | `SCHEMA_INCOMPATIBLE` (Schema) | `409 Conflict` |
+| Codes a Server defines (Base `ERROR_CUSTOM_CODES`) | the status code the Server chooses for each, or `500 Internal Server Error` |
 
 ```yaml rule
 code: HTTP_ERROR_BODY
