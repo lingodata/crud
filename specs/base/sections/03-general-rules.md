@@ -101,8 +101,10 @@ text: >
   A Server that does not implement the extension that defines a reserved
   Field, such as `_meta` without the Metadata extension, MUST NOT store a
   received value of that Field with another meaning: it MUST ignore the
-  Field and report the `FIELD_IGNORED` Warning. Supporting an extension is
-  never required to accept a Resource.
+  Field and report the `FIELD_IGNORED` Warning. The same applies to a
+  patch that sets, changes or removes such a Field in a stored Resource:
+  the stored value is kept. Supporting an extension is never required to
+  accept a Resource.
 ```
 
 ```yaml rule

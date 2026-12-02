@@ -320,7 +320,11 @@ text: >
   Fields of the source Resource, apply the patch if one was sent, and
   assign it the Resource ID sent by the Client or, without one, a new
   Resource ID, generated as in `create`. Reserved
-  Fields defined by extensions follow the rules of each extension.
+  Fields defined by extensions follow the rules of each extension. A
+  patch sets the Resource ID of the copy only when its result has a
+  Resource ID different from the source's. A composite key cannot be
+  generated: a copy that keeps the key of the source fails with the
+  `CONFLICT` error (`RES_CONFLICT`).
 ```
 
 ```yaml rule-ref
@@ -358,7 +362,11 @@ text: >
   The Client MUST send the patch as a JSON Patch
   ([RFC 6902](https://www.rfc-editor.org/rfc/rfc6902)) document. If the
   patch is malformed or cannot be applied, the Server MUST fail the
-  operation with the `INVALID_PATCH` error.
+  operation with the `INVALID_PATCH` error. The `test` operation MUST
+  compare values with the equality of
+  [UnQuery](https://github.com/lingodata/unquery) (`EQUALITY_VALUES`,
+  `NO_COERCION`), so values of different types, such as `1` and the
+  `$bigint` `1`, are not equal.
 ```
 
 ```yaml rule
@@ -381,7 +389,19 @@ text: >
   A patch MUST NOT change the Resource ID of the patched Resource (`_id`,
   or any Field of a composite key, section 3.1.3). The Server MUST fail
   with the `INVALID_PATCH` error for a patch that does, except in `clone`
-  (`SUB_CLONE`).
+  (`SUB_CLONE`). The check compares the Resource before and after the
+  patch: a patch that removes the Resource ID and adds the same value back
+  does not change it.
+```
+
+```yaml rule
+code: PATCH_RESULT
+requirement: MUST
+text: >
+  The result of a patch, in either format, MUST be a valid Resource: an
+  object (section 2.5) whose Field names follow `FIELDS_NAMES` and
+  `FIELDS_NO_PREFIXES`. Otherwise the patch cannot be applied, and the
+  Server MUST fail with the `INVALID_PATCH` error.
 ```
 
 ```yaml rule-ref
@@ -416,6 +436,20 @@ code: SUB_MERGE_PATCH
 
 ```yaml rule-ref
 code: PATCH_NO_ID
+```
+
+```yaml rule-ref
+code: PATCH_RESULT
+```
+
+```yaml rule
+code: PATCH_QUERY_ALL
+requirement: MUST
+text: >
+  When the patch cannot be applied to one of the matched Resources, the
+  Server MUST fail the operation with the `INVALID_PATCH` error before
+  writing anything, and MUST NOT report it as a `WRITE_FAILED` Warning
+  (`WRITE_PARTIAL`).
 ```
 
 ```yaml rule-ref
