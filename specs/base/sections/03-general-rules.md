@@ -106,6 +106,16 @@ text: >
 ```
 
 ```yaml rule
+code: REPR_DEPTH_LIMIT
+requirement: MUST
+text: >
+  A Server MAY limit the nesting depth of Resource Representations, as
+  ECSON allows (ECSON `DEPTH_LIMIT`). A write whose Resources exceed the
+  limit MUST fail with the `INVALID_INPUT` error before anything is
+  written, so that every stored Resource can be read back.
+```
+
+```yaml rule
 code: FIELDS_EXTENSION_RESERVED
 requirement: SHOULD
 text: >

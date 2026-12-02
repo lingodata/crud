@@ -156,7 +156,7 @@ text: >
 ```
 
 :::caution[Request bodies]
-`Accept` only chooses the response. The request body is read according to its own `Content-Type` (`HTTP_PLAIN_JSON`): a body labeled `application/json` is plain JSON, and objects such as `{ "$date": "..." }` in it are plain objects, not dates, except in Fields with `estype` (Schema `SCHEMA_VALUE_CONVERSION`, ESType `CONVERT_FORM_PER_FIELD`). Many clients label every JSON body `application/json` (for example, [axios](https://github.com/axios/axios) does so for objects). A Client that sends typed values MUST label the body `application/vnd.ecson+json`.
+`Accept` only chooses the response. The request body is read according to its own `Content-Type` (`HTTP_PLAIN_JSON`): a body labeled `application/json` is plain JSON, and objects such as `{ "$date": "..." }` in it are not dates: being Fields named with `$`, they are refused with the `INVALID_INPUT` error (Base `FIELDS_NO_PREFIXES`), except in Fields with `estype`, which convert them (Schema `SCHEMA_VALUE_CONVERSION`, ESType `CONVERT_FORM_PER_FIELD`). Many clients label every JSON body `application/json` (for example, [axios](https://github.com/axios/axios) does so for objects). A Client that sends typed values MUST label the body `application/vnd.ecson+json`.
 :::
 
 ## 4.2 Specification versions

@@ -255,6 +255,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the caution of HTTP section 4.1 says that in a body labeled `application/json`, objects such as `{ "$date": "..." }` "are plain objects, not dates", which reads as if they were stored as plain objects; but `FIELDS_NO_PREFIXES` forbids Field names starting with `$` (at every depth, D47), so such an object can never be stored by a Base Server: the Client gets `INVALID_INPUT`, not a Resource with a plain object.
 - **Interpretation:** the body is read as plain JSON and never decoded (`REPR_PLAIN_JSON`), then the Field `$date` fails `FIELDS_NO_PREFIXES` with `400 INVALID_INPUT`; a Merge Patch introducing it fails with `INVALID_PATCH` (D54). The HTTP vectors (`representation.json`) expect exactly this (D100).
 - **Proposal:** say in the caution that such objects are not dates and, being Fields named with `$`, are refused (`FIELDS_NO_PREFIXES`) unless an extension converts them (Schema `SCHEMA_VALUE_CONVERSION`).
+- **Status:** resolved in the specs on 2026-12-02: the HTTP caution now follows `FIELDS_NO_PREFIXES` (`$` members of a plain JSON body are refused, except in Fields with `estype`).
 
 ## S37 The Client cannot tell the last cursor page from a page without pagination
 
@@ -318,3 +319,5 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** ECSON limits the nesting of a tree (`DEPTH_LIMIT`, 1000 levels by default), but the Base says nothing about how deep a Resource may nest. A Server can read a Resource (or produce one with a patch) that it cannot send back: the list a `list` operation answers adds one level, so a Resource of 1000 levels is read but every unfiltered `list` of its Collection fails afterwards. No rule names the error for a Resource that is valid input but cannot be represented.
 - **Interpretation:** the Server refuses, before any write, a Resource it could not represent inside a list (999 levels with the default ECSON limit), with `INVALID_INPUT` and rule `REPR_JSON`, plus `ecsonCode: "DEPTH_LIMIT"`; bodies and patches deeper than the ECSON limit are refused while they are read (D108).
 - **Proposal:** add to section 3.1.4 that a Server MAY limit the nesting depth of Resources, MUST refuse a write whose Resource exceeds it with `INVALID_INPUT` before writing, and MUST NOT store a Resource it cannot return in every Output that may carry it.
+- **Status:** resolved in the specs on 2026-12-02: `REPR_DEPTH_LIMIT` (a Server MAY limit nesting, as ECSON `DEPTH_LIMIT`; writes over the limit fail with `INVALID_INPUT` before writing).
+
