@@ -64,7 +64,7 @@ Content-Type: application/vnd.ecson.merge-patch+json
 
 { "at": { "$date": "2026-11-06T12:00:00.000Z" } }
 ```
-This patch sets `at` to a date. Labeled `application/merge-patch+json`, the same body is plain JSON, where `$date` is a Field name, refused with the `INVALID_INPUT` error (Base `FIELDS_NO_PREFIXES`, as in the caution of section 4.1.1).
+This patch sets `at` to a date. Labeled `application/merge-patch+json`, the same body is plain JSON, where `$date` is a Field name: the result of the patch breaks Base `FIELDS_NO_PREFIXES`, so it cannot be applied and fails with the `INVALID_PATCH` error (Base `PATCH_RESULT`).
 :::
 
 :::note[Rationale]
