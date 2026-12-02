@@ -102,9 +102,14 @@ describe("parsePrefer (HTTP_PREFER, HTTP_PREFER_ALLOW)", () => {
     assert.deepEqual(parsePrefer("return=representation, handling=strict"), { return: "representation", handling: "strict", unknown: [] });
     assert.deepEqual(parsePrefer("handling=lenient"), { handling: "lenient", unknown: [] });
   });
-  test("tokens are case-insensitive, values may be quoted, BWS around =", () => {
-    assert.deepEqual(parsePrefer('RETURN = "Minimal"'), { return: "minimal", unknown: [] });
-    assert.deepEqual(parsePrefer("Handling=STRICT"), { handling: "strict", unknown: [] });
+  test("names are case-insensitive, values may be quoted, BWS around =", () => {
+    assert.deepEqual(parsePrefer('RETURN = "minimal"'), { return: "minimal", unknown: [] });
+    assert.deepEqual(parsePrefer("Handling=strict"), { handling: "strict", unknown: [] });
+  });
+  test("values are case-sensitive (RFC 7240 section 2): another case is not understood", () => {
+    assert.deepEqual(parsePrefer("return=Minimal"), { unknown: ["return"] });
+    assert.deepEqual(parsePrefer('handling="STRICT"; allow="LIMIT_REDUCED"'), { unknown: ["handling"] });
+    assert.deepEqual(parsePrefer("return=REPRESENTATION, handling=Lenient"), { unknown: ["return", "handling"] });
   });
   test("allow: the codes of the quoted parameter of handling=strict, split on spaces", () => {
     assert.deepEqual(parsePrefer('handling=strict; allow="LIMIT_REDUCED ORDER_NOT_PRESERVED"'), {

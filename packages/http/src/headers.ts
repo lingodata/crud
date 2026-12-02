@@ -181,7 +181,7 @@ export interface Preferences {
 
 /**
  * The `Prefer` field (RFC 7240): comma separated preferences with `;` parameters, case-insensitive names, token or
- * quoted values (HTTP_PREFER). `allow` is read only as a parameter of `handling=strict`, codes separated by spaces
+ * quoted values matched exactly (HTTP_PREFER). `allow` is read only as a parameter of `handling=strict`, codes separated by spaces
  * (HTTP_PREFER_ALLOW). A preference given twice counts only the first time (RFC 7240 section 2). Names of the
  * preferences not understood, unknown ones and known ones with an unknown value, go to `unknown` (D93). Malformed
  * parts are ignored; never throws.
@@ -195,7 +195,9 @@ export function parsePrefer(text: string | null): Preferences {
     const preference = pair(head);
     if (preference === undefined || seen.has(preference.name)) continue;
     seen.add(preference.name);
-    const value = preference.value?.toLowerCase();
+    // RFC 7240 section 2: names are case-insensitive, values case-sensitive (token or quoted alike): `return=Minimal`
+    // is not understood.
+    const value = preference.value;
     if (preference.name === "return" && (value === "minimal" || value === "representation")) result.return = value;
     else if (preference.name === "handling" && (value === "strict" || value === "lenient")) {
       result.handling = value;
