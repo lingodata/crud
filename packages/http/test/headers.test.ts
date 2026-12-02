@@ -221,6 +221,11 @@ describe("encodeWarnings and decodeWarnings (HTTP_WARNING, HTTP_WARNING_DATA)", 
     assert.equal(text, '"FIELD_IGNORED";message=%"campo ignorado: a%c3%a7%c3%a3o";field=%"a%c3%a7%c3%a3o%0a"');
     assert.deepEqual(decodeWarnings([text]), [{ code: "FIELD_IGNORED", message: "campo ignorado: ação", field: "ação\n" }]);
   });
+  test("a Resource ID that is not printable ASCII goes as a Display String in the id member (ID_STRING, D113)", () => {
+    const text = encodeWarnings([{ code: "ID_IGNORED", message: "ignored", id: "São Paulo" }]);
+    assert.equal(text, '"ID_IGNORED";message="ignored";id=%"S%c3%a3o Paulo"');
+    assert.deepEqual(decodeWarnings([text]), [{ code: "ID_IGNORED", message: "ignored", id: "São Paulo" }]);
+  });
   test("members whose name does not follow WARN_MEMBER_NAMES are left out, the others keep their names (HTTP_WARNING_DATA, D114)", () => {
     const text = encodeWarnings([{ code: "X_CUSTOM", message: "m", docUrl: "https://x", "doc-url": "https://y", "9a": "z", "doc.url": "k", "*x": "k", doc_url: "u", "retry-after": 30 }]);
     assert.equal(text, '"X_CUSTOM";message="m";doc-url="https://y";doc_url="u";retry-after="30"');

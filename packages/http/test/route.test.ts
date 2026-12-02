@@ -130,6 +130,9 @@ describe("routeOf: percent-encoding (HTTP_PATH_ID_ENCODING)", () => {
     assert.equal(match("POST", "/files/a%2Fb/clone").route.id, "a/b");
     assert.equal(match("GET", "/orders/a+b%20c").route.id, "a+b c");
     assert.equal(match("GET", "/orders/caf%C3%A9").route.id, "café");
+    assert.equal(match("GET", "/cities/S%C3%A3o%20Paulo").route.id, "São Paulo"); // ID_STRING
+    assert.equal(match("GET", "/items/a%3D1%26b%3D2").route.id, "a=1&b=2"); // the key decides it is simple (ID_COMP_KEY_TEXT)
+    assert.equal(match("GET", "/items/a%00b").route.id, "a\u0000b"); // decoded here, refused by the engine (ID_INVALID)
   });
 
   test("segments are split before decoding: %2F never splits", () => {
@@ -140,7 +143,7 @@ describe("routeOf: percent-encoding (HTTP_PATH_ID_ENCODING)", () => {
   });
 
   test("a malformed escape in :id is 400 INVALID_INPUT, rule HTTP_PATH_ID_ENCODING", () => {
-    for (const path of ["/orders/%ZZ", "/orders/%", "/orders/a%2", "/orders/%C3", "/orders/%ZZ/clone"]) {
+    for (const path of ["/orders/%ZZ", "/orders/%", "/orders/a%2", "/orders/%C3", "/orders/%FF", "/orders/%ED%A0%80", "/orders/%ZZ/clone"]) {
       const method = path.endsWith("/clone") ? "POST" : "GET";
       const result = failure(method, path);
       assert.equal(result.status, 400, path);
@@ -174,6 +177,7 @@ describe("routeOf: reserved segments (HTTP_PATH_RESERVED)", () => {
     const result = match("GET", "/orders/%40views");
     assert.equal(result.operation, "get");
     assert.deepEqual(result.route, { collection: "orders", id: "@views" });
+    assert.deepEqual(match("POST", "/pages/%40home/clone").route, { collection: "pages", id: "@home", clone: true });
   });
 
   test("no second spelling of a reserved route: a decoded / or a non-literal leading @ in a Collection segment is 404 (D94)", () => {

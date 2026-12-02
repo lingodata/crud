@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { createCrudServer, isUuidHex } from "@crud-api/core";
+import { createCrudServer, CrudError, isUuidHex } from "@crud-api/core";
 import type { CrudServer } from "@crud-api/core";
 import { createFetchHandler } from "../src/index.ts";
 import { decodeSpecs } from "../src/headers.ts";
@@ -169,6 +169,26 @@ describe("requests", () => {
     // `/`, `%`, a space and a non-ASCII letter inside an ID never split the segment or collide with an escape.
     await client.deleteById("orders", "a/b%c d\u00e9");
     assert.equal(sent[3]?.url.pathname, "/orders/a%2Fb%25c%20d%C3%A9");
+  });
+
+  test("a Resource ID that is not a Slug is percent-encoded; a leading @ as %40 (HTTP_PATH_ID_ENCODING, ID_STRING)", async () => {
+    const { client, sent } = rig();
+    await client.get("cities", "S\u00e3o Paulo");
+    assert.equal(sent[0]?.url.pathname, "/cities/S%C3%A3o%20Paulo");
+    await client.get("pages", "@home");
+    assert.equal(sent[1]?.url.pathname, "/pages/%40home");
+    await client.clone("pages", "@home");
+    assert.equal(sent[2]?.url.pathname, "/pages/%40home/clone");
+    await client.get("items", "a=1&b=2");
+    assert.equal(sent[3]?.url.pathname, "/items/a%3D1%26b%3D2");
+  });
+
+  test("a Resource ID that cannot be a segment fails before sending: INVALID_INPUT, ID_INVALID (D113)", async () => {
+    const { client, sent } = rig();
+    for (const id of ["", "a\ud800"]) {
+      await assert.rejects(client.get("items", id), (e: unknown) => e instanceof CrudError && e.code === "INVALID_INPUT" && e.rule === "ID_INVALID");
+    }
+    assert.equal(sent.length, 0);
   });
 
   test("the base URL may have a path and a trailing slash; a reserved Collection segment keeps its literal @ (HTTP_PATH_RESERVED)", async () => {

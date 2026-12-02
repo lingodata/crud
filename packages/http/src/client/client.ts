@@ -136,6 +136,18 @@ function collectionPath(collection: string): string {
     .join("/");
 }
 
+/**
+ * HTTP_PATH_ID_ENCODING: the whole Resource ID as one segment, every UTF-8 octet outside the unreserved characters
+ * percent-encoded (`encodeURIComponent` also encodes most sub-delimiters, and a leading `@` as `%40`, so the segment
+ * is never reserved, HTTP_PATH_RESERVED). An ID that cannot be a segment fails here with INVALID_INPUT (ID_INVALID):
+ * the empty ID (`/:collection/` names no Resource) and a string with a lone surrogate (no UTF-8 encoding, D113).
+ * Control characters are encoded and sent: the Server refuses them.
+ */
+function idSegment(id: ResourceId): string {
+  if (typeof id !== "string" || id === "" || !id.isWellFormed()) throw invalid(`${JSON.stringify(id) ?? String(id)} is not a valid Resource ID`, "ID_INVALID");
+  return encodeURIComponent(id);
+}
+
 const pair = (key: string, value: string): string => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
 
 function invalid(message: string, rule: string): CrudError {
@@ -318,7 +330,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
   async function run<T>(call: Call): Promise<ClientResult<T>> {
     const opts = call.options;
     let path = `${base}/${collectionPath(call.collection)}`;
-    if (call.id !== undefined) path += `/${encodeURIComponent(call.id)}`; // HTTP_PATH_ID_ENCODING: the whole ID
+    if (call.id !== undefined) path += `/${idSegment(call.id)}`;
     if (call.clone === true) path += "/clone";
     const query = queryString(opts);
     const url = query === "" ? path : `${path}?${query}`;

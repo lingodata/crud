@@ -74,7 +74,8 @@ function decode(segment: string, rule: string, what: string): string | RouteFail
 /**
  * Routes `method` on `pathname` (the URL path as sent, still percent-encoded). The path is split on `/` before any
  * decoding, so `%2F` never splits a segment (HTTP_PATH_ID_ENCODING); `:id` is then decoded with `decodeURIComponent`
- * as a whole, composite IDs included. A literal `@` segment right after the Collection is reserved (HTTP_PATH_RESERVED)
+ * as a whole, composite IDs included: an escape that is malformed or not UTF-8 is 400 here, and the decoded ID is
+ * validated by the engine (ID_INVALID: `%00` is INVALID_INPUT; `S%C3%A3o%20Paulo` is the Resource ID `São Paulo`). A literal `@` segment right after the Collection is reserved (HTTP_PATH_RESERVED)
  * and joins it, so `/orders/@views/x` is Resource `x` of the Collection `orders/@views`: the engine answers NOT_FOUND
  * or UNSUPPORTED for it (D62). Methods are compared case-sensitively (RFC 9110 section 9.1); `HEAD` routes as `GET`.
  */
