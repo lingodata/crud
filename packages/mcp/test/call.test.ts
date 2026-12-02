@@ -561,11 +561,26 @@ describe("thrown values never escape callTool (MCP_ERROR_PROTOCOL, D104)", () =>
     assert.deepEqual(ok(await call("crud.get", { collection: "orders", id: "r5" })), { _id: "r5", n: 5 });
   });
 
-  test("known limit: a patch value at the ECSON depth limit is written, then the result cannot be encoded (D104)", async () => {
+  test("a patch value at the ECSON depth limit is refused before writing (D108, was the known limit of D104)", async () => {
     const { call } = setup();
     const result = await call("crud.patch", { collection: "orders", id: "r2", patch: [{ op: "add", path: "/deep", value: nested(1000) }] });
-    failed(result, "INTERNAL");
-    assert.equal(result._meta?.[K("modifiedCount")], 1);
-    failed(await call("crud.get", { collection: "orders", id: "r2" }), "INTERNAL");
+    const problem = failed(result, "INVALID_INPUT");
+    assert.equal(problem.ecsonCode, "DEPTH_LIMIT");
+    assert.equal(result._meta?.[K("modifiedCount")], 0);
+    assert.deepEqual(ok(await call("crud.get", { collection: "orders", id: "r2" })), { _id: "r2", n: 2, status: "open" });
+    assert.equal((ok(await call("crud.list", { collection: "orders" })) as unknown[]).length, 3);
+  });
+
+  test("crud.create at the depth bound: INVALID_INPUT and nothing written; one level less is written and listable (D108)", async () => {
+    const { call } = setup();
+    // { _id, v: nested(999) } nests 1000 levels: ECSON reads it, but the list around it would nest 1001.
+    const result = await call("crud.create", { collection: "orders", resources: { _id: "deep", v: nested(999) } });
+    const problem = failed(result, "INVALID_INPUT");
+    assert.equal(problem.ecsonCode, "DEPTH_LIMIT");
+    assert.equal(result._meta?.[K("modifiedCount")], 0);
+    failed(await call("crud.get", { collection: "orders", id: "deep" }), "NOT_FOUND");
+    assert.equal((ok(await call("crud.list", { collection: "orders" })) as unknown[]).length, 3);
+    ok(await call("crud.create", { collection: "orders", resources: { _id: "deep", v: nested(998) } }));
+    assert.equal((ok(await call("crud.list", { collection: "orders" })) as unknown[]).length, 4);
   });
 });

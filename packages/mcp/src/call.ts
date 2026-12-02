@@ -1,7 +1,7 @@
 // `tools/call` of the MCP Protocol adapter (MCP sections 2 to 4, design 8.2): tool arguments and request `_meta` to the
 // core's protocol-neutral `OperationRequest`, and its `OperationResult` to an MCP tool result. Failed operations are
 // tool execution errors; JSON-RPC errors (`McpProtocolError`) are only for errors MCP defines (MCP_ERROR_PROTOCOL).
-import { CrudError, negotiateSpecs, toProblemDetails, UNQUERY_JSON, UNQUERY_SQL } from "@crud-api/core";
+import { CrudError, DEPTH_LIMIT, exceedsDepth, negotiateSpecs, toProblemDetails, UNQUERY_JSON, UNQUERY_SQL } from "@crud-api/core";
 import type { CrudServer, OperationName, OperationRequest, OperationResult, ResultMeta, Warning } from "@crud-api/core";
 import { EcsonError } from "@ecson/core";
 import type { JsonValue } from "@ecson/core";
@@ -103,9 +103,10 @@ function text(name: string, value: unknown): string {
 function searchQuery(value: unknown): NonNullable<OperationRequest["query"]> {
   if (typeof value === "string") return { format: UNQUERY_SQL, text: value };
   if (isObject(value)) {
-    // D104: checked before `JSON.stringify`, whose recursion would overflow the stack on hostile nesting.
-    if (exceedsDepth(value, QUERY_MAX_DEPTH)) {
-      throw new CrudError("INVALID_INPUT", `the argument query nests deeper than ${QUERY_MAX_DEPTH}`, { rule: "MCP_ARGS_FORMATS", data: { ecsonCode: "DEPTH_LIMIT" } });
+    // D104, D108: checked with the core's iterative walk before `JSON.stringify`, whose recursion would overflow the
+    // stack on hostile nesting; the bound is the ECSON DEPTH_LIMIT its operands are read with.
+    if (exceedsDepth(value, DEPTH_LIMIT)) {
+      throw new CrudError("INVALID_INPUT", `the argument query nests deeper than ${DEPTH_LIMIT}`, { rule: "MCP_ARGS_FORMATS", data: { ecsonCode: "DEPTH_LIMIT" } });
     }
     return { format: UNQUERY_JSON, text: JSON.stringify(value) };
   }
@@ -129,24 +130,6 @@ function patchOf(server: CrudServer, patch: unknown, format: "json-patch" | "mer
       })
     : patch;
   return { type: "json-patch", ops };
-}
-
-/**
- * Deepest nesting of arrays and objects a `query` object may have: the default `DEPTH_LIMIT` of an ECSON codec, the
- * limit its operands are read with (D104).
- */
-const QUERY_MAX_DEPTH = 1000;
-
-/** True when `tree` nests arrays and objects deeper than `max` (iterative, so hostile nesting cannot overflow the stack). */
-function exceedsDepth(tree: unknown, max: number): boolean {
-  const stack: [unknown, number][] = [[tree, 0]];
-  while (stack.length > 0) {
-    const [node, depth] = stack.pop() as [unknown, number];
-    if (node === null || typeof node !== "object") continue;
-    if (depth + 1 > max) return true;
-    for (const item of Object.values(node)) stack.push([item, depth + 1]);
-  }
-  return false;
 }
 
 /** The operation of a tool call: `crud.patch`, `crud.replace` and `crud.delete` take `id` or `query` (MCP_TOOLS). */
