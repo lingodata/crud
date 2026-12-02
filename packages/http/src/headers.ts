@@ -10,6 +10,15 @@ import type { Accepted, Warning } from "@crud-api/core";
 import { DisplayString, parseDictionary, parseList, serializeDictionary, serializeList, Token } from "structured-headers";
 import type { BareItem, Item, Parameters } from "structured-headers";
 
+/** Media type of a JSON Patch (RFC 6902) read as plain JSON (HTTP_CONTENT_TYPE). */
+export const JSON_PATCH_TYPE = "application/json-patch+json";
+/** Media type of a JSON Merge Patch (RFC 7396) read as plain JSON (HTTP_CONTENT_TYPE). */
+export const MERGE_PATCH_TYPE = "application/merge-patch+json";
+/** Media type of a JSON Patch whose `value` members are ECSON (HTTP_PATCH_ECSON, D115). */
+export const ECSON_JSON_PATCH_TYPE = "application/vnd.ecson.json-patch+json";
+/** Media type of a JSON Merge Patch that is an ECSON document (HTTP_PATCH_ECSON, D115). */
+export const ECSON_MERGE_PATCH_TYPE = "application/vnd.ecson.merge-patch+json";
+
 const ECSON = ["application", "vnd.ecson+json"] as const;
 const JSON_TYPE = ["application", "json"] as const;
 

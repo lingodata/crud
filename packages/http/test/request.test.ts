@@ -74,6 +74,10 @@ async function fails(mapping: Promise<HttpRequestMapping>, status: number, code:
 
 const JSON_HEADERS = { "content-type": "application/json" };
 const MERGE = { "content-type": "application/merge-patch+json" };
+const ECSON_MERGE = { "content-type": "application/vnd.ecson.merge-patch+json" };
+const ECSON_JSON_PATCH = { "content-type": "application/vnd.ecson.json-patch+json" };
+const PATCH_TYPES = "application/json-patch+json, application/merge-patch+json";
+const ECSON_PATCH_TYPES = "application/vnd.ecson.json-patch+json, application/vnd.ecson.merge-patch+json";
 
 describe("toOperationRequest: mapping", () => {
   test("is exported by the package", () => {
@@ -299,7 +303,7 @@ describe("toOperationRequest: headers (HTTP section 4)", () => {
   });
 });
 
-describe("toOperationRequest: bodies (HTTP_CONTENT_TYPE, HTTP_PLAIN_JSON, HTTP_JSON5_INPUT)", () => {
+describe("toOperationRequest: bodies (HTTP_CONTENT_TYPE, HTTP_PLAIN_JSON, HTTP_JSON5_INPUT, HTTP_PATCH_ECSON)", () => {
   const typed = '{"_id":"t","at":{"$date":"2026-11-06T12:00:00.000Z"}}';
 
   test("ECSON bodies decode typed values; plain JSON bodies keep them as objects (review focus 3)", async () => {
@@ -343,8 +347,10 @@ describe("toOperationRequest: bodies (HTTP_CONTENT_TYPE, HTTP_PLAIN_JSON, HTTP_J
     assert.equal(missing.headers.get("accept"), "application/vnd.ecson+json, application/json");
     await fails(map("POST", "/orders", { headers: { "content-type": "text/plain" }, body: "{}" }), 415, "NEGOTIATION");
     await fails(map("POST", "/orders", { headers: { "content-type": "application/json-patch+json" }, body: "[]" }), 415, "NEGOTIATION");
-    const patch = await fails(map("PATCH", "/orders/a", { headers: JSON_HEADERS, body: "{}" }), 415, "NEGOTIATION");
-    assert.equal(patch.headers.get("accept"), "application/json-patch+json, application/merge-patch+json");
+    const patch = await fails(map("PATCH", "/orders/a", { headers: JSON_HEADERS, body: "{}" }), 415, "NEGOTIATION", "HTTP_CONTENT_TYPE");
+    // HTTP_PATCH_ECSON: the ECSON patch types are listed too; RFC 5789 section 2.2: and in Accept-Patch.
+    assert.equal(patch.headers.get("accept"), `${PATCH_TYPES}, ${ECSON_PATCH_TYPES}`);
+    assert.equal(patch.headers.get("accept-patch"), `${PATCH_TYPES}, ${ECSON_PATCH_TYPES}`);
   });
 
   test("Resource Representations the Server does not support are 415", async () => {
@@ -393,6 +399,65 @@ describe("toOperationRequest: bodies (HTTP_CONTENT_TYPE, HTTP_PLAIN_JSON, HTTP_J
     const withPatch = await operation(map("POST", "/orders/a/clone", { headers: MERGE, body: '{"_id":"b"}' }));
     assert.deepEqual(withPatch.patch, { type: "merge-patch", doc: { _id: "b" } });
     await fails(map("POST", "/orders/a/clone", { headers: JSON_HEADERS, body: "{}" }), 415, "NEGOTIATION");
+    // HTTP_CLONE, HTTP_PATCH_ECSON: the patch of a clone may be an ECSON patch.
+    const ecson = await operation(map("POST", "/orders/a/clone", { headers: ECSON_MERGE, body: '{"_id":"b","at":{"$date":"2026-11-06T12:00:00.000Z"}}' }));
+    assert.ok((ecson.patch as { doc: { at: unknown } }).doc.at instanceof Date);
+  });
+
+  test("ECSON patch types: the Merge Patch document is decoded with the Server's codec (HTTP_PATCH_ECSON, D115)", async () => {
+    const body = '{"at":{"$date":"2026-11-06T12:00:00.000Z"},"n":{"$bigint":"12"},"meta":{"$$x":1},"gone":null}';
+    const op = await operation(map("PATCH", "/orders/a", { headers: ECSON_MERGE, body }));
+    assert.equal(op.patch?.type, "merge-patch");
+    const doc = (op.patch as { doc: Record<string, unknown> }).doc;
+    assert.ok(doc.at instanceof Date && doc.at.toISOString() === "2026-11-06T12:00:00.000Z");
+    assert.equal(doc.n, 12n);
+    assert.deepEqual(doc.meta, { $x: 1 }, "an escaped name is unescaped");
+    assert.equal(doc.gone, null);
+    // The plain type of the same body is never decoded (REPR_PLAIN_JSON).
+    const plain = await operation(map("PATCH", "/orders/a", { headers: MERGE, body }));
+    assert.deepEqual((plain.patch as { doc: unknown }).doc, JSON.parse(body));
+    // Media types are compared case-insensitively without parameters, PATCH /:collection too.
+    const byQuery = await operation(map("PATCH", "/orders?@q={}", { headers: { "content-type": "Application/Vnd.ECSON.Merge-Patch+JSON; charset=utf-8" }, body }));
+    assert.equal(byQuery.operation, "patchByQuery");
+    assert.ok((byQuery.patch as { doc: { at: unknown } }).doc.at instanceof Date);
+  });
+
+  test("ECSON patch types: only the value members of JSON Patch operations are decoded (HTTP_PATCH_ECSON)", async () => {
+    const body = '[{"op":"test","path":"/at","value":{"$date":"2026-11-06T12:00:00.000Z"}},{"op":"add","path":"/tags","value":{"$set":["a"]}},{"op":"copy","from":"/a","path":"/b"}]';
+    const op = await operation(map("PATCH", "/orders/a", { headers: ECSON_JSON_PATCH, body }));
+    const ops = (op.patch as { ops: { op: string; value?: unknown }[] }).ops;
+    assert.ok(ops[0]?.value instanceof Date);
+    assert.deepEqual(ops[1]?.value, new Set(["a"]));
+    assert.deepEqual(ops[2], { op: "copy", from: "/a", path: "/b" });
+  });
+
+  test("ECSON patch types: JSON5 when enabled, malformed patches 400, unreadable ECSON 400 with ecsonCode (HTTP_JSON5_INPUT)", async () => {
+    const json5 = "{ at: { $date: '2026-11-06T12:00:00.000Z' }, }";
+    assert.ok(((await operation(map("PATCH", "/orders/a", { headers: ECSON_MERGE, body: json5 }))).patch as { doc: { at: unknown } }).doc.at instanceof Date);
+    await fails(map("PATCH", "/orders/a", { headers: ECSON_MERGE, body: json5 }, { json5: false }), 400, "INVALID_PATCH", "SUB_MERGE_PATCH");
+    const bad = await fails(map("PATCH", "/orders/a", { headers: ECSON_MERGE, body: '{"at":{"$date":"nope"}}' }), 400, "INVALID_PATCH", "HTTP_PATCH_ECSON");
+    assert.equal(bad.body.ecsonCode, "TYPEDEF_VALIDATE");
+    const badValue = await fails(map("PATCH", "/orders/a", { headers: ECSON_JSON_PATCH, body: '[{"op":"add","path":"/x","value":{"$bigint":"x"}}]' }), 400, "INVALID_PATCH", "HTTP_PATCH_ECSON");
+    assert.equal(typeof badValue.body.ecsonCode, "string");
+    // A typed value at the top is not an object: SUB_MERGE_PATCH, as for a plain Merge Patch that is not an object.
+    await fails(map("PATCH", "/orders/a", { headers: ECSON_MERGE, body: '{"$date":"2026-11-06T12:00:00.000Z"}' }), 400, "INVALID_PATCH", "SUB_MERGE_PATCH");
+    await fails(map("PATCH", "/orders/a", { headers: ECSON_JSON_PATCH, body: '{"op":"add"}' }), 400, "INVALID_PATCH", "SUB_JSON_PATCH");
+    const deep = await fails(map("PATCH", "/orders/a", { headers: ECSON_MERGE, body: `{"x":${"[".repeat(2000)}${"]".repeat(2000)}}` }), 400, "INVALID_PATCH", "SUB_MERGE_PATCH");
+    assert.equal(deep.body.ecsonCode, "DEPTH_LIMIT");
+  });
+
+  test("ECSON patch types: 415 NEGOTIATION with ecsonPatch false or a Server without ECSON (HTTP_PATCH_ECSON)", async () => {
+    const off = await fails(map("PATCH", "/orders/a", { headers: ECSON_MERGE, body: "{}" }, { ecsonPatch: false }), 415, "NEGOTIATION", "HTTP_PATCH_ECSON");
+    assert.equal(off.headers.get("accept"), PATCH_TYPES);
+    assert.equal(off.headers.get("accept-patch"), PATCH_TYPES);
+    await fails(map("POST", "/orders/a/clone", { headers: ECSON_JSON_PATCH, body: "[]" }, { ecsonPatch: false }), 415, "NEGOTIATION", "HTTP_PATCH_ECSON");
+    // The plain types are unaffected by the option.
+    assert.deepEqual((await operation(map("PATCH", "/orders/a", { headers: MERGE, body: "{}" }, { ecsonPatch: false }))).patch, { type: "merge-patch", doc: {} });
+    const jsonOnly = makeServer({ representations: ["json"] });
+    const none = await fails(map("PATCH", "/orders/a", { headers: ECSON_MERGE, body: "{}" }, undefined, jsonOnly), 415, "NEGOTIATION", "HTTP_PATCH_ECSON");
+    assert.equal(none.headers.get("accept"), PATCH_TYPES);
+    // An ECSON patch type is never a Resource Representation.
+    await fails(map("PUT", "/orders/a", { headers: ECSON_MERGE, body: "{}" }), 415, "NEGOTIATION", "HTTP_CONTENT_TYPE");
   });
 
   test("bodies of DELETE are not read (GET cannot carry one in fetch): the body stays unused", async () => {

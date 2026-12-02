@@ -2,12 +2,13 @@
 // `OperationRequest`, or to an early protocol failure (404 and 405 from routing, 400 for malformed protocol input,
 // 415 for request formats) answered with Problem Details before the engine runs.
 
-import { CrudError, DEPTH_LIMIT, exceedsDepth, mapUnQueryError, negotiateSpecs, validateJsonPatch, validateMergePatch } from "@crud-api/core";
+import { CrudError, decodePatch, DEPTH_LIMIT, exceedsDepth, mapUnQueryError, negotiateSpecs, validateJsonPatch, validateMergePatch } from "@crud-api/core";
 import type { CrudServer, OperationName, OperationRequest, Warning } from "@crud-api/core";
 import { EcsonError, parsePlain } from "@ecson/core";
+import type { JsonValue } from "@ecson/core";
 import { parseQueryString, UnQueryError } from "@unquery/core";
 import type { Filter } from "@unquery/core";
-import { correlationIdOf, decodeSpecs, encodeSpecs, parseAccept, parsePrefer } from "./headers.ts";
+import { correlationIdOf, decodeSpecs, ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, encodeSpecs, JSON_PATCH_TYPE, MERGE_PATCH_TYPE, parseAccept, parsePrefer } from "./headers.ts";
 import { problemResponse } from "./problem.ts";
 import { routeOf } from "./route.ts";
 import type { Route } from "./route.ts";
@@ -18,8 +19,14 @@ export interface HttpOptions {
   basePath?: string;
   /** Accept `QUERY /:collection` (HTTP_QUERY_METHOD). Default true. */
   queryMethod?: boolean;
-  /** Read `application/json` and `application/vnd.ecson+json` bodies as JSON5 (HTTP_JSON5_INPUT, REPR_JSON). Default true. */
+  /** Read `application/json`, `application/vnd.ecson+json` and patch bodies as JSON5 (HTTP_JSON5_INPUT, REPR_JSON). Default true. */
   json5?: boolean;
+  /**
+   * Accept the ECSON patch types `application/vnd.ecson.json-patch+json` and `application/vnd.ecson.merge-patch+json`
+   * (HTTP_PATCH_ECSON, D115), decoded with the Server's codec. Default true; they are 415 when false or when the Server
+   * has no ECSON Representation.
+   */
+  ecsonPatch?: boolean;
 }
 
 /**
@@ -193,12 +200,10 @@ function readHeaders(headers: Headers, operation: OperationName, params: Params)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Bodies (HTTP_CONTENT_TYPE, HTTP_PLAIN_JSON, HTTP_JSON5_INPUT)
+// Bodies (HTTP_CONTENT_TYPE, HTTP_PLAIN_JSON, HTTP_JSON5_INPUT, HTTP_PATCH_ECSON)
 
 const ECSON_TYPE = "application/vnd.ecson+json";
 const JSON_TYPE = "application/json";
-const JSON_PATCH = "application/json-patch+json";
-const MERGE_PATCH = "application/merge-patch+json";
 
 const RESOURCE_BODIES: ReadonlySet<OperationName> = new Set(["create", "replaceById", "replaceByQuery"]);
 const PATCH_BODIES: ReadonlySet<OperationName> = new Set(["patchById", "patchByQuery", "clone"]);
@@ -208,10 +213,36 @@ function mediaType(headers: Headers): string {
   return (headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
 }
 
-function unsupportedType(type: string, accepted: readonly string[]): Failure {
+function unsupportedType(type: string, accepted: readonly string[], extra: Record<string, string> = {}, rule = "HTTP_CONTENT_TYPE"): Failure {
   const label = type === "" ? "a request body without Content-Type" : `the media type ${type}`;
   // RFC 9110 section 15.5.16: `Accept` in a 415 lists the media types the request could have used.
-  return failure(415, "NEGOTIATION", `${label} is not accepted here; use ${accepted.join(", ")}`, "HTTP_CONTENT_TYPE", { Accept: accepted.join(", ") });
+  return failure(415, "NEGOTIATION", `${label} is not accepted here; use ${accepted.join(", ")}`, rule, { Accept: accepted.join(", "), ...extra });
+}
+
+/** The patch media types the Server reads: the plain JSON ones always, the ECSON ones unless turned off (HTTP_PATCH_ECSON). */
+function patchTypes(server: CrudServer, ecsonPatch: boolean): string[] {
+  const types = [JSON_PATCH_TYPE, MERGE_PATCH_TYPE];
+  // D115: ECSON patches need the Server's ECSON Representation, whose codec decodes them.
+  if (ecsonPatch && server.description.representations.includes("ecson")) types.push(ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE);
+  return types;
+}
+
+/**
+ * HTTP_PATCH_ECSON: a tree of an ECSON patch to host values with the Server's codec, as MCP does under MCP_ARGS_ECSON
+ * (`decodePatch`, D115). A tree ECSON cannot read is a malformed patch, 400 INVALID_PATCH with its `ecsonCode`.
+ */
+function decodedPatch(server: CrudServer, patch: NonNullable<OperationRequest["patch"]>): NonNullable<OperationRequest["patch"]> {
+  return decodePatch(patch, (tree, what) => {
+    try {
+      return server.codec.decode(tree as JsonValue);
+    } catch (error) {
+      if (error instanceof EcsonError) {
+        const message = `${what} cannot be read as ECSON: ${error.message}`;
+        throw new Failure(new CrudError("INVALID_PATCH", message, { rule: "HTTP_PATCH_ECSON", data: { ecsonCode: error.code }, cause: error }), 400);
+      }
+      throw error;
+    }
+  });
 }
 
 /** UTF-8 text of a body (RFC 8259 section 8.1); invalid UTF-8 is unparseable text, failing with `invalid`. */
@@ -259,7 +290,8 @@ function parsed(parse: () => unknown, invalid: (message: string) => Failure): un
   return value;
 }
 
-async function readBody(server: CrudServer, request: Request, op: OperationRequest, filter: Filter | null, json5: boolean): Promise<void> {
+async function readBody(server: CrudServer, request: Request, op: OperationRequest, filter: Filter | null, options: HttpOptions): Promise<void> {
+  const json5 = options.json5 ?? true;
   const method = request.method;
   // GET and DELETE: a body has no meaning (RFC 9110 sections 9.3.1 and 9.3.5) and is not read, not even consumed (D95).
   if (method !== "QUERY" && !RESOURCE_BODIES.has(op.operation) && !PATCH_BODIES.has(op.operation)) return;
@@ -300,22 +332,33 @@ async function readBody(server: CrudServer, request: Request, op: OperationReque
       if (op.operation === "clone") return;
       throw failure(400, "INVALID_INPUT", "the request needs a body with the patch", "HTTP_CONTENT_TYPE");
     }
-    if (type !== JSON_PATCH && type !== MERGE_PATCH) throw unsupportedType(type, [JSON_PATCH, MERGE_PATCH]);
-    const rule = type === JSON_PATCH ? "SUB_JSON_PATCH" : "SUB_MERGE_PATCH";
+    const accepted = patchTypes(server, options.ecsonPatch ?? true);
+    const ecson = type === ECSON_JSON_PATCH_TYPE || type === ECSON_MERGE_PATCH_TYPE;
+    if (!accepted.includes(type)) {
+      // RFC 5789 section 2.2: a 415 for a patch also lists the patch types in `Accept-Patch`. An ECSON patch type the
+      // Server does not read fails NEGOTIATION under its own rule (HTTP_PATCH_ECSON).
+      throw unsupportedType(type, accepted, { "Accept-Patch": accepted.join(", ") }, ecson ? "HTTP_PATCH_ECSON" : "HTTP_CONTENT_TYPE");
+    }
+    const jsonPatch = type === JSON_PATCH_TYPE || type === ECSON_JSON_PATCH_TYPE;
+    const rule = jsonPatch ? "SUB_JSON_PATCH" : "SUB_MERGE_PATCH";
     const invalid = (message: string): Failure => failure(400, "INVALID_PATCH", message, rule);
     const text = utf8(bytes, invalid);
-    // Patch documents are plain JSON (JSON5 when enabled), never decoded (D84).
-    const value = parsed(() => parsePlain(text, { json5 }), invalid);
+    // The patch is parsed as plain JSON (JSON5 when enabled) in every type; only the ECSON types then decode the
+    // Merge Patch document or the `value` members of JSON Patch operations (HTTP_PATCH_ECSON, D115). The plain types
+    // are never decoded (REPR_PLAIN_JSON, D84).
+    const tree = parsed(() => parsePlain(text, { json5 }), invalid);
+    let patch: NonNullable<OperationRequest["patch"]> = jsonPatch ? { type: "json-patch", ops: tree } : { type: "merge-patch", doc: tree };
+    if (ecson) patch = decodedPatch(server, patch);
     try {
       // D34: the whole document is validated before the engine, so a malformed patch is 400 (HTTP_ERROR_STATUS) and
       // the engine's INVALID_PATCH means a patch that cannot be applied (422).
-      if (type === JSON_PATCH) validateJsonPatch(value);
-      else validateMergePatch(value);
+      if (patch.type === "json-patch") validateJsonPatch(patch.ops);
+      else validateMergePatch(patch.doc);
     } catch (error) {
       if (error instanceof CrudError) throw new Failure(error, 400);
       throw error;
     }
-    op.patch = type === JSON_PATCH ? { type: "json-patch", ops: value } : { type: "merge-patch", doc: value };
+    op.patch = patch;
   }
 }
 
@@ -357,7 +400,7 @@ export async function toOperationRequest(server: CrudServer, request: Request, o
       }
       op.query = filter === null ? null : { filter }; // D87: the adapter's model
     }
-    await readBody(server, request, op, filter, options.json5 ?? true);
+    await readBody(server, request, op, filter, options);
 
     if (Object.keys(params).length > 0) op.params = params;
     if (Object.keys(meta).length > 0) op.meta = meta;
