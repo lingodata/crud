@@ -13,20 +13,6 @@
         "typescript": "^7.0.2",
       },
     },
-    "packages/client-http": {
-      "name": "@crud-api/client-http",
-      "version": "0.1.0",
-      "dependencies": {
-        "@crud-api/core": "workspace:^",
-        "@crud-api/http": "workspace:^",
-      },
-      "devDependencies": {
-        "@crud-api/memory": "workspace:^",
-      },
-      "peerDependencies": {
-        "@ecson/core": "^0.1.1",
-      },
-    },
     "packages/conformance": {
       "name": "@crud-api/conformance",
       "version": "0.1.0",
@@ -100,8 +86,6 @@
     },
   },
   "packages": {
-    "@crud-api/client-http": ["@crud-api/client-http@workspace:packages/client-http"],
-
     "@crud-api/conformance": ["@crud-api/conformance@workspace:packages/conformance"],
 
     "@crud-api/core": ["@crud-api/core@workspace:packages/core"],

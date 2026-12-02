@@ -1,13 +1,15 @@
 {
   "name": "@crud-api/http",
   "version": "0.1.0",
-  "description": "HTTP Protocol adapter of the CRUD API reference implementation: a fetch handler for any CrudServer, plus the header codecs shared with HTTP clients",
+  "description": "HTTP Protocol of the CRUD API reference implementation: a fetch handler for any CrudServer, an HTTP client on top of fetch (@crud-api/http/client) and the header codecs they share",
   "keywords": [
     "crud",
     "api",
     "http",
     "rest",
     "fetch",
+    "client",
+    "ecson",
     "structured-fields",
     "lingodata"
   ],
@@ -29,6 +31,11 @@
       "types": "./dist/index.d.ts",
       "@crud-api/source": "./src/index.ts",
       "default": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client/index.d.ts",
+      "@crud-api/source": "./src/client/index.ts",
+      "default": "./dist/client/index.js"
     },
     "./headers": {
       "types": "./dist/headers.d.ts",

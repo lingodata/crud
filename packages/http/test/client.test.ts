@@ -1,12 +1,13 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { createCrudServer, isUuidHex } from "@crud-api/core";
 import type { CrudServer } from "@crud-api/core";
-import { createFetchHandler } from "@crud-api/http";
-import { decodeSpecs } from "@crud-api/http/headers";
+import { createFetchHandler } from "../src/index.ts";
+import { decodeSpecs } from "../src/headers.ts";
 import { createMemoryProvider } from "@crud-api/memory";
-import { createHttpClient } from "../src/client.ts";
-import * as root from "../src/index.ts";
+import { createHttpClient } from "../src/client/client.ts";
+import * as root from "../src/client/index.ts";
 import { conformance } from "../src/conformance.ts";
-import type { HttpClientOptions } from "../src/client.ts";
+import type { HttpClientOptions } from "../src/client/client.ts";
 import { assert, harness } from "../../../test-support/harness.ts";
 
 const { describe, test } = harness(import.meta.url);
@@ -50,6 +51,22 @@ describe("package", () => {
     assert.equal(root.createHttpClient, createHttpClient);
     assert.equal(root.conformance, conformance);
     assert.equal(conformance.spec, "@crud-api/http");
+  });
+  test("is the ./client subpath of @crud-api/http and imports no Server module (D110)", () => {
+    const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    assert.equal(manifest.exports["./client"]["@crud-api/source"], "./src/client/index.ts");
+    const importsOf = (url: URL): string[] => [...readFileSync(url, "utf8").matchAll(/^(?:import|export)\b[^;]*?from "([^"]+)";/gms)].map((m) => m[1] as string);
+    const dir = new URL("../src/client/", import.meta.url);
+    for (const file of readdirSync(dir)) {
+      for (const spec of importsOf(new URL(file, dir))) {
+        if (spec.startsWith("./")) continue;
+        assert.ok(["../headers.ts", "../conformance.ts", "@crud-api/core", "@ecson/core"].includes(spec), `client/${file} imports ${spec}`);
+      }
+    }
+    // the shared modules import nothing else of the package
+    for (const file of ["headers.ts", "conformance.ts"]) {
+      for (const spec of importsOf(new URL(`../src/${file}`, import.meta.url))) assert.ok(!spec.startsWith("."), `${file} imports ${spec}`);
+    }
   });
 });
 

@@ -1,10 +1,10 @@
 // HTTP client of the CRUD API (design 9): one method per Base operation, on top of `fetch`, speaking the HTTP Protocol
 // specification (`specs/http`). It reads and writes the header fields of HTTP section 4 with the codecs of
-// `@crud-api/http/headers` (shared with the Server adapter, D93) and never imports the Server modules.
+// `../headers.ts` (shared with the Server adapter, D93) and never imports the Server modules (D110).
 
 import { CrudError, createUuidV7, isUuidHex } from "@crud-api/core";
 import type { ProblemDetails, Resource, ResourceId, Warning } from "@crud-api/core";
-import { correlationIdOf, decodeSpecs, decodeWarnings, encodeSpecs, parseLinks } from "@crud-api/http/headers";
+import { correlationIdOf, decodeSpecs, decodeWarnings, encodeSpecs, parseLinks } from "../headers.ts";
 import { createCodec } from "@ecson/core";
 import type { Codec } from "@ecson/core";
 
