@@ -3,4 +3,6 @@ export { conformance } from "./conformance.ts";
 export { MCP_EXTENSION_ID, MCP_VERSION, createMcpTools } from "./tools.ts";
 export { INVALID_PARAMS, McpProtocolError } from "./call.ts";
 export type { CallToolResult } from "./call.ts";
-export type { JsonRpcRequest, JsonRpcResponse, JsonSchema, McpTools, McpToolsOptions, Tool, ToolAnnotations } from "./tools.ts";
+export type { JsonSchema, McpTools, McpToolsOptions, Tool, ToolAnnotations } from "./tools.ts";
+export { INTERNAL_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, SUPPORTED_VERSIONS, UNSUPPORTED_PROTOCOL_VERSION } from "./jsonrpc.ts";
+export type { Implementation, JsonRpcRequest, JsonRpcResponse } from "./jsonrpc.ts";

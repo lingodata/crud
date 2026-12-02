@@ -1,9 +1,11 @@
 // Tool definitions of the MCP Protocol adapter (MCP section 2, design 8.2): the tools a Server exposes and the
-// capability it advertises, with `callTool` (call.ts). No SDK; `handle` (Task 13) joins them later.
+// capability it advertises, with `callTool` (call.ts) and the JSON-RPC dispatcher `handle` (jsonrpc.ts). No SDK.
 import { isSlug, negotiateSpecs } from "@crud-api/core";
 import type { CrudServer } from "@crud-api/core";
 import { createCallTool } from "./call.ts";
 import type { CallToolResult, ToolTarget } from "./call.ts";
+import { createJsonRpcHandler } from "./jsonrpc.ts";
+import type { Implementation, JsonRpcResponse } from "./jsonrpc.ts";
 
 /** MCP revision this adapter targets (MCP_VERSION). */
 export const MCP_VERSION = "2026-07-28";
@@ -14,6 +16,11 @@ export const MCP_EXTENSION_ID = "dev.lingodata/crud";
 export interface McpToolsOptions {
   /** Collections that also get tools of their own, `orders.get` to `orders.delete` (MCP_COLLECTION_TOOLS). */
   collectionTools?: readonly string[];
+  /**
+   * Name and version of the server software, sent as `io.modelcontextprotocol/serverInfo` in the `_meta` of every
+   * result of `handle` (MCP `2026-07-28` per-response protocol fields, SHOULD). Omitted when not configured (D105).
+   */
+  serverInfo?: Implementation;
 }
 
 /** The part of JSON Schema 2020-12 the tools use. */
@@ -41,20 +48,6 @@ export interface Tool {
   annotations?: ToolAnnotations;
 }
 
-export interface JsonRpcRequest {
-  jsonrpc: "2.0";
-  id?: string | number | null;
-  method: string;
-  params?: Record<string, unknown>;
-}
-
-export interface JsonRpcResponse {
-  jsonrpc: "2.0";
-  id: string | number | null;
-  result?: unknown;
-  error?: { code: number; message: string; data?: unknown };
-}
-
 export interface McpTools {
   /** What the Server advertises in `server/discover` (MCP_EXTENSION_ID): the highest version of each specification. */
   capabilities(): { tools: Record<string, never>; extensions: { [MCP_EXTENSION_ID]: { specs: Record<string, string> } } };
@@ -66,8 +59,12 @@ export interface McpTools {
    * (MCP_ERROR_PROTOCOL).
    */
   callTool(name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>): Promise<CallToolResult>;
-  /** `server/discover`, `tools/list` and `tools/call`; JSON-RPC errors only for MCP errors (MCP_ERROR_PROTOCOL). */
-  handle(message: JsonRpcRequest): Promise<JsonRpcResponse>;
+  /**
+   * One parsed JSON-RPC message of MCP `2026-07-28` (a `JsonRpcRequest` when well formed): `server/discover`,
+   * `tools/list` and `tools/call`; JSON-RPC errors only for the errors JSON-RPC and MCP define (MCP_ERROR_PROTOCOL).
+   * Resolves `null` for a notification, which gets no response; never rejects (D105).
+   */
+  handle(message: unknown): Promise<JsonRpcResponse | null>;
 }
 
 // Argument schemas (MCP_ARGS_FORMATS). `query` is an UnQuery filter: a JSON object, or a string in SQL syntax.
@@ -256,14 +253,22 @@ function checkCollectionTools(collections: readonly string[], suffixes: readonly
   return unique;
 }
 
+/** `serverInfo` must be an MCP `Implementation`: `name` and `version` strings (D105). */
+function checkServerInfo(info: unknown): Implementation | undefined {
+  if (info === undefined) return undefined;
+  if (typeof info !== "object" || info === null || typeof (info as Implementation).name !== "string" || typeof (info as Implementation).version !== "string") {
+    throw new Error("serverInfo must be { name, version } with string members");
+  }
+  return { name: (info as Implementation).name, version: (info as Implementation).version };
+}
+
 /**
  * Creates the tool layer for a Server. Arguments that belong to an extension (`expand`, `ifMatch`, `view`,
  * `viewParams`, `crud.listByView`) are declared only when the Server supports that extension's specification:
  * a Base Server declares none (MCP_TOOLS, D102).
  *
  * `callTool` maps the Base only: declared extension arguments are ignored with PARAM_IGNORED and `crud.listByView`
- * fails with UNSUPPORTED (D103). `handle` is a placeholder until Task 13: it rejects with a "not implemented" error,
- * so the `McpTools` type of the contract is already complete.
+ * fails with UNSUPPORTED (D103). `handle` is the JSON-RPC dispatcher over the same tools (jsonrpc.ts, D105).
  */
 export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}): McpTools {
   const specs = server.description.specs;
@@ -271,6 +276,7 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
   const views = Object.hasOwn(specs, "views");
   const all = blueprints(features, views);
   const collections = checkCollectionTools(options.collectionTools ?? [], all.map((blueprint) => blueprint.suffix));
+  const serverInfo = checkServerInfo(options.serverInfo);
   // The tools `callTool` knows: exactly those `listTools()` returns (MCP_ERROR_PROTOCOL: any other is unknown).
   const targets = new Map<string, ToolTarget>();
   for (const blueprint of all) {
@@ -279,7 +285,8 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
     for (const collection of collections) targets.set(`${collection}.${blueprint.suffix}`, { suffix: blueprint.suffix, collection, declared });
   }
 
-  return {
+  const callTool = createCallTool(server, targets);
+  const tools = {
     capabilities() {
       // The highest version of each specification the Server supports (MCP_SPEC_RANGES, META_CRUD_SPECS).
       return { tools: {}, extensions: { [MCP_EXTENSION_ID]: { specs: negotiateSpecs(specs) } } };
@@ -292,9 +299,7 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
       }
       return tools;
     },
-    callTool: createCallTool(server, targets),
-    handle() {
-      return Promise.reject(new Error("handle is not implemented yet (Task 13)"));
-    },
-  };
+    callTool,
+  } satisfies Omit<McpTools, "handle">;
+  return { ...tools, handle: createJsonRpcHandler(tools, serverInfo) };
 }
