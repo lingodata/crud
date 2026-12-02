@@ -1,6 +1,6 @@
 // The in-memory provider: the whole provider contract of @crud-api/core over JavaScript maps, without persistence.
 // Filtering uses the UnQuery evaluator over the whole Collection (it is the oracle the design allows here), sorting
-// uses the core comparator (SORTING_NULLS, SORTING_TYPES, SORTING_SAME_TYPE).
+// uses the core comparator (SORTING_NULLS, SORTING_TYPES, SORTING_SAME_TYPE, SORTING_ARRAY_PATH).
 
 import {
   applyProjection,
@@ -13,6 +13,7 @@ import {
   isPlainObject,
   mapUnQueryError,
   setKey,
+  sortArrayPathWarnings,
   type CollectionInfo,
   type Ctx,
   type ExecCtx,
@@ -388,7 +389,11 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         const plan = p.find as FindPlan;
         let docs = [...storeOf(target, request.collection, request.key, false).docs.values()];
         if (plan.matcher !== null) docs = docs.filter(plan.matcher);
-        if (request.sort.length > 0) docs.sort(compareResources(request.sort, codecOf(ctx))); // stable: insertion order on ties
+        if (request.sort.length > 0) {
+          docs.sort(compareResources(request.sort, codecOf(ctx))); // stable: insertion order on ties
+          // SORTING_ARRAY_PATH: over every matched Resource, once for each path (D112).
+          for (const warning of sortArrayPathWarnings(docs, request.sort)) ctx.warn(warning);
+        }
         const total = docs.length;
         const end = plan.limit === null ? total : Math.min(total, plan.offset + plan.limit);
         const resources = docs.slice(plan.offset, end).map((doc) => project(doc, request));

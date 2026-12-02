@@ -183,6 +183,61 @@ describe("list", () => {
     const r = okList(await exec({ operation: "list", collection: "items", params: { fields: "-tag,-score,-n", limit: 2 } }));
     assert.deepEqual(r.resources, [{ _id: "r1" }, { _id: "r2" }]);
   });
+  describe("SORTING_ARRAY_PATH: sorting by a path through an array", () => {
+    const orders = {
+      items: [
+        { _id: "a", items: [{ price: 5 }, { price: 9 }], tags: ["x", "b"] },
+        { _id: "b", items: { price: 7 }, tags: ["a"] },
+        { _id: "c", items: [{ price: 1 }], tags: [] },
+        { _id: "d", items: [], tags: ["x", "a"] },
+      ],
+    };
+    const sorted = async (sort: string | string[], memory = {}) => {
+      const { exec } = setup({ seed: orders, memory });
+      return okList(await exec({ operation: "list", collection: "items", params: { sort } }));
+    };
+    test("an index selects the element; out of range or not an array is missing", async () => {
+      const up = await sorted("items[0].price");
+      assert.deepEqual(ids(up.resources), ["b", "d", "c", "a"]);
+      assert.deepEqual(up.meta.warnings, []);
+      assert.deepEqual(ids((await sorted(["-items[0].price"])).resources), ["a", "c", "b", "d"]);
+      assert.deepEqual(ids((await sorted("items[1].price,_id")).resources), ["b", "c", "d", "a"]);
+    });
+    test("a path that crosses an array is missing, with one SORT_ARRAY_PATH for the whole list", async () => {
+      const r = await sorted("items.price");
+      assert.deepEqual(ids(r.resources), ["a", "c", "d", "b"]); // b (7) is the only value; the others tie on missing
+      assert.deepEqual(r.meta.warnings.map((w) => ({ code: w.code, field: w.field })), [{ code: "SORT_ARRAY_PATH", field: "items.price" }]);
+      const down = await sorted("-items.price,-items.price");
+      assert.deepEqual(ids(down.resources), ["b", "a", "c", "d"]);
+      assert.deepEqual(codes(down.meta.warnings), ["SORT_ARRAY_PATH:items.price"]);
+    });
+    test("two crossing paths give two Warnings, in key order; the page does not matter", async () => {
+      const r = await sorted("tags.x,items.price", { count: false, maxLimit: 1 });
+      assert.deepEqual(ids(r.resources), ["a"]);
+      // D64: the second read that probes the next page reports them again; the operation keeps one of each (D112).
+      assert.deepEqual(codes(r.meta.warnings), ["SORT_ARRAY_PATH:tags.x", "SORT_ARRAY_PATH:items.price"]);
+      const page = setup({ seed: orders });
+      const last = okList(await page.exec({ operation: "list", collection: "items", params: { sort: "items.price", offset: 3, limit: 1 } }));
+      assert.deepEqual(ids(last.resources), ["b"]); // the only Resource of the page does not cross; the matched ones do
+      assert.deepEqual(codes(last.meta.warnings), ["SORT_ARRAY_PATH:items.price"]);
+    });
+    test("no Warning when no matched Resource crosses the array", async () => {
+      const { exec } = setup({ seed: orders });
+      const r = okList(await exec({ operation: "list", collection: "items", query: sql("_id = 'b'"), params: { sort: "items.price" } }));
+      assert.deepEqual(r.meta.warnings, []);
+    });
+    test("a path that ends at an array sorts by the whole array, without Warning", async () => {
+      const r = await sorted("tags");
+      assert.deepEqual(ids(r.resources), ["c", "b", "d", "a"]);
+      assert.deepEqual(r.meta.warnings, []);
+    });
+    test("the strict preference fails on SORT_ARRAY_PATH unless allowed", async () => {
+      const { exec } = setup({ seed: orders });
+      const request = { operation: "list" as const, collection: "items", params: { sort: "items.price" } };
+      failed(await exec({ ...request, meta: { strict: { strict: true } } }), "STRICT_WARNINGS");
+      okList(await exec({ ...request, meta: { strict: { strict: true, allow: ["SORT_ARRAY_PATH"] } } }));
+    });
+  });
   test("composite keys: default sorting by every key Field (ID_COMP_KEY_FIELDS)", async () => {
     const s = setup({ seed: {} });
     s.provider.testing.seed(

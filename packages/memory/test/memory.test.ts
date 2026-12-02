@@ -218,6 +218,25 @@ describe("find", () => {
     assert.deepEqual(ids(resourcesOf(desc)), ["t", "s", "two", "one", "m", "n"]);
   });
 
+  test("SORTING_ARRAY_PATH: indexed paths sort by the element; crossing paths are missing, one SORT_ARRAY_PATH per path", async () => {
+    const p = seeded({}, [
+      { _id: "a", items: [{ price: 5 }, { price: 9 }] },
+      { _id: "b", items: { price: 7 } },
+      { _id: "c", items: [{ price: 1 }] },
+    ]);
+    const by = (path: (string | number)[], page = offset(0)) =>
+      run(p, find("items", { sort: [{ path, direction: "asc" }, { path: ["_id"], direction: "asc" }], page }));
+    const indexed = await by(["items", 0, "price"]);
+    assert.deepEqual(ids(resourcesOf(indexed)), ["b", "c", "a"]);
+    assert.deepEqual(indexed.warnings, []);
+    const crossing = await by(["items", "price"], offset(2, 1));
+    assert.deepEqual(ids(resourcesOf(crossing)), ["b"]); // the page holds no crossing Resource; the matched ones do
+    assert.deepEqual(crossing.warnings.map((w) => [w.code, w.field]), [["SORT_ARRAY_PATH", "items.price"]]);
+    const prepareCtx = sink();
+    p.prepare(find("items", { sort: [{ path: ["items", "price"], direction: "asc" }] }), prepareCtx);
+    assert.deepEqual(prepareCtx.warnings, []); // known only once the Resources are read: reported by execute
+  });
+
   test("without sort keys, insertion order", async () => {
     const p = seeded({}, [{ _id: "z" }, { _id: "a" }]);
     assert.deepEqual(ids(resourcesOf(await run(p, find("items", { sort: [] })))), ["z", "a"]);
