@@ -590,7 +590,12 @@ describe("thrown values never escape callTool (MCP_ERROR_PROTOCOL, D104)", () =>
     assert.equal(result._meta?.[K("modifiedCount")], 0);
     failed(await call("crud.get", { collection: "orders", id: "deep" }), "NOT_FOUND");
     assert.equal((ok(await call("crud.list", { collection: "orders" })) as unknown[]).length, 3);
-    ok(await call("crud.create", { collection: "orders", resources: { _id: "deep", v: nested(998) } }));
-    assert.equal((ok(await call("crud.list", { collection: "orders" })) as unknown[]).length, 4);
+    // Checked without `ok`, whose `assert.deepEqual` recurses too deep for this tree on some runtimes.
+    const created = await call("crud.create", { collection: "orders", resources: { _id: "deep", v: nested(998) } });
+    assert.equal(created.isError, false);
+    assert.equal(created._meta?.[K("modifiedCount")], 1);
+    const list = await call("crud.list", { collection: "orders" });
+    assert.equal(list.isError, false);
+    assert.equal((list.structuredContent as unknown[]).length, 4);
   });
 });

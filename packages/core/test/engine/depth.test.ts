@@ -19,6 +19,11 @@ function deepObject(depth: number, leaf: unknown = 1): Record<string, unknown> {
 const deepResource = (id: string, depth: number, leaf?: unknown): Resource => ({ _id: id, v: deepObject(depth - 1, leaf) });
 
 const AT = RESOURCE_MAX_DEPTH;
+
+/** State unchanged, compared as JSON text: `assert.deepEqual` recurses too deep for these trees on some runtimes. */
+function sameState(s: ReturnType<typeof setup>, before: Resource[]): void {
+  assert.equal(JSON.stringify(s.snapshot()), JSON.stringify(before));
+}
 const OVER = RESOURCE_MAX_DEPTH + 1;
 
 function depthFailure(result: OperationResult): void {
@@ -72,7 +77,7 @@ describe("D108 depth of written Resources", () => {
     const before = s.snapshot();
     depthFailure(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "json-patch", ops: [{ op: "add", path: "/o/w", value: deepObject(AT - 1) }] } }));
     depthFailure(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "merge-patch", doc: { w: deepObject(AT) } } }));
-    assert.deepEqual(s.snapshot(), before);
+    sameState(s, before);
     await listable(s);
   });
   test("patchById: a patch whose value nests under a deep stored path", async () => {
@@ -88,7 +93,7 @@ describe("D108 depth of written Resources", () => {
     const s = setup({ seed: { items: [{ _id: "a", n: 1 }, deepResource("b", OVER)] } });
     const before = s.snapshot();
     depthFailure(await s.exec({ operation: "patchByQuery", collection: "items", query: sql("_id != 'none'"), patch: { type: "merge-patch", doc: { n: 5 } } }));
-    assert.deepEqual(s.snapshot(), before);
+    sameState(s, before);
   });
   test("replaceById and replaceByQuery: at the bound written, over the bound INVALID_INPUT", async () => {
     const s = setup({ seed: { items: [{ _id: "a", n: 1 }, { _id: "b", n: 2 }] } });
@@ -98,7 +103,7 @@ describe("D108 depth of written Resources", () => {
     depthFailure(await s.exec({ operation: "replaceById", collection: "items", id: "b", resource: deepResource("b", OVER) }));
     depthFailure(await s.exec({ operation: "replaceById", collection: "items", id: "new", resource: deepResource("new", OVER) }));
     depthFailure(await s.exec({ operation: "replaceByQuery", collection: "items", query: sql("_id != 'none'"), resource: { v: deepObject(AT) } }));
-    assert.deepEqual(s.snapshot(), before);
+    sameState(s, before);
   });
   test("clone: the copy after its patch is checked; nothing written on failure", async () => {
     const s = setup({ seed: { items: [deepResource("a", AT)] } });
@@ -106,7 +111,7 @@ describe("D108 depth of written Resources", () => {
     await listable(s);
     const before = s.snapshot();
     depthFailure(await s.exec({ operation: "clone", collection: "items", id: "a", newId: "c", patch: { type: "merge-patch", doc: { v: deepObject(AT - 1, { z: 1 }) } } }));
-    assert.deepEqual(s.snapshot(), before);
+    sameState(s, before);
   });
   test("patches deeper than the codec limit are INVALID_PATCH before they are applied (no stack overflow)", async () => {
     const s = setup({ seed: { items: [{ _id: "a", n: 1 }] } });
