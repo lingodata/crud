@@ -72,6 +72,19 @@ export function readRequestMeta(meta: Record<string, unknown>): NonNullable<Oper
 }
 
 /**
+ * The `traceparent` of the Server's own span for a Correlation ID the engine generated: version `00`, the Correlation
+ * ID as the trace-id, a random parent-id and no trace flags (MCP_META_TRACEPARENT, W3C Trace Context; S40).
+ */
+export function ownTraceparent(correlationId: string): string | undefined {
+  const traceId = correlationId.replace(/-/g, "").toLowerCase();
+  if (!/^[0-9a-f]{32}$/.test(traceId) || /^0+$/.test(traceId)) return undefined;
+  const span = new Uint8Array(8);
+  do crypto.getRandomValues(span);
+  while (span.every((byte) => byte === 0));
+  return `00-${traceId}-${Array.from(span, (byte) => byte.toString(16).padStart(2, "0")).join("")}-00`;
+}
+
+/**
  * Result `_meta` (MCP_META_KEYS, MCP_ERROR_META): `specs`, the counts, `upserted` when the engine reports it, the
  * Warnings when there are any (the failing Warnings of STRICT_WARNINGS are never among them, MCP_STRICT_WARNINGS:
  * the engine keeps them in the error data), `nextCursor` when it is a string, and the request's `traceparent` when it

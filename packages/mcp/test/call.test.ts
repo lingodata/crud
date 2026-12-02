@@ -478,7 +478,9 @@ describe("request _meta (MCP_META_KEYS, MCP_META_TRACEPARENT)", () => {
       const result = await call("crud.get", { collection: "orders", id: "r1" }, { traceparent });
       ok(result);
       assert.equal(seen()?.meta, undefined, String(traceparent));
-      assert.ok(!("traceparent" in (result._meta ?? {})), String(traceparent));
+      // Not echoed: the result carries the Server's own, with the Correlation ID the engine generated (S40).
+      assert.notEqual(result._meta?.traceparent, traceparent, String(traceparent));
+      assert.match(String(result._meta?.traceparent), /^00-[0-9a-f]{32}-[0-9a-f]{16}-00$/, String(traceparent));
     }
   });
 });
@@ -508,7 +510,9 @@ describe("tool execution errors (MCP_ERROR_TOOL_RESULT, MCP_ERROR_META)", () => 
     const tools = createMcpTools({ ...server, execute });
     const result = await tools.callTool("crud.patch", { collection: "orders", query: { status: "paid" }, patch: { n: 0 }, patchFormat: "merge-patch" });
     failed(result, "INTERNAL");
-    assert.deepEqual(result._meta, { [K("specs")]: { base: "0.2.0" }, [K("matchedCount")]: 3, [K("modifiedCount")]: 2, [K("warnings")]: [warning] });
+    const { traceparent, ...meta } = result._meta ?? {};
+    assert.deepEqual(meta, { [K("specs")]: { base: "0.2.0" }, [K("matchedCount")]: 3, [K("modifiedCount")]: 2, [K("warnings")]: [warning] });
+    assert.match(String(traceparent), new RegExp(`^00-${CORRELATION.replace(/-/g, "")}-[0-9a-f]{16}-00$`)); // S40
   });
 
   test("an argument error carries the Metadata too: specs, Modified Count of writes, traceparent, Warnings found so far", async () => {

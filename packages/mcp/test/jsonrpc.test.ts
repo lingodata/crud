@@ -101,7 +101,9 @@ describe("tools/call", () => {
     const params = { name: "crud.get", arguments: { collection: "orders", id: "r1" } };
     const result = await resultOf(mcp.handle(request("tools/call", params)));
     const direct = await mcp.callTool("crud.get", params.arguments, META);
-    assert.deepEqual(result, { resultType: "complete", ...direct });
+    // The Server's own traceparent has a random parent-id on each call (S40).
+    const withoutTrace = (value: Record<string, unknown>) => ({ ...value, _meta: { ...(value._meta as object), traceparent: undefined } });
+    assert.deepEqual(withoutTrace(result), withoutTrace({ resultType: "complete", ...direct }));
     assert.equal(Object.keys(result)[0], "resultType");
   });
 

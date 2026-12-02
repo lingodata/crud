@@ -42,7 +42,10 @@ text: >
   This specification is an MCP extension with the identifier
   `dev.lingodata/crud`. Servers MUST advertise it in the `extensions`
   field of their capabilities (`server/discover`), with the specifications
-  they implement as settings (Base `META_CRUD_SPECS`).
+  they implement as settings (Base `META_CRUD_SPECS`). Clients MAY declare
+  it in their capabilities, with `{}`. Servers MUST NOT require it: the
+  tools and the `_meta` keys of this specification work the same for
+  every MCP client, as the core protocol already carries them.
 ```
 
 :::tip[Example]

@@ -70,7 +70,7 @@ text: >
 ```
 
 :::note
-MCP has no content negotiation of the Resource Representation: arguments are read as ECSON, and results are sent in ECSON (Base `META_RES_FALLBACK`). ECSON is valid JSON, so MCP clients that do not know ECSON can read results, and they see typed values as small objects, such as `{ "$date": "2026-11-06T12:00:00.000Z" }`.
+MCP has no content negotiation of the Resource Representation: arguments are read as ECSON, and results are sent as Base `META_RES_FALLBACK` chooses, in ECSON when the Server supports it. ECSON is valid JSON, so MCP clients that do not know ECSON can read results, and they see typed values as small objects, such as `{ "$date": "2026-11-06T12:00:00.000Z" }`.
 :::
 
 ```yaml rule
@@ -112,8 +112,10 @@ text: >
   the Resource for `crud.get`, an array of Resources (or of rows, for
   aggregated Views) for `crud.list` and `crud.listByView`, the written
   Resources for writes with the `representation` preference, and `null`
-  otherwise. `content` SHOULD include a text item with the same value
-  serialized as ECSON.
+  otherwise. Values MUST be in the Resource Representation that Base
+  `META_RES_FALLBACK` chooses: ECSON when the Server supports it, their
+  plain JSON form otherwise. `content` SHOULD include a text item with the
+  same value serialized in that Representation.
 ```
 
 :::tip[Example]

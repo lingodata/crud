@@ -5,7 +5,7 @@ import { CrudError, DEPTH_LIMIT, exceedsDepth, negotiateSpecs, toProblemDetails,
 import type { CrudServer, OperationName, OperationRequest, OperationResult, ResultMeta, Warning } from "@crud-api/core";
 import { EcsonError } from "@ecson/core";
 import type { JsonValue } from "@ecson/core";
-import { correlationIdOf, isObject, readRequestMeta, resultMeta } from "./meta.ts";
+import { correlationIdOf, isObject, ownTraceparent, readRequestMeta, resultMeta } from "./meta.ts";
 
 /** JSON-RPC `Invalid params`: the code MCP uses for an unknown tool and a malformed request. */
 export const INVALID_PARAMS = -32602;
@@ -249,7 +249,7 @@ function failure(server: CrudServer, error: CrudError, meta: Record<string, unkn
 }
 
 function toResult(server: CrudServer, result: OperationResult, traceparent: string | undefined): CallToolResult {
-  const meta = resultMeta(result.meta, traceparent);
+  const meta = resultMeta(result.meta, traceparent ?? ownTraceparent(result.meta.correlationId));
   if (!result.ok) return failure(server, result.error, meta);
   // MCP_RESULT_STRUCTURED: no envelope; the Resource, the list, the written list or null.
   const { tree, text } = serialized(server, result.resources, result.meta.representation);
@@ -265,7 +265,8 @@ export function createCallTool(server: CrudServer, targets: ReadonlyMap<string, 
     if (args !== undefined && !isObject(args)) throw new McpProtocolError(INVALID_PARAMS, "the arguments of tools/call must be an object");
     if (meta !== undefined && !isObject(meta)) throw new McpProtocolError(INVALID_PARAMS, "the _meta of tools/call must be an object");
     const requestMeta = meta ?? {};
-    // MCP_META_TRACEPARENT: a valid `traceparent` is echoed, also when the call fails before the engine runs (D103).
+    // MCP_META_TRACEPARENT: a valid `traceparent` is echoed, also when the call fails before the engine runs (D103);
+    // without one, a result of the engine carries the Server's own, with the Correlation ID it generated (S40).
     const traceparent = correlationIdOf(requestMeta.traceparent) === undefined ? undefined : (requestMeta.traceparent as string).trim();
     const warnings: Warning[] = [];
     let result: OperationResult | undefined;
@@ -286,7 +287,7 @@ export function createCallTool(server: CrudServer, targets: ReadonlyMap<string, 
       const crudError = error instanceof CrudError ? error : new CrudError("INTERNAL", INTERNAL_DETAIL);
       if (result !== undefined) {
         // The engine ran (a write may have committed): its Metadata is the truth (MCP_ERROR_META).
-        return failure(server, crudError, resultMeta(result.meta, traceparent));
+        return failure(server, crudError, resultMeta(result.meta, traceparent ?? ownTraceparent(result.meta.correlationId)));
       }
       // The call failed before the engine ran: the Metadata a failed operation of this tool would carry
       // (MCP_ERROR_META), with the versions the Server answers without requirements, as HTTP early failures do (D103).

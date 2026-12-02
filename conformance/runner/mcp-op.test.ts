@@ -74,7 +74,7 @@ describe("mcp op", () => {
   });
 
   test("a _meta key expected null must be absent", async () => {
-    await run(getA, okResult(described, { _meta: { traceparent: null, "dev.lingodata/crud.nextCursor": null } }));
+    await run(getA, okResult(described, { _meta: { "dev.lingodata/crud.upserted": null, "dev.lingodata/crud.nextCursor": null } }));
     await mismatch(run(getA, okResult(described, { _meta: { "dev.lingodata/crud.specs": null } })), /_meta.dev.lingodata\/crud.specs: expected no key/);
   });
 
