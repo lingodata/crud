@@ -13,6 +13,17 @@ export interface Warning {
   [member: string]: unknown;
 }
 
+/** WARN_MEMBER_NAMES: lowercase ASCII letters, digits, `_` and `-`, starting with a letter (keys of RFC 9651 too). */
+const MEMBER_NAME = /^[a-z][a-z0-9_-]*$/;
+
+/**
+ * True when `name` may name a Warning member other than `code` and `message` (WARN_MEMBER_NAMES), in every Protocol
+ * under the same name. Servers leave out members with other names and Clients ignore them (D114).
+ */
+export function isWarningMemberName(name: string): boolean {
+  return MEMBER_NAME.test(name);
+}
+
 /** The Base Warning codes (table of section 3.4.5). */
 export const BASE_WARNING_CODES: ReadonlySet<string> = new Set([
   "PARAM_IGNORED",
@@ -126,7 +137,8 @@ export function allows(preference: StrictPreference, code: string): boolean {
 /**
  * Collects the Warnings of one operation. A code the server does not know, a missing message or a missing member
  * required by the Base table is a programming error of the component that reported it (WARN_STANDARD_CODES,
- * WARN_CUSTOM_CODES), so it throws instead of reaching the Client.
+ * WARN_CUSTOM_CODES), so it throws instead of reaching the Client. A member whose name does not follow
+ * WARN_MEMBER_NAMES (`docUrl`, `Doc`, `1x`) is left out of the collected copy, so no Protocol ever sends it (D114).
  */
 export class WarningSink {
   readonly #registry: CodeRegistry;
@@ -146,7 +158,9 @@ export class WarningSink {
     for (const member of REQUIRED_MEMBERS[warning.code] ?? []) {
       if (typeof warning[member] !== "string") throw new TypeError(`Warning ${warning.code} needs the member ${member} (WARN_STANDARD_CODES)`);
     }
-    this.#list.push({ ...warning });
+    const collected: Warning = { code: warning.code, message: warning.message };
+    for (const [name, value] of Object.entries(warning)) if (isWarningMemberName(name)) collected[name] = value;
+    this.#list.push(collected);
   }
 
   get list(): readonly Warning[] {

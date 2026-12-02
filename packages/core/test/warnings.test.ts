@@ -1,7 +1,7 @@
 import { assert, harness } from "../../../test-support/harness.ts";
 
 const { describe, test } = harness(import.meta.url);
-import { allows, CodeRegistry, strictPolicy, WarningSink, type Warning } from "../src/warnings.ts";
+import { allows, CodeRegistry, isWarningMemberName, strictPolicy, WarningSink, type Warning } from "../src/warnings.ts";
 
 const w = (code: string, extra: Partial<Warning> = {}): Warning => ({ code, message: code, ...extra });
 
@@ -75,5 +75,32 @@ describe("WarningSink (WARN_STANDARD_CODES)", () => {
     sink.warn(w("TYPE_DOWNGRADED", { field: "a" }));
     sink.truncate(size);
     assert.deepEqual(sink.list.map((x) => x.code), ["DEPRECATED"]);
+  });
+});
+
+describe("Warning member names (WARN_MEMBER_NAMES, D114)", () => {
+  test("isWarningMemberName: lowercase ASCII letters, digits, _ and -, starting with a letter", () => {
+    for (const name of ["parameter", "field", "id", "error", "doc_url", "retry-after", "a", "x1", "a-_9"]) assert.equal(isWarningMemberName(name), true, name);
+    for (const name of ["docUrl", "Doc", "1x", "_x", "-x", "", "doc.url", "*x", "doc url", "café", "x\n", "DOC"]) assert.equal(isWarningMemberName(name), false, name);
+  });
+
+  test("the sink keeps the members with valid names, in their order, and leaves out the others", () => {
+    const sink = new WarningSink(new CodeRegistry());
+    sink.warn({ code: "acme.DOC", message: "see the docs", docUrl: "u1", Doc: "u2", "1x": "u3", doc_url: "u4", "retry-after": 30 });
+    assert.deepEqual(sink.list, [{ code: "acme.DOC", message: "see the docs", doc_url: "u4", "retry-after": 30 }]);
+    assert.deepEqual(Object.keys(sink.list[0]!), ["code", "message", "doc_url", "retry-after"]);
+  });
+
+  test("the Warning reported is not changed, and values are not restricted", () => {
+    const sink = new WarningSink(new CodeRegistry());
+    const reported: Warning = { code: "DEPRECATED", message: "m", parameter: "skip", docUrl: "u", range: { from: 1 } };
+    sink.warn(reported);
+    assert.deepEqual(reported, { code: "DEPRECATED", message: "m", parameter: "skip", docUrl: "u", range: { from: 1 } });
+    assert.deepEqual(sink.list, [{ code: "DEPRECATED", message: "m", parameter: "skip", range: { from: 1 } }]);
+  });
+
+  test("a required member is still checked by its name (WARN_STANDARD_CODES)", () => {
+    const sink = new WarningSink(new CodeRegistry());
+    assert.throws(() => sink.warn(w("FIELD_IGNORED", { Field: "a" })), /field/);
   });
 });

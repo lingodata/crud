@@ -53,6 +53,36 @@ describe("get", () => {
     assert.deepEqual(codes(r.meta.warnings), ["X_READ"]);
     failed(await exec({ operation: "get", collection: "items", id: "a", meta: { strict: { strict: true } } }), "STRICT_WARNINGS");
   });
+  test("WARN_MEMBER_NAMES (D114): Warnings of the adapter, an extension and the provider keep only valid member names", async () => {
+    const members = { docUrl: "u1", Doc: "u2", "1x": "u3", doc_url: "u4", "retry-after": "30" };
+    const ext: Extension = {
+      name: "x",
+      spec: "x",
+      versions: ["0.1.0"],
+      warningCodes: ["X_READ"],
+      afterRead: ({ resources }, ctx) => {
+        ctx.warn({ code: "X_READ", message: "read", ...members });
+        return resources;
+      },
+    };
+    const { provider } = setup({ seed });
+    const io = { ...provider, prepare: ((request, ctx) => {
+      ctx.warn({ code: "acme.PROVIDER", message: "from the provider", ...members });
+      return provider.prepare(request, ctx);
+    }) as typeof provider.prepare };
+    const { exec } = setup({ seed, server: { provider: io, extensions: [ext] } });
+    const adapter = { code: "acme.ADAPTER", message: "from the adapter", ...members };
+    const valid = { doc_url: "u4", "retry-after": "30" };
+    const r = ok(await exec({ operation: "get", collection: "items", id: "a", warnings: [adapter] }));
+    assert.deepEqual(r.meta.warnings, [
+      { code: "acme.ADAPTER", message: "from the adapter", ...valid },
+      { code: "acme.PROVIDER", message: "from the provider", ...valid },
+      { code: "X_READ", message: "read", ...valid },
+    ]);
+    // The failing Warnings of STRICT_WARNINGS are the collected ones too.
+    const s = failed(await exec({ operation: "get", collection: "items", id: "a", warnings: [adapter], meta: { strict: { strict: true } } }), "STRICT_WARNINGS");
+    assert.deepEqual(s.error.data.warnings, [{ code: "acme.ADAPTER", message: "from the adapter", ...valid }]);
+  });
   test("REPR_NO_CONVERSION: values are returned as stored, host values untouched", async () => {
     const when = new Date(Date.UTC(2025, 0, 1));
     const { exec } = setup({ seed: { items: [{ _id: "d", when, big: 12n, tags: new Set(["a"]) }] } });
