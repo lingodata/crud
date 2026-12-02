@@ -1,0 +1,144 @@
+import { ConformanceMismatch } from "@crud-api/conformance";
+import type { VectorCase, VectorFile } from "@crud-api/conformance";
+import { assert, harness } from "../../test-support/harness.ts";
+import { checkToolResult, compareMeta, mcpOps } from "./ops/mcp.ts";
+
+const { describe, test } = harness(import.meta.url);
+
+const file: VectorFile = { format: 1, spec: "@crud-api/mcp", specVersion: "0.2.0", title: "t", cases: [] };
+const fixtures = { orders: [{ type: "object", value: { _id: "a", n: 1, at: { type: "date", value: "2026-11-06T12:00:00.000Z" } } }] };
+/** Runs a case whose `expect` is `{ response }`, unless `extra` gives its own `expect`. */
+const run = (input: unknown, response: unknown, extra: Partial<VectorCase> = {}): Promise<void> =>
+  (mcpOps.mcp!.runCase as (c: VectorCase, f: VectorFile) => Promise<void>)({ name: "c", rule: "R", op: "mcp", input, fixtures, expect: { response }, ...extra } as VectorCase, file);
+
+const META = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} };
+const call = (name: string, args: unknown, meta: Record<string, unknown> = {}, id: number | string = 1) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args, _meta: { ...META, ...meta } } });
+const getA = call("crud.get", { collection: "orders", id: "a" });
+const getZ = call("crud.get", { collection: "orders", id: "zz" });
+const any = { type: "match", kind: "any" };
+const okResult = (structuredContent: unknown, more: Record<string, unknown> = {}) => ({ jsonrpc: "2.0", id: 1, result: { resultType: "complete", isError: false, structuredContent, ...more } });
+const described = { type: "object", value: { _id: "a", n: 1, at: { type: "date", value: "2026-11-06T12:00:00.000Z" } } };
+
+async function mismatch(promise: Promise<void>, pattern: RegExp): Promise<void> {
+  await assert.rejects(promise, (error: unknown) => error instanceof ConformanceMismatch && pattern.test(error.message));
+}
+
+describe("mcp op", () => {
+  test("a matching case passes", async () => {
+    await run(getA, okResult(described, { _meta: { "dev.lingodata/crud.specs": { base: "0.2.0" } } }));
+  });
+
+  test("structuredContent of a success is compared as a described host value after ECSON decoding", async () => {
+    await mismatch(run(getA, okResult({ type: "object", value: { _id: "a", n: 1, at: "2026-11-06T12:00:00.000Z" } })), /structuredContent/);
+    await mismatch(run(getA, okResult({ type: "object", value: { _id: "a", n: 1 } })), /structuredContent/);
+  });
+
+  test("the id and jsonrpc", async () => {
+    await mismatch(run(getA, { ...okResult(described), id: 2 }), /id/);
+    await mismatch(run(getA, { ...okResult(described), jsonrpc: "1.0" }), /jsonrpc/);
+  });
+
+  test("result members are a subset, but every listed one must be present, even with a matcher", async () => {
+    await run(getA, { jsonrpc: "2.0", id: 1, result: { isError: false } });
+    await mismatch(run(getA, { jsonrpc: "2.0", id: 1, result: { isError: false, ttlMs: any } }), /result.ttlMs: .*no member/);
+    await mismatch(run(getA, { jsonrpc: "2.0", id: 1, result: { isError: true } }), /result.isError/);
+  });
+
+  test("an error response where a result is expected, and the reverse", async () => {
+    await mismatch(run(call("crud.nope", {}), okResult(null)), /expected a result/);
+    await mismatch(run(getA, { jsonrpc: "2.0", id: 1, error: { code: -32602 } }), /expected an error/);
+  });
+
+  test("error members are a subset with presence", async () => {
+    await run(call("crud.nope", {}), { jsonrpc: "2.0", id: 1, error: { code: -32602 } });
+    await mismatch(run(call("crud.nope", {}), { jsonrpc: "2.0", id: 1, error: { code: -32601 } }), /error.code/);
+    await mismatch(run(call("crud.nope", {}), { jsonrpc: "2.0", id: 1, error: { code: -32602, data: any } }), /error.data: .*no member/);
+  });
+
+  test("an error tool result: Problem Details members as a subset with presence, never a status member", async () => {
+    const want = (structuredContent: unknown) => ({ jsonrpc: "2.0", id: 1, result: { isError: true, structuredContent } });
+    await run(getZ, want({ code: "NOT_FOUND", type: "about:blank" }));
+    await mismatch(run(getZ, want({ code: "INVALID_INPUT" })), /structuredContent.code/);
+    await mismatch(run(getZ, want({ code: "NOT_FOUND", nope: any })), /structuredContent.nope: .*no member/);
+  });
+
+  test("content text items are compared after JSON.parse", async () => {
+    await run(getA, okResult(described, { content: [{ type: "text", text: { _id: "a", n: 1, at: { $date: "2026-11-06T12:00:00.000Z" } } }] }));
+    await mismatch(run(getA, okResult(described, { content: [{ type: "text", text: { _id: "a", n: 1, at: "2026-11-06T12:00:00.000Z" } }] })), /content\[0\].text/);
+    await mismatch(run(getA, okResult(described, { content: [] })), /content/);
+  });
+
+  test("_meta keys are a subset with presence", async () => {
+    await mismatch(run(getA, okResult(described, { _meta: { "dev.lingodata/crud.matchedCount": any } })), /_meta.dev.lingodata\/crud.matchedCount: .*no member/);
+    await mismatch(run(getA, okResult(described, { _meta: { "dev.lingodata/crud.specs": { base: "0.1.0" } } })), /_meta.dev.lingodata\/crud.specs/);
+  });
+
+  test("a _meta key expected null must be absent", async () => {
+    await run(getA, okResult(described, { _meta: { traceparent: null, "dev.lingodata/crud.nextCursor": null } }));
+    await mismatch(run(getA, okResult(described, { _meta: { "dev.lingodata/crud.specs": null } })), /_meta.dev.lingodata\/crud.specs: expected no key/);
+  });
+
+  test("_meta warnings: compared like meta.warnings, omitted means none", async () => {
+    const unknown = call("crud.get", { collection: "orders", id: "a", bogus: 1 });
+    await run(unknown, okResult(described, { _meta: { "dev.lingodata/crud.warnings": [{ code: "PARAM_IGNORED", parameter: "bogus" }] } }));
+    await mismatch(run(unknown, okResult(described)), /warnings/);
+    await mismatch(run(unknown, okResult(described, { _meta: { "dev.lingodata/crud.warnings": [{ code: "PARAM_IGNORED", parameter: "x" }] } })), /warnings/);
+    await mismatch(run(getA, okResult(described, { _meta: { "dev.lingodata/crud.warnings": [{ code: "PARAM_IGNORED" }] } })), /warnings/);
+  });
+
+  test("tools are compared in order, each as a subset of members with presence", async () => {
+    const list = { jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: META } };
+    const tools = ["get", "list", "create", "clone", "patch", "replace", "delete"].map((s) => ({ name: `crud.${s}` }));
+    await run(list, { jsonrpc: "2.0", id: 1, result: { tools } });
+    await mismatch(run(list, { jsonrpc: "2.0", id: 1, result: { tools: tools.slice(1) } }), /result.tools/);
+    await mismatch(run(list, { jsonrpc: "2.0", id: 1, result: { tools: [{ name: "crud.get", annotations: { readOnlyHint: false } }, ...tools.slice(1)] } }), /result.tools\[0\].annotations/);
+    await mismatch(run(list, { jsonrpc: "2.0", id: 1, result: { tools: [{ name: "crud.get", outputSchema: any }, ...tools.slice(1)] } }), /result.tools\[0\].outputSchema: .*no member/);
+  });
+
+  test("a notification: response null means no response", async () => {
+    const note = { jsonrpc: "2.0", method: "tools/call", params: { _meta: META, name: "crud.delete", arguments: { collection: "orders", id: "a" } } };
+    await run(note, null);
+    await run(note, null, { expect: { response: null, state: fixtures } } as Partial<VectorCase>);
+    await mismatch(run(getA, null), /expected no response/);
+    await mismatch(run(note, okResult(null)), /expected a response/);
+  });
+
+  test("options.mcp reaches createMcpTools", async () => {
+    const tool = call("orders.get", { id: "a" });
+    await run(tool, okResult(described), { options: { mcp: { collectionTools: ["orders"] } } });
+    await mismatch(run(tool, okResult(described)), /expected a result/);
+  });
+
+  test("state", async () => {
+    const del = call("crud.delete", { collection: "orders", id: "a" });
+    await run(del, null, { expect: { response: okResult(null), state: { orders: [] } } } as Partial<VectorCase>);
+    await mismatch(run(del, null, { expect: { response: okResult(null), state: fixtures } } as Partial<VectorCase>), /expect.state/);
+  });
+
+  test("tool result invariants: one text item holding structuredContent, Problem Details without status", () => {
+    const text = (value: unknown) => [{ type: "text", text: JSON.stringify(value) }];
+    checkToolResult({ isError: false, structuredContent: { a: 1 }, content: text({ a: 1 }) });
+    const fails = (result: Record<string, unknown>, pattern: RegExp) => assert.throws(() => checkToolResult(result), (error: unknown) => error instanceof ConformanceMismatch && pattern.test(error.message));
+    fails({ isError: false, structuredContent: { a: 1 }, content: text({ a: 2 }) }, /does not hold structuredContent/);
+    fails({ isError: false, content: text(null) }, /does not hold structuredContent/);
+    fails({ isError: false, structuredContent: 1, content: [...text(1), ...text(1)] }, /one text item/);
+    fails({ isError: false, structuredContent: 1, content: [{ type: "text", text: "{" }] }, /not JSON/);
+    fails({ isError: "no", structuredContent: 1, content: text(1) }, /isError/);
+    fails({ isError: true, structuredContent: { code: "NOT_FOUND", status: 404 }, content: text({ code: "NOT_FOUND", status: 404 }) }, /no status member/);
+    fails({ isError: true, structuredContent: { title: "x" }, content: text({ title: "x" }) }, /string code/);
+  });
+
+  test("every Warning in _meta carries a string message", () => {
+    const meta = (warning: unknown) => ({ "dev.lingodata/crud.warnings": [warning] });
+    compareMeta(meta({ code: "PARAM_IGNORED", message: "m" }), meta({ code: "PARAM_IGNORED" }));
+    assert.throws(() => compareMeta(meta({ code: "PARAM_IGNORED" }), meta({ code: "PARAM_IGNORED" })), (error: unknown) => error instanceof ConformanceMismatch && /without string code and message/.test(error.message));
+    compareMeta({ "dev.lingodata/crud.warnings": [] }, undefined);
+  });
+
+  test("an invalid case is an Error, not a pass", async () => {
+    await assert.rejects(run(getA, null, { expect: { state: {} } } as Partial<VectorCase>), /expect must be/);
+    await assert.rejects(run(getA, undefined, { expect: undefined, error: { rule: "R", code: "X" } } as Partial<VectorCase>), /never error/);
+    await assert.rejects(run(getZ, { jsonrpc: "2.0", id: 1, result: { isError: true, structuredContent: "NOT_FOUND" } }), /object of members/);
+    await assert.rejects(run(getA, { jsonrpc: "2.0", id: 1, result: {}, extra: 1 }), /unknown member/);
+  });
+});

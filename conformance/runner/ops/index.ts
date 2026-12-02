@@ -5,6 +5,7 @@ import { fieldListOps } from "./field-lists.ts";
 import { httpHeaderOps } from "./http-headers.ts";
 import { httpOps } from "./http.ts";
 import { idOps } from "./ids.ts";
+import { mcpOps } from "./mcp.ts";
 import { negotiationOps } from "./negotiation.ts";
 import { paginationOps } from "./pagination.ts";
 import { patchOps } from "./patch.ts";
@@ -27,4 +28,5 @@ export const ops: Record<string, OperationHandler> = {
   ...executeOps,
   ...httpHeaderOps,
   ...httpOps,
+  ...mcpOps,
 };
