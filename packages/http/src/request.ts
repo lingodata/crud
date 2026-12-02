@@ -247,6 +247,8 @@ function parsed(parse: () => unknown, invalid: (message: string) => Failure): un
 
 async function readBody(server: CrudServer, request: Request, op: OperationRequest, filter: Filter | null, json5: boolean): Promise<void> {
   const method = request.method;
+  // GET and DELETE: a body has no meaning (RFC 9110 sections 9.3.1 and 9.3.5) and is not read, not even consumed (D95).
+  if (method !== "QUERY" && !RESOURCE_BODIES.has(op.operation) && !PATCH_BODIES.has(op.operation)) return;
   const bytes = request.body === null ? new Uint8Array() : new Uint8Array(await request.arrayBuffer());
   const type = mediaType(request.headers);
 
@@ -301,7 +303,6 @@ async function readBody(server: CrudServer, request: Request, op: OperationReque
     }
     op.patch = type === JSON_PATCH ? { type: "json-patch", ops: value } : { type: "merge-patch", doc: value };
   }
-  // GET and DELETE: a body has no meaning (RFC 9110 sections 9.3.1 and 9.3.5) and is not read.
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

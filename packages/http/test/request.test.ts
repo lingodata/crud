@@ -385,9 +385,13 @@ describe("toOperationRequest: bodies (HTTP_CONTENT_TYPE, HTTP_PLAIN_JSON, HTTP_J
     await fails(map("POST", "/orders/a/clone", { headers: JSON_HEADERS, body: "{}" }), 415, "NEGOTIATION");
   });
 
-  test("bodies of GET and DELETE are not read", async () => {
-    const op = await operation(map("DELETE", "/orders/a", { headers: { "content-type": "text/plain" }, body: "whatever" }));
-    assert.equal(op.operation, "deleteById");
+  test("bodies of DELETE are not read (GET cannot carry one in fetch): the body stays unused", async () => {
+    for (const target of ["/orders/a", "/orders?@q={}"]) {
+      const request = new Request(`http://api.test${target}`, { method: "DELETE", headers: { "content-type": "text/plain" }, body: "whatever" });
+      const mapping = await toOperationRequest(server, request);
+      assert.equal(mapping.kind, "operation", target);
+      assert.equal(request.bodyUsed, false, target);
+    }
   });
 
   test("QUERY bodies: UnQuery JSON and SQL, combined with the query string by and (HTTP_QUERY_METHOD)", async () => {
