@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vectorFiles } from "@crud-api/conformance";
@@ -95,6 +96,30 @@ describe("bundle-vectors", () => {
     try {
       assert.throws(() => renderBundle(loadVectorFiles(root)), /bad\.json/);
       assert.throws(() => bundleOutput(root), /bad\.json/);
+    } finally {
+      rmSync(root, { recursive: true });
+    }
+  });
+
+  test("the command line entry checks and writes (it must never silently do nothing)", () => {
+    const script = join(repoRoot, "scripts", "bundle-vectors.ts");
+    const run = (root: string, ...args: string[]) =>
+      spawnSync("node", ["--conditions=@crud-api/source", script, ...args, "--root", root], { encoding: "utf8" });
+    const root = makeRoot({ "a.json": vector("one") });
+    try {
+      const missing = run(root, "--check");
+      assert.equal(missing.status, 1, missing.stderr);
+      assert.match(missing.stderr, /is stale/);
+      const written = run(root);
+      assert.equal(written.status, 0, written.stderr);
+      assert.match(written.stdout, /Bundled 1 vector files/);
+      const fresh = run(root, "--check");
+      assert.equal(fresh.status, 0, fresh.stderr);
+      assert.match(fresh.stdout, /is up to date/);
+      writeFileSync(join(root, "conformance", "vectors", "a.json"), JSON.stringify(vector("changed")));
+      const stale = run(root, "--check");
+      assert.equal(stale.status, 1, "a stale bundle must fail the check");
+      assert.match(stale.stderr, /is stale/);
     } finally {
       rmSync(root, { recursive: true });
     }

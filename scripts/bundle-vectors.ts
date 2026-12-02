@@ -11,6 +11,7 @@
 // JSON.parse (and the vectors, errors.json) mean a plain member.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { loadVectorFiles, repoRoot, type LoadedVectorFile } from "../conformance/runner/vectors.ts";
 
 /** Path of the generated module under a repository root. */
@@ -50,15 +51,27 @@ export function checkBundle(root: string = repoRoot): boolean {
   return existsSync(target) && readFileSync(target, "utf8") === bundleOutput(root);
 }
 
-if (import.meta.main) {
-  if (process.argv.includes("--check")) {
-    if (!checkBundle()) {
-      console.error("packages/conformance/src/vectors.generated.ts is stale: run `bun run vectors` and commit the result.");
-      process.exit(1);
+/**
+ * Command line entry. `--root <dir>` works on another repository layout (tests). Returns the exit code.
+ */
+export function main(argv: readonly string[]): number {
+  const at = argv.indexOf("--root");
+  const root = at >= 0 && argv[at + 1] !== undefined ? (argv[at + 1] as string) : repoRoot;
+  const where = "packages/conformance/src/vectors.generated.ts";
+  if (argv.includes("--check")) {
+    if (!checkBundle(root)) {
+      console.error(`${where} is stale: run \`bun run vectors\` and commit the result.`);
+      return 1;
     }
-    console.log("packages/conformance/src/vectors.generated.ts is up to date.");
-  } else {
-    writeBundle();
-    console.log(`Bundled ${loadVectorFiles(repoRoot).length} vector files into packages/conformance/src/vectors.generated.ts.`);
+    console.log(`${where} is up to date.`);
+    return 0;
   }
+  writeBundle(root);
+  console.log(`Bundled ${loadVectorFiles(root).length} vector files into ${where}.`);
+  return 0;
 }
+
+// `import.meta.main` does not exist before Node 24.2 (`bun run` may put an older Node first on PATH), and a check
+// that silently does nothing is worse than none: fall back to comparing the module URL with the entry point.
+const isEntry = import.meta.main ?? (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href);
+if (isEntry) process.exit(main(process.argv.slice(2)));
