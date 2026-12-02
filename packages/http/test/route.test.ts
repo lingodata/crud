@@ -68,11 +68,11 @@ describe("routeOf: methods (HTTP_ERROR_STATUS)", () => {
     assert.equal(collection.status, 405);
     assert.equal(collection.error.code, "UNSUPPORTED");
     assert.equal(collection.error.rule, "HTTP_ERROR_STATUS");
-    assert.deepEqual(collection.allow, ["GET", "QUERY", "POST", "PATCH", "PUT", "DELETE"]);
+    assert.deepEqual(collection.allow, ["GET", "HEAD", "QUERY", "POST", "PATCH", "PUT", "DELETE"]);
 
     const resource = failure("POST", "/orders/abc");
     assert.equal(resource.status, 405);
-    assert.deepEqual(resource.allow, ["GET", "PATCH", "PUT", "DELETE"]);
+    assert.deepEqual(resource.allow, ["GET", "HEAD", "PATCH", "PUT", "DELETE"]);
 
     const clone = failure("GET", "/orders/abc/clone");
     assert.equal(clone.status, 405);
@@ -82,13 +82,13 @@ describe("routeOf: methods (HTTP_ERROR_STATUS)", () => {
   test("QUERY on /:collection/:id is 405 (controller decision 2)", () => {
     const result = failure("QUERY", "/orders/abc");
     assert.equal(result.status, 405);
-    assert.deepEqual(result.allow, ["GET", "PATCH", "PUT", "DELETE"]);
+    assert.deepEqual(result.allow, ["GET", "HEAD", "PATCH", "PUT", "DELETE"]);
   });
 
   test("QUERY is not routed without queryMethod, and Allow leaves it out", () => {
     const result = failure("QUERY", "/orders", { queryMethod: false });
     assert.equal(result.status, 405);
-    assert.deepEqual(result.allow, ["GET", "POST", "PATCH", "PUT", "DELETE"]);
+    assert.deepEqual(result.allow, ["GET", "HEAD", "POST", "PATCH", "PUT", "DELETE"]);
   });
 
   test("methods are case-sensitive (RFC 9110 section 9.1)", () => {
@@ -96,8 +96,10 @@ describe("routeOf: methods (HTTP_ERROR_STATUS)", () => {
     assert.equal(failure("Get", "/orders").status, 405);
   });
 
-  test("HEAD is not an endpoint method", () => {
-    assert.equal(failure("HEAD", "/orders").status, 405);
+  test("HEAD routes as GET (HTTP_HEAD)", () => {
+    assert.equal(match("HEAD", "/orders").operation, "list");
+    assert.equal(match("HEAD", "/orders/abc").operation, "get");
+    assert.equal(failure("HEAD", "/orders/abc/clone").status, 405);
   });
 
   test("a 404 shape wins over the method", () => {

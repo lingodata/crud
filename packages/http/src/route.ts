@@ -76,7 +76,7 @@ function decode(segment: string, rule: string, what: string): string | RouteFail
  * decoding, so `%2F` never splits a segment (HTTP_PATH_ID_ENCODING); `:id` is then decoded with `decodeURIComponent`
  * as a whole, composite IDs included. A literal `@` segment right after the Collection is reserved (HTTP_PATH_RESERVED)
  * and joins it, so `/orders/@views/x` is Resource `x` of the Collection `orders/@views`: the engine answers NOT_FOUND
- * or UNSUPPORTED for it (D62). Methods are compared case-sensitively (RFC 9110 section 9.1).
+ * or UNSUPPORTED for it (D62). Methods are compared case-sensitively (RFC 9110 section 9.1); `HEAD` routes as `GET`.
  */
 export function routeOf(method: string, pathname: string, options: RouteOptions = {}): RouteMatch | RouteFailure {
   const basePath = (options.basePath ?? "").replace(/\/+$/, "");
@@ -112,10 +112,11 @@ export function routeOf(method: string, pathname: string, options: RouteOptions 
   else if (tail.length === 2 && decode(tail[1] as string, "HTTP_ENDPOINTS", "clone") === "clone") table = CLONE_METHODS;
   else return notFound();
 
-  const entry = table.find(([m]) => m === method);
+  // HTTP_HEAD: HEAD is GET without content (RFC 9110 section 9.3.2); the fetch handler drops the body.
+  const entry = table.find(([m]) => m === (method === "HEAD" ? "GET" : method));
   if (entry === undefined) {
     const error = new CrudError("UNSUPPORTED", `the method ${method} is not supported on this endpoint`, { rule: "HTTP_ERROR_STATUS" });
-    return { ok: false, status: 405, error, allow: table.map(([m]) => m) };
+    return { ok: false, status: 405, error, allow: table.flatMap(([m]) => (m === "GET" ? ["GET", "HEAD"] : [m])) };
   }
 
   const route: Route = { collection };

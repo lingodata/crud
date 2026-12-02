@@ -247,11 +247,11 @@ describe("toResponse: Warnings (HTTP_WARNING, HTTP_STRICT_WARNINGS)", () => {
 });
 
 describe("toResponse: Location and Content-Location (HTTP_LOCATION, HTTP_CLONE)", () => {
-  test("single-Resource writes: Content-Location with the Resource, Location without", async () => {
+  test("single-Resource writes: Content-Location with the Resource, Location without, and always on a 201", async () => {
     const { send } = setup({}, {}, {}, items(2));
     const created = await send("POST", "/orders", { body: { _id: "a", n: 1 } });
     assert.equal(created.headers.get("content-location"), `${ORIGIN}/orders/a`);
-    assert.equal(created.headers.get("location"), null);
+    assert.equal(created.headers.get("location"), `${ORIGIN}/orders/a`);
     const minimal = await send("POST", "/orders", { headers: { prefer: "return=minimal" }, body: { _id: "m" } });
     assert.equal(minimal.headers.get("location"), `${ORIGIN}/orders/m`);
     assert.equal(minimal.headers.get("content-location"), null);
@@ -263,10 +263,11 @@ describe("toResponse: Location and Content-Location (HTTP_LOCATION, HTTP_CLONE)"
     const replaced = await send("PUT", "/orders/r2", { body: { n: 7 } });
     assert.equal(replaced.headers.get("content-location"), `${ORIGIN}/orders/r2`);
     const deleted = await send("DELETE", "/orders/r2");
-    assert.equal(deleted.headers.get("location"), `${ORIGIN}/orders/r2`);
+    assert.equal(deleted.headers.get("location"), null); // S34: the URL names no Resource after a delete
+    assert.equal(deleted.headers.get("content-location"), null);
   });
 
-  test("clone always sends Location (HTTP_CLONE), plus Content-Location when the body carries the copy (S35)", async () => {
+  test("clone always and every 201 send Location (HTTP_CLONE, HTTP_LOCATION), plus Content-Location when the body carries the Resource (S35)", async () => {
     const { send } = setup({}, {}, {}, items(1));
     const withBody = await send("POST", "/orders/r1/clone", { headers: { "content-type": "application/merge-patch+json" }, bodyText: '{"_id":"c1"}' });
     assert.equal(withBody.status, 201);
@@ -276,10 +277,10 @@ describe("toResponse: Location and Content-Location (HTTP_LOCATION, HTTP_CLONE)"
     assert.equal(minimal.status, 201);
     assert.equal(minimal.headers.get("location"), `${ORIGIN}/orders/c2`);
     assert.equal(minimal.headers.get("content-location"), null);
-    // A single-object create keeps the literal HTTP_LOCATION reading: Content-Location only, with the body.
+    // A single-object create is a 201 too: Location, plus Content-Location with the body (S35).
     const created = await send("POST", "/orders", { body: { _id: "k" } });
     assert.equal(created.headers.get("content-location"), `${ORIGIN}/orders/k`);
-    assert.equal(created.headers.get("location"), null);
+    assert.equal(created.headers.get("location"), `${ORIGIN}/orders/k`);
   });
 
   test("a generated ID, the basePath; none for a list create, reads or ByQuery writes", async () => {

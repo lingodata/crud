@@ -96,8 +96,9 @@ function failureResponse(server: CrudServer, mapped: Mapped, result: Extract<Ope
   return problemResponse(error, status, headers); // HTTP_ERROR_BODY
 }
 
-// HTTP_LOCATION, HTTP_CLONE: writes whose Subject is one Resource (`create` only with one Resource object).
-const SINGLE_WRITES: ReadonlySet<OperationName> = new Set(["clone", "patchById", "replaceById", "deleteById"]);
+// HTTP_LOCATION, HTTP_CLONE: writes whose Subject is one Resource (`create` only with one Resource object). Deletes
+// are not here: after them the URL names no Resource (S34).
+const SINGLE_WRITES: ReadonlySet<OperationName> = new Set(["clone", "patchById", "replaceById"]);
 
 function basePathOf(options: HttpOptions): string {
   return (options.basePath ?? "").replace(/\/+$/, "");
@@ -215,14 +216,14 @@ export function toResponse(server: CrudServer, mapping: HttpRequestMapping, resu
   const preferenceApplied = formatPreferenceApplied(applied);
   if (preferenceApplied !== null) headers.set("Preference-Applied", preferenceApplied);
 
-  // HTTP_LOCATION: the written Resource's URL, in Content-Location when the body carries it, else Location (S34).
-  // HTTP_CLONE: a clone always sends Location with the copy's URL, plus Content-Location with the body (S35, D98).
+  // HTTP_LOCATION: the written Resource's URL, in Content-Location when the body carries it, else Location; a 201
+  // always sends Location, as RFC 9110 section 15.3.2 expects of the created Resource (HTTP_CLONE; S35, D98).
   const single = SINGLE_WRITES.has(name) || (name === "create" && !Array.isArray(mapping.operation.resources));
   const id = meta.ids?.[0];
   if (single && typeof id === "string") {
     const location = resourceUrl(mapping, id, options);
     if (resources !== null) headers.set("Content-Location", location);
-    if (resources === null || name === "clone") headers.set("Location", location);
+    if (resources === null || status === 201) headers.set("Location", location);
   }
 
   if (name === "list") {

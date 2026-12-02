@@ -225,9 +225,13 @@ Link: </orders?status=paid&@page=3&@limit=20>; rel="next", </orders?status=paid&
 code: HTTP_LOCATION
 requirement: MUST
 text: >
-  When a write operation targets a single Resource, the Server MUST send
-  its URL in `Content-Location` when the response carries the Resource
-  (`return=representation`), and in `Location` otherwise.
+  When a write operation other than a delete targets a single Resource,
+  the Server MUST send its URL in `Content-Location` when the response
+  carries the Resource (`return=representation`), and in `Location`
+  otherwise. A `201 Created` response MUST always carry `Location`, with
+  the URL of the created Resource
+  ([RFC 9110, section 15.3.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.3.2)).
+  Deletes send neither: the URL no longer names a Resource.
 ```
 
 ## 4.6 Resource metadata

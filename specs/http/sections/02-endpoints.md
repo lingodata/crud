@@ -32,6 +32,18 @@ text: >
   Resource ID and `:view` the View name.
 ```
 
+```yaml rule
+code: HTTP_HEAD
+requirement: MUST
+text: >
+  Servers MUST answer `HEAD` on every endpoint that has `GET` as they
+  answer the `GET`, without content
+  ([RFC 9110, section 9.3.2](https://www.rfc-editor.org/rfc/rfc9110#section-9.3.2)),
+  and MUST list it in `Allow`. Other methods outside the table, such as
+  `OPTIONS`, fail with the `UNSUPPORTED` error unless the Server defines
+  them.
+```
+
 :::note
 Discovering which Collections an API exposes is defined by the Schema extension (`GET /@schema`, section 7).
 :::

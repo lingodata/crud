@@ -97,8 +97,8 @@ describe("toOperationRequest: mapping", () => {
     assert.equal(notFound.body.target, "resource");
     assert.equal(notFound.body.type, "about:blank");
     const notAllowed = await fails(map("OPTIONS", "/orders"), 405, "UNSUPPORTED");
-    assert.equal(notAllowed.headers.get("allow"), "GET, QUERY, POST, PATCH, PUT, DELETE");
-    assert.equal((await fails(map("QUERY", "/orders/a", { headers: { "content-type": UNQUERY_JSON }, body: "{}" }), 405, "UNSUPPORTED")).headers.get("allow"), "GET, PATCH, PUT, DELETE");
+    assert.equal(notAllowed.headers.get("allow"), "GET, HEAD, QUERY, POST, PATCH, PUT, DELETE");
+    assert.equal((await fails(map("QUERY", "/orders/a", { headers: { "content-type": UNQUERY_JSON }, body: "{}" }), 405, "UNSUPPORTED")).headers.get("allow"), "GET, HEAD, PATCH, PUT, DELETE");
   });
 
   test("early responses carry CRUD-Specs and echo a Correlation-ID", async () => {

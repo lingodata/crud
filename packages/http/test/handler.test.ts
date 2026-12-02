@@ -57,7 +57,7 @@ describe("createFetchHandler", () => {
     assert.equal((await send("GET", "/orders/r1/x")).status, 404);
     const notAllowed = await send("POST", "/orders/r1");
     assert.equal(notAllowed.status, 405);
-    assert.equal(notAllowed.headers.get("allow"), "GET, PATCH, PUT, DELETE");
+    assert.equal(notAllowed.headers.get("allow"), "GET, HEAD, PATCH, PUT, DELETE");
   });
 
   test("a thrown value is a 500 INTERNAL with a generic detail, never the thrown message", async () => {

@@ -25,18 +25,21 @@ function internalResponse(server: CrudServer, request: Request): Response {
 /**
  * The HTTP Protocol adapter as a fetch handler. Registers the HTTP specification's codes on `server` once, here
  * (`CONDITION_IGNORED`, WARN_EXTENSION_CODES; throws when another Protocol or extension owns them), then answers each
- * request with `toOperationRequest`, `server.execute` and `toResponse`. Never rejects: a thrown value becomes a 500
- * Problem Details `INTERNAL` with a generic detail.
+ * request with `toOperationRequest`, `server.execute` and `toResponse`, without content for `HEAD`. Never rejects: a
+ * thrown value becomes a 500 Problem Details `INTERNAL` with a generic detail.
  */
 export function createFetchHandler(server: CrudServer, options: HttpOptions = {}): (request: Request) => Promise<Response> {
   server.registerProtocol(HTTP_PROTOCOL);
   return async (request: Request): Promise<Response> => {
+    let response: Response;
     try {
       const mapping = await toOperationRequest(server, request, options);
-      if (mapping.kind === "response") return mapping.response;
-      return toResponse(server, mapping, await server.execute(mapping.operation), options);
+      response = mapping.kind === "response" ? mapping.response : toResponse(server, mapping, await server.execute(mapping.operation), options);
     } catch {
-      return internalResponse(server, request);
+      response = internalResponse(server, request);
     }
+    // HTTP_HEAD: the status and header fields of the GET, without content.
+    if (request.method === "HEAD" && response.body !== null) return new Response(null, { status: response.status, statusText: response.statusText, headers: response.headers });
+    return response;
   };
 }
