@@ -524,3 +524,48 @@ describe("tool execution errors (MCP_ERROR_TOOL_RESULT, MCP_ERROR_META)", () => 
     assert.deepEqual(Object.keys(problem).sort(), ["code", "detail", "title", "type"]);
   });
 });
+
+describe("thrown values never escape callTool (MCP_ERROR_PROTOCOL, D104)", () => {
+  const nested = (depth: number, leaf: unknown = 1): unknown => {
+    let value = leaf;
+    for (let i = 0; i < depth; i++) value = { a: value };
+    return value;
+  };
+
+  test("a query nested 10000 levels deep is INVALID_INPUT, not a stack overflow", async () => {
+    const { call } = setup();
+    const problem = failed(await call("crud.list", { collection: "orders", query: nested(10000) }), "INVALID_INPUT");
+    assert.equal(problem.ecsonCode, "DEPTH_LIMIT");
+    failed(await call("crud.delete", { collection: "orders", query: nested(1001) }), "INVALID_INPUT");
+    assert.equal((ok(await call("crud.list", { collection: "orders" })) as unknown[]).length, 3);
+  });
+
+  test("an execute that throws gives INTERNAL with a generic detail and the early Metadata", async () => {
+    const { server } = setup();
+    const execute = (): Promise<OperationResult> => Promise.reject(new TypeError("secret internals"));
+    const result = await createMcpTools({ ...server, execute }).callTool("crud.delete", { collection: "orders", id: "r1" }, { traceparent: TRACEPARENT });
+    const problem = failed(result, "INTERNAL");
+    assert.ok(!JSON.stringify(result).includes("secret"));
+    assert.equal(problem.detail, "the Server failed to answer the request");
+    assert.deepEqual(result._meta, { [K("specs")]: { base: "0.2.0" }, [K("modifiedCount")]: 0, traceparent: TRACEPARENT });
+  });
+
+  test("a codec that cannot encode the result gives INTERNAL with the Metadata of the operation that ran", async () => {
+    const { server, call } = setup();
+    const codec = { ...server.codec, encode: (): never => { throw new TypeError("secret codec"); }, stringify: (): never => { throw new TypeError("secret codec"); } };
+    const result = await createMcpTools({ ...server, codec }).callTool("crud.create", { collection: "orders", resources: { _id: "r5", n: 5 } });
+    failed(result, "INTERNAL");
+    assert.ok(!JSON.stringify(result).includes("secret"));
+    // The write committed before the result could be encoded: the Modified Count says so.
+    assert.equal(result._meta?.[K("modifiedCount")], 1);
+    assert.deepEqual(ok(await call("crud.get", { collection: "orders", id: "r5" })), { _id: "r5", n: 5 });
+  });
+
+  test("known limit: a patch value at the ECSON depth limit is written, then the result cannot be encoded (D104)", async () => {
+    const { call } = setup();
+    const result = await call("crud.patch", { collection: "orders", id: "r2", patch: [{ op: "add", path: "/deep", value: nested(1000) }] });
+    failed(result, "INTERNAL");
+    assert.equal(result._meta?.[K("modifiedCount")], 1);
+    failed(await call("crud.get", { collection: "orders", id: "r2" }), "INTERNAL");
+  });
+});

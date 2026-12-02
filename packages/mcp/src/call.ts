@@ -51,6 +51,9 @@ const BASE_ARGUMENTS: Readonly<Record<string, readonly string[]>> = {
   delete: ["id", "query", "expectMatch"],
 };
 
+/** The detail of an INTERNAL tool result for a thrown value: generic, never the thrown message (D104, as HTTP D99). */
+const INTERNAL_DETAIL = "the Server failed to answer the request";
+
 const WRITE_TOOLS: ReadonlySet<string> = new Set(["create", "clone", "patch", "replace", "delete"]);
 
 const invalid = (message: string, rule: string): CrudError => new CrudError("INVALID_INPUT", message, { rule });
@@ -99,7 +102,13 @@ function text(name: string, value: unknown): string {
  */
 function searchQuery(value: unknown): NonNullable<OperationRequest["query"]> {
   if (typeof value === "string") return { format: UNQUERY_SQL, text: value };
-  if (isObject(value)) return { format: UNQUERY_JSON, text: JSON.stringify(value) };
+  if (isObject(value)) {
+    // D104: checked before `JSON.stringify`, whose recursion would overflow the stack on hostile nesting.
+    if (exceedsDepth(value, QUERY_MAX_DEPTH)) {
+      throw new CrudError("INVALID_INPUT", `the argument query nests deeper than ${QUERY_MAX_DEPTH}`, { rule: "MCP_ARGS_FORMATS", data: { ecsonCode: "DEPTH_LIMIT" } });
+    }
+    return { format: UNQUERY_JSON, text: JSON.stringify(value) };
+  }
   throw invalid("the argument query must be an UnQuery filter: a JSON object, or a string in the SQL syntax", "MCP_ARGS_FORMATS");
 }
 
@@ -120,6 +129,24 @@ function patchOf(server: CrudServer, patch: unknown, format: "json-patch" | "mer
       })
     : patch;
   return { type: "json-patch", ops };
+}
+
+/**
+ * Deepest nesting of arrays and objects a `query` object may have: the default `DEPTH_LIMIT` of an ECSON codec, the
+ * limit its operands are read with (D104).
+ */
+const QUERY_MAX_DEPTH = 1000;
+
+/** True when `tree` nests arrays and objects deeper than `max` (iterative, so hostile nesting cannot overflow the stack). */
+function exceedsDepth(tree: unknown, max: number): boolean {
+  const stack: [unknown, number][] = [[tree, 0]];
+  while (stack.length > 0) {
+    const [node, depth] = stack.pop() as [unknown, number];
+    if (node === null || typeof node !== "object") continue;
+    if (depth + 1 > max) return true;
+    for (const item of Object.values(node)) stack.push([item, depth + 1]);
+  }
+  return false;
 }
 
 /** The operation of a tool call: `crud.patch`, `crud.replace` and `crud.delete` take `id` or `query` (MCP_TOOLS). */
@@ -221,7 +248,15 @@ function serialized(server: CrudServer, value: unknown, representation: ResultMe
  * failed operation (MCP_ERROR_META).
  */
 function failure(server: CrudServer, error: CrudError, meta: Record<string, unknown>): CallToolResult {
-  const { tree, text } = serialized(server, toProblemDetails(error), "ecson");
+  let tree: unknown;
+  let text: string;
+  try {
+    ({ tree, text } = serialized(server, toProblemDetails(error), "ecson"));
+  } catch {
+    // D104: a codec that cannot encode the Problem gives the generic INTERNAL one, plain JSON without the codec.
+    text = JSON.stringify(toProblemDetails(new CrudError("INTERNAL", INTERNAL_DETAIL)));
+    tree = JSON.parse(text);
+  }
   return { content: [{ type: "text", text }], structuredContent: tree, isError: true, _meta: meta };
 }
 
@@ -245,6 +280,7 @@ export function createCallTool(server: CrudServer, targets: ReadonlyMap<string, 
     // MCP_META_TRACEPARENT: a valid `traceparent` is echoed, also when the call fails before the engine runs (D103).
     const traceparent = correlationIdOf(requestMeta.traceparent) === undefined ? undefined : (requestMeta.traceparent as string).trim();
     const warnings: Warning[] = [];
+    let result: OperationResult | undefined;
     try {
       const operationMeta = readRequestMeta(requestMeta);
       if (target.suffix === "listByView") {
@@ -253,9 +289,17 @@ export function createCallTool(server: CrudServer, targets: ReadonlyMap<string, 
       }
       const request = toOperation(server, name, target, args ?? {}, warnings);
       if (Object.keys(operationMeta).length > 0) request.meta = operationMeta;
-      return toResult(server, await server.execute(request), traceparent);
+      result = await server.execute(request);
+      return toResult(server, result, traceparent);
     } catch (error) {
-      if (!(error instanceof CrudError)) throw error;
+      // D104: any other thrown value (a host `execute` wrapper, a codec that cannot encode the result) is a tool
+      // execution error INTERNAL with a generic detail, never the thrown message, so `callTool` rejects only for the
+      // errors of MCP_ERROR_PROTOCOL (the MCP counterpart of HTTP D99). The thrown value is not reported anywhere.
+      const crudError = error instanceof CrudError ? error : new CrudError("INTERNAL", INTERNAL_DETAIL);
+      if (result !== undefined) {
+        // The engine ran (a write may have committed): its Metadata is the truth (MCP_ERROR_META).
+        return failure(server, crudError, resultMeta(result.meta, traceparent));
+      }
       // The call failed before the engine ran: the Metadata a failed operation of this tool would carry
       // (MCP_ERROR_META), with the versions the Server answers without requirements, as HTTP early failures do (D103).
       const early = resultMeta(
@@ -266,7 +310,7 @@ export function createCallTool(server: CrudServer, targets: ReadonlyMap<string, 
         },
         traceparent,
       );
-      return failure(server, error, early);
+      return failure(server, crudError, early);
     }
   };
 }
