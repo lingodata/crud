@@ -2,6 +2,7 @@
 // compose provider primitives (design 6.7) under the write policy (design 6.8).
 import type { Codec } from "@ecson/core";
 import type { Filter, Limits } from "@unquery/core";
+import { assertWritableDepth } from "../depth.ts";
 import { CrudError } from "../errors.ts";
 import type { ExtensionRegistry } from "../extensions.ts";
 import { idOf } from "../ids.ts";
@@ -231,7 +232,13 @@ export interface WriteUnit {
   readonly preparedBy: Io;
 }
 
+/**
+ * One write primitive, prepared. Every write unit is built before the first write, so the depth check of D108 on the
+ * Resources it writes (REPR_JSON) fails the operation with nothing written.
+ */
 export function unit(ctx: OpContext, request: PrimitiveRequest, ids: readonly (ResourceId | undefined)[]): WriteUnit {
+  if (request.kind === "insert") for (const resource of request.resources) assertWritableDepth(resource, ctx.server.codec);
+  else if (request.kind === "replace") assertWritableDepth(request.resource, ctx.server.codec);
   return { request, ids, prepared: prepare(ctx, request), preparedBy: ctx.io };
 }
 

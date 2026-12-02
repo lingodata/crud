@@ -1,5 +1,6 @@
 // The protocol-neutral operation: request, result and the pipeline of design 6.3.
 import { and, type Filter } from "@unquery/core";
+import { DEPTH_LIMIT, exceedsDepth, RESOURCE_MAX_DEPTH } from "./depth.ts";
 import { CrudError } from "./errors.ts";
 import { parseFieldList } from "./field-list.ts";
 import { isSlug, idOf, setKey, stripKey } from "./ids.ts";
@@ -187,6 +188,11 @@ function checkPatch(patch: unknown, required: boolean): PatchInput | undefined {
     throw new CrudError("INVALID_PATCH", "the operation needs a patch", { rule: "SUB_JSON_PATCH" });
   }
   const p = patch as { type?: unknown; ops?: unknown; doc?: unknown };
+  // D108: a patch deeper than a codec reads is refused before it is validated or applied (both recurse).
+  const rule = p.type === "merge-patch" ? "SUB_MERGE_PATCH" : "SUB_JSON_PATCH";
+  if (exceedsDepth(p.type === "merge-patch" ? p.doc : p.ops, DEPTH_LIMIT)) {
+    throw new CrudError("INVALID_PATCH", `the patch nests deeper than ${DEPTH_LIMIT} levels`, { rule, data: { ecsonCode: "DEPTH_LIMIT" } });
+  }
   if (p.type === "json-patch") validateJsonPatch(p.ops);
   else if (p.type === "merge-patch") validateMergePatch(p.doc);
   else throw new CrudError("INVALID_PATCH", "the patch must be a JSON Patch or a JSON Merge Patch", { rule: "SUB_JSON_PATCH" });
@@ -196,6 +202,13 @@ function checkPatch(patch: unknown, required: boolean): PatchInput | undefined {
 /** Step 7 for a Resource of the Subject: Field names, reserved Fields, `_id` meaning. */
 function checkResource(ctx: OpContext, value: unknown, rule: string): Resource {
   assertResource(value, rule);
+  // D108: refused here, before the recursive checks below, as well as before the write (`unit`).
+  if (exceedsDepth(value, RESOURCE_MAX_DEPTH)) {
+    throw new CrudError("INVALID_INPUT", `the Resource nests deeper than the Server can represent in a list (${RESOURCE_MAX_DEPTH} levels)`, {
+      rule: "REPR_JSON",
+      data: { ecsonCode: "DEPTH_LIMIT" },
+    });
+  }
   checkFieldNames(value); // FIELDS_NAMES, FIELDS_NO_PREFIXES
   const resource = dropReservedFields(value, ctx.server.extensions.handledFields, warnOf(ctx)); // FIELDS_RESERVED_UNSUPPORTED
   assertNoStrayId(resource, ctx.info.key); // FIELDS_RESERVED
