@@ -58,7 +58,7 @@ Only then does anything get written. Reads and writes are composed from provider
 - `authorize`: returns false to refuse an operation.
 - `customParams`: Custom Parameters the server recognizes.
 - `onError`: receives the original of every `INTERNAL` error, which never reaches the Client; a throwing `onError` is ignored.
-- `codec`: the ECSON codec (`@ecson/core` `createCodec`) with the types of the enabled extensions, such as `@ecson/references`; used for sorting, composite keys and Search Queries, and passed to the provider as `ctx.codec`. Default: the core type set. Exposed as `server.codec`.
+- `codec`: the ECSON codec (`@ecson/core` `createCodec`) with the types of the enabled extensions; used for sorting, composite keys and Search Queries, and passed to the provider as `ctx.codec`. Default: `createCodec()`, the core, References (`$rel`, `Rel`) and Error (`$error`) type sets of `@ecson/core` 0.2.0 (D111). Exposed as `server.codec`.
 
 ### For Protocol adapters
 

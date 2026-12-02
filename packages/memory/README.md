@@ -22,7 +22,7 @@ const result = await server.execute({ operation: "get", collection: "books", id:
 How it works:
 
 - Filtering evaluates the UnQuery filter over the whole Collection with `createMatcher` from `@unquery/core`, so it is exact by construction. A real provider must translate filters to its data source instead.
-- The Server's ECSON codec (type sets of the enabled extensions, such as `@ecson/references`) reaches `createMatcher` through the context, so a Search Query operand of an extension type (a `Rel`) is compared exactly; without a codec in the context such an operand is refused (`INVALID_INPUT`), never matched approximately.
+- The Server's ECSON codec (type sets of the enabled extensions) reaches `createMatcher` through the context, so a Search Query operand of an extension type (a `Rel`) is compared exactly; without a codec in the context the default codec of `@ecson/core` applies, which knows `$rel`; with a codec that leaves the References type set out such an operand is refused (`INVALID_INPUT`), never matched approximately (D111).
 - Sorting uses the comparator of `@crud-api/core` (null and missing lowest, the Base total order of types).
 - Pages are offsets, or cursors: an opaque base64url token of the next offset.
 - Values are stored as host values (`Date`, `bigint`, `Set`, ...), copied on the way in and out. A value whose ECSON tag is not in `nativeTypes` is stored in its plain JSON form and reported with a `TYPE_DOWNGRADED` Warning.

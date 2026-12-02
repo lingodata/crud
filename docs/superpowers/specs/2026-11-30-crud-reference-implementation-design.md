@@ -287,7 +287,7 @@ Hook points offered by the core (decided as the minimum the five extensions need
 - `_meta` is a reserved Field (`META_FIELD`), stored by the provider as an ordinary nested Field, so that `_meta.status` can be filtered with UnQuery (Metadata section 1.4 note).
 - On writes, the hook drops Client values for non-writable members with `META_IGNORED` (`META_SERVER_MANAGED`), sets `version` to 1 or increments it (`META_DOC_VERSION`), computes `hash` (`META_DOC_HASH`: ECSON canonical serialization through `stringify(value, { canonical: true })`, CRC-32 ISO-HDLC implemented in the package with a lookup table, 4 bytes big-endian, base64url without padding; the result never depends on the negotiated representation), and records `created`, `updated` and status events with the injected clock and the `principal` as default `author` (`META_EVENT_*`, `META_STATUS_EVENT`).
 - `META_DOC_CONDITIONAL`: expected hash compared with the state read in the same transaction (or with compare-and-set), `PRECONDITION_FAILED` without writing.
-- `clone` sets `_meta.ancestor` as an ECSON collection reference (`META_ANCESTOR`); this needs `@ecson/references`.
+- `clone` sets `_meta.ancestor` as an ECSON collection reference (`META_ANCESTOR`); this needs the References type set of `@ecson/core`.
 - Protocol mirrors (`ETag`, `Last-Modified`, `If-Match`, `If-None-Match`) live in `@crud-api/http` (`META_PROTOCOL_MIRROR`, `HTTP_META_*`).
 
 ### 7.2 Relationships (`@crud-api/relationships`)
@@ -403,9 +403,9 @@ Tests and vectors run on Node 24 (`node --test`), Bun (one process per file, UnQ
 
 Versions checked on the npm registry on 2026-11-30.
 
-- `@ecson/core` 0.1.1: codec, `parse`, `parsePlain`, `stringify` (canonical mode for `META_DOC_HASH`), `stringifyPlain`, `EcsonError`, `UnknownTag`. Peer dependency of the packages that handle ECSON errors or unknown tags (the family rule from `@estype/convert`, so `instanceof` works), plus a development dependency.
-- `@ecson/references` 0.1.1: `Rel` and the `$rel` type set (Relationships, Metadata provenance).
-- `@unquery/core` 0.1.1: `Filter` model, parsers, `parseQueryString`, `assertSupported`, `createMatcher`, path parsing for field lists. It depends on `@ecson/core` ^0.1.0 directly (not as a peer); the workspace must resolve a single copy, which the release check verifies.
+- `@ecson/core` 0.2.0 (was 0.1.1, D111 of `docs/decisions.md`): codec, `Rel` and the References (`$rel`) and Error (`$error`) type sets, active by default, `parse`, `parsePlain`, `stringify` (canonical mode for `META_DOC_HASH`), `stringifyPlain`, `EcsonError`, `UnknownTag`. Peer dependency of the packages that handle ECSON errors or unknown tags (the family rule from `@estype/convert`, so `instanceof` works), plus a development dependency.
+- `@ecson/references` 0.1.1 was used for `Rel` (Relationships, Metadata provenance) until `@ecson/core` 0.2.0 took it in; it is deprecated.
+- `@unquery/core` 0.2.0 (was 0.1.1): `Filter` model, parsers, `parseQueryString`, `assertSupported`, `createMatcher`, path parsing for field lists. It depends on `@ecson/core` ^0.2.0 directly (not as a peer); the workspace must resolve a single copy, which the release check verifies.
 - `@estype/core` 0.1.2 and `@estype/convert` 0.1.2 (convert has `@ecson/core` as a peer): Schema and Views.
 - JSON Schema validator (D5): `ajv` 8.20.0 with `@estype/ajv` 0.1.2 (family plugin, peer `ajv` ^8.17.0), behind the `SchemaValidator` interface of `@crud-api/schema`, which accepts another validator (for example `@cfworker/json-schema` 4.1.7, which does not generate code and so runs where `new Function` is forbidden).
 - MCP (D4): `@modelcontextprotocol/server` 2.4.0, only in the binding module of `@crud-api/mcp`; it requires `zod` ^4.2.0 and Node >= 20. The tool layer has no dependency on it. `@modelcontextprotocol/client` is not used (D7).
