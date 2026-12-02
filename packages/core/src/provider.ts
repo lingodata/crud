@@ -78,6 +78,12 @@ export type PrimitiveRequest =
       readonly filter: Filter | null;
       /** A Search Query in a native format the provider declared (SEARCH_QUERY_FORMATS); `filter` is then null. */
       readonly native?: { readonly format: string; readonly text: string };
+      /**
+       * The sort keys, whose paths may have indexes. SORTING_ARRAY_PATH (D112): `getPath` and `compareResources`
+       * read them as the rule says; the provider reports `SORT_ARRAY_PATH` in `execute` for each key path that crosses
+       * an array in a matched Resource (`sortArrayPathWarnings` over every matched Resource, not only the page), or
+       * fails in `prepare` (UNSUPPORTED) when it cannot sort so.
+       */
       readonly sort: readonly SortKey[];
       readonly projection: Projection | null;
       readonly page: Page;

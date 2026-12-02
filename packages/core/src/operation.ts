@@ -148,7 +148,8 @@ function parseParams(server: ServerState, ctx: { operation: OperationName; key: 
   let sort = sortKeys(null, ctx.key);
   let page: ParsedParams["page"] = null;
   if (ctx.operation === "list") {
-    const items = has("sort") ? parseFieldList(input.sort as string | string[], { target: "sort" }) : null;
+    // FIELD_LIST_NO_INDEX: the Sorting Parameter is the field list that may have indexes (SORTING_ARRAY_PATH).
+    const items = has("sort") ? parseFieldList(input.sort as string | string[], { target: "sort", indexes: true }) : null;
     // SORTING_NULLS (design 6.5): a provider that cannot order null and missing lowest cannot sort at all.
     if (items !== null && items.length > 0 && (!ctx.caps.sort.fields || !ctx.caps.sort.nullsLowest)) {
       throw new CrudError("UNSUPPORTED", "this Collection cannot be sorted by Fields", { rule: "SORTING_NULLS" });

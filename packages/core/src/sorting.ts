@@ -1,9 +1,10 @@
 // Sorting Parameter (Base section 4.2.3): sort keys and the total order of values.
 import { createCodec, isTypedValue, UnknownTag, type Codec } from "@ecson/core";
 import { compareValues, MISSING, parseDecimal, typeOf, type Decimal } from "@unquery/core";
-import type { FieldListItem } from "./field-list.ts";
+import { formatFieldPath, type FieldListItem } from "./field-list.ts";
 import { keyPaths, samePath } from "./projection.ts";
-import type { KeySpec, Path, Resource, SortKey } from "./types.ts";
+import type { KeySpec, Resource, SortKey, SortPath } from "./types.ts";
+import type { Warning } from "./warnings.ts";
 
 /**
  * Options of the comparators. `codec` is the ECSON codec of the Server, built with `createCodec` from the type sets of
@@ -21,9 +22,9 @@ const DEFAULT_CODEC: Codec = createCodec();
  * Sort keys of a `list` operation (SORTING_FIELD_LIST: the `-` modifier means descending). SORTING_DEFAULT: the
  * Resource ID is added as the last key, ascending: `_id`, or each composite key path in key order
  * (ID_COMP_KEY_FIELDS), unless the path is already a key. Without a Sorting Parameter (null or empty), the
- * keys are the Resource ID alone.
+ * keys are the Resource ID alone. Paths may have indexes (SORTING_ARRAY_PATH: `parseFieldList` with `{ indexes: true }`).
  */
-export function sortKeys(items: readonly FieldListItem[] | null, key: KeySpec): SortKey[] {
+export function sortKeys(items: readonly FieldListItem<SortPath>[] | null, key: KeySpec): SortKey[] {
   const keys: SortKey[] = (items ?? []).map((item) => ({ path: item.path, direction: item.modifier ? "desc" : "asc" }));
   for (const path of keyPaths(key)) {
     if (!keys.some((k) => samePath(k.path, path))) keys.push({ path, direction: "asc" });
@@ -271,24 +272,70 @@ function compareWith(a: unknown, b: unknown, codec: Codec): number {
   }
 }
 
+/** `follow` met an array where the path goes on with a name (SORTING_ARRAY_PATH). */
+const CROSSED: unique symbol = Symbol("crossed");
+
 /**
- * The value at a field path of a Resource, or `MISSING`. Decision: the path is followed through plain objects
- * only; an array (or any other value) in the middle of the path gives `MISSING` (Base does not define sorting by
- * a path through arrays).
+ * The value at a sort path (SORTING_ARRAY_PATH, D112): a name follows an own property of a plain object; an index
+ * (UnQuery PATH_INDEX) selects the element of an array, and gives `MISSING` on anything else or out of range; a name
+ * after an array (UnQuery PATH_ARRAYS without an index) gives `CROSSED`; any other value in the middle gives `MISSING`.
+ * A path that ends at an array gives the whole array.
  */
-export function getPath(resource: Resource, path: Path): unknown {
+function follow(resource: Resource, path: SortPath): unknown {
   let value: unknown = resource;
-  for (const segment of path) {
-    if (typeOf(value) !== "object" || !Object.hasOwn(value as object, segment)) return MISSING;
-    value = (value as Record<string, unknown>)[segment];
+  for (const element of path) {
+    if (typeof element === "number") {
+      if (!Array.isArray(value) || element >= value.length) return MISSING;
+      value = value[element];
+    } else if (Array.isArray(value)) return CROSSED;
+    else if (typeOf(value) !== "object" || !Object.hasOwn(value as object, element)) return MISSING;
+    else value = (value as Record<string, unknown>)[element];
   }
   return value;
 }
 
 /**
+ * The value at a field path of a Resource, or `MISSING`, as sorting reads it (SORTING_ARRAY_PATH, D112): names follow
+ * own properties of plain objects, indexes select array elements (`MISSING` on a non-array or out of range), and a
+ * path that crosses an array without an index gives `MISSING`, never an element of the array.
+ */
+export function getPath(resource: Resource, path: SortPath): unknown {
+  const value = follow(resource, path);
+  return value === CROSSED ? MISSING : value;
+}
+
+/** True when the path crosses an array of the Resource without an index, so it sorts as missing (SORTING_ARRAY_PATH). */
+export function crossesArray(resource: Resource, path: SortPath): boolean {
+  return follow(resource, path) === CROSSED;
+}
+
+/** The `SORT_ARRAY_PATH` Warning for a sort path, written as a field list item in `field` (SORTING_ARRAY_PATH). */
+export function sortArrayPathWarning(path: SortPath): Warning {
+  const field = formatFieldPath(path);
+  return { code: "SORT_ARRAY_PATH", message: `the sort path ${field} crosses an array without an index, so it sorts as a missing value`, field };
+}
+
+/**
+ * The `SORT_ARRAY_PATH` Warnings of a sort (SORTING_ARRAY_PATH, D112): one for each distinct key path that crosses an
+ * array in at least one of the Resources, in key order. A provider that sorts passes every matched Resource, not
+ * only the page, and reports these once per operation.
+ */
+export function sortArrayPathWarnings(resources: Iterable<Resource>, keys: readonly SortKey[]): Warning[] {
+  const paths: SortPath[] = [];
+  for (const key of keys) if (key.path.length > 1 && !paths.some((p) => samePath(p, key.path))) paths.push(key.path);
+  if (paths.length === 0) return [];
+  const crossing = new Set<SortPath>();
+  for (const resource of resources) {
+    for (const path of paths) if (!crossing.has(path) && crossesArray(resource, path)) crossing.add(path);
+    if (crossing.size === paths.length) break;
+  }
+  return paths.filter((path) => crossing.has(path)).map(sortArrayPathWarning);
+}
+
+/**
  * A comparator for `Array.prototype.sort` (SORTING_FIELD_LIST): each key in order, descending keys reversed, so
- * that `null` and missing values come first in ascending order and last in descending order (SORTING_NULLS).
- * `options.codec` as in `compareSortValues`.
+ * that `null` and missing values come first in ascending order and last in descending order (SORTING_NULLS). Values
+ * are read with `getPath` (SORTING_ARRAY_PATH). `options.codec` as in `compareSortValues`.
  */
 export function compareResources(keys: readonly SortKey[], options: SortOptions = {}): (a: Resource, b: Resource) => number {
   const codec = options.codec ?? DEFAULT_CODEC;

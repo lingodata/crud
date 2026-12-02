@@ -2,7 +2,7 @@ import { assert, harness } from "../../../test-support/harness.ts";
 
 const { describe, test } = harness(import.meta.url);
 import { CrudError } from "../src/errors.ts";
-import { formatFieldList, parseFieldList, type FieldListItem } from "../src/field-list.ts";
+import { formatFieldList, formatFieldPath, parseFieldList, type FieldListItem } from "../src/field-list.ts";
 
 const item = (path: string[], modifier = false): FieldListItem => ({ path, modifier });
 
@@ -85,6 +85,18 @@ describe("parseFieldList text form (FIELD_LIST_TEXT, FIELD_LIST_PATHS)", () => {
     assertInvalid(() => parseFieldList("items[0]"), "FIELD_LIST_NO_INDEX");
     assertInvalid(() => parseFieldList("a,-items[1].price"), "FIELD_LIST_NO_INDEX");
     assertInvalid(() => parseFieldList(["items[0]"]), "FIELD_LIST_NO_INDEX");
+    assertInvalid(() => parseFieldList("items[0]", { indexes: false }), "FIELD_LIST_NO_INDEX");
+  });
+
+  test("FIELD_LIST_NO_INDEX, SORTING_ARRAY_PATH: indexes as numbers with `indexes` (the Sorting Parameter)", () => {
+    assert.deepEqual(parseFieldList("items[0].price,-m[1][2]", { indexes: true }), [
+      { path: ["items", 0, "price"], modifier: false },
+      { path: ["m", 1, 2], modifier: true },
+    ]);
+    assert.deepEqual(parseFieldList(['-"a,b"[3]'], { indexes: true }), [{ path: ["a,b", 3], modifier: true }]);
+    assertInvalid(() => parseFieldList("items[-1]", { indexes: true }), "FIELD_LIST_PATHS");
+    assertInvalid(() => parseFieldList("items[01]", { indexes: true }), "FIELD_LIST_PATHS");
+    assertInvalid(() => parseFieldList("[0]", { indexes: true }), "FIELD_LIST_PATHS");
   });
 
   test("FIELD_LIST_NO_INDEX: a digit segment is a field name (UnQuery PATH_NUMERIC_SEGMENT)", () => {
@@ -136,6 +148,15 @@ describe("formatFieldList (FIELD_LIST_TEXT)", () => {
 
   test("quotes segments with , or a leading -, and doubles quotes", () => {
     assert.equal(formatFieldList([item(["a,b"]), item(["-x"], true), item(['q"t']), item(["a[0]"])]), '"a,b",-"-x","q""t","a[0]"');
+  });
+
+  test("indexes as [n], read back with { indexes: true }", () => {
+    const items = [{ path: ["items", 0, "price"], modifier: true }, { path: ["a,b", 1, 2], modifier: false }];
+    const text = formatFieldList(items);
+    assert.equal(text, '-items[0].price,"a,b"[1][2]');
+    assert.deepEqual(parseFieldList(text, { indexes: true }), items);
+    assert.equal(formatFieldPath(["-a", 0, "b.c"]), '"-a"[0]."b.c"');
+    assert.throws(() => formatFieldPath([0, "a"]), /must start with a field name/);
   });
 
   test("round trip through parseFieldList", () => {

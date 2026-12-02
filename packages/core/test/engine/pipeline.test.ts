@@ -169,7 +169,12 @@ describe("step 6: Parameters", () => {
   test("FIELD_LIST_PATHS, FIELD_LIST_NO_INDEX: malformed field lists are INVALID_INPUT", async () => {
     const { exec } = setup({ seed });
     failed(await exec({ operation: "get", collection: "items", id: "a", params: { fields: "a,,b" } }), "INVALID_INPUT", "FIELD_LIST_PATHS");
-    failed(await exec({ operation: "list", collection: "items", params: { sort: "tags[0]" } }), "INVALID_INPUT", "FIELD_LIST_NO_INDEX");
+    failed(await exec({ operation: "list", collection: "items", params: { fields: "tags[0]" } }), "INVALID_INPUT", "FIELD_LIST_NO_INDEX");
+    failed(await exec({ operation: "get", collection: "items", id: "a", params: { fields: ["name", "tags[0]"] } }), "INVALID_INPUT", "FIELD_LIST_NO_INDEX");
+  });
+  test("FIELD_LIST_NO_INDEX, SORTING_ARRAY_PATH: the Sorting Parameter accepts indexes", async () => {
+    const { exec } = setup({ seed });
+    okList(await exec({ operation: "list", collection: "items", params: { sort: "tags[0]" } }));
   });
   test("SORTING_NULLS: a sorted list fails with UNSUPPORTED when the provider cannot order nulls lowest or sort by Fields", async () => {
     for (const memory of [{ sortNullsLowest: false }, { sortFields: false }]) {

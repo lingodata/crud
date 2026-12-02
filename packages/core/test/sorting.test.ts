@@ -5,7 +5,7 @@ import { OpaqueTemporal, UnknownTag } from "@ecson/core";
 import { MISSING } from "@unquery/core";
 import { createCodec, references, Rel } from "@ecson/core";
 import { parseFieldList } from "../src/field-list.ts";
-import { compareResources, compareSortValues, getPath, sortKeys } from "../src/sorting.ts";
+import { compareResources, compareSortValues, crossesArray, getPath, sortArrayPathWarning, sortArrayPathWarnings, sortKeys } from "../src/sorting.ts";
 import type { KeySpec, Resource } from "../src/types.ts";
 
 const ID: KeySpec = { kind: "id" };
@@ -314,6 +314,14 @@ describe("sortKeys (SORTING_FIELD_LIST, SORTING_DEFAULT)", () => {
     ]);
   });
 
+  test("SORTING_ARRAY_PATH: keys keep their indexes; an indexed _id is not the Resource ID", () => {
+    assert.deepEqual(sortKeys(parseFieldList("-items[0].price,_id[0]", { indexes: true }), ID), [
+      { path: ["items", 0, "price"], direction: "desc" },
+      { path: ["_id", 0], direction: "asc" },
+      { path: ["_id"], direction: "asc" },
+    ]);
+  });
+
   test("SORTING_DEFAULT: paths compare segment by segment", () => {
     assert.deepEqual(sortKeys(parseFieldList("_id.x"), ID), [
       { path: ["_id", "x"], direction: "asc" },
@@ -357,9 +365,73 @@ describe("getPath", () => {
     assert.equal(getPath({ a: new Date(0) }, ["a", "getTime"]), MISSING);
   });
 
-  test("decision: a path through an array gives MISSING", () => {
+  test("SORTING_ARRAY_PATH: a path that crosses an array without an index gives MISSING", () => {
     assert.equal(getPath({ items: [{ price: 1 }] }, ["items", "price"]), MISSING);
-    assert.equal(getPath({ items: [{ price: 1 }] }, ["items", "0"]), MISSING);
+    assert.equal(getPath({ items: [{ price: 1 }] }, ["items", "0"]), MISSING); // a digit segment is a name
+    assert.equal(getPath({ items: [] }, ["items", "price"]), MISSING);
+    assert.equal(getPath({ a: { items: [{ b: 1 }] } }, ["a", "items", "b"]), MISSING);
+  });
+
+  test("SORTING_ARRAY_PATH: an index selects the element; on a non-array or out of range, MISSING", () => {
+    const doc = { items: [{ price: 5 }, { price: 9 }], m: [[1, 2], [3]], o: { 0: "zero" } };
+    assert.equal(getPath(doc, ["items", 1, "price"]), 9);
+    assert.deepEqual(getPath(doc, ["items", 0]), { price: 5 });
+    assert.equal(getPath(doc, ["m", 0, 1]), 2);
+    assert.deepEqual(getPath(doc, ["m", 1]), [3]); // a path that ends at an array: the whole array
+    assert.equal(getPath(doc, ["items", 2, "price"]), MISSING);
+    assert.equal(getPath(doc, ["m", 1, 1]), MISSING);
+    assert.equal(getPath(doc, ["o", 0]), MISSING); // an index on an object, even with a member "0"
+    assert.equal(getPath(doc, ["items", 0, "price", 0]), MISSING);
+    assert.equal(getPath(doc, ["m", 0, "length"]), MISSING); // a name after an array: crosses it
+  });
+
+  test("SORTING_ARRAY_PATH: crossesArray only for a name after an array", () => {
+    const doc = { items: [{ price: 5 }], tags: ["a"], o: { p: 1 }, m: [[1]] };
+    assert.equal(crossesArray(doc, ["items", "price"]), true);
+    assert.equal(crossesArray(doc, ["m", 0, "x"]), true);
+    assert.equal(crossesArray(doc, ["items", 0, "price"]), false);
+    assert.equal(crossesArray(doc, ["tags"]), false); // ends at the array
+    assert.equal(crossesArray(doc, ["items", 3, "price"]), false); // out of range: missing, crosses nothing
+    assert.equal(crossesArray(doc, ["o", "p", "q"]), false);
+    assert.equal(crossesArray(doc, ["x", "y"]), false);
+  });
+});
+
+describe("SORT_ARRAY_PATH Warnings (SORTING_ARRAY_PATH)", () => {
+  const docs: Resource[] = [
+    { _id: "a", items: [{ price: 5 }], tags: ["x"] },
+    { _id: "b", items: { price: 7 }, tags: ["y"] },
+    { _id: "c", items: [{ price: 1 }], tags: { x: 1 } },
+  ];
+  const keys = (sort: string) => sortKeys(parseFieldList(sort, { indexes: true }), ID);
+
+  test("one Warning for each crossing path, whatever the number of Resources, in key order", () => {
+    assert.deepEqual(sortArrayPathWarnings(docs, keys("tags.x,-items.price")).map((w) => [w.code, w.field]), [
+      ["SORT_ARRAY_PATH", "tags.x"],
+      ["SORT_ARRAY_PATH", "items.price"],
+    ]);
+  });
+
+  test("a path listed twice gives one Warning", () => {
+    assert.equal(sortArrayPathWarnings(docs, keys("items.price,-items.price")).length, 1);
+  });
+
+  test("none when no Resource crosses an array, or for indexed paths and paths that end at an array", () => {
+    assert.deepEqual(sortArrayPathWarnings([docs[1] as Resource], keys("items.price")), []);
+    assert.deepEqual(sortArrayPathWarnings(docs, keys("items[0].price,tags,name")), []);
+    assert.deepEqual(sortArrayPathWarnings([], keys("items.price")), []);
+  });
+
+  test("an indexed path that crosses another array still warns", () => {
+    const nested: Resource[] = [{ _id: "a", items: [{ parts: [{ w: 1 }] }] }];
+    assert.deepEqual(sortArrayPathWarnings(nested, keys("items[0].parts.w")).map((w) => w.field), ["items[0].parts.w"]);
+  });
+
+  test("the field is the path as a field list item, with a message", () => {
+    const warning = sortArrayPathWarning(["a,b", 0, "-c", "d"]);
+    assert.equal(warning.field, '"a,b"[0]."-c".d');
+    assert.equal(warning.code, "SORT_ARRAY_PATH");
+    assert.ok(warning.message.length > 0);
   });
 });
 
@@ -415,9 +487,22 @@ describe("compareResources (SORTING_FIELD_LIST, SORTING_NULLS)", () => {
       { _id: "a", address: { city: "Rio" } },
       { _id: "b", address: { city: "Recife" } },
       { _id: "c" },
-      { _id: "d", address: [{ city: "Aracaju" }] }, // through an array: MISSING
+      { _id: "d", address: [{ city: "Aracaju" }] }, // through an array: MISSING (SORTING_ARRAY_PATH)
     ];
     assert.deepEqual(sorted("address.city", ID, docs), ["c", "d", "b", "a"]);
+  });
+
+  test("SORTING_ARRAY_PATH: indexed paths sort by the element, missing when there is none", () => {
+    const docs: Resource[] = [
+      { _id: "a", items: [{ price: 5 }, { price: 9 }] },
+      { _id: "b", items: { price: 7 } },
+      { _id: "c", items: [{ price: 1 }] },
+    ];
+    const by = (sort: string): unknown[] => ids([...docs].sort(compareResources(sortKeys(parseFieldList(sort, { indexes: true }), ID))));
+    assert.deepEqual(by("items[0].price"), ["b", "c", "a"]); // the spec example: b has no element 0
+    assert.deepEqual(by("-items[0].price"), ["a", "c", "b"]);
+    assert.deepEqual(by("items[1].price"), ["b", "c", "a"]);
+    assert.deepEqual(by("items.price"), ["a", "c", "b"]); // the spec example: a crosses the array, so it is missing
   });
 
   test("equal keys compare as 0", () => {

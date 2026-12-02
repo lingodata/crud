@@ -66,6 +66,17 @@ describe("WarningSink (WARN_STANDARD_CODES)", () => {
     assert.throws(() => sink.warn({ code: "DEPRECATED", message: "" }), /message/);
     assert.throws(() => sink.warn(w("PARAM_IGNORED")), /parameter/);
     assert.throws(() => sink.warn(w("TYPE_DOWNGRADED")), /field/);
+    assert.throws(() => sink.warn(w("SORT_ARRAY_PATH")), /field/);
+  });
+
+  test("SORTING_ARRAY_PATH: SORT_ARRAY_PATH is kept once for each field (D112)", () => {
+    const sink = new WarningSink(new CodeRegistry());
+    sink.warn(w("SORT_ARRAY_PATH", { field: "items.price" }));
+    sink.warn(w("SORT_ARRAY_PATH", { field: "tags.x" }));
+    sink.warn(w("SORT_ARRAY_PATH", { field: "items.price" }));
+    sink.warn(w("TYPE_DOWNGRADED", { field: "a" }));
+    sink.warn(w("TYPE_DOWNGRADED", { field: "a" }));
+    assert.deepEqual(sink.list.map((x) => `${x.code}:${x.field}`), ["SORT_ARRAY_PATH:items.price", "SORT_ARRAY_PATH:tags.x", "TYPE_DOWNGRADED:a", "TYPE_DOWNGRADED:a"]);
   });
 
   test("truncate drops Warnings of an undone step", () => {

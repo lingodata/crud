@@ -34,6 +34,7 @@ export const BASE_WARNING_CODES: ReadonlySet<string> = new Set([
   "WRITE_FAILED",
   "TYPE_DOWNGRADED",
   "DEPRECATED",
+  "SORT_ARRAY_PATH",
 ]);
 
 /** WARN_STANDARD_CODES: members the Base table requires for each code (`id` of WRITE_FAILED only "when known"). */
@@ -44,6 +45,7 @@ const REQUIRED_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   FIELD_IGNORED: ["field"],
   WRITE_FAILED: ["error"],
   TYPE_DOWNGRADED: ["field"],
+  SORT_ARRAY_PATH: ["field"],
 };
 
 /**
@@ -139,6 +141,8 @@ export function allows(preference: StrictPreference, code: string): boolean {
  * required by the Base table is a programming error of the component that reported it (WARN_STANDARD_CODES,
  * WARN_CUSTOM_CODES), so it throws instead of reaching the Client. A member whose name does not follow
  * WARN_MEMBER_NAMES (`docUrl`, `Doc`, `1x`) is left out of the collected copy, so no Protocol ever sends it (D114).
+ * `SORT_ARRAY_PATH` is kept once for each `field` (SORTING_ARRAY_PATH: once per operation for each path, D112),
+ * whoever reports it and however many reads sort.
  */
 export class WarningSink {
   readonly #registry: CodeRegistry;
@@ -158,6 +162,7 @@ export class WarningSink {
     for (const member of REQUIRED_MEMBERS[warning.code] ?? []) {
       if (typeof warning[member] !== "string") throw new TypeError(`Warning ${warning.code} needs the member ${member} (WARN_STANDARD_CODES)`);
     }
+    if (warning.code === "SORT_ARRAY_PATH" && this.#list.some((w) => w.code === warning.code && w.field === warning.field)) return;
     const collected: Warning = { code: warning.code, message: warning.message };
     for (const [name, value] of Object.entries(warning)) if (isWarningMemberName(name)) collected[name] = value;
     this.#list.push(collected);

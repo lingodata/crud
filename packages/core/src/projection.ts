@@ -1,7 +1,7 @@
 // Projection Parameter (Base section 3.3.2).
 import { typeOf } from "@unquery/core";
 import type { FieldListItem } from "./field-list.ts";
-import type { KeySpec, Path, Projection, Resource } from "./types.ts";
+import type { KeySpec, Path, Projection, Resource, SortPath } from "./types.ts";
 
 const ID_PATH: Path = Object.freeze(["_id"]);
 
@@ -10,8 +10,8 @@ export function keyPaths(key: KeySpec): readonly Path[] {
   return key.kind === "id" ? [ID_PATH] : key.paths;
 }
 
-/** Two field paths are the same when every segment is the same. */
-export function samePath(a: Path, b: Path): boolean {
+/** Two field paths are the same when every segment (or index, in a `SortPath`) is the same. */
+export function samePath(a: SortPath, b: SortPath): boolean {
   return a.length === b.length && a.every((segment, i) => segment === b[i]);
 }
 

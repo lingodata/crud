@@ -6,6 +6,13 @@ export type Resource = Record<string, unknown>;
 /** A field path: segments without quotes, in the UnQuery syntax (PATH_DOT_NOTATION), never with indexes (FIELD_LIST_NO_INDEX). */
 export type Path = readonly string[];
 
+/**
+ * A field path of the Sorting Parameter: names, and numbers for the array indexes that only this field list may have
+ * (UnQuery PATH_INDEX, FIELD_LIST_NO_INDEX, SORTING_ARRAY_PATH): `items[0].price` is `["items", 0, "price"]`. Every
+ * `Path` is a `SortPath`.
+ */
+export type SortPath = readonly (string | number)[];
+
 /** A Resource ID in its text form: a Slug (ID_SLUG) or a composite key in its urlencoded form (ID_COMP_KEY_URLENCODED). */
 export type ResourceId = string;
 
@@ -47,9 +54,9 @@ export const OPERATIONS: readonly OperationName[] = Object.freeze([
 /** The default key: the `_id` Field. */
 export const ID_KEY: KeySpec = Object.freeze({ kind: "id" });
 
-/** One key of a Sorting Parameter (SORTING_FIELD_LIST). */
+/** One key of a Sorting Parameter (SORTING_FIELD_LIST), possibly with indexes (SORTING_ARRAY_PATH). */
 export interface SortKey {
-  readonly path: Path;
+  readonly path: SortPath;
   readonly direction: "asc" | "desc";
 }
 
