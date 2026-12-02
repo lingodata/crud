@@ -4,21 +4,26 @@
 
 import { CrudError, createUuidV7, isUuidHex, isWarningMemberName } from "@crud-api/core";
 import type { ProblemDetails, Resource, ResourceId, Warning } from "@crud-api/core";
-import { correlationIdOf, decodeSpecs, decodeWarnings, encodeSpecs, parseLinks } from "../headers.ts";
+import { correlationIdOf, decodeSpecs, decodeWarnings, ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, encodeSpecs, JSON_PATCH_TYPE, MERGE_PATCH_TYPE, parseLinks } from "../headers.ts";
 import { createCodec } from "@ecson/core";
 import type { Codec } from "@ecson/core";
 
 const ECSON_TYPE = "application/vnd.ecson+json";
 const JSON_TYPE = "application/json";
 const PROBLEM_TYPE = "application/problem+json";
-const JSON_PATCH = "application/json-patch+json";
-const MERGE_PATCH = "application/merge-patch+json";
 
 /** `handling=strict`, optionally with the Warning codes that stay Warnings (HTTP_PREFER_ALLOW); `false` is `handling=lenient`. */
 export type StrictOption = boolean | { allow: string[] };
 
-/** A patch document (SUB_JSON_PATCH, SUB_MERGE_PATCH): sent plain JSON, labeled by its type (HTTP_CONTENT_TYPE, D84). */
+/** A patch document (SUB_JSON_PATCH, SUB_MERGE_PATCH), labeled by its type and Representation (HTTP_CONTENT_TYPE, HTTP_PATCH_ECSON). */
 export type ClientPatch = { type: "json-patch"; ops: unknown } | { type: "merge-patch"; doc: unknown };
+
+/**
+ * How patches are sent: `"json"` as plain JSON (`application/json-patch+json`, `application/merge-patch+json`), or
+ * `"ecson"` as ECSON (`application/vnd.ecson.json-patch+json`, `application/vnd.ecson.merge-patch+json`), where typed
+ * values make a round trip (HTTP_PATCH_ECSON, D115). A Server may not read the ECSON types and answer 415.
+ */
+export type PatchRepresentation = "json" | "ecson";
 
 export interface HttpClientOptions {
   /** Where the API lives, with its path prefix if any (`https://api.example.com/v1`). */
@@ -33,6 +38,8 @@ export interface HttpClientOptions {
   require?: Record<string, string>;
   /** `Prefer: handling` of every request (HTTP_PREFER, HTTP_PREFER_ALLOW). */
   strict?: StrictOption;
+  /** How patches are sent (HTTP_PATCH_ECSON): plain JSON (default) or ECSON. */
+  patchRepresentation?: PatchRepresentation;
   /** New Correlation ID of a request (HTTP_CORRELATION_ID); default a UUIDv7 from `Date.now` and `crypto.getRandomValues`. */
   correlationId?: () => string;
 }
@@ -81,6 +88,8 @@ export interface CallOptions {
   custom?: Record<string, string>;
   /** `Expect-Match`: the exact number of Resources a write by query must match (HTTP_EXPECT_MATCH). */
   expectMatch?: number;
+  /** Replaces the client's `patchRepresentation` for the patch of this call (`clone`, `patchById`, `patchByQuery`). */
+  patchRepresentation?: PatchRepresentation;
 }
 
 /** A Search Query: conditions (`{ field: valueText }`, UnQuery section 4) and/or `@q` text, combined with `and`. */
@@ -280,11 +289,18 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
   const newCorrelationId = options.correlationId ?? defaultCorrelationId();
   const accept = options.accept === "json" ? JSON_TYPE : ECSON_TYPE; // HTTP_ACCEPT, HTTP_ACCEPT_ECSON_DEFAULT
 
-  const patchBody = (patch: ClientPatch): Body => ({
-    // D84: patch documents are plain JSON; the plain form writes a Date or a bigint the way a Server reads it back.
-    type: patch.type === "json-patch" ? JSON_PATCH : MERGE_PATCH,
-    text: codec.stringifyPlain(patch.type === "json-patch" ? patch.ops : patch.doc),
-  });
+  const patchBody = (patch: ClientPatch, opts: CallOptions = {}): Body => {
+    if ((opts.patchRepresentation ?? options.patchRepresentation) !== "ecson") {
+      // D84: plain patch documents; the plain form writes a Date or a bigint the way a Server reads it back.
+      return { type: patch.type === "json-patch" ? JSON_PATCH_TYPE : MERGE_PATCH_TYPE, text: codec.stringifyPlain(patch.type === "json-patch" ? patch.ops : patch.doc) };
+    }
+    // HTTP_PATCH_ECSON (D115): the whole Merge Patch document is ECSON, so are the `value` members of JSON Patch operations.
+    if (patch.type === "merge-patch") return { type: ECSON_MERGE_PATCH_TYPE, text: codec.stringify(patch.doc) };
+    const ops = Array.isArray(patch.ops)
+      ? patch.ops.map((op: unknown) => (typeof op === "object" && op !== null && !Array.isArray(op) && Object.hasOwn(op, "value") ? { ...op, value: codec.encode((op as { value: unknown }).value) } : op))
+      : codec.encode(patch.ops);
+    return { type: ECSON_JSON_PATCH_TYPE, text: JSON.stringify(ops) };
+  };
   const resourceBody = (value: unknown): Body => ({ type: ECSON_TYPE, text: codec.stringify(value) }); // HTTP_PLAIN_JSON
 
   function decode(response: Response, text: string): unknown {
@@ -355,9 +371,9 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     get: (collection, id, opts) => run(by({ method: "GET", collection, id }, opts)),
     list: (collection, opts) => run(by({ method: "GET", collection }, opts)),
     create: (collection, resources, opts) => run(by({ method: "POST", collection, body: resourceBody(resources) }, opts)),
-    clone: (collection, id, patch, opts) => run(by({ method: "POST", collection, id, clone: true, ...(patch === undefined ? {} : { body: patchBody(patch) }) }, opts)),
-    patchById: (collection, id, patch, opts) => run(by({ method: "PATCH", collection, id, body: patchBody(patch) }, opts)),
-    patchByQuery: (collection, query, patch, opts) => run(by({ method: "PATCH", collection, body: patchBody(patch) }, searching(query, opts))),
+    clone: (collection, id, patch, opts) => run(by({ method: "POST", collection, id, clone: true, ...(patch === undefined ? {} : { body: patchBody(patch, opts) }) }, opts)),
+    patchById: (collection, id, patch, opts) => run(by({ method: "PATCH", collection, id, body: patchBody(patch, opts) }, opts)),
+    patchByQuery: (collection, query, patch, opts) => run(by({ method: "PATCH", collection, body: patchBody(patch, opts) }, searching(query, opts))),
     replaceById: (collection, id, resource, opts) => run(by({ method: "PUT", collection, id, body: resourceBody(resource), upsert: true }, opts)),
     replaceByQuery: (collection, query, resource, opts) => run(by({ method: "PUT", collection, body: resourceBody(resource) }, searching(query, opts))),
     deleteById: (collection, id, opts) => run(by({ method: "DELETE", collection, id }, opts)),

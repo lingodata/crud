@@ -2,4 +2,5 @@
 // header codecs and the conformance declaration of the package, never the Server modules.
 export { conformance } from "../conformance.ts";
 export { createHttpClient } from "./client.ts";
-export type { CallOptions, ClientPatch, ClientResult, HttpClient, HttpClientOptions, ListOptions, ReplaceByIdOptions, SearchQuery, StrictOption } from "./client.ts";
+export { ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, JSON_PATCH_TYPE, MERGE_PATCH_TYPE } from "../headers.ts";
+export type { CallOptions, ClientPatch, ClientResult, HttpClient, HttpClientOptions, ListOptions, PatchRepresentation, ReplaceByIdOptions, SearchQuery, StrictOption } from "./client.ts";

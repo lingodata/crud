@@ -51,6 +51,11 @@ describe("package", () => {
     assert.equal(root.createHttpClient, createHttpClient);
     assert.equal(root.conformance, conformance);
     assert.equal(conformance.spec, "@crud-api/http");
+    // HTTP_CONTENT_TYPE, HTTP_PATCH_ECSON: the patch media types, the same constants as the Server's.
+    assert.equal(root.JSON_PATCH_TYPE, "application/json-patch+json");
+    assert.equal(root.MERGE_PATCH_TYPE, "application/merge-patch+json");
+    assert.equal(root.ECSON_JSON_PATCH_TYPE, "application/vnd.ecson.json-patch+json");
+    assert.equal(root.ECSON_MERGE_PATCH_TYPE, "application/vnd.ecson.merge-patch+json");
   });
   test("is the ./client subpath of @crud-api/http and imports no Server module (D110)", () => {
     const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -408,6 +413,79 @@ describe("Representations", () => {
     });
     assert.deepEqual((await client.get("orders", "x")).resources, { a: 1 });
     assert.deepEqual(parsed, ['{"a":1}']);
+  });
+});
+
+describe("ECSON patches (HTTP_PATCH_ECSON, D115)", () => {
+  const at = new Date("2026-11-06T12:00:00.000Z");
+
+  test("patchRepresentation ecson: the Merge Patch document is ECSON, labeled with the ECSON type, and the date is stored", async () => {
+    const { client, sent, server } = rig({ patchRepresentation: "ecson" });
+    const result = await client.patchById("orders", "r1", { type: "merge-patch", doc: { at, big: 2n ** 70n, meta: { $x: null } } });
+    assert.equal(sent[0]?.headers.get("content-type"), "application/vnd.ecson.merge-patch+json");
+    assert.equal(sent[0]?.body, '{"at":{"$date":"2026-11-06T12:00:00.000Z"},"big":{"$bigint":"1180591620717411303424"},"meta":{"$$x":null}}');
+    assert.equal(result.status, 200);
+    const stored = (await server.execute({ operation: "get", collection: "orders", id: "r1" })) as { ok: true; resources: { at: unknown; big: unknown; meta: unknown } };
+    assert.ok(stored.resources.at instanceof Date);
+    assert.equal(stored.resources.big, 2n ** 70n);
+    assert.deepEqual(stored.resources.meta, {});
+  });
+
+  test("JSON Patch: only the value members are ECSON; test compares typed values", async () => {
+    const { client, sent } = rig({ patchRepresentation: "ecson" }, [{ _id: "r1", at }]);
+    const ops = [
+      { op: "test", path: "/at", value: at },
+      { op: "replace", path: "/at", value: new Date("2027-01-01T00:00:00.000Z") },
+      { op: "add", path: "/tags", value: new Set(["a"]) },
+    ];
+    const result = await client.patchById("orders", "r1", { type: "json-patch", ops });
+    assert.equal(sent[0]?.headers.get("content-type"), "application/vnd.ecson.json-patch+json");
+    assert.equal(
+      sent[0]?.body,
+      '[{"op":"test","path":"/at","value":{"$date":"2026-11-06T12:00:00.000Z"}},{"op":"replace","path":"/at","value":{"$date":"2027-01-01T00:00:00.000Z"}},{"op":"add","path":"/tags","value":{"$set":["a"]}}]',
+    );
+    assert.equal(result.status, 200, JSON.stringify(result.error));
+    const back = (result.resources as { at: unknown; tags: unknown }[])[0];
+    assert.ok(back?.at instanceof Date && back.at.toISOString() === "2027-01-01T00:00:00.000Z");
+    assert.deepEqual(back?.tags, new Set(["a"]));
+    // A test against another date fails the patch (422, the engine's INVALID_PATCH).
+    const failed = await client.patchById("orders", "r1", { type: "json-patch", ops: [{ op: "test", path: "/at", value: at }] });
+    assert.equal(failed.status, 422);
+    assert.equal(failed.error?.code, "INVALID_PATCH");
+  });
+
+  test("a call option replaces the client's; the default stays plain JSON, where a Date is its plain form", async () => {
+    const { client, sent } = rig();
+    await client.patchById("orders", "r1", { type: "merge-patch", doc: { at } });
+    assert.equal(sent[0]?.headers.get("content-type"), "application/merge-patch+json");
+    assert.equal(sent[0]?.body, '{"at":"2026-11-06T12:00:00.000Z"}');
+    await client.patchByQuery("orders", { q: "{}" }, { type: "merge-patch", doc: { at } }, { patchRepresentation: "ecson", return: "minimal" });
+    assert.equal(sent[1]?.headers.get("content-type"), "application/vnd.ecson.merge-patch+json");
+    assert.equal(sent[1]?.body, '{"at":{"$date":"2026-11-06T12:00:00.000Z"}}');
+    const ecson = rig({ patchRepresentation: "ecson" });
+    await ecson.client.patchById("orders", "r1", { type: "json-patch", ops: [{ op: "add", path: "/n", value: 5 }] }, { patchRepresentation: "json" });
+    assert.equal(ecson.sent[0]?.headers.get("content-type"), "application/json-patch+json");
+  });
+
+  test("clone with an ECSON patch (HTTP_CLONE)", async () => {
+    const { client, sent } = rig({ patchRepresentation: "ecson" });
+    const copy = await client.clone("orders", "r1", { type: "merge-patch", doc: { _id: "c1", at } });
+    assert.equal(sent[0]?.headers.get("content-type"), "application/vnd.ecson.merge-patch+json");
+    assert.equal(copy.status, 201);
+    const resource = (copy.resources as { _id: string; at: unknown }[])[0];
+    assert.equal(resource?._id, "c1");
+    assert.ok(resource?.at instanceof Date);
+  });
+
+  test("a Server that does not read the ECSON patch types answers 415 NEGOTIATION, which reaches the caller", async () => {
+    const provider = createMemoryProvider({ collections: { orders: {} } });
+    provider.testing.seed("orders", [{ _id: "r1", n: 1 }]);
+    const handle = createFetchHandler(createCrudServer({ provider }), { ecsonPatch: false });
+    const client = createHttpClient({ baseUrl: BASE, fetch: handle, patchRepresentation: "ecson" });
+    const result = await client.patchById("orders", "r1", { type: "merge-patch", doc: { at } });
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 415);
+    assert.equal(result.error?.code, "NEGOTIATION");
   });
 });
 

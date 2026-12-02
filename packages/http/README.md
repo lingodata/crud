@@ -43,7 +43,7 @@ if (mapping.kind === "operation") await server.execute(mapping.operation); // li
 else return mapping.response;
 ```
 
-Options: `basePath` (default `""`), `queryMethod` (accept `QUERY /:collection`, default true) and `json5` (read `application/json` and `application/vnd.ecson+json` bodies as JSON5, default true). `application/json` bodies are plain JSON (`{ "$date": ... }` stays an object), `application/vnd.ecson+json` bodies are decoded with the Server's codec. Unknown `@` keys and ignored conditions become request Warnings. The readings of the rules are decisions D94 (routing) and D95 (request mapping).
+Options: `basePath` (default `""`), `queryMethod` (accept `QUERY /:collection`, default true), `json5` (read `application/json`, `application/vnd.ecson+json` and patch bodies as JSON5, default true) and `ecsonPatch` (accept the ECSON patch types, default true). `application/json` bodies are plain JSON (`{ "$date": ... }` stays an object), `application/vnd.ecson+json` bodies are decoded with the Server's codec. Patches take `application/json-patch+json` and `application/merge-patch+json`, plain JSON, and their ECSON forms `application/vnd.ecson.json-patch+json` and `application/vnd.ecson.merge-patch+json` (HTTP_PATCH_ECSON), whose Merge Patch document and JSON Patch `value` members are decoded with the Server's codec; with `ecsonPatch: false`, or on a Server without the ECSON Representation, the ECSON forms are 415. A 415 for a patch lists the patch types in `Accept` and `Accept-Patch` (D115). Unknown `@` keys and ignored conditions become request Warnings. The readings of the rules are decisions D94 (routing) and D95 (request mapping).
 
 ## Client
 
@@ -63,15 +63,16 @@ else console.error(page.error?.code);
 
 - `baseUrl`: where the API lives, with its path prefix if any.
 - `fetch`: `(request: Request) => Promise<Response>`, default the global `fetch`. A Server handler fits, so a test runs both sides in one process: `fetch: createFetchHandler(server)`.
-- `accept`: `"ecson"` (default, `application/vnd.ecson+json`) or `"json"` (`application/json`, plain JSON Representation of the response). Request bodies are always ECSON.
+- `accept`: `"ecson"` (default, `application/vnd.ecson+json`) or `"json"` (`application/json`, plain JSON Representation of the response). Resource bodies are always ECSON.
 - `codec`: the ECSON codec of the bodies; default the core type set. `Date` and `bigint` make a round trip.
 - `require`: `CRUD-Require` of every request, specification name to range.
 - `strict`: `true` is `Prefer: handling=strict`, `{ allow: [codes] }` adds the `allow` parameter, `false` is `handling=lenient`.
+- `patchRepresentation`: `"json"` (default) sends patches as plain JSON (`application/json-patch+json`, `application/merge-patch+json`, a `Date` written as its plain form); `"ecson"` sends them in the ECSON patch types (`application/vnd.ecson.json-patch+json`, `application/vnd.ecson.merge-patch+json`), the Merge Patch document and JSON Patch `value` members encoded with `codec`, so typed values make a round trip (HTTP_PATCH_ECSON, D115). A Server that does not read the ECSON types answers 415 `NEGOTIATION`.
 - `correlationId`: where a request's `Correlation-ID` comes from; default a new UUIDv7 per request.
 
 ### Methods
 
-`get(collection, id)`, `list(collection, options)`, `create(collection, resources)`, `clone(collection, id, patch?)`, `patchById`, `patchByQuery(collection, query, patch)`, `replaceById(collection, id, resource)`, `replaceByQuery(collection, query, resource)`, `deleteById`, `deleteByQuery(collection, query)`. A query is `{ conditions?: { field: valueText }, q?: text }` (`q: "{}"` says every Resource); a patch is `{ type: "merge-patch", doc }` or `{ type: "json-patch", ops }`. Every method takes call options: `return` (`Prefer: return`), `strict`, `require`, `correlationId`, `fields`, `custom` (Custom Parameters), `expectMatch` (`Expect-Match`); `list` adds `sort`, `page`, `limit`, `offset`, `cursor`; `replaceById` adds `denyUpsert` (`If-Match: *`).
+`get(collection, id)`, `list(collection, options)`, `create(collection, resources)`, `clone(collection, id, patch?)`, `patchById`, `patchByQuery(collection, query, patch)`, `replaceById(collection, id, resource)`, `replaceByQuery(collection, query, resource)`, `deleteById`, `deleteByQuery(collection, query)`. A query is `{ conditions?: { field: valueText }, q?: text }` (`q: "{}"` says every Resource); a patch is `{ type: "merge-patch", doc }` or `{ type: "json-patch", ops }`. Every method takes call options: `return` (`Prefer: return`), `strict`, `require`, `correlationId`, `fields`, `custom` (Custom Parameters), `expectMatch` (`Expect-Match`), `patchRepresentation` (for the patch of `clone`, `patchById` and `patchByQuery`); `list` adds `sort`, `page`, `limit`, `offset`, `cursor`; `replaceById` adds `denyUpsert` (`If-Match: *`).
 
 ### Results
 
@@ -99,6 +100,7 @@ correlationIdOf(new Headers({ traceparent: "00-0190a5f27c3e7b1a9f4e2d8c6b1e4a90-
 - `encodeSpecs(specs)` and `decodeSpecs(text)`: the `CRUD-Specs` and `CRUD-Require` fields, Structured Field Dictionaries of Strings (`base="0.2.0", async="0.1.0"`); `decodeSpecs` fails with `INVALID_INPUT` (rule HTTP_CRUD_REQUIRE) for anything else.
 - `correlationIdOf(headers)`: the `Correlation-ID` when it is `uuid-hex`, else the trace-id of a valid `traceparent` (W3C Trace Context) as `uuid-hex`, else undefined.
 - `formatLinks(links)` and `parseLinks(link)`: the `Link` field (RFC 8288) of paginated responses.
+- `JSON_PATCH_TYPE`, `MERGE_PATCH_TYPE`, `ECSON_JSON_PATCH_TYPE` and `ECSON_MERGE_PATCH_TYPE`: the `Content-Type` of the patch types (HTTP_CONTENT_TYPE, HTTP_PATCH_ECSON), also exported by `@crud-api/http` and `@crud-api/http/client`.
 
 The detailed readings of the rules are decision D93 of `docs/decisions.md`; the httpwg suite's results, including the entries the library is known to fail, are D92.
 
@@ -133,4 +135,4 @@ import { conformance } from "@crud-api/http/client";
 
 - Only the Base Specification: the extension parameters (`@expand`, entity tags, `@derive`, Views, asynchronous operations) have no method or option (`replaceById` takes `denyUpsert`, the `If-Match: *` of the Base).
 - No retries and no automatic pagination (redirects are the `fetch` implementation's): `list` returns one page with `meta.nextCursor` and `meta.links`, and the Client cannot tell the last cursor page from a page without pagination (S37).
-- Request bodies are always ECSON (`application/vnd.ecson+json`); `accept: "json"` changes only the Representation asked for.
+- Resource bodies are always ECSON (`application/vnd.ecson+json`); `accept: "json"` changes only the Representation asked for. Patches are plain JSON unless `patchRepresentation` is `"ecson"`.
