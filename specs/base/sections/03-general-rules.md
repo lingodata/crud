@@ -35,7 +35,8 @@ code: COLLECTION_CREATE_IMPLICIT
 requirement: MAY
 text: >
   A Server MAY create a Collection implicitly on the first `create`
-  operation on it. A Server that does not MUST fail a `create` on a
+  operation on it that writes a Resource, with `_id` as its key
+  (`ID_KEY`). A Server that does not MUST fail a `create` on a
   Collection that does not exist with the `NOT_FOUND` error, with target
   `collection` (`COLLECTION_NOT_FOUND`).
 ```

@@ -539,7 +539,11 @@ text: >
 code: META_UPSERTED
 requirement: MUST
 text: >
-  If the Resource ID is not found during the operation and the Server creates the Resource, the Server MUST send an “Upserted” Metadata indicating the Resource was created instead of replaced.
+  If the Resource ID is not found during the operation and the Server creates the Resource, the Server MUST send an “Upserted” Metadata indicating the Resource was created instead of replaced. It MAY also send it, as false, when it replaces an existing Resource.
+```
+
+```yaml rule-ref
+code: RES_NO_IDS
 ```
 
 ### 4.5.2 Operation `replaceByQuery`
@@ -567,7 +571,8 @@ requirement: SHOULD
 text: >
   The replacement Resource SHOULD NOT include a Resource ID. If it does,
   the Server MUST ignore it, keep the Resource ID of each matched Resource,
-  and report the `ID_IGNORED` Warning.
+  and report the `ID_IGNORED` Warning once, whether or not the Search
+  Query matched any Resource.
 ```
 
 ```yaml rule-ref
@@ -651,7 +656,9 @@ text: >
   a write operation on several Resources MUST be atomic: either every
   Resource is written or none is. A Server that cannot guarantee atomicity
   for the Collection MUST fail with the `UNSUPPORTED` error before writing
-  anything. This rule does not apply when the strict preference lists
+  anything. Whether a write is on several Resources is known before
+  writing: a `create` with more than one Resource, or a ByQuery operation
+  whose Search Query matched more than one. This rule does not apply when the strict preference lists
   `WRITE_FAILED` among the Warning codes that remain Warnings
   (`META_WARN_PREFERENCE_EXCEPT`): the Client then accepts partial writes,
   which follow `WRITE_PARTIAL` when the Data source has no transactions.
@@ -665,7 +672,11 @@ text: >
   whether a write produces a Warning (such as `TYPE_DOWNGRADED`) only after
   writing, the Server MUST undo the write when the Warning is produced, or,
   if it cannot undo it, MUST fail with the `UNSUPPORTED` error before
-  writing anything. This applies to writes on one or several Resources.
+  writing anything. This applies to writes on one or several Resources,
+  and not to Warnings whose code the strict preference lists
+  (`META_WARN_PREFERENCE_EXCEPT`), which do not make the operation fail. A
+  Server that cannot tell the code of a late Warning before writing
+  applies this rule to every late Warning.
 ```
 
 ```yaml rule
