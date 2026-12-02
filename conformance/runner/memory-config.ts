@@ -10,23 +10,27 @@ import type { ProviderConfig } from "@crud-api/conformance";
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
- * `options.provider.failWrites`, declarative: a list of `{ id, code, rule?, on? }`. A write of the Resource whose ID
- * text is `id` (in a primitive of kind `on`, any kind when omitted) fails with `CrudError(code, { rule })`.
+ * `options.provider.failWrites`, declarative: a list of `{ id, code, rule?, data?, on? }`. A write of the Resource
+ * whose ID text is `id` (in a primitive of kind `on`, any kind when omitted) fails with `CrudError(code, { rule, data })`
+ * (`data` such as `{ "retryAfter": 30 }`, a Data source unavailable for a known time: HTTP_ERROR_STATUS, D96).
  */
 function failWritesOf(value: unknown): MemoryOptions["failWrites"] {
   if (value === undefined) return undefined;
-  if (!Array.isArray(value)) throw new Error("options.provider.failWrites must be a list of { id, code, rule?, on? }");
+  if (!Array.isArray(value)) throw new Error("options.provider.failWrites must be a list of { id, code, rule?, data?, on? }");
   const entries = value.map((entry) => {
-    if (!isRecord(entry) || typeof entry.id !== "string" || typeof entry.code !== "string") {
-      throw new Error("options.provider.failWrites entries are { id, code, rule?, on? }");
+    if (!isRecord(entry) || typeof entry.id !== "string" || typeof entry.code !== "string" || (entry.data !== undefined && !isRecord(entry.data))) {
+      throw new Error("options.provider.failWrites entries are { id, code, rule?, data?, on? }");
     }
-    return entry as { id: string; code: string; rule?: string; on?: WriteRequest["kind"] };
+    return entry as { id: string; code: string; rule?: string; data?: Record<string, unknown>; on?: WriteRequest["kind"] };
   });
   return (request, resource) => {
     const id = idOf(resource, request.key);
     const entry = entries.find((e) => e.id === id && (e.on === undefined || e.on === request.kind));
     if (entry === undefined) return undefined;
-    return new CrudError(entry.code, `simulated failure writing ${entry.id}`, entry.rule !== undefined ? { rule: entry.rule } : {});
+    return new CrudError(entry.code, `simulated failure writing ${entry.id}`, {
+      ...(entry.rule === undefined ? {} : { rule: entry.rule }),
+      ...(entry.data === undefined ? {} : { data: { ...entry.data } }),
+    });
   };
 }
 

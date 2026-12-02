@@ -3,6 +3,7 @@ import { errorWarningOps } from "./errors-warnings.ts";
 import { executeOps } from "./execute.ts";
 import { fieldListOps } from "./field-lists.ts";
 import { httpHeaderOps } from "./http-headers.ts";
+import { httpOps } from "./http.ts";
 import { idOps } from "./ids.ts";
 import { negotiationOps } from "./negotiation.ts";
 import { paginationOps } from "./pagination.ts";
@@ -25,4 +26,5 @@ export const ops: Record<string, OperationHandler> = {
   ...searchQueryOps,
   ...executeOps,
   ...httpHeaderOps,
+  ...httpOps,
 };
