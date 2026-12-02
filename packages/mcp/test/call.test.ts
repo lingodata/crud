@@ -393,6 +393,24 @@ describe("unknown arguments and Custom Parameters (MCP_ARGS_CUSTOM)", () => {
     assert.equal((ok(await call("crud.list", { collection: "orders" })) as unknown[]).length, 3);
   });
 
+  test("an extension's Warning reaches _meta and a STRICT_WARNINGS Problem with only the members WARN_MEMBER_NAMES allows (D114)", async () => {
+    const docs: Extension = {
+      ...extension("docs"),
+      warningCodes: ["DOC_HINT"],
+      afterRead: ({ resources }, ctx) => {
+        ctx.warn({ code: "DOC_HINT", message: "see the docs", docUrl: "a", Doc: "b", "1x": "c", doc_url: "d", "retry-after": 30 });
+        return resources;
+      },
+    };
+    const { call } = setup({ extensions: [docs] });
+    const result = await call("crud.get", { collection: "orders", id: "r2" });
+    ok(result);
+    assert.deepEqual(result._meta?.[K("warnings")], [{ code: "DOC_HINT", message: "see the docs", doc_url: "d", "retry-after": 30 }]);
+    const strict = await call("crud.get", { collection: "orders", id: "r2" }, { [K("handling")]: "strict" });
+    const problem = failed(strict, "STRICT_WARNINGS");
+    assert.deepEqual(problem.warnings, [{ code: "DOC_HINT", message: "see the docs", doc_url: "d", "retry-after": 30 }]);
+  });
+
   test("allowedWarnings keeps the listed codes Warnings under strict", async () => {
     const { call } = setup();
     const result = await call("crud.get", { collection: "orders", id: "r1", colour: "red" }, { [K("handling")]: "strict", [K("allowedWarnings")]: ["PARAM_IGNORED"] });
