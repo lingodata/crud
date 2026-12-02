@@ -425,10 +425,12 @@ describe("ECSON patches (HTTP_PATCH_ECSON, D115)", () => {
     assert.equal(sent[0]?.headers.get("content-type"), "application/vnd.ecson.merge-patch+json");
     assert.equal(sent[0]?.body, '{"at":{"$date":"2026-11-06T12:00:00.000Z"},"big":{"$bigint":"1180591620717411303424"},"meta":{"$$x":null}}');
     assert.equal(result.status, 200);
-    const stored = (await server.execute({ operation: "get", collection: "orders", id: "r1" })) as { ok: true; resources: { at: unknown; big: unknown; meta: unknown } };
-    assert.ok(stored.resources.at instanceof Date);
-    assert.equal(stored.resources.big, 2n ** 70n);
-    assert.deepEqual(stored.resources.meta, {});
+    const stored = await server.execute({ operation: "get", collection: "orders", id: "r1" });
+    assert.ok(stored.ok);
+    const resource = stored.resources as { at: unknown; big: unknown; meta: unknown };
+    assert.ok(resource.at instanceof Date);
+    assert.equal(resource.big, 2n ** 70n);
+    assert.deepEqual(resource.meta, {});
   });
 
   test("JSON Patch: only the value members are ECSON; test compares typed values", async () => {
