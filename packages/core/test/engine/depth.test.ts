@@ -1,4 +1,4 @@
-// D108: a write never stores a Resource the Server's codec cannot encode back inside a list (REPR_JSON). The check
+// D108: a write never stores a Resource the Server's codec cannot encode back inside a list (REPR_DEPTH_LIMIT). The check
 // runs on the Resource about to be written (after the patch and the hooks), before the first write.
 import { assert, harness } from "../../../../test-support/harness.ts";
 import { RESOURCE_MAX_DEPTH } from "../../src/depth.ts";
@@ -27,7 +27,7 @@ function sameState(s: ReturnType<typeof setup>, before: Resource[]): void {
 const OVER = RESOURCE_MAX_DEPTH + 1;
 
 function depthFailure(result: OperationResult): void {
-  const r = failed(result, "INVALID_INPUT", "REPR_JSON");
+  const r = failed(result, "INVALID_INPUT", "REPR_DEPTH_LIMIT");
   assert.equal(r.error.data.ecsonCode, "DEPTH_LIMIT");
   assert.equal(r.meta.modifiedCount, 0);
 }
@@ -118,7 +118,7 @@ describe("D108 depth of written Resources", () => {
     const r = failed(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "json-patch", ops: [{ op: "add", path: "/v", value: deepObject(200_000) }] } }), "INVALID_PATCH", "SUB_JSON_PATCH");
     assert.equal(r.error.data.ecsonCode, "DEPTH_LIMIT");
     // A value DEPTH_LIMIT deep (what a codec reads) inside the list of operations passes this check and fails later.
-    const value = failed(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "json-patch", ops: [{ op: "add", path: "/v", value: deepObject(AT + 1) }] } }), "INVALID_INPUT", "REPR_JSON");
+    const value = failed(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "json-patch", ops: [{ op: "add", path: "/v", value: deepObject(AT + 1) }] } }), "INVALID_INPUT", "REPR_DEPTH_LIMIT");
     assert.equal(value.error.data.ecsonCode, "DEPTH_LIMIT");
     const m = failed(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "merge-patch", doc: deepObject(200_000) } }), "INVALID_PATCH", "SUB_MERGE_PATCH");
     assert.equal(m.error.data.ecsonCode, "DEPTH_LIMIT");

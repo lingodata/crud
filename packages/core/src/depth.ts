@@ -55,12 +55,12 @@ export function exceedsDepth(tree: unknown, max: number): boolean {
 
 const tooDeep = (): CrudError =>
   new CrudError("INVALID_INPUT", `the Resource nests deeper than the Server can represent in a list (${RESOURCE_MAX_DEPTH} levels)`, {
-    rule: "REPR_JSON",
+    rule: "REPR_DEPTH_LIMIT",
     data: { ecsonCode: "DEPTH_LIMIT" },
   });
 
 /**
- * D108: fails with INVALID_INPUT (rule REPR_JSON, `ecsonCode: "DEPTH_LIMIT"`) when `resource` could not be encoded
+ * D108: fails with INVALID_INPUT (rule REPR_DEPTH_LIMIT, `ecsonCode: "DEPTH_LIMIT"`) when `resource` could not be encoded
  * by `codec` inside a list. A plain tree is measured by the iterative walk alone; a tree holding typed values is
  * then encoded inside a list, since their ECSON form may nest deeper than the host value (the walk already bounds
  * that recursion).

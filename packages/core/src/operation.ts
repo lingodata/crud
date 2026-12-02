@@ -207,7 +207,7 @@ function checkResource(ctx: OpContext, value: unknown, rule: string): Resource {
   // D108: refused here, before the recursive checks below, as well as before the write (`unit`).
   if (exceedsDepth(value, RESOURCE_MAX_DEPTH)) {
     throw new CrudError("INVALID_INPUT", `the Resource nests deeper than the Server can represent in a list (${RESOURCE_MAX_DEPTH} levels)`, {
-      rule: "REPR_JSON",
+      rule: "REPR_DEPTH_LIMIT",
       data: { ecsonCode: "DEPTH_LIMIT" },
     });
   }

@@ -223,10 +223,15 @@ function utf8(bytes: Uint8Array, invalid: (message: string) => Failure): string 
   }
 }
 
-/** `invalid` with `ecsonCode: "DEPTH_LIMIT"` in its Problem, as the ECSON parser's own depth failure (D108). */
-function tooDeep(invalid: (message: string) => Failure, message: string): Failure {
+/**
+ * `invalid` with `ecsonCode: "DEPTH_LIMIT"` in its Problem, as the ECSON parser's own depth failure (D108). A Resource
+ * body cites REPR_DEPTH_LIMIT; a patch keeps the INVALID_PATCH rule of its media type, since the patch document itself
+ * is refused, not a Resource.
+ */
+function tooDeep(invalid: (message: string) => Failure, message: string, cause?: unknown): Failure {
   const result = invalid(message);
-  return new Failure(new CrudError(result.error.code, result.error.message, { rule: result.error.rule, data: { ecsonCode: "DEPTH_LIMIT" } }), result.status);
+  const rule = result.error.code === "INVALID_INPUT" ? "REPR_DEPTH_LIMIT" : result.error.rule;
+  return new Failure(new CrudError(result.error.code, result.error.message, { rule, data: { ecsonCode: "DEPTH_LIMIT" }, cause }), result.status);
 }
 
 /**
@@ -240,6 +245,7 @@ function parsed(parse: () => unknown, invalid: (message: string) => Failure): un
     value = parse();
   } catch (error) {
     if (error instanceof RangeError) throw tooDeep(invalid, "the body cannot be read: it nests too deep");
+    if (error instanceof EcsonError && error.code === "DEPTH_LIMIT") throw tooDeep(invalid, `the body cannot be read: ${error.message}`, error);
     if (error instanceof EcsonError || error instanceof SyntaxError) {
       const result = invalid(`the body cannot be read: ${error.message}`);
       if (error instanceof EcsonError) {

@@ -234,7 +234,7 @@ export interface WriteUnit {
 
 /**
  * One write primitive, prepared. Every write unit is built before the first write, so the depth check of D108 on the
- * Resources it writes (REPR_JSON) fails the operation with nothing written.
+ * Resources it writes (REPR_DEPTH_LIMIT) fails the operation with nothing written.
  */
 export function unit(ctx: OpContext, request: PrimitiveRequest, ids: readonly (ResourceId | undefined)[]): WriteUnit {
   if (request.kind === "insert") for (const resource of request.resources) assertWritableDepth(resource, ctx.server.codec);

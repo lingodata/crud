@@ -359,6 +359,16 @@ describe("toOperationRequest: bodies (HTTP_CONTENT_TYPE, HTTP_PLAIN_JSON, HTTP_J
     await fails(map("POST", "/orders", { headers: JSON_HEADERS, body: new Uint8Array([0x7b, 0xff, 0x7d]) }), 400, "INVALID_INPUT", "REPR_JSON");
   });
 
+  test("Resource bodies nesting deeper than DEPTH_LIMIT cite REPR_DEPTH_LIMIT; patches keep their INVALID_PATCH rule (D108)", async () => {
+    const nest = (depth: number): string => "[".repeat(depth) + "]".repeat(depth);
+    for (const type of ["application/json", "application/vnd.ecson+json"]) {
+      const deep = await fails(map("POST", "/orders", { headers: { "content-type": type }, body: `{"x":${nest(2000)}}` }), 400, "INVALID_INPUT", "REPR_DEPTH_LIMIT");
+      assert.equal(deep.body.ecsonCode, "DEPTH_LIMIT");
+    }
+    const patch = await fails(map("PATCH", "/orders/a", { headers: { "content-type": "application/merge-patch+json" }, body: `{"x":${nest(2000)}}` }), 400, "INVALID_PATCH", "SUB_MERGE_PATCH");
+    assert.equal(patch.body.ecsonCode, "DEPTH_LIMIT");
+  });
+
   test("patches: JSON Patch and JSON Merge Patch, plain JSON", async () => {
     const ops = '[{"op":"replace","path":"/at","value":{"$date":"2026-11-06T12:00:00.000Z"}}]';
     const json = await operation(map("PATCH", "/orders/a", { headers: { "content-type": "application/json-patch+json" }, body: ops }));
