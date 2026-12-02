@@ -18,6 +18,7 @@
     {"name":"a hyphen inside a name is part of the name","rule":"FIELD_LIST_TEXT","op":"parseFieldList","input":"created-at,-updated-at","expect":[{"path":["created-at"],"modifier":false},{"path":["updated-at"],"modifier":true}]},
     {"name":"a doubled quote is a quote in a quoted segment","rule":"FIELD_LIST_PATHS","op":"parseFieldList","input":"\"a\"\"b\",c","expect":[{"path":["a\"b"],"modifier":false},{"path":["c"],"modifier":false}]},
     {"name":"the JSON array form has the same meaning","rule":"FIELD_LIST_TEXT","op":"parseFieldList","input":["name","-address.zip","address.city"],"expect":[{"path":["name"],"modifier":false},{"path":["address","zip"],"modifier":true},{"path":["address","city"],"modifier":false}]},
+    {"name":"the JSON array form: a comma needs no quoting, a leading hyphen is still the modifier","rule":"FIELD_LIST_TEXT","op":"parseFieldList","input":["a,b","-\"-c\""],"expect":[{"path":["a,b"],"modifier":false},{"path":["-c"],"modifier":true}]},
     {"name":"the empty JSON array is the empty list","rule":"FIELD_LIST_TEXT","op":"parseFieldList","input":[],"expect":[]},
     {"name":"names may contain spaces","rule":"FIELDS_NAMES","op":"parseFieldList","input":"Customer name,-Total","expect":[{"path":["Customer name"],"modifier":false},{"path":["Total"],"modifier":true}]},
     {"name":"a quoted name may contain a dot","rule":"FIELDS_NAMES","op":"parseFieldList","input":"\"Total.value\"","expect":[{"path":["Total.value"],"modifier":false}]},

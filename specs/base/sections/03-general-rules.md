@@ -368,7 +368,9 @@ text: >
   When a field list is written as text, items MUST be separated by `,` and
   the modifier MUST be a `-` before the path; segments that contain `,` or
   start with `-` MUST be quoted. Protocols MAY use other forms, such as
-  JSON arrays, with the same meaning.
+  JSON arrays, with the same meaning: each element is one item, with the
+  `-` modifier and the quoting of segments that start with `-`, and `,`
+  needs no quoting inside an element.
 ```
 
 :::tip[Example]
@@ -558,7 +560,8 @@ text: >
   range, and MUST declare the selected versions in the Output. If any
   required specification is not supported, or no supported version
   satisfies its range, the operation MUST fail with the `NEGOTIATION`
-  error, listing the supported versions.
+  error, listing the supported versions. A range that is not valid
+  node-semver syntax MUST fail with the `INVALID_INPUT` error instead.
 ```
 
 :::tip[Example]
@@ -608,7 +611,7 @@ When an operation fails, the Server reports one of the error codes below. Each P
 
 | Code | Condition |
 |---|---|
-| `INVALID_INPUT` | The Subject or a Parameter is malformed, such as an invalid Search Query or field list, or combined pagination Parameters |
+| `INVALID_INPUT` | The Subject or a Parameter is malformed, such as an invalid Search Query or field list, or malformed or combined pagination Parameters |
 | `INVALID_PATCH` | A patch is malformed or cannot be applied |
 | `NOT_FOUND` | The Resource or Collection does not exist (extensions may add targets, such as `view` or `operation`) |
 | `CONFLICT` | A Resource ID sent by the Client already exists |

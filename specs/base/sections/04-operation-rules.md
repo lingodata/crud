@@ -115,8 +115,9 @@ text: >
 code: SORTING_NULLS
 requirement: MUST
 text: >
-  `null` and missing Fields MUST be sorted as lower than any other value,
-  so they come first in ascending order and last in descending order.
+  `null`, `undefined` (UnQuery `NULL_UNDEFINED`) and missing Fields MUST
+  be sorted as lower than any other value, so they come first in
+  ascending order and last in descending order.
 ```
 
 ```yaml rule
@@ -124,13 +125,14 @@ code: SORTING_TYPES
 requirement: MUST
 text: >
   When the sorted Field has values of different types, the Server MUST
-  order the types in this ascending order: `null` and missing Fields
-  (`SORTING_NULLS`); numbers (JSON numbers and the ECSON `$number`,
-  `$bigint` and `$numberDecimal` types, compared by numeric value, where
-  equal values are equal for sorting); strings; objects; arrays; `$bytes`;
-  `$oid`; booleans; `$date`; `$instant`; `$zoneddatetime`;
-  `$plaindatetime`; `$plaindate`; `$plaintime`; `$plainyearmonth`;
-  `$duration`; and then any other ECSON type, ordered by tag.
+  order the types in this ascending order: `null`, `undefined` and
+  missing Fields (`SORTING_NULLS`); numbers (JSON numbers and the ECSON
+  `$number`, `$bigint` and `$numberDecimal` types, compared by their exact
+  numeric value, where equal values are equal for sorting); strings;
+  objects; arrays; `$bytes`; `$oid`; booleans; `$date`; `$instant`;
+  `$zoneddatetime`; `$plaindatetime`; `$plaindate`; `$plaintime`;
+  `$plainyearmonth`; `$duration`; and then any other ECSON type, such as
+  the BSON `$binary`, ordered by tag.
 ```
 
 ```yaml rule
@@ -206,6 +208,17 @@ text: >
 ```
 
 ```yaml rule
+code: PAGINATION_VALUES
+requirement: MUST
+text: >
+  `page` MUST be an integer from 1, `offset` an integer from 0, `limit` an
+  integer from 1, and `cursor` a non-empty cursor returned by the Server.
+  `page` needs a `limit`, sent by the Client or applied by the Server
+  (`PAGINATION_LIMIT_MAX`). The Server MUST fail with the `INVALID_INPUT`
+  error otherwise.
+```
+
+```yaml rule
 code: PAGINATION_EXCLUSIVE
 requirement: MUST
 text: >
@@ -218,8 +231,10 @@ code: PAGINATION_LIMIT_MAX
 requirement: MAY
 text: >
   A Server MAY cap `limit` and MAY apply a default `limit` when the Client
-  sends none. When it reduces the `limit` sent by the Client, it MUST
-  report the `LIMIT_REDUCED` Warning.
+  sends none. The cap also bounds the default `limit`, and applies when
+  the Client sends none. When it reduces the `limit` sent by the Client, it
+  MUST report the `LIMIT_REDUCED` Warning; a cap applied to a `limit` the
+  Client did not send reports no Warning.
 ```
 
 :::note
@@ -590,7 +605,8 @@ text: >
   Delete operations MUST behave as if the Client declared the `minimal`
   return preference when it declares none: the Server returns no Resources.
   When the Client declares `representation`, the Server MUST return the
-  deleted Resources.
+  deleted Resources, whole: deletes take no Projection Parameter, and one
+  sent is ignored with the `PARAM_IGNORED` Warning.
 ```
 
 ```yaml rule-ref
