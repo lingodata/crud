@@ -178,3 +178,10 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** conditions in the query string "are combined with the body with `and`", but a body in a native format declared by the Server (`SEARCH_QUERY_FORMATS`) is not an UnQuery model, so it cannot be combined exactly with UnQuery conditions.
 - **Interpretation:** the request fails with `UNSUPPORTED` (principle 5, D87).
 - **Proposal:** state that conditions in the query string are allowed only with UnQuery bodies, or say how a native format combines them.
+
+## S26 Warnings whose text or member names Structured Fields cannot carry
+
+- **Rule:** `HTTP_WARNING`, `HTTP_WARNING_DATA`.
+- **Problem:** the `Warning` field is a List of Strings with String parameters, but a Structured Field String holds printable ASCII only (RFC 9651 section 3.3.3), while a Warning `message`, a `field` path or another member may hold any text (a message in another language, a Field name with accents, a line break). Parameter names must also be Structured Field keys (lowercase letters, digits, `_`, `-`, `.`, `*`, starting with a lowercase letter or `*`), while `WARN_DATA` allows "other members" with any name (`docUrl`).
+- **Interpretation:** text outside printable ASCII is sent as a Display String (RFC 9651 section 3.3.8, made for this), and Clients read Strings and Display Strings alike; a member whose name is not a key is left out of the field (D93).
+- **Proposal:** allow Display Strings for values with characters outside printable ASCII, and either restrict Warning member names to Structured Field keys or define how other names are carried.

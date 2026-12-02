@@ -1,0 +1,371 @@
+// Header codecs of the HTTP Protocol (HTTP section 4), shared by the server adapter and HTTP clients (design 8.1, 9).
+// Structured Fields (RFC 9651) go through `structured-headers` (D8); `Accept`, `Prefer` and `Link` predate Structured
+// Fields and have their own grammars (RFC 9110, RFC 7240, RFC 8288), read here by hand.
+//
+// Reading what a Client sends never throws for `Accept` and `Prefer` (malformed parts are ignored, as the rules say),
+// and fails with a CrudError INVALID_INPUT for `CRUD-Require` (review focus 1).
+
+import { CrudError, isUuidHex } from "@crud-api/core";
+import type { Accepted, Warning } from "@crud-api/core";
+import { DisplayString, isValidKeyStr, parseDictionary, parseList, serializeDictionary, serializeList, Token } from "structured-headers";
+import type { BareItem, Item, Parameters } from "structured-headers";
+
+const ECSON = ["application", "vnd.ecson+json"] as const;
+const JSON_TYPE = ["application", "json"] as const;
+
+// RFC 9110 section 5.6.2: token = 1*tchar.
+const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+// RFC 9110 section 12.4.2: qvalue = ( "0" [ "." 0*3DIGIT ] ) / ( "1" [ "." 0*3("0") ] ).
+const QVALUE = /^(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)$/;
+
+const blank = (text: string | null | undefined): text is null | undefined => text === null || text === undefined || text.trim() === "";
+
+/**
+ * Splits `text` on `delimiter` outside quoted strings (RFC 9110 section 5.6.4, backslash escapes) and, when `angle`
+ * is set, outside `<...>` (RFC 8288 URI references). An unterminated quote or bracket runs to the end of the text.
+ */
+function split(text: string, delimiter: string, angle = false): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let quoted = false;
+  let bracketed = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i] as string;
+    if (quoted) {
+      current += char;
+      if (char === "\\" && i + 1 < text.length) current += text[++i];
+      else if (char === '"') quoted = false;
+    } else if (bracketed) {
+      current += char;
+      if (char === ">") bracketed = false;
+    } else if (char === '"') {
+      quoted = true;
+      current += char;
+    } else if (angle && char === "<") {
+      bracketed = true;
+      current += char;
+    } else if (char === delimiter) {
+      parts.push(current);
+      current = "";
+    } else current += char;
+  }
+  parts.push(current);
+  return parts;
+}
+
+/** A token or a quoted string (its content, unescaped); undefined when it is neither. */
+function word(text: string): string | undefined {
+  if (TOKEN.test(text)) return text;
+  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
+    let out = "";
+    for (let i = 1; i < text.length - 1; i += 1) {
+      let char = text[i] as string;
+      if (char === "\\") {
+        if (i + 1 >= text.length - 1) return undefined; // the closing quote was escaped
+        char = text[++i] as string;
+      } else if (char === '"') return undefined;
+      out += char;
+    }
+    return out;
+  }
+  return undefined;
+}
+
+/**
+ * `token [ BWS "=" BWS word ]` (RFC 7240 preferences and their parameters, RFC 9110 parameters, which allow no
+ * whitespace around "=" but are read the same way): the lowercased name and the value (`""` without "="), or undefined
+ * when malformed.
+ */
+function pair(text: string): { name: string; value: string | undefined } | undefined {
+  const eq = text.indexOf("=");
+  const name = (eq < 0 ? text : text.slice(0, eq)).trim();
+  if (!TOKEN.test(name)) return undefined;
+  if (eq < 0) return { name: name.toLowerCase(), value: undefined };
+  return { name: name.toLowerCase(), value: word(text.slice(eq + 1).trim()) ?? "" };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Accept (HTTP section 4.1.1)
+
+interface MediaRange {
+  type: string;
+  subtype: string;
+  q: number;
+}
+
+/** The media ranges of an `Accept` field (RFC 9110 section 12.5.1); malformed ranges are left out. */
+function mediaRanges(text: string): MediaRange[] {
+  const ranges: MediaRange[] = [];
+  for (const element of split(text, ",")) {
+    const [range = "", ...params] = split(element, ";");
+    const slash = range.indexOf("/");
+    if (slash < 0) continue;
+    const type = range.slice(0, slash).trim().toLowerCase();
+    const subtype = range.slice(slash + 1).trim().toLowerCase();
+    if (!TOKEN.test(type) || !TOKEN.test(subtype) || (type === "*" && subtype !== "*")) continue;
+    let q = 1;
+    for (const param of params) {
+      const eq = param.indexOf("=");
+      if (param.slice(0, eq < 0 ? param.length : eq).trim().toLowerCase() !== "q") continue;
+      // HTTP_ACCEPT_WEIGHT: the weight comes after the media type parameters; what follows it is accept-ext, ignored.
+      // An invalid weight makes the range unacceptable (weight 0): 1.5, -1, 01, more than 3 decimals, quoted (D93).
+      const value = eq < 0 ? "" : param.slice(eq + 1).trim();
+      q = QVALUE.test(value) ? Number(value) : 0;
+      break;
+    }
+    ranges.push({ type, subtype, q });
+  }
+  return ranges;
+}
+
+/**
+ * HTTP_ACCEPT_WEIGHT: the weight of the most specific range that matches `[type, subtype]` (`*\/*` 0, `type/*` 1,
+ * `type/subtype` 2; parameters other than `q` neither restrict the match nor add specificity, D93); among ranges equally
+ * specific, the highest weight. No matching range: 0.
+ */
+function weightOf(ranges: readonly MediaRange[], [type, subtype]: readonly [string, string]): number {
+  let best = -1;
+  let q = 0;
+  for (const range of ranges) {
+    let specificity: number;
+    if (range.type === "*") specificity = 0;
+    else if (range.type !== type) continue;
+    else if (range.subtype === "*") specificity = 1;
+    else if (range.subtype === subtype) specificity = 2;
+    else continue;
+    if (specificity > best) {
+      best = specificity;
+      q = range.q;
+    } else if (specificity === best) q = Math.max(q, range.q);
+  }
+  return q;
+}
+
+/**
+ * The weights `Accept` gives ECSON (`application/vnd.ecson+json`) and plain JSON (`application/json`), HTTP_ACCEPT_WEIGHT.
+ * No field, or an empty one, accepts both with weight 1 (RFC 9110: no `Accept` accepts any media type; D93).
+ */
+export function representationWeights(text: string | null): { ecson: number; json: number } {
+  if (blank(text)) return { ecson: 1, json: 1 };
+  const ranges = mediaRanges(text);
+  return { ecson: weightOf(ranges, ECSON), json: weightOf(ranges, JSON_TYPE) };
+}
+
+/**
+ * The `Accept` field as the Output Representations the core negotiates (META_RES_PREFERENCE): one entry per
+ * Representation with its weight (HTTP_ACCEPT_WEIGHT), or nothing declared (no field: META_RES_FALLBACK).
+ */
+export function parseAccept(text: string | null): Accepted[] {
+  if (blank(text)) return [];
+  const { ecson, json } = representationWeights(text);
+  return [
+    { value: "ecson", q: ecson },
+    { value: "json", q: json },
+  ];
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Prefer (HTTP section 4.1)
+
+export interface Preferences {
+  return?: "minimal" | "representation";
+  handling?: "strict" | "lenient";
+  allow?: string[];
+  unknown: string[];
+}
+
+/**
+ * The `Prefer` field (RFC 7240): comma separated preferences with `;` parameters, case-insensitive names, token or
+ * quoted values (HTTP_PREFER). `allow` is read only as a parameter of `handling=strict`, codes separated by spaces
+ * (HTTP_PREFER_ALLOW). A preference given twice counts only the first time (RFC 7240 section 2). Names of the
+ * preferences not understood, unknown ones and known ones with an unknown value, go to `unknown` (D93). Malformed
+ * parts are ignored; never throws.
+ */
+export function parsePrefer(text: string | null): Preferences {
+  const result: Preferences = { unknown: [] };
+  if (blank(text)) return result;
+  const seen = new Set<string>();
+  for (const element of split(text, ",")) {
+    const [head = "", ...rest] = split(element, ";");
+    const preference = pair(head);
+    if (preference === undefined || seen.has(preference.name)) continue;
+    seen.add(preference.name);
+    const value = preference.value?.toLowerCase();
+    if (preference.name === "return" && (value === "minimal" || value === "representation")) result.return = value;
+    else if (preference.name === "handling" && (value === "strict" || value === "lenient")) {
+      result.handling = value;
+      if (value === "strict") {
+        const allow = rest.map(pair).find((param) => param?.name === "allow");
+        // HTTP_PREFER_ALLOW: a quoted string of codes separated by spaces.
+        if (allow?.value !== undefined) result.allow = allow.value.split(/[ \t]+/).filter((code) => code !== "");
+      }
+    } else result.unknown.push(preference.name);
+  }
+  return result;
+}
+
+/** The `Preference-Applied` field (HTTP_PREFERENCE_APPLIED): the applied preferences, or null when none. */
+export function formatPreferenceApplied(applied: { return?: string; handling?: string }): string | null {
+  const parts: string[] = [];
+  const value = (v: string): string => (TOKEN.test(v) ? v : quote(v));
+  if (applied.return !== undefined) parts.push(`return=${value(applied.return)}`);
+  if (applied.handling !== undefined) parts.push(`handling=${value(applied.handling)}`);
+  return parts.length === 0 ? null : parts.join(", ");
+}
+
+const quote = (text: string): string => `"${text.replace(/["\\]/g, (c) => `\\${c}`)}"`;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Warning (HTTP section 4.7.2)
+
+// RFC 9651 section 3.3.3: a String holds printable ASCII only.
+const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
+
+/** A String, or a Display String for text outside printable ASCII (D93, S26). */
+const text = (value: string): BareItem => (PRINTABLE_ASCII.test(value) ? value : new DisplayString(value));
+
+/**
+ * The `Warning` field (HTTP_WARNING): an SF List of Strings, each the Warning code with a `message` parameter; the
+ * other members are String parameters (HTTP_WARNING_DATA), non-string values serialized with `JSON.stringify`, and
+ * undefined members left out. Text outside printable ASCII becomes a Display String, and a member whose name is not a
+ * Structured Field key (lowercase, `docUrl`) is left out: Structured Fields cannot carry them as the rule says (D93,
+ * S26). No Warning gives `""` (send no field).
+ */
+export function encodeWarnings(warnings: readonly Warning[]): string {
+  return serializeList(
+    warnings.map((warning): Item => {
+      const params: Parameters = new Map([["message", text(String(warning.message))]]);
+      for (const [name, member] of Object.entries(warning)) {
+        if (name === "code" || name === "message" || member === undefined || !isValidKeyStr(name)) continue;
+        const value = typeof member === "string" ? member : JSON.stringify(member);
+        if (value !== undefined) params.set(name, text(value)); // functions and symbols stringify to undefined
+      }
+      return [text(warning.code), params];
+    }),
+  );
+}
+
+/** A Structured Field bare item read as a Warning member: text for Strings, Display Strings and Tokens. */
+function memberValue(value: BareItem): unknown {
+  if (typeof value === "string") return value;
+  if (value instanceof DisplayString || value instanceof Token) return value.toString();
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  return undefined;
+}
+
+/**
+ * The Warnings of the `Warning` field lines (HTTP_WARNING: several field lines are one list). Unknown codes are kept
+ * (WARN_UNKNOWN_CODES). Lenient with what a Server should not send: a Token code is read as the code, a missing
+ * `message` as `""`, Integer, Decimal and Boolean parameters as such; members that are not Strings or Tokens (inner
+ * lists, numbers) and parameters of other types are left out. A field that is not an SF List fails with INVALID_INPUT.
+ */
+export function decodeWarnings(fieldLines: readonly string[]): Warning[] {
+  const joined = fieldLines.filter((line) => !blank(line)).join(", ");
+  if (joined === "") return [];
+  let list: ReturnType<typeof parseList>;
+  try {
+    list = parseList(joined);
+  } catch (error) {
+    throw new CrudError("INVALID_INPUT", `the Warning field is not a Structured Field List: ${(error as Error).message}`, { rule: "HTTP_WARNING" });
+  }
+  const warnings: Warning[] = [];
+  for (const member of list) {
+    const [value, params] = member;
+    if (Array.isArray(value)) continue; // an inner list
+    const code = memberValue(value as BareItem);
+    if (typeof code !== "string") continue;
+    const warning: Warning = { code, message: "" };
+    for (const [name, param] of params) {
+      const decoded = memberValue(param);
+      if (decoded === undefined || name === "code") continue;
+      if (name === "message") warning.message = String(decoded);
+      else warning[name] = decoded;
+    }
+    warnings.push(warning);
+  }
+  return warnings;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// CRUD-Specs and CRUD-Require (HTTP section 4.2)
+
+/** The `CRUD-Specs` field (HTTP_CRUD_SPECS): an SF Dictionary from specification names to version Strings. */
+export function encodeSpecs(specs: Record<string, string>): string {
+  return serializeDictionary(new Map(Object.entries(specs).map(([name, version]): [string, Item] => [name, [version, new Map()]])));
+}
+
+/**
+ * The `CRUD-Require` (HTTP_CRUD_REQUIRE) or `CRUD-Specs` field: an SF Dictionary whose values are Strings (ranges or
+ * versions, not checked here). Parameters are ignored; an empty field is an empty Dictionary. A field that is not an SF
+ * Dictionary, or a value that is not a String, fails with INVALID_INPUT.
+ */
+export function decodeSpecs(text: string): Record<string, string> {
+  let dictionary: ReturnType<typeof parseDictionary>;
+  try {
+    dictionary = parseDictionary(text);
+  } catch (error) {
+    throw invalidSpecs(`not a Structured Field Dictionary: ${(error as Error).message}`);
+  }
+  const specs: Record<string, string> = {};
+  for (const [name, [value]] of dictionary) {
+    if (typeof value !== "string") throw invalidSpecs(`the value of ${name} is not a String`);
+    Object.defineProperty(specs, name, { value, enumerable: true, writable: true, configurable: true });
+  }
+  return specs;
+}
+
+function invalidSpecs(message: string): CrudError {
+  return new CrudError("INVALID_INPUT", `malformed specification requirements: ${message}`, { rule: "HTTP_CRUD_REQUIRE" });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Correlation-ID and traceparent (HTTP section 4.7.1)
+
+// W3C Trace Context section 3.2: version "-" trace-id "-" parent-id "-" trace-flags, lowercase hex.
+const TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(-.*)?$/;
+
+/**
+ * The Correlation ID of a request: `Correlation-ID` when it is `uuid-hex` (HTTP_CORRELATION_ID), else the trace-id of a
+ * valid `traceparent` formatted as `uuid-hex` (HTTP_TRACEPARENT; `Correlation-ID` prevails when both are present), else
+ * undefined. A `traceparent` is valid as W3C Trace Context says: version `ff` is invalid, version `00` has exactly four
+ * fields and later versions are read by their first four, and an all-zero trace-id or parent-id is invalid.
+ */
+export function correlationIdOf(headers: Headers): string | undefined {
+  const given = headers.get("correlation-id")?.trim();
+  if (given !== undefined && isUuidHex(given)) return given;
+  const match = TRACEPARENT.exec(headers.get("traceparent")?.trim() ?? "");
+  if (match === null) return undefined;
+  const [, version, traceId = "", parentId = "", , rest] = match;
+  if (version === "ff" || (version === "00" && rest !== undefined)) return undefined;
+  if (/^0+$/.test(traceId) || /^0+$/.test(parentId)) return undefined;
+  return `${traceId.slice(0, 8)}-${traceId.slice(8, 12)}-${traceId.slice(12, 16)}-${traceId.slice(16, 20)}-${traceId.slice(20)}`;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Link (HTTP section 4.4)
+
+/** The `Link` field (RFC 8288): `<url>; rel="rel"` per link, in order (HTTP_PAGINATION_LINKS). */
+export function formatLinks(links: readonly { rel: string; url: string }[]): string {
+  return links.map(({ rel, url }) => `<${url}>; rel=${quote(rel)}`).join(", ");
+}
+
+/**
+ * The links of a `Link` field by relation type (RFC 8288): a `rel` with several types gives each one the link, types
+ * are lowercased, the first link of a type wins and only the first `rel` of a link counts (RFC 8288 section 3.3).
+ * Target URIs are returned as written, not resolved. Malformed links are left out.
+ */
+export function parseLinks(text: string | null): Record<string, string> {
+  const links: Record<string, string> = {};
+  if (blank(text)) return links;
+  for (const element of split(text, ",", true)) {
+    const [target = "", ...params] = split(element, ";", true);
+    const uri = target.trim();
+    if (!uri.startsWith("<") || !uri.endsWith(">")) continue;
+    const rel = params.map(pair).find((param) => param?.name === "rel")?.value;
+    if (rel === undefined) continue;
+    for (const type of rel.toLowerCase().split(/[ \t]+/)) {
+      if (type !== "" && !Object.hasOwn(links, type)) Object.defineProperty(links, type, { value: uri.slice(1, -1), enumerable: true, writable: true, configurable: true });
+    }
+  }
+  return links;
+}
