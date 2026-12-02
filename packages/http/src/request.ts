@@ -11,6 +11,7 @@ import { correlationIdOf, decodeSpecs, encodeSpecs, parseAccept, parsePrefer } f
 import { problemResponse } from "./problem.ts";
 import { routeOf } from "./route.ts";
 import type { Route } from "./route.ts";
+import { errorStatus } from "./status.ts";
 
 export interface HttpOptions {
   /** Path prefix of the API; requests outside it are 404. Default `""`. */
@@ -146,18 +147,11 @@ function readQueryString(server: CrudServer, search: URLSearchParams, operation:
   } catch (error) {
     if (error instanceof UnQueryError) {
       const mapped = mapUnQueryError(error);
-      throw new Failure(mapped, statusOfUnQuery(mapped));
+      throw new Failure(mapped, errorStatus(mapped, { adapter: true })); // HTTP_ERROR_STATUS
     }
     throw error;
   }
   return { filter: conditions ? filter : null, params };
-}
-
-/** The status of a mapped UnQuery error (HTTP_ERROR_STATUS): only these codes come out of `mapUnQueryError`. */
-function statusOfUnQuery(error: CrudError): number {
-  if (error.code === "ACCESS_DENIED") return 403;
-  if (error.code === "UNSUPPORTED") return 501;
-  return 400;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

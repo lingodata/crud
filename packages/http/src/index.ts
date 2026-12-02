@@ -18,3 +18,5 @@ export type { Preferences } from "./headers.ts";
 export { HTTP_PROTOCOL, toOperationRequest } from "./request.ts";
 export type { HttpOptions, HttpRequestMapping } from "./request.ts";
 export type { Route } from "./route.ts";
+export { errorStatus } from "./status.ts";
+export type { ErrorStatusContext } from "./status.ts";

@@ -206,3 +206,24 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** a query string may repeat a key (`@limit=10&@limit=20`); UnQuery combines repeated conditions with `and`, but the rules do not say which value of a repeated control parameter counts.
 - **Interpretation:** a control parameter or Custom Parameter given twice fails with `INVALID_INPUT` (there is no single value); `@q` given twice is combined with `and`, like conditions (D95).
 - **Proposal:** state that a control parameter appears at most once, or which occurrence counts.
+
+## S30 `NEGOTIATION` for a Resource ID the Data source cannot store
+
+- **Rule:** `HTTP_ERROR_STATUS`, `RES_NO_IDS`.
+- **Problem:** the table maps `NEGOTIATION` to `406` for response formats, `415` for request formats and `400` for specification versions, but `RES_NO_IDS` also fails with `NEGOTIATION` when a Resource ID cannot be used, which is none of the three.
+- **Interpretation:** every `NEGOTIATION` that is not about a response or request format is `400 Bad Request` (D96).
+- **Proposal:** add a catch-all row (`400` for other negotiations) or name the status of `RES_NO_IDS`.
+
+## S31 `401 Unauthorized` needs knowledge the adapter does not have
+
+- **Rule:** `HTTP_ERROR_STATUS`.
+- **Problem:** `ACCESS_DENIED` is `403`, "or `401` when the Client is not authenticated", but authentication happens in the host (the `authorize` hook sees an opaque `principal`) and `ACCESS_DENIED` carries no member that says whether the Client was authenticated; a `401` also needs a `WWW-Authenticate` field the adapter cannot build.
+- **Interpretation:** the adapter answers `403`; a host that authenticates answers `401` itself before the fetch handler (D96).
+- **Proposal:** define an error data member (for example `authenticated: false`) or leave `401` to the host explicitly.
+
+## S32 Extension and custom error codes without a row
+
+- **Rule:** `HTTP_ERROR_STATUS`, `ERROR_PROTOCOL_MAPPING`, `ERROR_CUSTOM_CODES`.
+- **Problem:** the Protocol must map every error code of the Base and of the extensions it supports, but namespaced custom codes (`acme.QUOTA_EXCEEDED`) and codes of future extensions have no row, so a Server cannot choose their status.
+- **Interpretation:** they are `500 Internal Server Error`, with the code in the Problem Details (D96).
+- **Proposal:** say which status unmapped codes take, or let a custom code declare its status.
