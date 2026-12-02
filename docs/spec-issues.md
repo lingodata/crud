@@ -255,3 +255,10 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the caution of HTTP section 4.1 says that in a body labeled `application/json`, objects such as `{ "$date": "..." }` "are plain objects, not dates", which reads as if they were stored as plain objects; but `FIELDS_NO_PREFIXES` forbids Field names starting with `$` (at every depth, D47), so such an object can never be stored by a Base Server: the Client gets `INVALID_INPUT`, not a Resource with a plain object.
 - **Interpretation:** the body is read as plain JSON and never decoded (`REPR_PLAIN_JSON`), then the Field `$date` fails `FIELDS_NO_PREFIXES` with `400 INVALID_INPUT`; a Merge Patch introducing it fails with `INVALID_PATCH` (D54). The HTTP vectors (`representation.json`) expect exactly this (D100).
 - **Proposal:** say in the caution that such objects are not dates and, being Fields named with `$`, are refused (`FIELDS_NO_PREFIXES`) unless an extension converts them (Schema `SCHEMA_VALUE_CONVERSION`).
+
+## S37 The Client cannot tell the last cursor page from a page without pagination
+
+- **Rule:** `HTTP_PAGINATION_LINKS`, `PAGINATION_CURSOR`.
+- **Problem:** "its absence means there is no next page" (cursor `next` link): a Client reads the end of a cursor sequence from a missing `next` link. But the Server sends no `Link` for a page without `@limit` either, and the first request of a cursor sequence has no `@cursor` to tell the Client it is paginating by cursor. A Client that sent neither cannot tell "last page" from "this Server does not paginate by cursor" from the response alone; the Base `nextCursor` (`null` on the last page) has no HTTP header of its own.
+- **Interpretation:** the Client reports `meta.nextCursor` as the cursor of the `next` link; `null` when its request carried `@cursor` and the response has no `next` link; absent in any other case (D101).
+- **Proposal:** have the Server send a `Link` header with `rel="first"` (or a `Pagination` field) on every paginated page, so absence of `next` is distinguishable, or define a response header that carries Base `META_NEXT_CURSOR` (`null` included).

@@ -1,0 +1,57 @@
+{
+  "name": "@crud-api/client-http",
+  "version": "0.1.0",
+  "description": "HTTP client of the CRUD API reference implementation: one method per Base operation on top of fetch, with ECSON decoding, strict preferences and Warnings that keep unknown codes",
+  "keywords": [
+    "crud",
+    "api",
+    "http",
+    "client",
+    "fetch",
+    "ecson",
+    "lingodata"
+  ],
+  "homepage": "https://lingodata.3gr.am/crud/",
+  "bugs": {
+    "url": "https://github.com/lingodata/crud/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lingodata/crud.git",
+    "directory": "packages/client-http"
+  },
+  "license": "Apache-2.0",
+  "author": "Gustavo Gondim",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "@crud-api/source": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@crud-api/core": "workspace:^",
+    "@crud-api/http": "workspace:^"
+  },
+  "peerDependencies": {
+    "@ecson/core": "^0.1.1"
+  },
+  "devDependencies": {
+    "@crud-api/memory": "workspace:^"
+  }
+}

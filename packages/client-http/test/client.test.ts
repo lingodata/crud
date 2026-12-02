@@ -1,0 +1,506 @@
+import { createCrudServer, isUuidHex } from "@crud-api/core";
+import type { CrudServer } from "@crud-api/core";
+import { createFetchHandler } from "@crud-api/http";
+import { decodeSpecs } from "@crud-api/http/headers";
+import { createMemoryProvider } from "@crud-api/memory";
+import { createHttpClient } from "../src/client.ts";
+import * as root from "../src/index.ts";
+import { conformance } from "../src/conformance.ts";
+import type { HttpClientOptions } from "../src/client.ts";
+import { assert, harness } from "../../../test-support/harness.ts";
+
+const { describe, test } = harness(import.meta.url);
+
+const BASE = "http://api.test";
+const CORRELATION = "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90";
+
+interface Rig {
+  client: ReturnType<typeof createHttpClient>;
+  server: CrudServer;
+  /** Every request the client sent, with its body text. */
+  sent: { method: string; url: URL; headers: Headers; body: string }[];
+}
+
+/** A client over the real handler, in the same process (design 10.3), recording what it sends. */
+function rig(options: Partial<HttpClientOptions> = {}, seed: Record<string, unknown>[] = [{ _id: "r1", n: 1 }, { _id: "r2", n: 2 }, { _id: "r3", n: 3 }]): Rig {
+  const provider = createMemoryProvider({ collections: { orders: {}, lines: { key: { kind: "composite", paths: [["store"], ["number"]] } } } });
+  provider.testing.seed("orders", seed);
+  provider.testing.seed("lines", [{ store: 12, number: 345, qty: 0 }]);
+  const server = createCrudServer({ provider });
+  const handle = createFetchHandler(server);
+  const sent: Rig["sent"] = [];
+  const client = createHttpClient({
+    baseUrl: BASE,
+    fetch: async (request) => {
+      sent.push({ method: request.method, url: new URL(request.url), headers: request.headers, body: await request.clone().text() });
+      return handle(request);
+    },
+    ...options,
+  });
+  return { client, server, sent };
+}
+
+/** A client over a canned response (a Server the tests do not control). */
+function stub(response: () => Response, options: Partial<HttpClientOptions> = {}): ReturnType<typeof createHttpClient> {
+  return createHttpClient({ baseUrl: BASE, fetch: async () => response(), ...options });
+}
+
+describe("package", () => {
+  test("exports createHttpClient and the conformance declaration", () => {
+    assert.equal(root.createHttpClient, createHttpClient);
+    assert.equal(root.conformance, conformance);
+    assert.equal(conformance.spec, "@crud-api/http");
+  });
+});
+
+describe("requests", () => {
+  test("Accept is ECSON by default and plain JSON on request (HTTP_ACCEPT); a new UUIDv7 Correlation ID each time (HTTP_CORRELATION_ID)", async () => {
+    const { client, sent } = rig();
+    await client.get("orders", "r1");
+    await client.get("orders", "r1");
+    assert.equal(sent[0]?.headers.get("accept"), "application/vnd.ecson+json");
+    const ids = sent.map((request) => request.headers.get("correlation-id") as string);
+    assert.ok(ids.every((id) => isUuidHex(id) && id[14] === "7"), "UUIDv7 in uuid-hex");
+    assert.notEqual(ids[0], ids[1]);
+
+    const plain = rig({ accept: "json" });
+    await plain.client.get("orders", "r1");
+    assert.equal(plain.sent[0]?.headers.get("accept"), "application/json");
+  });
+
+  test("the Correlation ID comes from the injected generator and the server echoes it; a call can override it", async () => {
+    const { client, sent } = rig({ correlationId: () => CORRELATION });
+    const result = await client.get("orders", "r1");
+    assert.equal(sent[0]?.headers.get("correlation-id"), CORRELATION);
+    assert.equal(result.meta.correlationId, CORRELATION);
+    const other = "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a91";
+    await client.get("orders", "r1", { correlationId: other });
+    assert.equal(sent[1]?.headers.get("correlation-id"), other);
+  });
+
+  test("Prefer: return, and handling=strict with allow (HTTP_PREFER, HTTP_PREFER_ALLOW)", async () => {
+    const { client, sent } = rig({ strict: { allow: ["PARAM_IGNORED", "LIMIT_REDUCED"] } });
+    await client.create("orders", { n: 4 }, { return: "minimal" });
+    assert.equal(sent[0]?.headers.get("prefer"), 'return=minimal, handling=strict; allow="PARAM_IGNORED LIMIT_REDUCED"');
+    await client.get("orders", "r1", { strict: true });
+    assert.equal(sent[1]?.headers.get("prefer"), "handling=strict");
+    await client.get("orders", "r1", { strict: false });
+    assert.equal(sent[2]?.headers.get("prefer"), "handling=lenient");
+    await client.get("orders", "r1");
+    assert.equal(sent[3]?.headers.get("prefer"), 'handling=strict; allow="PARAM_IGNORED LIMIT_REDUCED"');
+    const none = rig();
+    await none.client.get("orders", "r1");
+    assert.equal(none.sent[0]?.headers.get("prefer"), null);
+  });
+
+  test("a code of allow that cannot be written inside the quoted string is refused before sending", async () => {
+    const { client, sent } = rig();
+    await assert.rejects(client.get("orders", "r1", { strict: { allow: ['A"B'] } }), { code: "INVALID_INPUT" });
+    await assert.rejects(client.get("orders", "r1", { strict: { allow: ["A B"] } }), { code: "INVALID_INPUT" });
+    assert.equal(sent.length, 0);
+  });
+
+  test("CRUD-Require is an SF Dictionary of Strings (HTTP_CRUD_REQUIRE); the call replaces the client default", async () => {
+    const { client, sent } = rig({ require: { base: "^0.2.0" } });
+    const ok = await client.get("orders", "r1");
+    assert.deepEqual(decodeSpecs(sent[0]?.headers.get("crud-require") as string), { base: "^0.2.0" });
+    assert.equal(ok.ok, true);
+    const refused = await client.get("orders", "r1", { require: { base: "^0.1.0" } });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.error?.code, "NEGOTIATION");
+    assert.deepEqual(decodeSpecs(sent[1]?.headers.get("crud-require") as string), { base: "^0.1.0" });
+  });
+
+  test("conditions, @q and control parameters are written in the query string with @ names (HTTP_CONTROL_PARAMS)", async () => {
+    const { client, sent } = rig();
+    await client.list("orders", {
+      conditions: { n: ">1", "a b": "x&y=z" },
+      q: '{"n":{"$lt":9}}',
+      fields: ["_id", "n"],
+      sort: "-n",
+      limit: 2,
+      offset: 0,
+      custom: { trace: "1" },
+    });
+    const url = sent[0]?.url as URL;
+    assert.equal(url.pathname, "/orders");
+    assert.equal(url.searchParams.get("n"), ">1");
+    assert.equal(url.searchParams.get("a b"), "x&y=z");
+    assert.equal(url.searchParams.get("@q"), '{"n":{"$lt":9}}');
+    assert.equal(url.searchParams.get("@fields"), "_id,n");
+    assert.equal(url.searchParams.get("@sort"), "-n");
+    assert.equal(url.searchParams.get("@limit"), "2");
+    assert.equal(url.searchParams.get("@offset"), "0");
+    assert.equal(url.searchParams.get("@trace"), "1");
+    assert.ok(!url.search.includes(" "), "spaces are percent-encoded");
+  });
+
+  test("a composite ID is percent-encoded as a whole, so `=` and `&` stay inside the one path segment (HTTP_PATH_ID_ENCODING)", async () => {
+    const { client, sent } = rig();
+    const found = await client.get("lines", "store=12&number=345");
+    assert.equal(sent[0]?.url.pathname, "/lines/store%3D12%26number%3D345");
+    assert.deepEqual(found.resources, { store: 12, number: 345, qty: 0 });
+    const replaced = await client.replaceById("lines", "store=12&number=345", { store: 12, number: 345, qty: 1 });
+    assert.equal(replaced.status, 200);
+    assert.equal(sent[1]?.url.pathname, "/lines/store%3D12%26number%3D345");
+    assert.equal((await client.get("lines", "store=12&number=345")).resources?.qty, 1);
+    // `/`, `%`, a space and a non-ASCII letter inside an ID never split the segment or collide with an escape.
+    await client.deleteById("orders", "a/b%c d\u00e9");
+    assert.equal(sent[3]?.url.pathname, "/orders/a%2Fb%25c%20d%C3%A9");
+  });
+
+  test("the base URL may have a path and a trailing slash; a reserved Collection segment keeps its literal @ (HTTP_PATH_RESERVED)", async () => {
+    const seen: string[] = [];
+    const client = createHttpClient({
+      baseUrl: "http://api.test/v1/",
+      fetch: async (request) => {
+        seen.push(new URL(request.url).pathname);
+        return new Response(null, { status: 204 });
+      },
+    });
+    await client.get("orders", "r1");
+    await client.list("orders/@views");
+    assert.deepEqual(seen, ["/v1/orders/r1", "/v1/orders/@views"]);
+  });
+
+  test("expectMatch is Expect-Match and denyUpsert is If-Match: * (HTTP_EXPECT_MATCH, HTTP_DENY_UPSERT)", async () => {
+    const { client, sent } = rig();
+    const mismatch = await client.deleteByQuery("orders", { conditions: { n: ">=1" } }, { expectMatch: 2 });
+    assert.equal(sent[0]?.headers.get("expect-match"), "2");
+    assert.equal(mismatch.ok, false);
+    assert.equal(mismatch.error?.code, "EXPECT_MISMATCH");
+    const denied = await client.replaceById("orders", "new", { n: 1 }, { denyUpsert: true });
+    assert.equal(sent[1]?.headers.get("if-match"), "*");
+    assert.equal(denied.ok, false);
+    assert.equal(denied.error?.code, "UPSERT_DENIED");
+    await client.replaceById("orders", "new", { n: 1 });
+    assert.equal(sent[2]?.headers.get("if-match"), null);
+  });
+
+  test("an Expect Match that is not a non-negative safe integer is refused before sending", async () => {
+    const { client, sent } = rig();
+    for (const bad of [-1, 1.5, Number.NaN, 2 ** 53]) {
+      await assert.rejects(client.deleteByQuery("orders", { q: "{}" }, { expectMatch: bad }), { code: "INVALID_INPUT" });
+    }
+    assert.equal(sent.length, 0);
+  });
+
+  test("bodies are ECSON; patches are labeled by type (HTTP_CONTENT_TYPE)", async () => {
+    const { client, sent } = rig();
+    await client.create("orders", { n: 4 });
+    assert.equal(sent[0]?.headers.get("content-type"), "application/vnd.ecson+json");
+    await client.patchById("orders", "r1", { type: "merge-patch", doc: { n: 10 } });
+    assert.equal(sent[1]?.headers.get("content-type"), "application/merge-patch+json");
+    assert.equal(sent[1]?.body, '{"n":10}');
+    await client.patchById("orders", "r1", { type: "json-patch", ops: [{ op: "replace", path: "/n", value: 11 }] });
+    assert.equal(sent[2]?.headers.get("content-type"), "application/json-patch+json");
+    assert.equal(sent[2]?.body, '[{"op":"replace","path":"/n","value":11}]');
+    await client.clone("orders", "r1");
+    assert.equal(sent[3]?.method, "POST");
+    assert.equal(sent[3]?.url.pathname, "/orders/r1/clone");
+    assert.equal(sent[3]?.body, "");
+    assert.equal(sent[3]?.headers.get("content-type"), null);
+  });
+});
+
+describe("every operation, against the handler over @crud-api/memory", () => {
+  test("get", async () => {
+    const { client } = rig();
+    const found = await client.get("orders", "r1");
+    assert.equal(found.ok, true);
+    assert.equal(found.status, 200);
+    assert.deepEqual(found.resources, { _id: "r1", n: 1 });
+    assert.deepEqual(found.meta.specs, { base: "0.2.0" });
+    assert.ok(isUuidHex(found.meta.correlationId as string));
+    assert.deepEqual(found.meta.warnings, []);
+    const missing = await client.get("orders", "nope");
+    assert.equal(missing.ok, false);
+    assert.equal(missing.status, 404);
+    assert.equal(missing.resources, null);
+    assert.equal(missing.error?.code, "NOT_FOUND");
+    assert.equal(missing.error?.target, "resource");
+  });
+
+  test("list with conditions, projection, sorting, counts and offset pagination links (HTTP_COUNTS, HTTP_PAGINATION_LINKS)", async () => {
+    const { client } = rig();
+    const page = await client.list("orders", { conditions: { n: ">=1" }, sort: "-n", fields: "n", limit: 2 });
+    assert.equal(page.status, 200);
+    assert.deepEqual(page.resources, [{ _id: "r3", n: 3 }, { _id: "r2", n: 2 }]); // the key is always projected
+    assert.equal(page.meta.matchedCount, 3);
+    assert.ok(page.meta.links.next?.includes("@offset=2"));
+    assert.ok(page.meta.links.first !== undefined && page.meta.links.last !== undefined);
+    assert.equal(page.meta.nextCursor, undefined);
+    const query = await client.list("orders", { q: '{"n":2}' });
+    assert.deepEqual(query.resources, [{ _id: "r2", n: 2 }]);
+  });
+
+  test("list on a cursor provider: nextCursor from the next link, null on the last page (PAGINATION_CURSOR)", async () => {
+    const provider = createMemoryProvider({ collections: { orders: {} }, offset: false, cursor: true });
+    provider.testing.seed("orders", [{ _id: "a" }, { _id: "b" }, { _id: "c" }]);
+    const handle = createFetchHandler(createCrudServer({ provider }));
+    const client = createHttpClient({ baseUrl: BASE, fetch: handle });
+    const first = await client.list("orders", { limit: 2, sort: "_id" });
+    assert.equal(first.ok, true);
+    assert.equal(typeof first.meta.nextCursor, "string");
+    const second = await client.list("orders", { limit: 2, sort: "_id", cursor: first.meta.nextCursor as string });
+    assert.deepEqual(second.resources, [{ _id: "c" }]);
+    assert.equal(second.meta.nextCursor, null);
+    assert.deepEqual(second.meta.links, {});
+  });
+
+  test("create: one Resource, a list; Location or Content-Location; the Modified Count", async () => {
+    const { client } = rig();
+    const one = await client.create("orders", { n: 4 });
+    assert.equal(one.status, 201);
+    assert.equal(one.meta.modifiedCount, 1);
+    assert.ok(one.meta.location?.startsWith(`${BASE}/orders/`));
+    assert.deepEqual(one.resources, [{ _id: one.meta.location?.slice(`${BASE}/orders/`.length), n: 4 }]);
+    const minimal = await client.create("orders", { n: 5 }, { return: "minimal" });
+    assert.equal(minimal.status, 201);
+    assert.equal(minimal.resources, null);
+    assert.ok(minimal.meta.location?.startsWith(`${BASE}/orders/`));
+    const many = await client.create("orders", [{ n: 6 }, { n: 7 }]);
+    assert.equal(many.meta.modifiedCount, 2);
+    assert.equal(many.resources?.length, 2);
+    assert.equal(many.meta.location, undefined);
+  });
+
+  test("clone, with and without a patch (HTTP_CLONE)", async () => {
+    const { client } = rig();
+    const copy = await client.clone("orders", "r1", { type: "merge-patch", doc: { n: 100 } });
+    assert.equal(copy.status, 201);
+    assert.ok(copy.meta.location !== undefined && !copy.meta.location.endsWith("/r1"));
+    assert.equal((copy.resources as { n: number }[])[0]?.n, 100);
+    const plain = await client.clone("orders", "r2");
+    assert.equal(plain.status, 201);
+    assert.equal((plain.resources as { n: number }[])[0]?.n, 2);
+  });
+
+  test("patchById and patchByQuery with both patch types", async () => {
+    const { client } = rig();
+    const byId = await client.patchById("orders", "r1", { type: "merge-patch", doc: { n: 10 } });
+    assert.equal(byId.status, 200);
+    assert.deepEqual(byId.resources, [{ _id: "r1", n: 10 }]);
+    const byQuery = await client.patchByQuery("orders", { conditions: { n: ">=2" } }, { type: "json-patch", ops: [{ op: "add", path: "/flag", value: true }] }, { return: "minimal" });
+    assert.equal(byQuery.meta.matchedCount, 3); // r1 is 10 now
+    assert.equal(byQuery.meta.modifiedCount, 3);
+    assert.equal((await client.get("orders", "r3")).resources?.flag, true);
+  });
+
+  test("a write by query without a condition is refused by the Server; { q: \"{}\" } says every Resource (HTTP_BYQUERY_FILTER_REQUIRED)", async () => {
+    const { client } = rig();
+    const refused = await client.deleteByQuery("orders", {});
+    assert.equal(refused.status, 400);
+    assert.equal(refused.error?.code, "INVALID_INPUT");
+    const all = await client.deleteByQuery("orders", { q: "{}" });
+    assert.equal(all.ok, true);
+    assert.equal(all.meta.modifiedCount, 3);
+  });
+
+  test("replaceById: 201 is an upsert, 200 a replacement (HTTP_UPSERTED)", async () => {
+    const { client } = rig();
+    const created = await client.replaceById("orders", "fresh", { n: 1 });
+    assert.equal(created.status, 201);
+    assert.equal(created.meta.upserted, true);
+    assert.deepEqual(created.resources, [{ _id: "fresh", n: 1 }]);
+    assert.ok(created.meta.location?.endsWith("/orders/fresh"));
+    const replaced = await client.replaceById("orders", "fresh", { n: 2 });
+    assert.equal(replaced.status, 200);
+    assert.equal(replaced.meta.upserted, false);
+    const quiet = await client.replaceById("orders", "fresh", { n: 3 }, { return: "minimal" });
+    assert.equal(quiet.status, 204);
+    assert.equal(quiet.resources, null);
+    assert.equal((await client.get("orders", "fresh")).resources?.n, 3);
+    assert.equal((await client.get("orders", "r1")).meta.upserted, undefined);
+  });
+
+  test("replaceByQuery, deleteById, deleteByQuery", async () => {
+    const { client } = rig();
+    const replaced = await client.replaceByQuery("orders", { conditions: { n: "1" } }, { n: 11 }, { return: "minimal" });
+    assert.equal(replaced.meta.matchedCount, 1);
+    assert.equal((await client.get("orders", "r1")).resources?.n, 11);
+    const removed = await client.deleteById("orders", "r2");
+    assert.equal(removed.ok, true);
+    assert.equal(removed.meta.modifiedCount, 1);
+    assert.equal((await client.get("orders", "r2")).status, 404);
+    const many = await client.deleteByQuery("orders", { conditions: { n: ">=0" } });
+    assert.equal(many.meta.matchedCount, 2);
+    assert.equal(many.meta.modifiedCount, 2);
+  });
+});
+
+describe("Representations", () => {
+  test("Date and bigint make a round trip through ECSON (REPR_ECSON)", async () => {
+    const { client } = rig({}, []);
+    const when = new Date("2025-03-04T05:06:07.000Z");
+    const big = 2n ** 70n + 1n;
+    const created = await client.create("orders", { _id: "t", when, big });
+    assert.equal(created.status, 201);
+    const back = (await client.get("orders", "t")).resources as { when: unknown; big: unknown };
+    assert.ok(back.when instanceof Date);
+    assert.equal((back.when as Date).getTime(), when.getTime());
+    assert.equal(back.big, big);
+    const listed = (await client.list("orders")).resources as { when: unknown }[];
+    assert.ok(listed[0]?.when instanceof Date);
+  });
+
+  test("plain JSON mode: values come back in their plain JSON form (HTTP_PLAIN_JSON, REPR_PLAIN_JSON)", async () => {
+    const ecson = rig({}, []);
+    await ecson.client.create("orders", { _id: "t", when: new Date("2025-03-04T05:06:07.000Z") });
+    const { client, sent } = rig({ accept: "json" }, []);
+    await client.create("orders", { _id: "t", when: new Date("2025-03-04T05:06:07.000Z") });
+    const found = await client.get("orders", "t");
+    assert.equal(found.ok, true);
+    assert.deepEqual(found.resources, { _id: "t", when: "2025-03-04T05:06:07.000Z" });
+    assert.equal(sent[0]?.headers.get("content-type"), "application/vnd.ecson+json");
+  });
+
+  test("a codec option decodes typed values of extensions; the default is the core ECSON type set", async () => {
+    const parsed: string[] = [];
+    const codec = {
+      stringify: (value: unknown) => JSON.stringify(value),
+      stringifyPlain: (value: unknown) => JSON.stringify(value),
+      parse: (text: string) => {
+        parsed.push(text);
+        return JSON.parse(text);
+      },
+    };
+    const client = createHttpClient({
+      baseUrl: BASE,
+      codec: codec as never,
+      fetch: async () => new Response('{"a":1}', { status: 200, headers: { "content-type": "application/vnd.ecson+json" } }),
+    });
+    assert.deepEqual((await client.get("orders", "x")).resources, { a: 1 });
+    assert.deepEqual(parsed, ['{"a":1}']);
+  });
+});
+
+describe("failures and Warnings", () => {
+  test("Problem Details become `error`, with extra members kept", async () => {
+    const { client } = rig();
+    const result = await client.create("orders", { _id: "r1", n: 9 });
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 409);
+    assert.equal(result.error?.code, "CONFLICT");
+    assert.equal(result.error?.status, 409);
+    assert.equal(result.resources, null);
+    assert.deepEqual(result.meta.specs, { base: "0.2.0" });
+    assert.ok(isUuidHex(result.meta.correlationId as string));
+  });
+
+  test("Warnings are read from the Warning field (HTTP_WARNING, HTTP_WARNING_DATA)", async () => {
+    const { client } = rig();
+    const result = await client.get("orders", "r1", { custom: { bogus: "1" } });
+    assert.equal(result.ok, true);
+    assert.equal(result.meta.warnings.length, 1);
+    assert.equal(result.meta.warnings[0]?.code, "PARAM_IGNORED");
+    assert.equal(result.meta.warnings[0]?.parameter, "@bogus");
+  });
+
+  test("handling=strict fails STRICT_WARNINGS and the failing Warnings are in the error body (HTTP_STRICT_WARNINGS)", async () => {
+    const { client, sent } = rig({ strict: true });
+    const result = await client.get("orders", "r1", { custom: { bogus: "1" } });
+    assert.equal(result.ok, false);
+    assert.equal(result.error?.code, "STRICT_WARNINGS");
+    const warnings = result.error?.warnings as { code: string; parameter: string }[];
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0]?.code, "PARAM_IGNORED");
+    assert.equal(warnings[0]?.parameter, "@bogus");
+    assert.deepEqual(result.meta.warnings, []);
+    assert.equal(sent[0]?.headers.get("prefer"), "handling=strict");
+    // allow keeps a Warning a Warning (HTTP_PREFER_ALLOW)
+    const allowed = await client.get("orders", "r1", { custom: { bogus: "1" }, strict: { allow: ["PARAM_IGNORED"] } });
+    assert.equal(allowed.ok, true);
+    assert.equal(allowed.meta.warnings[0]?.code, "PARAM_IGNORED");
+  });
+
+  test("a Warning with a code the Client does not know is kept, as a generic Warning (WARN_UNKNOWN_CODES)", async () => {
+    const client = stub(
+      () =>
+        new Response('{"_id":"x"}', {
+          status: 200,
+          headers: {
+            "content-type": "application/vnd.ecson+json",
+            "crud-specs": 'base="0.2.0"',
+            warning: '"CACHE_STALE";message="served from cache";age="30", "acme:SOMETHING_NEW";message="vendor code";docurl="https://acme.test/w", "LIMIT_REDUCED";message="limit reduced";parameter="@limit"',
+          },
+        }),
+    );
+    const result = await client.get("orders", "x");
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.resources, { _id: "x" });
+    assert.deepEqual(
+      result.meta.warnings.map((warning) => warning.code),
+      ["CACHE_STALE", "acme:SOMETHING_NEW", "LIMIT_REDUCED"],
+    );
+    assert.equal(result.meta.warnings[0]?.message, "served from cache");
+    assert.equal(result.meta.warnings[0]?.age, "30");
+    assert.equal(result.meta.warnings[1]?.docurl, "https://acme.test/w");
+    assert.equal(result.meta.warnings[2]?.parameter, "@limit");
+  });
+
+  test("a malformed Warning field is ignored, never a failure of the call", async () => {
+    const client = stub(() => new Response(null, { status: 204, headers: { warning: "this is (not) a list ;;" } }));
+    const result = await client.deleteById("orders", "x");
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.meta.warnings, []);
+  });
+
+  test("a failure that is not Problem Details (a proxy) gets a Problem Details of its own", async () => {
+    const bad = stub(() => new Response("<html>bad gateway</html>", { status: 502, headers: { "content-type": "text/html" } }));
+    const result = await bad.get("orders", "x");
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 502);
+    assert.equal(result.error?.code, "INTERNAL");
+    assert.equal(result.error?.status, 502);
+    assert.equal(result.error?.type, "about:blank");
+    const missing = await stub(() => new Response(null, { status: 404 })).get("orders", "x");
+    assert.equal(missing.error?.code, "NOT_FOUND");
+    const refused = await stub(() => new Response("nope", { status: 403, headers: { "content-type": "application/problem+json" } })).get("orders", "x");
+    assert.equal(refused.error?.code, "INVALID_INPUT");
+  });
+
+  test("a 2xx answer with a body that cannot be read is a thrown INTERNAL error, a network failure propagates", async () => {
+    const broken = stub(() => new Response("{not json", { status: 200, headers: { "content-type": "application/vnd.ecson+json" } }));
+    await assert.rejects(broken.get("orders", "x"), { code: "INTERNAL" });
+    const foreign = stub(() => new Response("hello", { status: 200, headers: { "content-type": "text/plain" } }));
+    await assert.rejects(foreign.get("orders", "x"), { code: "INTERNAL" });
+    const down = createHttpClient({
+      baseUrl: BASE,
+      fetch: async () => {
+        throw new TypeError("fetch failed");
+      },
+    });
+    await assert.rejects(down.get("orders", "x"), { name: "TypeError" });
+  });
+
+  test("plain JSON bodies are read with JSON.parse, `$` keys stay plain objects (HTTP_PLAIN_JSON)", async () => {
+    const client = stub(() => new Response('{"d":{"$date":"2025-01-01T00:00:00Z"}}', { status: 200, headers: { "content-type": "application/json; charset=utf-8" } }));
+    assert.deepEqual((await client.get("orders", "x")).resources, { d: { $date: "2025-01-01T00:00:00Z" } });
+  });
+
+  test("a malformed CRUD-Specs or count field is left out, never a failure", async () => {
+    const client = stub(() => new Response("[]", { status: 200, headers: { "content-type": "application/json", "crud-specs": "not a dictionary (", "matched-count": "12abc", "modified-count": "7", link: "garbage" } }));
+    const result = await client.list("orders");
+    assert.deepEqual(result.meta.specs, {});
+    assert.equal(result.meta.matchedCount, undefined);
+    assert.equal(result.meta.modifiedCount, 7);
+    assert.deepEqual(result.meta.links, {});
+  });
+
+  test("the default fetch is the global one", async () => {
+    const original = globalThis.fetch;
+    const urls: string[] = [];
+    globalThis.fetch = (async (input: Request) => {
+      urls.push(input.url);
+      return new Response(null, { status: 204 });
+    }) as typeof fetch;
+    try {
+      const result = await createHttpClient({ baseUrl: BASE }).deleteById("orders", "x");
+      assert.equal(result.status, 204);
+      assert.deepEqual(urls, [`${BASE}/orders/x`]);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
