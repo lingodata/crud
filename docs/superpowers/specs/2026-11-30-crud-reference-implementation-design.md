@@ -66,7 +66,7 @@ These come from the family and from the author's instructions. Each one constrai
 ```mermaid
 flowchart LR
   subgraph Client side
-    C[@crud-api/client-http / any HTTP client / MCP client]
+    C[@crud-api/http/client / any HTTP client / MCP client]
   end
   subgraph Server
     H[@crud-api/http<br/>Request -> OperationRequest<br/>OperationResult -> Response]
@@ -88,7 +88,7 @@ flowchart LR
 
 Mapping to the Participants of Base section 2.2:
 
-- **Client**: `@crud-api/client-http`, or any HTTP or MCP client.
+- **Client**: `@crud-api/http/client`, or any HTTP or MCP client.
 - **Protocol**: the adapters `@crud-api/http` and `@crud-api/mcp`. They translate protocol messages into a protocol-neutral `OperationRequest` and back. They contain no CRUD semantics beyond the protocol rules.
 - **Server**: `@crud-api/core` plus the enabled extensions. All semantics of Base and of the extensions live here, once, so that HTTP and MCP behave identically (Base `ERROR_PROTOCOL_MAPPING` rationale: "Clients handle errors the same way over any Protocol").
 - **Provider**: any object that implements the provider contract (section 6). The only one shipped is `@crud-api/memory` (D3). A provider also serves as the system storage (section 6.10).
@@ -108,11 +108,10 @@ Version numbers on npm: `@crud-api/core` was published before, in versions `1.0.
 4. **`@crud-api/schema`**: Schema extension (`@schema` Collection, meta-schema validation, ESType compilation and conversion, strict and lenient validation, provider hooks for data sources with their own schema). Brings the JSON Schema validator (open, D5).
 5. **`@crud-api/views`**: Views extension (`@views` Collections, Mustache rendering with format-aware encoding, parameters, combination with Search Query, projection and sorting, `listByView`).
 6. **`@crud-api/async`**: Asynchronous operations extension (negotiation matrix, operation runner, operation state, retention, progress).
-7. **`@crud-api/http`**: HTTP protocol adapter on the Web Fetch API, including the HTTP mappings of every extension (ETag, `@expand`, `/@schema`, `/@operations`, Standard Webhooks callbacks, SSE).
+7. **`@crud-api/http`**: HTTP protocol adapter on the Web Fetch API, including the HTTP mappings of every extension (ETag, `@expand`, `/@schema`, `/@operations`, Standard Webhooks callbacks, SSE), and the HTTP client, the only client of the first version (D7), as the subpath `@crud-api/http/client` (section 9, D110).
 8. **`@crud-api/mcp`**: MCP protocol adapter: a pure tool layer plus a binding to an MCP server implementation (open, D4).
-9. **`@crud-api/client-http`**: HTTP client, the only client of the first version (D7).
-10. **`@crud-api/conformance`**: vectors (also kept in the repository's `conformance/` folder), the vector runner, the provider conformance kit and the coverage report generator.
-11. **`@crud-api/memory`**: in-memory provider, published (D3). Its README starts with a first-level heading that says it is only for tests, examples and prototypes and keeps no data. It implements the whole contract, including transactions (copy-on-write) and system Collections, and is the provider used by the engine, HTTP and MCP vectors and by the kit's self-test. Filtering uses the UnQuery evaluator (`createMatcher`), so it is exact by construction. It sorts with the total order of Base `SORTING_TYPES` and `SORTING_SAME_TYPE`, which takes the order within a type from UnQuery.
+9. **`@crud-api/conformance`**: vectors (also kept in the repository's `conformance/` folder), the vector runner, the provider conformance kit and the coverage report generator.
+10. **`@crud-api/memory`**: in-memory provider, published (D3). Its README starts with a first-level heading that says it is only for tests, examples and prototypes and keeps no data. It implements the whole contract, including transactions (copy-on-write) and system Collections, and is the provider used by the engine, HTTP and MCP vectors and by the kit's self-test. Filtering uses the UnQuery evaluator (`createMatcher`), so it is exact by construction. It sorts with the total order of Base `SORTING_TYPES` and `SORTING_SAME_TYPE`, which takes the order within a type from UnQuery.
 
 ## 6. The provider contract
 
@@ -353,9 +352,9 @@ Facts checked at the source on 2026-11-30:
 - The SDK has **no built-in implementation of the Tasks extension** (SEP-2663): its migration guide says handlers for `tasks/get` and `tasks/cancel` can be registered with explicit schemas. The tool layer implements the task lifecycle and the binding registers those handlers.
 - Unknown arguments: the tool input schemas do not forbid extra properties, Custom Parameters travel as named arguments, and unknown arguments become `PARAM_IGNORED` (`MCP_ARGS_CUSTOM`). The binding must therefore not let the SDK reject extra arguments before the tool layer sees them.
 
-## 9. Client (`@crud-api/client-http`)
+## 9. Client (`@crud-api/http/client`)
 
-The only client of the first version (D7): an HTTP client built on `fetch` with one method per operation, ECSON decoding by default, Warning header parsing that accepts unknown codes (`WARN_UNKNOWN_CODES`), strict and `allow` preferences, `CRUD-Require`, async helpers (prefer or require, poll `425` until done, consume SSE) and Standard Webhooks signature verification for callback receivers. It reuses the header codecs of `@crud-api/http` (moved to a shared internal module, so the client does not import the server).
+The only client of the first version (D7): an HTTP client built on `fetch` with one method per operation, ECSON decoding by default, Warning header parsing that accepts unknown codes (`WARN_UNKNOWN_CODES`), strict and `allow` preferences, `CRUD-Require`, async helpers (prefer or require, poll `425` until done, consume SSE) and Standard Webhooks signature verification for callback receivers. It lives in `@crud-api/http` as the subpath `@crud-api/http/client` (D110) and reuses the header codecs of `@crud-api/http/headers`, without importing the server modules.
 
 ## 10. Conformance
 
@@ -384,8 +383,8 @@ Layout: `conformance/vectors/{base,async,metadata,relationships,schema,views}/*.
 - Pure vectors run against the packages directly.
 - Engine, HTTP and MCP vectors run against `@crud-api/memory` (D3), which also serves as system storage in those tests, passed explicitly. Its filtering is exact by construction, because it uses the UnQuery evaluator (`createMatcher`), the same oracle that UnQuery uses to test its translators.
 - The kit's self-test runs the whole kit against `@crud-api/memory`, so a kit change that breaks a correct provider is caught at once.
-- Structured Fields: the HTTP header tests also run the httpwg `structured-field-tests` suite (JSON test files, BSD-style license from the IETF Trust; vendored under `conformance/third-party/` with its license) against the parsing and serialization used by `@crud-api/http` and `@crud-api/client-http` (D8).
-- Client-side rules run in `@crud-api/client-http` tests, against `@crud-api/http` in the same process.
+- Structured Fields: the HTTP header tests also run the httpwg `structured-field-tests` suite (JSON test files, BSD-style license from the IETF Trust; vendored under `conformance/third-party/` with its license) against the parsing and serialization used by `@crud-api/http`, Server and Client sides (D8).
+- Client-side rules run in the `@crud-api/http/client` tests, against the `@crud-api/http` fetch handler in the same process.
 
 ### 10.4 Provider conformance kit
 
@@ -436,7 +435,7 @@ Decided by family precedent:
 - **Relationships**: `@crud-api/relationships`; storage and cardinality verified on providers by the kit.
 - **Schema**: `@crud-api/schema`; data-source schema rules through provider hooks; HTTP section 7 and MCP section 6 in the adapters.
 - **Views**: `@crud-api/views`; native-format execution through provider hooks.
-- **HTTP**: `@crud-api/http`, plus the client-side rules in `@crud-api/client-http`.
+- **HTTP**: `@crud-api/http`, plus the client-side rules in `@crud-api/http/client`.
 - **MCP**: `@crud-api/mcp`.
 
 Optional rules (`MAY`) are implemented when they cost little and are useful to test the spec: JSON Merge Patch, offset and cursor pagination, `QUERY`, SSE, nested expansion, Collection tools, schema resources. Each optional rule left out is listed in the coverage report as optional-unsupported, as UnQuery does with its geospatial rules.
@@ -450,9 +449,9 @@ No time estimates. Each phase ends with its vectors passing on Node, Bun and Den
 1. **Scaffolding**: workspace, tooling, release script with the version deny list, release workflow, CI on three runtimes, conformance README with the CRUD additions, coverage generator over the eight specs, vendored httpwg suite.
 2. **Core, Base semantics, and `@crud-api/memory`**: model, field lists, projection, negotiation (representations, query formats, versions with `semver`), errors, Warnings and strict policy, UnQuery parsing and validation, pagination, patch engines, ID generation, provider contract and composition (section 6.7), write policy, system-storage resolution (section 6.10, enforced from the first extension that needs it). The in-memory provider grows with the contract. Pure vectors first, then engine vectors.
 3. **Provider conformance kit**: runner, `requires` matching, harness checks, self-test against `@crud-api/memory`.
-4. **HTTP adapter (Base)** with `structured-headers`, HTTP vectors and the httpwg suite, and `@crud-api/client-http`.
+4. **HTTP adapter (Base)** with `structured-headers`, HTTP vectors and the httpwg suite, and the HTTP client (`@crud-api/http/client`, D110).
 5. **MCP adapter (Base)**: tool layer, binding to the SDK v2, MCP vectors.
-6. **First release** (D9): `@crud-api/core`, `@crud-api/http`, `@crud-api/mcp`, `@crud-api/client-http`, `@crud-api/conformance` and `@crud-api/memory`, all at `0.1.0`, with conformance declarations, READMEs (the memory README with its warning heading) and the coverage report; handover to the coordinator for publishing.
+6. **First release** (D9): `@crud-api/core`, `@crud-api/http` (with the client, D110), `@crud-api/mcp`, `@crud-api/conformance` and `@crud-api/memory`, all at `0.1.0`, with conformance declarations, READMEs (the memory README with its warning heading) and the coverage report; handover to the coordinator for publishing.
 7. **Metadata**, with its HTTP and MCP mappings (ETag, `Last-Modified`, `If-Match`, `If-None-Match`, `ifMatch`).
 8. **Relationships**, with `@expand` and the kit's reference round trips.
 9. **Schema**: `@schema` as a system Collection, the `SchemaValidator` interface with `ajv` and `@estype/ajv`, provider schema hooks, the atomicity rules of section 6.10, HTTP section 7, MCP section 6.
@@ -463,7 +462,7 @@ Each extension is released when its phase ends. After phase 11 the author judges
 
 ## 15. Author's decisions (2026-11-30)
 
-- **D1** npm scope `@crud-api` (the author's): `@crud-api/core`, `@crud-api/http`, `@crud-api/mcp`, `@crud-api/client-http`, `@crud-api/conformance`, `@crud-api/metadata`, `@crud-api/relationships`, `@crud-api/schema`, `@crud-api/views`, `@crud-api/async`, `@crud-api/memory`. First version `0.1.0`. The old `@crud-api/core` 1.x will be unpublished, and its version numbers `1.0.0` to `1.5.0` can never be reused; the old `@crud-api/mongodb` `1.0.0` stays for now (section 5).
+- **D1** npm scope `@crud-api` (the author's): `@crud-api/core`, `@crud-api/http`, `@crud-api/mcp`, `@crud-api/client-http` (later the subpath `@crud-api/http/client`, D110 of `docs/decisions.md`), `@crud-api/conformance`, `@crud-api/metadata`, `@crud-api/relationships`, `@crud-api/schema`, `@crud-api/views`, `@crud-api/async`, `@crud-api/memory`. First version `0.1.0`. The old `@crud-api/core` 1.x will be unpublished, and its version numbers `1.0.0` to `1.5.0` can never be reused; the old `@crud-api/mongodb` `1.0.0` stays for now (section 5).
 - **D2** One package per extension.
 - **D3** In-memory provider published as `@crud-api/memory`, with a first-level heading in its README saying it is only for tests, examples and prototypes, without persistence.
 - **D4** Own MCP tool layer with no dependencies, plus a thin binding to the official SDK v2.

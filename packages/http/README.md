@@ -1,12 +1,86 @@
 # @crud-api/http
 
-The HTTP Protocol adapter of the CRUD API reference implementation (HTTP Protocol specification `0.2.0`, `specs/http`). It maps HTTP requests to the operations of a `CrudServer` from `@crud-api/core` and their results back to HTTP responses, as a standard `fetch` handler that runs on Bun, Deno and Node.
+The HTTP Protocol of the CRUD API reference implementation (HTTP Protocol specification `0.2.0`, `specs/http`), both sides of it:
 
-ESM only, requires Node 24 or later (also runs on Bun and Deno): the library uses only standard APIs (`Headers`, `TextEncoder`), no `node:*` module. Apache-2.0.
+- `@crud-api/http`: the Server side. It maps HTTP requests to the operations of a `CrudServer` from `@crud-api/core` and their results back to HTTP responses, as a standard `fetch` handler that runs on Bun, Deno and Node.
+- `@crud-api/http/client`: the Client side. One method per Base operation, built on the standard `fetch`.
+- `@crud-api/http/headers`: the codecs of the header fields both sides share.
+
+The Client never imports the Server modules: `@crud-api/http/client` reaches only the header codecs and the conformance declaration of the package, so a bundle of a Client application leaves the Server out (D110).
+
+ESM only, requires Node 24 or later (also runs on Bun and Deno): the library uses only standard APIs (`fetch`, `Headers`, `TextEncoder`), no `node:*` module. Apache-2.0.
+
+## Server
+
+### Fetch handler
+
+
+```ts
+import { createCrudServer } from "@crud-api/core";
+import { createMemoryProvider } from "@crud-api/memory";
+import { createFetchHandler } from "@crud-api/http";
+
+const server = createCrudServer({ provider: createMemoryProvider() });
+const handle = createFetchHandler(server, { basePath: "/api" });
+Bun.serve({ fetch: handle }); // or Deno.serve(handle), or any Web Fetch host
+```
+
+`createFetchHandler(server, options?)` registers the HTTP codes on the server (`CONDITION_IGNORED`) once, then answers each request with `toOperationRequest`, `server.execute` and `toResponse`. It never rejects: a thrown value is a 500 Problem Details `INTERNAL` with a generic detail. The two halves are exported for hosts that need to step in between.
+
+`toResponse(server, mapping, result, options?)` maps a result to a `Response`: the success status (200, 201 for `create`, `clone` and an upsert, 204 without Resources), the error status of `errorStatus(error)` with a Problem Details body (`application/problem+json`; `STRICT_WARNINGS` carries its Warnings in `warnings`), the header fields `CRUD-Specs`, `Correlation-ID`, `Warning` (Parameter names as the Client wrote them: `@limit`, `Expect-Match`), `Matched-Count`, `Modified-Count`, `Preference-Applied`, `Location` or `Content-Location`, `Link` (pagination), `Accept-Query`, `Vary: Accept` and `Retry-After` (503), and the body in ECSON or plain JSON as negotiated. The readings of the rules are decisions D96 (status table) and D98 (response mapping).
+
+### Request mapping
+
+
+`toOperationRequest(server, request, options?)` maps a `Request` to the `OperationRequest` it asks for (HTTP sections 2 to 4), or to the Problem Details response of an early protocol failure: 404 for a path that names no endpoint (or lies outside `basePath`), 405 with `Allow` for a method the endpoint lacks, 400 for a malformed `:id` escape, control parameter, `Expect-Match`, `CRUD-Require`, body or patch, 415 for a body without `Content-Type` or with a media type the endpoint does not take.
+
+```ts
+import { HTTP_PROTOCOL, toOperationRequest } from "@crud-api/http";
+
+server.registerProtocol(HTTP_PROTOCOL); // CONDITION_IGNORED (HTTP_CONDITIONS_BY_ID)
+const mapping = await toOperationRequest(server, new Request("https://api.example/orders?status=paid&@limit=20"));
+if (mapping.kind === "operation") await server.execute(mapping.operation); // list, query { filter }, params { limit: 20 }
+else return mapping.response;
+```
+
+Options: `basePath` (default `""`), `queryMethod` (accept `QUERY /:collection`, default true) and `json5` (read `application/json` and `application/vnd.ecson+json` bodies as JSON5, default true). `application/json` bodies are plain JSON (`{ "$date": ... }` stays an object), `application/vnd.ecson+json` bodies are decoded with the Server's codec. Unknown `@` keys and ignored conditions become request Warnings. The readings of the rules are decisions D94 (routing) and D95 (request mapping).
+
+## Client
+
+`createHttpClient(options)` returns a Client with one method per Base operation. It reads and writes the header fields with the codecs of `@crud-api/http/headers` and never imports the Server modules (D101, D110).
+
+```ts
+import { createHttpClient } from "@crud-api/http/client";
+
+const client = createHttpClient({ baseUrl: "https://api.example.com/v1", strict: { allow: ["LIMIT_REDUCED"] } });
+
+const page = await client.list("orders", { conditions: { status: "paid", total: ">100" }, sort: "-createdAt", limit: 20 });
+if (page.ok) console.log(page.resources, page.meta.matchedCount, page.meta.links.next);
+else console.error(page.error?.code);
+```
+
+### Options
+
+- `baseUrl`: where the API lives, with its path prefix if any.
+- `fetch`: `(request: Request) => Promise<Response>`, default the global `fetch`. A Server handler fits, so a test runs both sides in one process: `fetch: createFetchHandler(server)`.
+- `accept`: `"ecson"` (default, `application/vnd.ecson+json`) or `"json"` (`application/json`, plain JSON Representation of the response). Request bodies are always ECSON.
+- `codec`: the ECSON codec of the bodies; default the core type set. `Date` and `bigint` make a round trip.
+- `require`: `CRUD-Require` of every request, specification name to range.
+- `strict`: `true` is `Prefer: handling=strict`, `{ allow: [codes] }` adds the `allow` parameter, `false` is `handling=lenient`.
+- `correlationId`: where a request's `Correlation-ID` comes from; default a new UUIDv7 per request.
+
+### Methods
+
+`get(collection, id)`, `list(collection, options)`, `create(collection, resources)`, `clone(collection, id, patch?)`, `patchById`, `patchByQuery(collection, query, patch)`, `replaceById(collection, id, resource)`, `replaceByQuery(collection, query, resource)`, `deleteById`, `deleteByQuery(collection, query)`. A query is `{ conditions?: { field: valueText }, q?: text }` (`q: "{}"` says every Resource); a patch is `{ type: "merge-patch", doc }` or `{ type: "json-patch", ops }`. Every method takes call options: `return` (`Prefer: return`), `strict`, `require`, `correlationId`, `fields`, `custom` (Custom Parameters), `expectMatch` (`Expect-Match`); `list` adds `sort`, `page`, `limit`, `offset`, `cursor`; `replaceById` adds `denyUpsert` (`If-Match: *`).
+
+### Results
+
+A call returns `{ ok, status, resources, error?, meta }` and does not throw for an HTTP outcome: a failure is `ok: false` with the Problem Details in `error` (a `STRICT_WARNINGS` one carries its Warnings in `error.warnings`). `meta` has `specs` (`CRUD-Specs`), `correlationId`, `warnings` (the `Warning` field, with codes the Client does not know kept as they are), `matchedCount`, `modifiedCount`, `upserted` (`replaceById` answered `201`), `nextCursor` (successful `list` only), `links` (`Link` by relation) and `location`. The call throws only for what the Client refuses before sending (an `allow` code that cannot be quoted, an invalid `expectMatch`, a condition key starting with `@`, which would be a control parameter), for a 2xx answer it cannot read, and for a failure of `fetch` itself. Decisions: D101.
 
 ## Header codecs
 
-The codecs of the header fields of HTTP section 4 are also published alone, as `@crud-api/http/headers`, so HTTP clients share them with the server. Structured Fields (RFC 9651) go through [`structured-headers`](https://github.com/evert/structured-header), tested against the httpwg Structured Field test suite.
+
+The codecs of the header fields of HTTP section 4 are published as `@crud-api/http/headers`, shared by the Server side and the Client, and usable by any other HTTP client. Structured Fields (RFC 9651) go through [`structured-headers`](https://github.com/evert/structured-header), tested against the httpwg Structured Field test suite.
 
 ```ts
 import { correlationIdOf, decodeWarnings, encodeWarnings, parsePrefer, representationWeights } from "@crud-api/http/headers";
@@ -28,37 +102,6 @@ correlationIdOf(new Headers({ traceparent: "00-0190a5f27c3e7b1a9f4e2d8c6b1e4a90-
 
 The detailed readings of the rules are decision D93 of `docs/decisions.md`; the httpwg suite's results, including the entries the library is known to fail, are D92.
 
-## Fetch handler
-
-```ts
-import { createCrudServer } from "@crud-api/core";
-import { createMemoryProvider } from "@crud-api/memory";
-import { createFetchHandler } from "@crud-api/http";
-
-const server = createCrudServer({ provider: createMemoryProvider() });
-const handle = createFetchHandler(server, { basePath: "/api" });
-Bun.serve({ fetch: handle }); // or Deno.serve(handle), or any Web Fetch host
-```
-
-`createFetchHandler(server, options?)` registers the HTTP codes on the server (`CONDITION_IGNORED`) once, then answers each request with `toOperationRequest`, `server.execute` and `toResponse`. It never rejects: a thrown value is a 500 Problem Details `INTERNAL` with a generic detail. The two halves are exported for hosts that need to step in between.
-
-`toResponse(server, mapping, result, options?)` maps a result to a `Response`: the success status (200, 201 for `create`, `clone` and an upsert, 204 without Resources), the error status of `errorStatus(error)` with a Problem Details body (`application/problem+json`; `STRICT_WARNINGS` carries its Warnings in `warnings`), the header fields `CRUD-Specs`, `Correlation-ID`, `Warning` (Parameter names as the Client wrote them: `@limit`, `Expect-Match`), `Matched-Count`, `Modified-Count`, `Preference-Applied`, `Location` or `Content-Location`, `Link` (pagination), `Accept-Query`, `Vary: Accept` and `Retry-After` (503), and the body in ECSON or plain JSON as negotiated. The readings of the rules are decisions D96 (status table) and D98 (response mapping).
-
-## Request mapping
-
-`toOperationRequest(server, request, options?)` maps a `Request` to the `OperationRequest` it asks for (HTTP sections 2 to 4), or to the Problem Details response of an early protocol failure: 404 for a path that names no endpoint (or lies outside `basePath`), 405 with `Allow` for a method the endpoint lacks, 400 for a malformed `:id` escape, control parameter, `Expect-Match`, `CRUD-Require`, body or patch, 415 for a body without `Content-Type` or with a media type the endpoint does not take.
-
-```ts
-import { HTTP_PROTOCOL, toOperationRequest } from "@crud-api/http";
-
-server.registerProtocol(HTTP_PROTOCOL); // CONDITION_IGNORED (HTTP_CONDITIONS_BY_ID)
-const mapping = await toOperationRequest(server, new Request("https://api.example/orders?status=paid&@limit=20"));
-if (mapping.kind === "operation") await server.execute(mapping.operation); // list, query { filter }, params { limit: 20 }
-else return mapping.response;
-```
-
-Options: `basePath` (default `""`), `queryMethod` (accept `QUERY /:collection`, default true) and `json5` (read `application/json` and `application/vnd.ecson+json` bodies as JSON5, default true). `application/json` bodies are plain JSON (`{ "$date": ... }` stays an object), `application/vnd.ecson+json` bodies are decoded with the Server's codec. Unknown `@` keys and ignored conditions become request Warnings. The readings of the rules are decisions D94 (routing) and D95 (request mapping).
-
 ## Conformance
 
 `conformance` declares the HTTP Protocol specification `0.2.0` (vector spec id `@crud-api/http`) over the CRUD Base specification `0.2.0`.
@@ -69,7 +112,15 @@ import { conformance } from "@crud-api/http";
 
 The package implements all the Base rules of the HTTP specification; 305 end to end vectors (`conformance/vectors/http/`, op `http`, run by the repository runner against `@crud-api/memory`) and 65 header codec vectors (`headers.json`) cover them, and `conformance/COVERAGE.md` lists each rule. The `Warning` and Structured Field codecs also pass the httpwg `structured-field-tests` suite except 52 known serialisation and date entries that none of the codecs reaches (D92).
 
+`@crud-api/http/client` exports the same `conformance` object, which declares the HTTP Protocol specification `0.2.0` the Client speaks (vector spec id `@crud-api/http`) over the CRUD Base specification `0.2.0`. The Client is checked by its own tests against the Server adapter (`createFetchHandler`) in one process; the vectors cover the Server side.
+
+```ts
+import { conformance } from "@crud-api/http/client";
+```
+
 ## Limits
+
+### Server
 
 - Only the Base Specification is mapped. The HTTP mapping rules of the extensions (Async, Metadata, Relationships, Schema, Views) are deferred: `@expand`, `@derive`, entity tags, `Prefer: respond-async` and the `/@schema` family are ignored or answered as for any unknown name (D100).
 - Request bodies are read whole into memory with no size limit: set one in the host in front of the handler (D95).
@@ -77,3 +128,9 @@ The package implements all the Base rules of the HTTP specification; 305 end to 
 - Routing follows the URL the runtime builds: `URL` removes dot segments (`%2e%2e` included) before the adapter sees the path, and a lowercase `patch` method is uppercased by Bun's `Request` but not by Node's or Deno's (D94).
 - `401 Unauthorized` is not produced: `ACCESS_DENIED` answers 403 (S31, D96). A plain JSON body with `$` members is not decoded as ECSON (S36).
 - The HTTP specification's gaps and the readings chosen are S25 to S39 in `docs/spec-issues.md` and D93 to D100 in `docs/decisions.md`.
+
+### Client
+
+- Only the Base Specification: the extension parameters (`@expand`, entity tags, `@derive`, Views, asynchronous operations) have no method or option (`replaceById` takes `denyUpsert`, the `If-Match: *` of the Base).
+- No retries and no automatic pagination (redirects are the `fetch` implementation's): `list` returns one page with `meta.nextCursor` and `meta.links`, and the Client cannot tell the last cursor page from a page without pagination (S37).
+- Request bodies are always ECSON (`application/vnd.ecson+json`); `accept: "json"` changes only the Representation asked for.
