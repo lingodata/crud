@@ -32,7 +32,10 @@ const uuidBase64urlOp: OperationHandler = {
   },
 };
 
-/** `idKind`: input a text; expect (list) the kinds of Resource ID it belongs to, most specific first (`uuid-hex`, `uuid-base64url`, `slug`), empty when it is not a Slug. */
+/**
+ * `idKind`: input a text; expect (list) the kinds of Resource ID it belongs to, most specific first (`uuid-hex`,
+ * `uuid-base64url`, `slug`, `string`), empty when it is not a valid Resource ID (ID_STRING).
+ */
 const idKindOp: OperationHandler = {
   run(input) {
     if (typeof input !== "string") throw new Error("idKind: input must be text");
@@ -60,13 +63,13 @@ const parseCompositeIdOp: OperationHandler = {
 };
 
 /**
- * `assertValidId`: input `{ id, key? }` (`key` as in `normalizeProjection`: `"_id"` needs a Slug, a list of paths needs a
- * composite ID); expect `true`. Error: `INVALID_INPUT`.
+ * `assertValidId`: input `{ id, key? }` (`key` as in `normalizeProjection`: `"_id"` needs a string without control
+ * characters, ID_STRING; a list of paths needs a composite ID); expect `true`. Error: `INVALID_INPUT`.
  */
 const assertValidIdOp: OperationHandler = {
   run(input) {
     const i = inputOf(input, "assertValidId");
-    assertValidId(i.id as string, keySpecOf(i.key));
+    assertValidId(i.id, keySpecOf(i.key));
     return true;
   },
 };
