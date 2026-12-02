@@ -66,7 +66,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** under UnQuery `PATH_ARRAYS` a path through an array has several candidates; the Base does not say which one sorts (MongoDB uses the lowest or the highest element).
 - **Interpretation:** such a path gives a missing value, which sorts as `null`.
 - **Proposal:** define it (for example, as missing, or as the MongoDB minimum and maximum).
-- **Status:** open: a choice for the author (missing value, MongoDB minimum and maximum, or an error).
+- **Status:** resolved in the specs on 2026-12-02 by the author's choice (7df0af6, 15e7484): new Base `SORTING_ARRAY_PATH`. A path with an index (UnQuery `PATH_INDEX`, such as `items[0].price`) sorts by the selected element, so `FIELD_LIST_NO_INDEX` now allows indexes in the Sorting Parameter only; a path that crosses an array without an index gives a missing value (sorted as in `SORTING_NULLS`, never a minimum or maximum) and the new `SORT_ARRAY_PATH` Warning, with `field`, once per operation for each path, counting every matched Resource (D112).
 
 ## S09 Types SORTING_TYPES does not place
 
@@ -98,7 +98,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** a Client `_id` that is not a string or not a Slug fits both the `NEGOTIATION` row ("Resource ID type") and the `INVALID_INPUT` row ("Subject malformed").
 - **Interpretation:** `create` uses `NEGOTIATION` (RES_NO_IDS); `replaceById` uses `INVALID_INPUT` (ID_SLUG).
 - **Proposal:** say which error applies.
-- **Status:** open: a choice for the author (which error a Client `_id` that is not a Slug gives, in `create` and in `replaceById`).
+- **Status:** resolved in the specs on 2026-12-02 by the author's choice (7df0af6, 30537ad): a simple Resource ID is any non-empty string without control characters (new `ID_STRING`), and `ID_SLUG` becomes SHOULD, so IDs such as `São Paulo` are valid. An invalid ID (empty, with a control character, not a string) is `INVALID_INPUT` in every operation (new `ID_INVALID`); a valid ID the Server cannot give to a new Resource is `NEGOTIATION` (`RES_NO_IDS`). New `ID_COMP_KEY_TEXT`: the Collection's key alone decides whether an ID text is composite. HTTP `HTTP_PATH_ID_ENCODING` spells out percent-encoding, with a leading `@` as `%40`. `ID_UUID_BASE64URL`: a Collection represents its UUIDs in one format, and the other format is a different Resource ID (D113).
 
 ## S13 When a clone patch sets the ID
 
@@ -210,7 +210,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the `Warning` field is a List of Strings with String parameters, but a Structured Field String holds printable ASCII only (RFC 9651 section 3.3.3), while a Warning `message`, a `field` path or another member may hold any text (a message in another language, a Field name with accents, a line break). Parameter names must also be Structured Field keys (lowercase letters, digits, `_`, `-`, `.`, `*`, starting with a lowercase letter or `*`), while `WARN_DATA` allows "other members" with any name (`docUrl`).
 - **Interpretation:** text outside printable ASCII is sent as a Display String (RFC 9651 section 3.3.8, made for this), and Clients read Strings and Display Strings alike; a member whose name is not a key is left out of the field (D93).
 - **Proposal:** allow Display Strings for values with characters outside printable ASCII, and either restrict Warning member names to Structured Field keys or define how other names are carried.
-- **Status:** partly resolved in the specs on 2026-12-02 (7c585b2): `HTTP_WARNING` and `HTTP_WARNING_DATA` send text outside printable ASCII as Display Strings (RFC 9651 section 3.3.8). Open: member names that are not Structured Field keys, a choice for the author.
+- **Status:** resolved in the specs on 2026-12-02: `HTTP_WARNING` and `HTTP_WARNING_DATA` send text outside printable ASCII as Display Strings (RFC 9651 section 3.3.8; 7c585b2); by the author's choice, new Base `WARN_MEMBER_NAMES` restricts member names to lowercase ASCII letters, digits, `_` and `-`, starting with a letter, the same in every Protocol; Servers and extensions never produce other names and Clients ignore them (7df0af6; D114).
 
 ## S27 `HEAD` and `OPTIONS` on the endpoints
 
@@ -338,7 +338,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** `MCP_ARGS_ECSON` reads patches as ECSON, so `{ "at": { "$date": "2026-11-06T12:00:00.000Z" } }` as a Merge Patch writes a date. Over HTTP a patch is labeled `application/merge-patch+json` or `application/json-patch+json`, plain JSON media types, so the same document writes an object with a `$date` member (D95, D84). The same operation stores different values depending on the Protocol, and an HTTP Client has no way to write a typed value with a patch.
 - **Interpretation:** each Protocol as written: MCP decodes the Merge Patch document and the `value` members of JSON Patch operations with the Server's codec; HTTP never decodes patches (D103).
 - **Proposal:** define an ECSON flavour of the patch media types for HTTP (for example a `profile` or an ECSON-labeled patch type), or state in Base section 4.4 whether patch values are read in the Representation of the Input, so both Protocols agree.
-- **Status:** open: a choice for the author (how an HTTP Client writes typed values with a patch, or whether MCP stops decoding them).
+- **Status:** resolved in the specs on 2026-12-02 by the author's choice (7df0af6, 5431347): new HTTP `HTTP_PATCH_ECSON`, two optional media types, `application/vnd.ecson.json-patch+json` and `application/vnd.ecson.merge-patch+json`, read as ECSON as in MCP; the plain patch types stay plain JSON and MCP is unchanged (`MCP_ARGS_ECSON`). The HTTP adapter and client support them (D115).
 
 ## S43 The Base example of an MCP error contradicts the MCP specification
 
