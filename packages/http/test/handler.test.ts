@@ -179,4 +179,49 @@ describe("createFetchHandler: bodies (review focus 3)", () => {
     assert.equal(asPlain.at, "2026-11-06T12:00:00.000Z");
   });
 
+  describe("nesting depth (D108): hostile bodies are 400, never a 500 or a Collection that cannot be listed", () => {
+    const nest = (n: number): string => "[".repeat(n) + "]".repeat(n);
+    async function unchanged(send: ReturnType<typeof handlerOf>): Promise<void> {
+      for (const accept of ["application/vnd.ecson+json", "application/json"]) {
+        const list = await send("GET", "/orders", { headers: { accept } });
+        assert.equal(list.status, 200);
+        assert.deepEqual(JSON.parse(await list.text()), [{ _id: "r1", n: 1 }]);
+      }
+    }
+    /** `early`: refused by the adapter while reading the body (no Correlation ID is generated before the engine runs). */
+    async function depthProblem(response: Response, code: string, early = true): Promise<void> {
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get("correlation-id") === null, early, early ? "refused by the adapter" : "refused by the engine");
+      const body = (await problem(response)) as unknown as { code: string; ecsonCode?: string };
+      assert.equal(body.code, code);
+      assert.equal(body.ecsonCode, "DEPTH_LIMIT");
+    }
+    for (const depth of [2000, 200_000]) {
+      test(`an application/json Resource nested ${depth} deep`, async () => {
+        const send = handlerOf();
+        await depthProblem(await send("POST", "/orders", { headers: { "content-type": "application/json" }, body: `{"x":${nest(depth)}}` }), "INVALID_INPUT");
+        await depthProblem(await send("PUT", "/orders/r1", { headers: { "content-type": "application/json" }, body: `{"x":${nest(depth)}}` }), "INVALID_INPUT");
+        await unchanged(send);
+      });
+      test(`a Merge Patch and a JSON Patch nested ${depth} deep`, async () => {
+        const send = handlerOf();
+        await depthProblem(await send("PATCH", "/orders/r1", { headers: { "content-type": "application/merge-patch+json" }, body: `{"x":${nest(depth)}}` }), "INVALID_PATCH");
+        await depthProblem(
+          await send("PATCH", "/orders/r1", { headers: { "content-type": "application/json-patch+json" }, body: `[{"op":"add","path":"/x","value":${nest(depth)}}]` }),
+          "INVALID_PATCH",
+        );
+        await unchanged(send);
+      });
+    }
+    test("an ECSON Resource the parser accepts but a list could not carry is refused by the engine (400)", async () => {
+      const send = handlerOf();
+      // {"x": [[...]]} with 999 arrays nests 1000 levels: the ECSON parser reads it, the list around it would be 1001.
+      await depthProblem(await send("POST", "/orders", { headers: { "content-type": "application/vnd.ecson+json" }, body: `{"x":${nest(999)}}` }), "INVALID_INPUT", false);
+      assert.equal((await send("POST", "/orders", { headers: { "content-type": "application/vnd.ecson+json" }, body: `{"_id":"ok","x":${nest(998)}}` })).status, 201);
+      assert.equal((await send("GET", "/orders")).status, 200);
+      assert.equal((await send("GET", "/orders", { headers: { accept: "application/json" } })).status, 200);
+    });
+  });
+
+
 });

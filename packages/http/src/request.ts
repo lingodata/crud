@@ -2,7 +2,7 @@
 // `OperationRequest`, or to an early protocol failure (404 and 405 from routing, 400 for malformed protocol input,
 // 415 for request formats) answered with Problem Details before the engine runs.
 
-import { CrudError, mapUnQueryError, negotiateSpecs, validateJsonPatch, validateMergePatch } from "@crud-api/core";
+import { CrudError, DEPTH_LIMIT, exceedsDepth, mapUnQueryError, negotiateSpecs, validateJsonPatch, validateMergePatch } from "@crud-api/core";
 import type { CrudServer, OperationName, OperationRequest, Warning } from "@crud-api/core";
 import { EcsonError, parsePlain } from "@ecson/core";
 import { parseQueryString, UnQueryError } from "@unquery/core";
@@ -223,11 +223,23 @@ function utf8(bytes: Uint8Array, invalid: (message: string) => Failure): string 
   }
 }
 
-/** Parses JSON (or JSON5) text with `parse`; ECSON and JSON syntax errors fail with `invalid`. */
+/** `invalid` with `ecsonCode: "DEPTH_LIMIT"` in its Problem, as the ECSON parser's own depth failure (D108). */
+function tooDeep(invalid: (message: string) => Failure, message: string): Failure {
+  const result = invalid(message);
+  return new Failure(new CrudError(result.error.code, result.error.message, { rule: result.error.rule, data: { ecsonCode: "DEPTH_LIMIT" } }), result.status);
+}
+
+/**
+ * Parses JSON (or JSON5) text with `parse`; ECSON and JSON syntax errors fail with `invalid`. The parsed tree may nest
+ * at most DEPTH_LIMIT levels, the limit an ECSON body is parsed with (D108): plain JSON and patch bodies get the same
+ * bound, checked with an iterative walk. A parser that still runs out of stack is a body nesting too deep, too.
+ */
 function parsed(parse: () => unknown, invalid: (message: string) => Failure): unknown {
+  let value: unknown;
   try {
-    return parse();
+    value = parse();
   } catch (error) {
+    if (error instanceof RangeError) throw tooDeep(invalid, "the body cannot be read: it nests too deep");
     if (error instanceof EcsonError || error instanceof SyntaxError) {
       const result = invalid(`the body cannot be read: ${error.message}`);
       if (error instanceof EcsonError) {
@@ -237,6 +249,8 @@ function parsed(parse: () => unknown, invalid: (message: string) => Failure): un
     }
     throw error;
   }
+  if (exceedsDepth(value, DEPTH_LIMIT)) throw tooDeep(invalid, `the body cannot be read: nesting deeper than ${DEPTH_LIMIT}`);
+  return value;
 }
 
 async function readBody(server: CrudServer, request: Request, op: OperationRequest, filter: Filter | null, json5: boolean): Promise<void> {
