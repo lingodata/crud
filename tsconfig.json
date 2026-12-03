@@ -7,6 +7,7 @@
       "@crud-api/core": ["./packages/core/src/index.ts"],
       "@crud-api/memory": ["./packages/memory/src/index.ts"],
       "@crud-api/metadata": ["./packages/metadata/src/index.ts"],
+      "@crud-api/relationships": ["./packages/relationships/src/index.ts"],
       "@crud-api/conformance": ["./packages/conformance/src/index.ts"],
       "@crud-api/http": ["./packages/http/src/index.ts"],
       "@crud-api/http/client": ["./packages/http/src/client/index.ts"],

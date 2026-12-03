@@ -99,6 +99,20 @@
         "@ecson/core": "^0.2.0",
       },
     },
+    "packages/relationships": {
+      "name": "@crud-api/relationships",
+      "version": "0.1.0",
+      "dependencies": {
+        "@crud-api/core": "workspace:^",
+      },
+      "devDependencies": {
+        "@crud-api/memory": "workspace:^",
+        "@crud-api/metadata": "workspace:^",
+      },
+      "peerDependencies": {
+        "@ecson/core": "^0.2.0",
+      },
+    },
   },
   "packages": {
     "@crud-api/conformance": ["@crud-api/conformance@workspace:packages/conformance"],
@@ -112,6 +126,8 @@
     "@crud-api/memory": ["@crud-api/memory@workspace:packages/memory"],
 
     "@crud-api/metadata": ["@crud-api/metadata@workspace:packages/metadata"],
+
+    "@crud-api/relationships": ["@crud-api/relationships@workspace:packages/relationships"],
 
     "@ecson/core": ["@ecson/core@0.2.0", "", {}, "sha512-a1npPdPZSM9XH47YnhaWOzts8P0VVDWnMikPpxe0/5w+TtkQaqkPVXPiK/riADVvQ6Dldjf0lK6olv3rp7aDXA=="],
 
