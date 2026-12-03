@@ -53,6 +53,14 @@ When `metadata` is among the Server's extensions (`createCrudServer({ extensions
 - `If-Match` (HTTP_META_IF_MATCH, HTTP_IF_MATCH_MISSING): on `PATCH`, `PUT` and `DELETE` of `/:collection/:id` and `/:collection`, the strong entity tags are the expected hashes (`ifMatch`, a list: any of them matches). Weak tags never match (strong comparison), and a Resource that does not exist fails too: `412` `PRECONDITION_FAILED`, nothing written. `If-Match: *` stays `denyUpsert` on `PUT /:collection/:id` (`UPSERT_DENIED`). A field that is neither `*` nor a list of entity tags is `400` `INVALID_INPUT`.
 - `If-None-Match` (HTTP_META_IF_NONE_MATCH): on `GET` and `HEAD` of `/:collection/:id`, `*` or a tag whose value equals the hash (weak comparison) answers `304 Not Modified` without content, with `ETag`, `Last-Modified`, `Vary`, `CRUD-Specs`, `Correlation-ID` and `Warning`. A malformed field is ignored.
 
+### Relationships extension
+
+When `relationships` is among the Server's extensions (`createCrudServer({ extensions: [relationships()] })`, `@crud-api/relationships`), the adapter maps HTTP section 3.1 (D134); without it `@expand` stays an unknown control parameter and a `PARAM_IGNORED` Warning names it `@expand` (HTTP_EXTENSION_SECTIONS).
+
+- `@expand` (HTTP_CONTROL_PARAMS, REL_EXPAND) is a text control parameter: its text, a field list of relationship Fields (`author`, `author,tags`, `author.company`), becomes `params.expand` as sent, and the engine parses it. Given twice it is `400` `INVALID_INPUT` (HTTP_PARAM_VALUES); a field list the engine refuses (`-author`) is `400` `INVALID_INPUT`. A Custom Parameter named `expand` stays the control (HTTP_CUSTOM_PARAMS).
+- `get` and `list` put the referenced Resources in the `data` member of the collection objects: `{ "$rel": { "collection": "users", "id": "u1", "data": { ... } } }` in ECSON, the plain collection object `{ "collection": "users", "id": "u1", "data": { ... } }` in plain JSON (`Accept: application/json`). `REFERENCE_NOT_FOUND` (`field`, `id`) and `EXPAND_IGNORED` (`field`) travel in the `Warning` field, and `Prefer: handling=strict` turns them into `422` `STRICT_WARNINGS`.
+- On the endpoints that do not read (writes), `@expand` is passed through and ignored with the Warning `PARAM_IGNORED` named `@expand`. `data` in a reference sent by a write is not stored (REL_WRITE_REFERENCE); a plain JSON body is never read as references (REL_FIELD, REPR_NO_CONVERSION).
+
 ## Client
 
 `createHttpClient(options)` returns a Client with one method per Base operation. It reads and writes the header fields with the codecs of `@crud-api/http/headers` and never imports the Server modules (D101, D110).
@@ -80,7 +88,7 @@ else console.error(page.error?.code);
 
 ### Methods
 
-`get(collection, id)`, `list(collection, options)`, `create(collection, resources)`, `clone(collection, id, patch?)`, `patchById`, `patchByQuery(collection, query, patch)`, `replaceById(collection, id, resource)`, `replaceByQuery(collection, query, resource)`, `deleteById`, `deleteByQuery(collection, query)`. A query is `{ conditions?: { field: valueText }, q?: text }` (`q: "{}"` says every Resource); a patch is `{ type: "merge-patch", doc }` or `{ type: "json-patch", ops }`. Every method takes call options: `return` (`Prefer: return`), `strict`, `require`, `correlationId`, `fields`, `custom` (Custom Parameters), `expectMatch` (`Expect-Match`), `patchRepresentation` (for the patch of `clone`, `patchById` and `patchByQuery`); `list` adds `sort`, `page`, `limit`, `offset`, `cursor`; `replaceById` adds `denyUpsert` (`If-Match: *`); `patchById`, `patchByQuery`, `replaceById`, `replaceByQuery`, `deleteById` and `deleteByQuery` add `ifMatch`, the expected `_meta.hash` or a list of them, sent as strong entity tags in `If-Match` for a Server with the Metadata extension (`412` `PRECONDITION_FAILED` when none matches; `ifMatch` with `denyUpsert` is refused before sending).
+`get(collection, id)`, `list(collection, options)`, `create(collection, resources)`, `clone(collection, id, patch?)`, `patchById`, `patchByQuery(collection, query, patch)`, `replaceById(collection, id, resource)`, `replaceByQuery(collection, query, resource)`, `deleteById`, `deleteByQuery(collection, query)`. A query is `{ conditions?: { field: valueText }, q?: text }` (`q: "{}"` says every Resource); a patch is `{ type: "merge-patch", doc }` or `{ type: "json-patch", ops }`. Every method takes call options: `return` (`Prefer: return`), `strict`, `require`, `correlationId`, `fields`, `expand` (`@expand`, a field list like `fields`: for a Server with the Relationships extension, on `get` and `list`; elsewhere the Server answers a `PARAM_IGNORED` Warning), `custom` (Custom Parameters), `expectMatch` (`Expect-Match`), `patchRepresentation` (for the patch of `clone`, `patchById` and `patchByQuery`); `list` adds `sort`, `page`, `limit`, `offset`, `cursor`; `replaceById` adds `denyUpsert` (`If-Match: *`); `patchById`, `patchByQuery`, `replaceById`, `replaceByQuery`, `deleteById` and `deleteByQuery` add `ifMatch`, the expected `_meta.hash` or a list of them, sent as strong entity tags in `If-Match` for a Server with the Metadata extension (`412` `PRECONDITION_FAILED` when none matches; `ifMatch` with `denyUpsert` is refused before sending).
 
 ### Results
 
@@ -121,7 +129,7 @@ The detailed readings of the rules are decision D93 of `docs/decisions.md`; the 
 import { conformance } from "@crud-api/http";
 ```
 
-The package implements all the Base rules of the HTTP specification and HTTP_PATCH_ECSON; 374 end to end vectors (`conformance/vectors/http/`, op `http`, run by the repository runner against `@crud-api/memory`) and 65 header codec vectors (`headers.json`) cover them, and `conformance/COVERAGE.md` lists each rule. The `Warning` and Structured Field codecs also pass the httpwg `structured-field-tests` suite except 52 known serialisation and date entries that none of the codecs reaches (D92).
+The package implements all the Base rules of the HTTP specification and HTTP_PATCH_ECSON; 400 end to end vectors (`conformance/vectors/http/`, op `http`, run by the repository runner against `@crud-api/memory`) and 65 header codec vectors (`headers.json`) cover them, and `conformance/COVERAGE.md` lists each rule. The `Warning` and Structured Field codecs also pass the httpwg `structured-field-tests` suite except 52 known serialisation and date entries that none of the codecs reaches (D92).
 
 `@crud-api/http/client` exports the same `conformance` object, which declares the HTTP Protocol specification `0.2.0` the Client speaks (vector spec id `@crud-api/http`) over the CRUD Base specification `0.2.0`. The Client is checked by its own tests against the Server adapter (`createFetchHandler`) in one process; the vectors cover the Server side.
 
@@ -133,7 +141,7 @@ import { conformance } from "@crud-api/http/client";
 
 ### Server
 
-- Of the extensions, only Metadata is mapped (D125). The HTTP mapping rules of the others (Async, Relationships, Schema, Views) are deferred: `@expand`, `@derive`, `Prefer: respond-async` and the `/@schema` family are ignored or answered as for any unknown name (D100).
+- Of the extensions, only Metadata and Relationships are mapped (D125, D134). The HTTP mapping rules of the others (Async, Schema, Views) are deferred: `@derive`, `Prefer: respond-async` and the `/@schema` family are ignored or answered as for any unknown name (D100).
 - Request bodies are read whole into memory with no size limit: set one in the host in front of the handler (D95).
 - Nesting depth (D108): `application/json` Resource bodies and patch bodies nesting deeper than 1000 levels (the limit ECSON bodies are parsed with) are 400 (`INVALID_INPUT` or `INVALID_PATCH`, `ecsonCode: "DEPTH_LIMIT"`) before the engine runs, and the engine refuses with 400 a Resource it could not answer back inside a list (deeper than 999 levels). Problem Details are written in plain JSON form, so a `bigint` in `data` is a JSON number (D109).
 - Routing follows the URL the runtime builds: `URL` removes dot segments (`%2e%2e` included) before the adapter sees the path, and a lowercase `patch` method is uppercased by Bun's `Request` but not by Node's or Deno's (D94).
@@ -142,6 +150,6 @@ import { conformance } from "@crud-api/http/client";
 
 ### Client
 
-- Of the extensions, only Metadata's `If-Match` has an option (`ifMatch`); the Client does not send `If-None-Match` nor expose `ETag` and `Last-Modified` in `meta` (the `_meta` of the body carries the same values). The other extension parameters (`@expand`, `@derive`, Views, asynchronous operations) have no method or option.
+- Of the extensions, only Metadata's `If-Match` (`ifMatch`) and Relationships' `@expand` (`expand`) have an option; the Client does not send `If-None-Match` nor expose `ETag` and `Last-Modified` in `meta` (the `_meta` of the body carries the same values). `expand` is the only other extension option. The other extension parameters (`@derive`, Views, asynchronous operations) have no method or option.
 - No retries and no automatic pagination (redirects are the `fetch` implementation's): `list` returns one page with `meta.nextCursor` and `meta.links`, and the Client cannot tell the last cursor page from a page without pagination (S37).
 - Resource bodies are always ECSON (`application/vnd.ecson+json`); `accept: "json"` changes only the Representation asked for. Patches are plain JSON unless `patchRepresentation` is `"ecson"`.
