@@ -363,3 +363,51 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Interpretation:** the Server refuses, before any write, a Resource it could not represent inside a list (999 levels with the default ECSON limit), with `INVALID_INPUT` and rule `REPR_JSON`, plus `ecsonCode: "DEPTH_LIMIT"`; bodies and patches deeper than the ECSON limit are refused while they are read (D108).
 - **Proposal:** add to section 3.1.4 that a Server MAY limit the nesting depth of Resources, MUST refuse a write whose Resource exceeds it with `INVALID_INPUT` before writing, and MUST NOT store a Resource it cannot return in every Output that may carry it.
 - **Status:** resolved in the specs on 2026-12-02: `REPR_DEPTH_LIMIT` (a Server MAY limit nesting, as ECSON `DEPTH_LIMIT`; writes over the limit fail with `INVALID_INPUT` before writing).
+
+## S46 Status values that collide with event names
+
+- **Rule:** `META_STATUS`, `META_STATUS_EVENT`, `META_EVENT_CREATED`, `META_EVENT_UPDATED`.
+- **Problem:** a status change records "an event named after the new status, replacing any previous event of that name". Nothing restricts the status values: a status `created` or `updated` would replace events that META_EVENT_CREATED says "MUST NOT change afterwards", and a status that is not a valid Field name (`""`, `$x`, `@x`) would create a member `_meta.events` cannot hold under FIELDS_NAMES and FIELDS_NO_PREFIXES.
+- **Interpretation:** a status must be a valid Field name other than `created` and `updated`, else `INVALID_INPUT` (`INVALID_PATCH` from a patch), rule META_STATUS (D123).
+- **Proposal:** add to META_STATUS that a status is a valid Field name and is neither `created` nor `updated`, failing with `INVALID_INPUT` otherwise.
+- **Status:** open.
+
+## S47 One strong `ETag` for every Representation and Projection
+
+- **Rule:** `HTTP_META_ETAG`, `META_DOC_HASH`, `HTTP_VARY_ACCEPT`.
+- **Problem:** HTTP_META_ETAG makes `ETag` the strong entity tag of `_meta.hash`, which is computed over the ECSON canonical form whatever the negotiated Representation. RFC 9110 section 8.8.1 says a strong validator changes with any change to the selected representation's data, and different representations of one resource (ECSON and plain JSON, or a response with `@fields`) are different data with the same tag. Caches that compare strong tags across `Accept` values or byte ranges could mix them up.
+- **Interpretation:** as written: the strong tag of the hash for every Representation and Projection of a single-Resource response, with `Vary: Accept` (D125). `If-None-Match` uses the weak comparison, which RFC 9110 allows for it.
+- **Proposal:** either say the tag identifies the Resource content and not the representation bytes (a weak tag, `W/"<hash>"`, would be the HTTP way), or keep it strong and state the deviation in a note.
+- **Status:** open.
+
+## S48 `If-Match` with entity tags on a Server without Metadata
+
+- **Rule:** `HTTP_META_IF_MATCH`, `HTTP_IF_MATCH_MISSING`, `HTTP_DENY_UPSERT`.
+- **Problem:** without the Metadata extension a Server has no entity tags, but a Client may still send `If-Match: "abc"`. RFC 9110 section 13.1.1 says an origin server MUST NOT perform the method when no current representation matches; HTTP section 4.6 only applies with Metadata, so the specification does not say whether such a Server ignores the field (and writes) or fails with 412.
+- **Interpretation:** ignored, as before (D95): section 4.6 applies only with Metadata, and the Base defines no condition on entity tags. HTTP_IF_MATCH_MISSING ("an `If-Match` with an entity tag on a Resource that does not exist") is applied only with Metadata too.
+- **Proposal:** state in section 4.8 what a Server without Metadata does with `If-Match` other than `*`; failing with 412 is the RFC 9110 reading and safer for Clients that expect the condition to hold.
+- **Status:** open.
+
+## S49 Which `_meta` members each operation may write
+
+- **Rule:** `META_SERVER_MANAGED`, `META_EVENT_COMMENTS`, `META_STATUS`, `META_ANCESTOR`, `META_ORIGIN`.
+- **Problem:** META_SERVER_MANAGED lists the writable members (`status`, `ancestor`, `origin`, and `reason` and `comments` "of the current event") but other rules narrow them per operation: META_STATUS says set on `create`, change with `patch` (not `replace`); META_ANCESTOR and META_ORIGIN say "on `create`". "The current event" is not defined (for a status change two events are recorded), nor where the Client sends `reason` and `comments`, nor whether a Client that sends back the stored `_meta` (a read followed by a replacement) "sent values".
+- **Interpretation:** D118: a member is sent when it differs from the stored (or source) value; `status` writable on every write with a Resource or patch, `replace` included; provenance on `create` and upserts; `reason` and `comments` in `_meta.events.<name>` of each event the write records.
+- **Proposal:** define "sent" (a value different from the stored one), name the place of `reason` and `comments` (`_meta.events.<name>`), and list per operation the writable members.
+- **Status:** open.
+
+## S50 An expected hash on writes by query
+
+- **Rule:** `META_DOC_CONDITIONAL`, `HTTP_META_IF_MATCH`, `MCP_ARGS_PRECONDITIONS`.
+- **Problem:** META_DOC_CONDITIONAL speaks of "the current Resource"; HTTP_META_IF_MATCH says "write operations" and MCP declares `ifMatch` on `crud.patch`, `crud.replace` and `crud.delete`, which also take a `query`. Nothing says what an expected hash means for a write that matches several Resources, nor whether a missing Resource fails outside HTTP.
+- **Interpretation:** every matched Resource must have the expected hash (or one of a list), checked before any write; nothing matched writes nothing; a missing Resource fails with `PRECONDITION_FAILED` in every Protocol (D120).
+- **Proposal:** state the ByQuery meaning in META_DOC_CONDITIONAL, or restrict the expected hash to operations by ID.
+- **Status:** open.
+
+## S51 What a write that changes the Resource is, and the `_meta` of a clone
+
+- **Rule:** `META_DOC_VERSION`, `META_EVENT_UPDATED`, `META_ANCESTOR`, Base `RES_CLONE`.
+- **Problem:** the version and the `updated` event follow "every write that changes the Resource", but a patch or replacement may leave the content as it was (Base counts it as modified, D74 d), and a status change changes only `_meta`. For `clone`, Base copies the Resource and META_ANCESTOR sets `ancestor`, but nothing says whether the copy keeps the source's version, events, status and origin.
+- **Interpretation:** a change is a different content (without `_id` and `_meta`) or status; an unchanged write keeps `_meta` (D121). A clone gets a new `_meta`: version 1, a `created` event, `ancestor`, nothing else of the source's (D122).
+- **Proposal:** define the change in META_DOC_VERSION and list what the copy's `_meta` holds in META_ANCESTOR.
+- **Status:** open.
