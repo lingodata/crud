@@ -96,7 +96,20 @@ export interface OpContext {
 export const warnOf = (ctx: OpContext) => (warning: Warning): void => ctx.sink.warn(warning);
 
 /** The context of extension hooks (D116). */
-export const hookCtx = (ctx: OpContext): HookCtx => ({ warn: warnOf(ctx), clock: ctx.server.clock, principal: ctx.request.meta?.principal, codec: ctx.server.codec });
+export const hookCtx = (ctx: OpContext): HookCtx => ({
+  warn: warnOf(ctx),
+  warnOnce: (warning) => {
+    const { message: _, ...members } = warning;
+    const same = (w: Warning) => {
+      const { message: __, ...other } = w;
+      return JSON.stringify(Object.entries(other).sort()) === JSON.stringify(Object.entries(members).sort());
+    };
+    if (!ctx.sink.list.some(same)) ctx.sink.warn(warning);
+  },
+  clock: ctx.server.clock,
+  principal: ctx.request.meta?.principal,
+  codec: ctx.server.codec,
+});
 
 /** Runs the `precondition` hooks on the current state of a Resource the write targets (D116). */
 export async function precondition(ctx: OpContext, current: Resource | null): Promise<void> {

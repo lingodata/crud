@@ -10,6 +10,11 @@ import { CodeRegistry, type Warning } from "./warnings.ts";
  */
 export interface HookCtx {
   warn(warning: Warning): void;
+  /**
+   * Reports the Warning unless one with the same code and members (the message aside) was already reported in the
+   * operation, so that a hook called once per matched Resource reports what the Client sent once (D116).
+   */
+  warnOnce(warning: Warning): void;
   /** Unix time in milliseconds, from the Server's injected clock. */
   clock(): number;
   /** `request.meta.principal`, undefined when none was given. */

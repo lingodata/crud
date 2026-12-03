@@ -119,6 +119,21 @@ describe("precondition (D116)", () => {
     assert.equal(ctx.principal, "ana@example.com");
     assert.equal(typeof ctx.codec.stringify, "function");
   });
+  test("warnOnce reports a Warning once per operation", async () => {
+    const extension: Extension = {
+      name: "once",
+      spec: "once",
+      versions: ["0.1.0"],
+      warningCodes: ["ONCE"],
+      beforeWrite: ({ next }, ctx) => {
+        ctx.warnOnce({ code: "ONCE", message: `for ${String(next._id)}`, field: "f" });
+        return next;
+      },
+    };
+    const s = setup({ seed, server: { extensions: [extension] } });
+    const r = okList(await s.exec({ operation: "patchByQuery", collection: "items", query: sql("n >= 1"), patch: { type: "merge-patch", doc: { m: 1 } } }));
+    assert.deepEqual(codes(r.meta.warnings), ["ONCE:f"]);
+  });
 });
 
 describe("clone source and reserved Fields of results (D116)", () => {
