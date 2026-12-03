@@ -10,8 +10,8 @@ const { describe, test } = harness(import.meta.url);
 const NOW = Date.UTC(2026, 10, 1, 10, 0, 0);
 const LATER = Date.UTC(2026, 10, 4, 15, 30, 0);
 
-function setup(seed: Resource[] = [], options: Parameters<typeof metadata>[0] = {}) {
-  const provider = createMemoryProvider({});
+function setup(seed: Resource[] = [], options: Parameters<typeof metadata>[0] = {}, memory: Parameters<typeof createMemoryProvider>[0] = {}) {
+  const provider = createMemoryProvider(memory);
   provider.testing.seed("items", seed);
   let now = NOW;
   const server = createCrudServer({ provider, extensions: [metadata(options)], clock: () => now });
@@ -223,6 +223,53 @@ describe("writes on existing Resources (META_DOC_VERSION, META_EVENT_UPDATED, D1
     assert.equal(meta(resource).version, 1);
     assert.ok(meta(resource).events.created);
     assert.ok(meta(resource).origin instanceof Rel);
+  });
+});
+
+describe("review findings (D128)", () => {
+  test("the hash describes the Resource as stored: a downgraded value hashes in its plain form", async () => {
+    const s = setup([], {}, { nativeTypes: ["$date", "$rel"] });
+    const { resource, meta: m } = one(await s.exec({ operation: "create", collection: "items", resources: { _id: "a", tags: new Set(["x"]) } }));
+    assert.deepEqual(m.warnings.map((w) => w.code), ["TYPE_DOWNGRADED"]);
+    assert.equal(meta(resource).hash, metaHash({ tags: ["x"] }));
+    one(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: merge({ n: 1 }), params: { ifMatch: meta(resource).hash as string } }));
+    const again = one(await s.exec({ operation: "replaceById", collection: "items", id: "a", resource: { _id: "a", tags: new Set(["x"]), n: 1 } }));
+    assert.equal(meta(again.resource).version, 2, "the same content as stored is not a change");
+  });
+  test("a patch that sends a value equal to the stored one still sends it", async () => {
+    const s = setup();
+    one(await s.exec({ operation: "create", collection: "items", resources: { _id: "a", n: 1 } }));
+    one(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: merge({ n: 2, _meta: { events: { updated: { comments: "Fix" } } } }) }));
+    const { resource, meta: m } = one(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: merge({ n: 3, _meta: { version: 2, events: { updated: { comments: "Fix" } } } }) }));
+    assert.equal(meta(resource).events.updated?.comments, "Fix");
+    assert.deepEqual(ignored(m), ["_meta.version"], "a value the patch touched is sent, even when equal");
+  });
+  test("a clone patch may set the status the source has", async () => {
+    const s = setup();
+    one(await s.exec({ operation: "create", collection: "items", resources: { _id: "a", _meta: { status: "published" } } }));
+    const { resource } = one(await s.exec({ operation: "clone", collection: "items", id: "a", newId: "b", patch: merge({ _meta: { status: "published" } }) }));
+    assert.equal(meta(resource).status, "published");
+    assert.ok(meta(resource).events.published);
+  });
+  test("a JSON Patch touching a member reports it; one left untouched by a parent replacement is not sent", async () => {
+    const s = setup();
+    one(await s.exec({ operation: "create", collection: "items", resources: { _id: "a", n: 1 } }));
+    const stored = (s.stored("a") as Resource)._meta as Record<string, unknown>;
+    const r = one(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "json-patch", ops: [{ op: "replace", path: "/_meta", value: { ...stored, status: "draft" } }, { op: "replace", path: "/n", value: 2 }] } }));
+    assert.deepEqual(r.meta.warnings, []);
+    assert.equal(meta(r.resource).status, "draft");
+  });
+  test("a status named __proto__ is an own event", async () => {
+    const s = setup();
+    const { resource } = one(await s.exec({ operation: "create", collection: "items", resources: { _id: "a", _meta: { status: "__proto__" } } }));
+    const events = meta(resource).events;
+    assert.ok(Object.hasOwn(events, "__proto__"));
+    assert.equal(Object.getPrototypeOf(events), Object.prototype);
+  });
+  test("_meta.__proto__ sent by the Client is reported", async () => {
+    const s = setup();
+    const r = one(await s.exec({ operation: "create", collection: "items", resources: JSON.parse('{"_id":"a","_meta":{"__proto__":{}}}') as Resource }));
+    assert.deepEqual(ignored(r.meta), ["_meta.__proto__"]);
   });
 });
 
