@@ -5,6 +5,7 @@
 // the provider (the repository runner for `@crud-api/memory`, D88).
 import { createCrudServer } from "@crud-api/core";
 import type { CollectionInfo, CrudServer, CrudServerOptions, Extension, KeySpec, OperationRequest, OperationResult, Path, Provider, Resource, TestHarness } from "@crud-api/core";
+import { metadata } from "@crud-api/metadata";
 import { createCodec } from "@ecson/core";
 import type { Codec } from "@ecson/core";
 import { parsePath } from "@unquery/core";
@@ -91,6 +92,31 @@ function namedCodec(name: unknown): Codec {
   throw new Error(`options.server.codec must be "references" or "core", got ${JSON.stringify(name)}`);
 }
 
+/**
+ * `options.server.extensions` (D124): the extensions a case enables, by name, built by the kit. Only the extensions of
+ * the specifications the vectors cover are known; an unknown name is a bug of the case.
+ */
+const EXTENSION_FACTORIES: Readonly<Record<string, () => Extension>> = Object.freeze({ metadata: () => metadata() });
+
+/** The extension names a case enables, checked (D124). */
+export function caseExtensionNames(testCase: Pick<VectorCase, "options">): string[] {
+  const server = testCase.options?.server;
+  const names = isRecord(server) ? server.extensions : undefined;
+  if (names === undefined) return [];
+  if (!Array.isArray(names) || !names.every((n) => typeof n === "string")) throw new Error("options.server.extensions must be a list of extension names");
+  for (const name of names) if (!Object.hasOwn(EXTENSION_FACTORIES, name)) throw new Error(`options.server.extensions: unknown extension ${JSON.stringify(name)}`);
+  return [...names];
+}
+
+/** The extensions of the case's server: those of the kit's options, then the case's own not enabled already (D124). */
+function caseExtensions(testCase: VectorCase, given: readonly Extension[] | undefined): Extension[] | undefined {
+  const names = caseExtensionNames(testCase);
+  if (names.length === 0) return given === undefined ? undefined : [...given];
+  const list = [...(given ?? [])];
+  for (const name of names) if (!list.some((e) => e.name === name)) list.push((EXTENSION_FACTORIES[name] as () => Extension)());
+  return list;
+}
+
 /** The instant used when a case gives no `options.clock`: 2025-12-01T00:00:00Z (D84). */
 const DEFAULT_CLOCK = 1_764_547_200_000;
 
@@ -161,13 +187,14 @@ function harnessOf(provider: Provider): TestHarness {
  * seeds `fixtures` into `provider` through `testing.seed`, with the Collection info of `options.provider.collections`
  * (a Collection listed there without fixtures is seeded empty, so it exists as with `createMemoryProvider`), decoded
  * with the case's Server codec (`options.server.codec`, D88, D111); then builds the server from `options.server` (codec by
- * name), `options.clock`, `options.ids`, a deterministic random source and `options.extensions`. `provider` must be
+ * name, extensions by name: D124), `options.clock`, `options.ids`, a deterministic random source and `options.extensions`. `provider` must be
  * fresh: created for this case from `options.provider`.
  */
 export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, provider: Provider, options: EngineCaseOptions = {}): Promise<PreparedEngineCase> {
   const opts = testCase.options ?? {};
   const testing = harnessOf(provider);
-  const { codec: codecName, ...serverRest } = isRecord(opts.server) ? opts.server : ({} as Record<string, unknown>);
+  const { codec: codecName, extensions: _names, ...serverRest } = isRecord(opts.server) ? opts.server : ({} as Record<string, unknown>);
+  const extensions = caseExtensions(testCase, options.extensions);
   const codec = namedCodec(codecName);
   const descriptionOptions: DescriptionOptions = { codec };
 
@@ -184,7 +211,7 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
   const serverOptions: CrudServerOptions = {
     ...(serverRest as Partial<CrudServerOptions>),
     codec,
-    ...(options.extensions === undefined ? {} : { extensions: options.extensions }),
+    ...(extensions === undefined ? {} : { extensions }),
     provider,
     clock: clockOf(opts.clock),
     random: counterRandom(),

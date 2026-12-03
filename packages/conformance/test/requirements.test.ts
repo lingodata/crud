@@ -50,6 +50,16 @@ describe("requirementsOf", () => {
     assert.deepEqual(r, { kind: "set", option: "nativeTypes", value: "all" });
   });
 
+  test("nativeTypesIncluding: at least the listed tags, 'all' meets any list (D124)", () => {
+    assert.deepEqual(requirementsOf({ nativeTypesIncluding: ["$date"] }).at(-1), { kind: "subset", option: "nativeTypesIncluding", value: ["$date"] });
+    assert.deepEqual(unmetFor({ nativeTypesIncluding: ["$date", "$rel"] }), []);
+    assert.deepEqual(unmetFor({ nativeTypesIncluding: ["$date"] }, { nativeTypes: ["$date", "$bigint"] }), []);
+    assert.deepEqual(unmetFor({ nativeTypesIncluding: ["$date", "$rel"] }, { nativeTypes: ["$date"] }), [
+      'nativeTypesIncluding: requested at least ["$date","$rel"], the provider declares ["$date"]',
+    ]);
+    assert.throws(() => requirementsOf({ nativeTypesIncluding: "all" }), /must be a list of strings/);
+  });
+
   test("a member of the wrong type is a bug of the case", () => {
     assert.throws(() => requirementsOf({ transactions: "yes" }), /options\.provider\.transactions must be a boolean/);
     assert.throws(() => requirementsOf({ maxLimit: "2" }), /options\.provider\.maxLimit must be a number/);

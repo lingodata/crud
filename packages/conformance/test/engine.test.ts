@@ -81,6 +81,26 @@ describe("runEngineCase", () => {
       createMemoryProvider(),
     );
   });
+
+  test("options.server.extensions enables extensions by name (D124)", async () => {
+    const created = { _id: "a", _meta: { type: "object", value: { version: 1, hash: { type: "match", kind: "crc32-base64url" }, events: { type: "match", kind: "any" } } } };
+    await runEngineCase(
+      caseOf({
+        input: { operation: "create", collection: "items", resources: { type: "object", value: { _id: "a" } } },
+        fixtures: { items: [] },
+        options: { server: { extensions: ["metadata"] } },
+        expect: { result: [{ type: "object", value: created }], meta: {} },
+      }),
+      file,
+      createMemoryProvider(),
+    );
+    const prepared = await prepareEngineCase(caseOf({ options: { server: { extensions: ["metadata"] } } }), file, createMemoryProvider(), { extensions: [] });
+    assert.deepEqual(prepared.server.description.extensions, ["metadata"]);
+  });
+
+  test("an unknown extension name is a bug of the case", async () => {
+    await assert.rejects(prepareEngineCase(caseOf({ options: { server: { extensions: ["nope"] } } }), file, createMemoryProvider()), /unknown extension "nope"/);
+  });
 });
 
 describe("prepareEngineCase", () => {

@@ -40,7 +40,8 @@ function failWritesOf(value: unknown): MemoryOptions["failWrites"] {
  * path texts). Function options (`nativeQuery`) cannot be written in JSON.
  */
 function providerOptions(config: ProviderConfig): MemoryOptions {
-  const { failWrites, collections, ...rest } = config;
+  // `nativeTypesIncluding` is a requirement only (D124): the memory default (`nativeTypes: "all"`) meets it.
+  const { failWrites, collections, nativeTypesIncluding: _, ...rest } = config;
   const options: Record<string, unknown> = { ...rest };
   const fail = failWritesOf(failWrites);
   if (fail !== undefined) options.failWrites = fail;

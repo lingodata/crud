@@ -6,6 +6,7 @@ import { httpHeaderOps } from "./http-headers.ts";
 import { httpOps } from "./http.ts";
 import { idOps } from "./ids.ts";
 import { mcpOps } from "./mcp.ts";
+import { metadataOps } from "./metadata.ts";
 import { negotiationOps } from "./negotiation.ts";
 import { paginationOps } from "./pagination.ts";
 import { patchOps } from "./patch.ts";
@@ -29,4 +30,5 @@ export const ops: Record<string, OperationHandler> = {
   ...httpHeaderOps,
   ...httpOps,
   ...mcpOps,
+  ...metadataOps,
 };

@@ -45,6 +45,8 @@ export type Requirement =
   | { readonly kind: "equal"; readonly option: string; readonly value: boolean | number | string }
   /** The same set of strings: `idKinds`, `operators`, `nativeTypes` (`"all"` only equals `"all"`). */
   | { readonly kind: "set"; readonly option: string; readonly value: readonly string[] | "all" }
+  /** At least these strings: `nativeTypesIncluding` (`"all"` declared meets any list, D124). */
+  | { readonly kind: "subset"; readonly option: string; readonly value: readonly string[] }
   /** The same list, in order: `queryFormats`. */
   | { readonly kind: "list"; readonly option: string; readonly value: readonly string[] }
   /** A member of the testing harness: `seed` and `snapshot` always, `seed` for `collections`. */
@@ -81,6 +83,10 @@ export function requirementsOf(config: ProviderConfig): Requirement[] {
     } else if (option === "generator") {
       if (value !== "core" && value !== "provider") invalid(option, '"core" or "provider"');
       requirements.push({ kind: "equal", option, value: value as string });
+    } else if (option === "nativeTypesIncluding") {
+      // D124: at least these ECSON tags stored natively (the types a case's values need).
+      if (!isStringList(value)) invalid(option, "a list of strings");
+      requirements.push({ kind: "subset", option, value: value as string[] });
     } else if (option === "nativeTypes") {
       if (value !== "all" && !isStringList(value)) invalid(option, '"all" or a list of strings');
       requirements.push({ kind: "set", option, value: value as string[] | "all" });
@@ -119,6 +125,7 @@ function declared(requirement: Requirement, capabilities: ProviderCapabilities):
   if (option === "generator") return capabilities.ids.generator;
   if (Object.hasOwn(SET_MEMBERS, option)) return (SET_MEMBERS[option] as (c: ProviderCapabilities) => readonly string[] | "all")(capabilities);
   if (option === "queryFormats") return capabilities.queryFormats;
+  if (option === "nativeTypesIncluding") return capabilities.nativeTypes === "all" ? "all" : [...capabilities.nativeTypes];
   return undefined;
 }
 
@@ -142,6 +149,12 @@ export function unmetRequirements(requirements: readonly Requirement[], capabili
               ? actual !== undefined && sameSet(requirement.value, actual as readonly string[] | "all")
               : Array.isArray(actual) && actual.length === requirement.value.length && requirement.value.every((x, i) => actual[i] === x);
         if (!met) unmet.push(`${option}: requested ${show(requirement.value)}, the provider declares ${show(actual)}`);
+        break;
+      }
+      case "subset": {
+        const actual = declared(requirement, capabilities) as readonly string[] | "all";
+        const met = actual === "all" || requirement.value.every((tag) => actual.includes(tag));
+        if (!met) unmet.push(`${option}: requested at least ${show(requirement.value)}, the provider declares ${show(actual)}`);
         break;
       }
       case "harness":
