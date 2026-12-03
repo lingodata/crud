@@ -6,6 +6,7 @@
 import { createCrudServer } from "@crud-api/core";
 import type { CollectionInfo, CrudServer, CrudServerOptions, Extension, KeySpec, OperationRequest, OperationResult, Path, Provider, Resource, TestHarness } from "@crud-api/core";
 import { metadata } from "@crud-api/metadata";
+import { relationships, type RelationshipsOptions } from "@crud-api/relationships";
 import { createCodec } from "@ecson/core";
 import type { Codec } from "@ecson/core";
 import { parsePath } from "@unquery/core";
@@ -93,17 +94,30 @@ function namedCodec(name: unknown): Codec {
 }
 
 /**
- * `options.server.extensions` (D124): the extensions a case enables, by name, built by the kit. Only the extensions of
- * the specifications the vectors cover are known; an unknown name is a bug of the case.
+ * `options.server.extensions` (D124, D133): the extensions a case enables, by name, built by the kit with the case's
+ * options, if any. Only the extensions of the specifications the vectors cover are known; an unknown name is a bug of
+ * the case.
  */
-const EXTENSION_FACTORIES: Readonly<Record<string, () => Extension>> = Object.freeze({ metadata: () => metadata() });
+const EXTENSION_FACTORIES: Readonly<Record<string, (options?: Record<string, unknown>) => Extension>> = Object.freeze({
+  metadata: () => metadata(),
+  relationships: (options?: Record<string, unknown>) => relationships(options as RelationshipsOptions | undefined),
+});
+
+/** An extension a case asks the kit to build with options (D133): `{ "extension": "relationships", "options": {...} }`. */
+export interface ExtensionUse {
+  readonly extension: string;
+  readonly options?: Record<string, unknown>;
+}
+
+const isUse = (item: unknown): item is ExtensionUse => isRecord(item) && Object.hasOwn(item, "extension");
 
 /**
- * The extensions a case enables (D124): a name is built by the kit (an unknown name is a bug of the case); an object is
- * a declaration without hooks (`{ name, spec, versions }`), passed to the server as it is, so that a case can declare
- * a specification the Server implements without running its behaviour.
+ * The extensions a case enables (D124, D133): a name is built by the kit (an unknown name is a bug of the case); an
+ * object with `extension` is built by the kit with its `options`; any other object is a declaration without hooks
+ * (`{ name, spec, versions }`), passed to the server as it is, so that a case can declare a specification the Server
+ * implements without running its behaviour.
  */
-export function caseExtensionList(testCase: Pick<VectorCase, "options">): (string | Extension)[] {
+export function caseExtensionList(testCase: Pick<VectorCase, "options">): (string | ExtensionUse | Extension)[] {
   const server = testCase.options?.server;
   const items = isRecord(server) ? server.extensions : undefined;
   if (items === undefined) return [];
@@ -111,10 +125,17 @@ export function caseExtensionList(testCase: Pick<VectorCase, "options">): (strin
     throw new Error("options.server.extensions must be a list of extension names or declarations");
   }
   for (const item of items) {
-    if (typeof item === "string" && !Object.hasOwn(EXTENSION_FACTORIES, item)) throw new Error(`options.server.extensions: unknown extension ${JSON.stringify(item)}`);
+    const name = typeof item === "string" ? item : isUse(item) ? item.extension : undefined;
+    if (name !== undefined && (typeof name !== "string" || !Object.hasOwn(EXTENSION_FACTORIES, name))) {
+      throw new Error(`options.server.extensions: unknown extension ${JSON.stringify(name)}`);
+    }
+    if (isUse(item) && item.options !== undefined && !isRecord(item.options)) throw new Error("options.server.extensions: options must be an object");
   }
-  return items as (string | Extension)[];
+  return items as (string | ExtensionUse | Extension)[];
 }
+
+/** The name of an extension item of a case. */
+export const extensionItemName = (item: string | ExtensionUse | Extension): string => (typeof item === "string" ? item : isUse(item) ? item.extension : item.name);
 
 /** The extensions of the case's server: those of the kit's options, then the case's own not enabled already (D124). */
 function caseExtensions(testCase: VectorCase, given: readonly Extension[] | undefined): Extension[] | undefined {
@@ -122,9 +143,10 @@ function caseExtensions(testCase: VectorCase, given: readonly Extension[] | unde
   if (items.length === 0) return given === undefined ? undefined : [...given];
   const list = [...(given ?? [])];
   for (const item of items) {
-    const name = typeof item === "string" ? item : item.name;
-    if (list.some((e) => e.name === name)) continue;
-    list.push(typeof item === "string" ? (EXTENSION_FACTORIES[item] as () => Extension)() : item);
+    if (list.some((e) => e.name === extensionItemName(item))) continue;
+    if (typeof item === "string") list.push((EXTENSION_FACTORIES[item] as () => Extension)());
+    else if (isUse(item)) list.push((EXTENSION_FACTORIES[item.extension] as (o?: Record<string, unknown>) => Extension)(item.options));
+    else list.push(item as Extension);
   }
   return list;
 }

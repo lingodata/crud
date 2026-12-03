@@ -100,6 +100,28 @@ describe("runEngineCase", () => {
 
   test("an unknown extension name is a bug of the case", async () => {
     await assert.rejects(prepareEngineCase(caseOf({ options: { server: { extensions: ["nope"] } } }), file, createMemoryProvider()), /unknown extension "nope"/);
+    await assert.rejects(prepareEngineCase(caseOf({ options: { server: { extensions: [{ extension: "nope" }] } } }), file, createMemoryProvider()), /unknown extension "nope"/);
+    await assert.rejects(prepareEngineCase(caseOf({ options: { server: { extensions: [{ extension: "relationships", options: 1 }] } } }), file, createMemoryProvider()), /options must be an object/);
+  });
+
+  test("{ extension, options } builds an extension with options (D133)", async () => {
+    const rel = (value: unknown) => ({ type: "unknown", tag: "$rel", value });
+    const posts = [{ type: "object", value: { _id: "p1", a: rel({ collection: "posts", id: "p1" }) } }];
+    await runEngineCase(
+      caseOf({
+        input: { operation: "get", collection: "posts", id: "p1", params: { expand: "a.a" } },
+        fixtures: { posts },
+        options: { server: { extensions: [{ extension: "relationships", options: { maxDepth: 1 } }] } },
+        expect: {
+          result: { type: "object", value: { _id: "p1", a: rel({ collection: "posts", id: "p1", data: { _id: "p1", a: { $rel: { collection: "posts", id: "p1" } } } }) } },
+          meta: { warnings: [{ code: "EXPAND_DEPTH_LIMITED", field: "a.a" }] },
+        },
+      }),
+      file,
+      createMemoryProvider(),
+    );
+    const prepared = await prepareEngineCase(caseOf({ options: { server: { extensions: ["relationships", "metadata"] } } }), file, createMemoryProvider());
+    assert.deepEqual(prepared.server.description.extensions, ["relationships", "metadata"]);
   });
 });
 

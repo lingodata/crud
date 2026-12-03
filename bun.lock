@@ -18,6 +18,7 @@
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@crud-api/metadata": "workspace:^",
+        "@crud-api/relationships": "workspace:^",
         "@unquery/core": "^0.2.0",
       },
       "devDependencies": {
