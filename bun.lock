@@ -64,6 +64,7 @@
       "devDependencies": {
         "@crud-api/memory": "workspace:^",
         "@crud-api/metadata": "workspace:^",
+        "@crud-api/relationships": "workspace:^",
         "@modelcontextprotocol/client": "2.4.0",
         "@modelcontextprotocol/server": "2.4.0",
       },

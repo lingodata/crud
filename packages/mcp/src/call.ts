@@ -148,7 +148,10 @@ function toOperation(server: CrudServer, name: string, target: ToolTarget, args:
   // D126: with Metadata the tool declares `ifMatch` (write tools only), and it is the extension Parameter of that name.
   // Without Metadata it stays an unknown argument, ignored with PARAM_IGNORED (D103).
   const ifMatch = target.declared.has("ifMatch") && Object.hasOwn(server.description.specs, "metadata");
-  const arguments_ = ifMatch ? [...base, "ifMatch"] : base;
+  // D135: with Relationships the tools that declare `expand` (get and list, and their Collection tools) take it as the
+  // extension Parameter of that name; without it, it is ignored the same way (D103).
+  const expand = target.declared.has("expand") && Object.hasOwn(server.description.specs, "relationships");
+  const arguments_ = [...base, ...(ifMatch ? ["ifMatch"] : []), ...(expand ? ["expand"] : [])];
   const known = target.collection === null ? ["collection", ...arguments_] : arguments_;
   const customParams = server.description.customParams;
   const custom: Record<string, unknown> = {};
@@ -161,7 +164,7 @@ function toOperation(server: CrudServer, name: string, target: ToolTarget, args:
       hasCustom = true;
     } else {
       // MCP_ARGS_CUSTOM (Base PARAM_CUSTOM_UNKNOWN). An extension argument the tool declares and the Server does not map
-      // (`expand`; `ifMatch` is mapped with Metadata, D126) has no Base Parameter in the core, so it is ignored the same way (D103).
+      // (`expand` is mapped with Relationships, D135, `ifMatch` with Metadata, D126) has no Base Parameter in the core, so it is ignored the same way (D103).
       const why = target.declared.has(key) ? `belongs to an extension this Server does not implement` : `is neither an argument of ${name} nor a Custom Parameter`;
       warnings.push({ code: "PARAM_IGNORED", message: `the argument ${key} ${why} and was ignored`, parameter: key });
     }
@@ -197,6 +200,8 @@ function toOperation(server: CrudServer, name: string, target: ToolTarget, args:
     if (typeof args.ifMatch !== "string") throw invalid("the argument ifMatch must be a string (the expected _meta.hash)", "MCP_ARGS_FORMATS");
     params.ifMatch = args.ifMatch;
   }
+  // MCP_ARGS_FORMATS: `expand` (Relationships REL_EXPAND) is a field list like `fields`; the engine checks its paths.
+  if (has("expand")) params.expand = fieldList("expand", args.expand);
   if (hasCustom) params.custom = custom;
 
   if (target.suffix === "create") {

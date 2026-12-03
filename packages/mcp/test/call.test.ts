@@ -2,6 +2,8 @@ import { createCrudServer, CrudError, UNQUERY_JSON, UNQUERY_SQL } from "@crud-ap
 import type { CrudServer, CrudServerOptions, Extension, OperationRequest, OperationResult } from "@crud-api/core";
 import { createMemoryProvider } from "@crud-api/memory";
 import { metadata, metaHash } from "@crud-api/metadata";
+import { relationships } from "@crud-api/relationships";
+import { Rel } from "@ecson/core";
 import type { MemoryOptions } from "@crud-api/memory";
 import { createMcpTools, McpProtocolError } from "../src/index.ts";
 import type { CallToolResult, McpToolsOptions } from "../src/index.ts";
@@ -436,11 +438,17 @@ describe("unknown arguments and Custom Parameters (MCP_ARGS_CUSTOM)", () => {
     assert.deepEqual(warningsOf(result), [["PARAM_IGNORED", "colour"]]);
   });
 
-  test("expand is ignored with PARAM_IGNORED even when declared: this adapter does not map Relationships", async () => {
-    const { call } = setup({ extensions: [extension("relationships")] });
-    const read = await call("crud.get", { collection: "orders", id: "r1", expand: "customer" });
-    ok(read);
-    assert.deepEqual(warningsOf(read), [["PARAM_IGNORED", "expand"]]);
+  test("expand without Relationships is ignored with PARAM_IGNORED, whatever its type (D103, D135)", async () => {
+    const { call, server } = setup();
+    assert.ok(!Object.hasOwn(server.description.specs, "relationships"));
+    for (const expand of ["customer", ["customer"], 5, null]) {
+      const read = await call("crud.get", { collection: "orders", id: "r1", expand });
+      ok(read);
+      assert.deepEqual(warningsOf(read), [["PARAM_IGNORED", "expand"]]);
+    }
+    const listed = await call("crud.list", { collection: "orders", expand: "customer" });
+    ok(listed);
+    assert.deepEqual(warningsOf(listed), [["PARAM_IGNORED", "expand"]]);
   });
 
   test("ifMatch without Metadata is ignored with PARAM_IGNORED (FIELDS_RESERVED_UNSUPPORTED, D126)", async () => {
@@ -770,5 +778,114 @@ describe("Metadata: ifMatch (MCP_ARGS_PRECONDITIONS, MCP_ARGS_FORMATS, MCP_ERROR
     const upserted = await call("crud.replace", { collection: "orders", id: "new", resource: { n: 1 } });
     ok(upserted);
     assert.equal(upserted._meta?.[K("upserted")], true);
+  });
+});
+
+describe("Relationships: expand (MCP_TOOLS, MCP_ARGS_FORMATS, MCP_COLLECTION_TOOLS, REL_EXPAND, D135)", () => {
+  const rel = (value: unknown) => new Rel(value);
+  function withRelationships(options: McpToolsOptions = {}) {
+    const provider = createMemoryProvider();
+    provider.testing.seed("users", [
+      { _id: "u1", name: "Ana" },
+      { _id: "u2", name: "Bia" },
+    ]);
+    provider.testing.seed("posts", [
+      { _id: "p1", title: "One", author: rel({ collection: "users", id: "u1" }), site: rel("https://example.com/s") },
+      { _id: "p2", title: "Two", author: rel({ collection: "users", id: "gone" }) },
+    ]);
+    // Expansion authorizes the referenced Resources as `get` requests of the Client (D129), so only `posts` is kept.
+    let last: OperationRequest | undefined;
+    const server = createCrudServer({
+      provider,
+      extensions: [relationships()],
+      authorize: (request) => {
+        if (request.collection === "posts") last = request;
+        return true;
+      },
+    });
+    const tools = createMcpTools(server, options);
+    return { call: (name: string, args?: Record<string, unknown>) => tools.callTool(name, args), seen: () => last, server };
+  }
+  const authorOf = (value: unknown): { data: unknown } => (((value as Record<string, unknown>).author as Record<string, unknown>)?.$rel ?? {}) as { data: unknown };
+
+  test("expand reaches the operation as params.expand, a string or an array, and the referenced Resource is in data", async () => {
+    const { call, seen } = withRelationships();
+    const asString = ok(await call("crud.get", { collection: "posts", id: "p1", expand: "author" }));
+    assert.deepEqual(authorOf(asString).data, { _id: "u1", name: "Ana" });
+    assert.equal(seen()?.params?.["expand"], "author");
+    const asArray = ok(await call("crud.get", { collection: "posts", id: "p1", expand: ["author", "site"] }));
+    assert.deepEqual(authorOf(asArray).data, { _id: "u1", name: "Ana" });
+    assert.deepEqual(seen()?.params?.["expand"], ["author", "site"]);
+    const unexpanded = await call("crud.get", { collection: "posts", id: "p1" });
+    assert.ok(!("data" in authorOf(ok(unexpanded))));
+    assert.deepEqual(warningsOf(unexpanded), []);
+  });
+
+  test("crud.list and the Collection tools take expand the same way", async () => {
+    const { call, seen } = withRelationships({ collectionTools: ["posts"] });
+    const listed = ok(await call("crud.list", { collection: "posts", expand: "author", sort: "_id" })) as Record<string, unknown>[];
+    assert.deepEqual(authorOf(listed[0]).data, { _id: "u1", name: "Ana" });
+    assert.equal(seen()?.params?.["expand"], "author");
+    const got = ok(await call("posts.get", { id: "p1", expand: ["author"] }));
+    assert.deepEqual(authorOf(got).data, { _id: "u1", name: "Ana" });
+    const collection = ok(await call("posts.list", { expand: "author" })) as unknown[];
+    assert.equal(collection.length, 2);
+    assert.deepEqual(seen()?.params?.["expand"], "author");
+  });
+
+  test("REFERENCE_NOT_FOUND and EXPAND_IGNORED Warnings reach the result _meta", async () => {
+    const { call } = withRelationships();
+    const missing = await call("crud.get", { collection: "posts", id: "p2", expand: "author" });
+    assert.equal(authorOf(ok(missing)).data, null);
+    assert.deepEqual(warningsOf(missing), [["REFERENCE_NOT_FOUND", undefined]]);
+    const external = await call("crud.get", { collection: "posts", id: "p1", expand: "site" });
+    ok(external);
+    assert.deepEqual(warningsOf(external), [["EXPAND_IGNORED", undefined]]);
+  });
+
+  test("an expand that is not a field list is INVALID_INPUT (MCP_ARGS_FORMATS), like fields", async () => {
+    const { call } = withRelationships({ collectionTools: ["posts"] });
+    for (const expand of [5, true, null, { a: 1 }, ["a", 1]]) {
+      for (const [name, args] of [
+        ["crud.get", { collection: "posts", id: "p1", expand }],
+        ["crud.list", { collection: "posts", expand }],
+        ["posts.get", { id: "p1", expand }],
+        ["posts.list", { expand }],
+      ] as const) {
+        const problem = failed(await call(name, args), "INVALID_INPUT");
+        assert.match(String(problem.detail), /argument expand must be a field list/, `${name} ${JSON.stringify(expand)}`);
+      }
+    }
+  });
+
+  test("the engine checks the paths: the - modifier is INVALID_INPUT (REL_EXPAND)", async () => {
+    const { call } = withRelationships();
+    failed(await call("crud.get", { collection: "posts", id: "p1", expand: "-author" }), "INVALID_INPUT");
+  });
+
+  test("expand on a tool that does not declare it is ignored with PARAM_IGNORED", async () => {
+    const { call } = withRelationships();
+    const created = await call("crud.create", { collection: "posts", resources: { _id: "p3" }, expand: "author" });
+    ok(created);
+    assert.deepEqual(warningsOf(created), [["PARAM_IGNORED", "expand"]]);
+  });
+
+  test("crud.create with data in a $rel stores only the reference", async () => {
+    const { call, server } = withRelationships();
+    const resources = { _id: "p3", author: { $rel: { collection: "users", id: "u1", data: { _id: "u1", name: "Ana" } } } };
+    ok(await call("crud.create", { collection: "posts", resources }));
+    const stored = await server.execute({ operation: "get", collection: "posts", id: "p3" });
+    assert.ok(stored.ok);
+    const author = (stored.resources as Record<string, unknown>).author;
+    assert.ok(author instanceof Rel);
+    assert.deepEqual(author.value, { collection: "users", id: "u1" });
+  });
+
+  test("capabilities list relationships and expand is declared on get and list only", () => {
+    const { server } = withRelationships();
+    const tools = createMcpTools(server, { collectionTools: ["posts"] });
+    const declaring = tools.listTools().filter((tool) => "expand" in (tool.inputSchema.properties as Record<string, unknown>)).map((tool) => tool.name);
+    assert.deepEqual(declaring, ["crud.get", "crud.list", "posts.get", "posts.list"]);
+    assert.equal((tools.capabilities().extensions["dev.lingodata/crud"] as { specs: Record<string, string> }).specs.relationships, "0.1.0");
   });
 });
