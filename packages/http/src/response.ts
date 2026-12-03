@@ -18,6 +18,7 @@ const JSON_TYPE = "application/json";
 // HTTP_WARNING_DATA (D98, S33): the HTTP names of the Base Parameters the engine names in a Warning's `parameter`.
 const PARAMETER_NAMES: Readonly<Record<string, string>> = {
   fields: "@fields",
+  expand: "@expand", // REL_EXPAND (D134)
   sort: "@sort",
   page: "@page",
   offset: "@offset",

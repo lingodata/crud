@@ -84,6 +84,11 @@ export interface CallOptions {
   correlationId?: string;
   /** Projection: a field list (text or one item per element, joined with `,`; quote an item that needs it yourself). */
   fields?: string | string[];
+  /**
+   * Expansion of the relationships of `get` and `list` (Relationships `REL_EXPAND`, sent as `@expand`): a field list of
+   * relationship Fields, as `fields`. A Server without the Relationships extension ignores it with a Warning.
+   */
+  expand?: string | string[];
   /** Custom Parameters, written `@name` (HTTP_CUSTOM_PARAMS). */
   custom?: Record<string, string>;
   /** `Expect-Match`: the exact number of Resources a write by query must match (HTTP_EXPECT_MATCH). */
@@ -175,6 +180,7 @@ function queryString(options: ListOptions): string {
   if (options.q !== undefined) pairs.push(pair("@q", options.q));
   const list = (value: string | string[]): string => (typeof value === "string" ? value : value.join(","));
   if (options.fields !== undefined) pairs.push(pair("@fields", list(options.fields)));
+  if (options.expand !== undefined) pairs.push(pair("@expand", list(options.expand)));
   if (options.sort !== undefined) pairs.push(pair("@sort", list(options.sort)));
   for (const key of ["page", "limit", "offset"] as const) {
     const value = options[key];

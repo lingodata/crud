@@ -87,10 +87,11 @@ const SEARCHES: ReadonlySet<OperationName> = new Set(["list", "patchByQuery", "r
 const WRITES_BY_QUERY: ReadonlySet<OperationName> = new Set(["patchByQuery", "replaceByQuery", "deleteByQuery"]);
 
 // HTTP_CONTROL_PARAMS: the Base control parameters besides `@q`. `@expand` and `@derive` belong to the Relationships and
-// Schema extensions (HTTP_EXTENSION_SECTIONS), so a Base Server treats them as unknown.
+// Schema extensions (HTTP_EXTENSION_SECTIONS), so a Base Server treats them as unknown; `@expand` is a text control
+// when the Server supports Relationships (D134).
 const INTEGER_CONTROLS = { "@page": "page", "@limit": "limit", "@offset": "offset" } as const;
-const TEXT_CONTROLS = { "@cursor": "cursor", "@fields": "fields", "@sort": "sort" } as const;
-const BASE_CONTROLS: readonly string[] = [...Object.keys(INTEGER_CONTROLS), ...Object.keys(TEXT_CONTROLS)];
+const TEXT_CONTROLS: Readonly<Record<string, string>> = { "@cursor": "cursor", "@fields": "fields", "@sort": "sort" };
+const RELATIONSHIPS_CONTROLS: Readonly<Record<string, string>> = { ...TEXT_CONTROLS, "@expand": "expand" };
 
 // HTTP_PARAM_VALUES, HTTP_EXPECT_MATCH: a decimal integer, no sign, no leading zero.
 const DECIMAL = /^(0|[1-9][0-9]*)$/;
@@ -109,8 +110,11 @@ interface QueryString {
 
 function readQueryString(server: CrudServer, search: URLSearchParams, operation: OperationName, warnings: Warning[]): QueryString {
   const custom = server.description.customParams.map((name) => `@${name}`);
+  // D134: `@expand` is read only when the Server supports the Relationships extension.
+  const textControls = server.description.extensions.includes("relationships") ? RELATIONSHIPS_CONTROLS : TEXT_CONTROLS;
+  const base = [...Object.keys(INTEGER_CONTROLS), ...Object.keys(textControls)];
   // HTTP_CUSTOM_PARAMS: Custom Parameters are `@` plus their name; one named as a control parameter stays the control.
-  const controls = [...BASE_CONTROLS, ...custom.filter((key) => !BASE_CONTROLS.includes(key))];
+  const controls = [...base, ...custom.filter((key) => !base.includes(key))];
   const searches = SEARCHES.has(operation);
   const params: Params = {};
   const given = new Set<string>();
@@ -149,8 +153,8 @@ function readQueryString(server: CrudServer, search: URLSearchParams, operation:
       // HTTP_PARAM_VALUES: the form only; ranges (`@page` from 1, `@limit` from 1) are the engine's PARAM rules.
       if (number === undefined) throw failure(400, "INVALID_INPUT", `the parameter ${key} must be a decimal integer`, "HTTP_PARAM_VALUES");
       params[INTEGER_CONTROLS[key as keyof typeof INTEGER_CONTROLS]] = number;
-    } else if (Object.hasOwn(TEXT_CONTROLS, key)) {
-      params[TEXT_CONTROLS[key as keyof typeof TEXT_CONTROLS]] = value;
+    } else if (Object.hasOwn(textControls, key)) {
+      params[textControls[key]!] = value;
     } else {
       params.custom ??= {};
       define(params.custom, key.slice(1), value);

@@ -1,10 +1,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { createCrudServer, CrudError, isUuidHex } from "@crud-api/core";
+import { Rel } from "@ecson/core";
 import type { CrudServer } from "@crud-api/core";
 import { createFetchHandler } from "../src/index.ts";
 import { decodeSpecs } from "../src/headers.ts";
 import { createMemoryProvider } from "@crud-api/memory";
 import { metadata, metaHash } from "@crud-api/metadata";
+import { relationships } from "@crud-api/relationships";
 import { createHttpClient } from "../src/client/client.ts";
 import * as root from "../src/client/index.ts";
 import { conformance } from "../src/conformance.ts";
@@ -255,6 +257,38 @@ describe("requests", () => {
       await assert.rejects(client.deleteById("orders", "r1", { ifMatch: ["ok", value] }), { code: "INVALID_INPUT" }, value);
     }
     assert.equal(sent.length, 0);
+  });
+
+  test("expand is @expand, a field list like fields (REL_EXPAND, HTTP_CONTROL_PARAMS)", async () => {
+    const provider = createMemoryProvider({ collections: { posts: {}, users: {} } });
+    provider.testing.seed("users", [{ _id: "u1", name: "Ana" }]);
+    provider.testing.seed("posts", [{ _id: "p1", author: new Rel({ collection: "users", id: "u1" }), other: new Rel({ collection: "users", id: "zz" }) }]);
+    const handle = createFetchHandler(createCrudServer({ provider, extensions: [relationships()] }));
+    const sent: URL[] = [];
+    const client = createHttpClient({ baseUrl: BASE, fetch: (request) => (sent.push(new URL(request.url)), handle(request)) });
+    const got = await client.get<{ author: Rel }>("posts", "p1", { expand: "author" });
+    assert.equal(sent[0]?.search, "?%40expand=author");
+    assert.ok(got.resources?.author instanceof Rel);
+    assert.deepEqual(got.resources.author.value, { collection: "users", id: "u1", data: { _id: "u1", name: "Ana" } });
+    const listed = await client.list<Record<string, Rel>>("posts", { expand: ["author", "other"], fields: ["author", "other"] });
+    assert.equal(sent[1]?.searchParams.get("@expand"), "author,other");
+    assert.equal(sent[1]?.searchParams.get("@fields"), "author,other");
+    assert.equal(listed.meta.warnings.length, 1);
+    assert.deepEqual(listed.meta.warnings[0], { code: "REFERENCE_NOT_FOUND", message: listed.meta.warnings[0]?.message, field: "other", id: "zz" });
+    assert.deepEqual(listed.resources?.[0]?.other?.value, { collection: "users", id: "zz", data: null });
+    const invalid = await client.get("posts", "p1", { expand: "-author" });
+    assert.equal(invalid.error?.code, "INVALID_INPUT");
+    // a write has no use for it: the Server answers a Warning naming @expand
+    const patched = await client.patchById("posts", "p1", { type: "merge-patch", doc: { title: "T" } }, { expand: "author" });
+    assert.equal(patched.ok, true);
+    assert.deepEqual(patched.meta.warnings.map((w) => [w.code, w.parameter]), [["PARAM_IGNORED", "@expand"]]);
+  });
+
+  test("without Relationships a Server ignores expand with a Warning naming @expand", async () => {
+    const { client } = rig();
+    const got = await client.get("orders", "r1", { expand: "author" });
+    assert.equal(got.ok, true);
+    assert.deepEqual(got.meta.warnings.map((w) => [w.code, w.parameter]), [["PARAM_IGNORED", "@expand"]]);
   });
 
   test("a condition key starting with @ is refused before sending: it would be a control parameter (M2)", async () => {
