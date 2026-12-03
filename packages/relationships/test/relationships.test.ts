@@ -18,8 +18,8 @@ const USERS: Resource[] = [
 const COMPANIES: Resource[] = [{ _id: "c1", name: "Acme", country: rel({ collection: "countries", id: "br" }) }];
 const COUNTRIES: Resource[] = [{ _id: "br", name: "Brasil" }];
 
-function setup(seed: Record<string, Resource[]>, options: RelationshipsOptions = {}, extra: { extensions?: Extension[]; authorize?: (r: OperationRequest) => boolean } = {}) {
-  const provider = createMemoryProvider();
+function setup(seed: Record<string, Resource[]>, options: RelationshipsOptions = {}, extra: { extensions?: Extension[]; authorize?: (r: OperationRequest) => boolean; transactions?: boolean } = {}) {
+  const provider = createMemoryProvider({ transactions: extra.transactions ?? true });
   for (const [collection, resources] of Object.entries({ posts: [], users: USERS, companies: COMPANIES, countries: COUNTRIES, ...seed })) provider.testing.seed(collection, resources);
   const server = createCrudServer({ provider, extensions: extra.extensions ?? [relationships(options)], ...(extra.authorize ? { authorize: extra.authorize } : {}) });
   let reads = 0;
@@ -307,4 +307,67 @@ describe("expansion and the Projection, with and without push-down (D132, S56)",
       assert.deepEqual(warnings(kept.meta), [{ code: "REFERENCE_NOT_FOUND", field: "author", id: "zz" }, { code: "REFERENCE_NOT_FOUND", field: "lines.product", id: "zz" }]);
     });
   }
+});
+
+describe("fixes of the review (D137)", () => {
+  test("references inside $set and $map lose data and are checked", async () => {
+    const s = setup({});
+    const bad = rel({ collection: "two words", id: "x" });
+    failed(await s.exec({ operation: "create", collection: "posts", resources: { _id: "p1", s: new Set([bad]) } }), "INVALID_INPUT", "REL_INTERNAL");
+    failed(await s.exec({ operation: "create", collection: "posts", resources: { _id: "p1", m: new Map([["k", bad]]) } }), "INVALID_INPUT", "REL_INTERNAL");
+    const withData = rel({ collection: "users", id: "u1", data: { secret: 1 } });
+    one(await s.exec({ operation: "create", collection: "posts", resources: { _id: "p1", s: new Set([withData]), m: new Map([[withData, withData]]) } }));
+    assert.deepEqual(ecson(s.stored("posts", "p1")), ecson({ _id: "p1", s: new Set([rel({ collection: "users", id: "u1" })]), m: new Map([[rel({ collection: "users", id: "u1" }), rel({ collection: "users", id: "u1" })]]) }));
+  });
+  test("references under _meta are left to Metadata", async () => {
+    const s = setup({}, { validate: true }, { extensions: [relationships({ validate: true }), metadata()] });
+    const { meta } = one(await s.exec({ operation: "create", collection: "posts", resources: { _id: "p1", _meta: { x: rel({ collection: "users", id: "nobody" }) } } }));
+    assert.deepEqual(warnings(meta), [{ code: "META_IGNORED", field: "_meta.x" }]);
+  });
+  test("relationships() after metadata() fails at construction", () => {
+    assert.throws(() => createCrudServer({ provider: createMemoryProvider(), extensions: [metadata(), relationships()] }), /relationships must come before extension metadata/);
+  });
+  test("adding an ID to a stored ids list checks only the new ID", async () => {
+    const s = setup({ posts: [{ _id: "p1", tags: rel({ collection: "users", ids: ["gone"] }) }] }, { validate: true });
+    one(await s.exec({ operation: "patchById", collection: "posts", id: "p1", patch: merge({ tags: rel({ collection: "users", ids: ["gone", "u1"] }) }) }));
+    failed(await s.exec({ operation: "patchById", collection: "posts", id: "p1", patch: merge({ tags: rel({ collection: "users", ids: ["gone", "zz"] }) }) }), "INVALID_PATCH", "REL_VALIDATE");
+  });
+  test("references stored with data are returned without it", async () => {
+    const s = setup({ posts: [{ _id: "p1", a: rel({ collection: "users", id: "u9", data: { leaked: true } }), b: rel({ collection: "users", id: "u1" }) }], users: [{ _id: "u1", c: rel({ collection: "users", id: "u9", data: { leaked: true } }) }] });
+    const { resource } = one(await s.exec({ operation: "get", collection: "posts", id: "p1", params: { expand: "b" } }));
+    assert.deepEqual(ecson(resource), { _id: "p1", a: { $rel: { collection: "users", id: "u9" } }, b: { $rel: { collection: "users", id: "u1", data: { _id: "u1", c: { $rel: { collection: "users", id: "u9" } } } } } });
+  });
+  test("a referenced Collection the Client may not read is refused whether or not it exists", async () => {
+    const posts = [{ _id: "p1", a: rel({ collection: "secret", id: "x" }), b: rel({ collection: "secret2", id: "x" }) }];
+    const s = setup({ posts, secret: [{ _id: "x" }] }, {}, { authorize: (r) => !r.collection.startsWith("secret") });
+    failed(await s.exec({ operation: "get", collection: "posts", id: "p1", params: { expand: "a" } }), "ACCESS_DENIED");
+    failed(await s.exec({ operation: "get", collection: "posts", id: "p1", params: { expand: "b" } }), "ACCESS_DENIED");
+  });
+  test("validation reads each referenced Resource once per operation", async () => {
+    const s = setup({ posts: [{ _id: "p1" }, { _id: "p2" }, { _id: "p3" }] }, { validate: true }, { transactions: false });
+    const before = s.reads();
+    one(await s.exec({ operation: "patchByQuery", collection: "posts", query: { format: "text/vnd.unquery.sql", text: "_id != 'zz'" }, patch: merge({ a: rel({ collection: "users", id: "u1" }) }) }));
+    assert.equal(s.reads() - before, 1);
+  });
+  test("maxExpanded caps nested expansion with EXPAND_DEPTH_LIMITED", async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => `p${i}`);
+    const posts = ids.map((id) => ({ _id: id, a: rel({ collection: "posts", ids }) }));
+    const s = setup({ posts }, { maxExpanded: 50 });
+    const { resource, meta } = one(await s.exec({ operation: "get", collection: "posts", id: "p0", params: { expand: "a.a" } }));
+    assert.deepEqual(warnings(meta), [{ code: "EXPAND_DEPTH_LIMITED", field: "a.a" }]);
+    const data = (ecson(resource.a) as { $rel: { data: { a: unknown }[] } }).$rel.data;
+    assert.equal(data.length, 10);
+    assert.deepEqual(data[0]?.a, { $rel: { collection: "posts", ids } });
+    const wide = setup({ posts }, { maxExpanded: 100 });
+    assert.deepEqual(warnings(one(await wide.exec({ operation: "get", collection: "posts", id: "p0", params: { expand: "a.a" } })).meta), []);
+    assert.throws(() => relationships({ maxExpanded: -1 }), /maxExpanded/);
+  });
+  test("thousands of missing references are reported in linear time", async () => {
+    const ids = Array.from({ length: 4000 }, (_, i) => `missing${i}`);
+    const s = setup({ posts: [{ _id: "p1", a: rel({ collection: "users", ids }) }] });
+    const start = Date.now();
+    const { meta } = one(await s.exec({ operation: "get", collection: "posts", id: "p1", params: { expand: "a" } }));
+    assert.equal(meta.warnings.length, 4000);
+    assert.ok(Date.now() - start < 2000, `took ${Date.now() - start} ms`);
+  });
 });

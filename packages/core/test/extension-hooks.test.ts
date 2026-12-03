@@ -272,3 +272,41 @@ describe("afterRead input and HookCtx.read (D129)", () => {
     assert.deepEqual(got, [{ _id: "u1", name: "Ana" }]);
   });
 });
+
+describe("ordering and the shared hook state (D137)", () => {
+  const ext = (name: string, extra: Partial<Extension> = {}): Extension => ({ name, spec: name, versions: ["0.1.0"], ...extra });
+  test("an extension declared before another must come first", () => {
+    assert.throws(() => setup({ server: { extensions: [ext("b"), ext("a", { before: ["b"] })] } }), /extension a must come before extension b/);
+    setup({ server: { extensions: [ext("a", { before: ["b"] }), ext("b")] } });
+    setup({ server: { extensions: [ext("a", { before: ["b"] })] } });
+  });
+  test("read authorizes before looking at the Collection, so a refusal never depends on it", async () => {
+    const asked: string[] = [];
+    let got: unknown;
+    const extension = ext("r", {
+      afterRead: async (input, ctx) => {
+        got = await ctx.read("nope", ["x"]);
+        return input.resources;
+      },
+    });
+    const s = setup({ seed: { items: [{ _id: "a" }] }, server: { extensions: [extension], authorize: (r) => (asked.push(r.collection), true) } });
+    ok(await s.exec({ operation: "get", collection: "items", id: "a" }));
+    assert.deepEqual(asked, ["items", "nope"]);
+    assert.equal(got, null);
+  });
+  test("warnOnce compares with every Warning of the sink, also those reported with warn", async () => {
+    const extension = ext("w", {
+      warningCodes: ["W_X"],
+      afterRead: (input, ctx) => {
+        ctx.warn({ code: "W_X", message: "one", field: "f" });
+        ctx.warnOnce({ code: "W_X", message: "two", field: "f" });
+        ctx.warnOnce({ code: "W_X", message: "three", field: "g" });
+        ctx.warnOnce({ code: "W_X", message: "four", field: "g" });
+        return input.resources;
+      },
+    });
+    const s = setup({ seed: { items: [{ _id: "a" }] }, server: { extensions: [extension] } });
+    const r = ok(await s.exec({ operation: "get", collection: "items", id: "a" }));
+    assert.deepEqual(r.meta.warnings.map((w) => w.field), ["f", "g"]);
+  });
+});

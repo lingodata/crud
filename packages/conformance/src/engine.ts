@@ -137,16 +137,30 @@ export function caseExtensionList(testCase: Pick<VectorCase, "options">): (strin
 /** The name of an extension item of a case. */
 export const extensionItemName = (item: string | ExtensionUse | Extension): string => (typeof item === "string" ? item : isUse(item) ? item.extension : item.name);
 
-/** The extensions of the case's server: those of the kit's options, then the case's own not enabled already (D124). */
+/**
+ * The extensions of the case's server (D124, D137): the kit's own that the case does not name, then the case's, in the
+ * case's order. A name the kit was given uses the kit's instance; `{ extension, options }` is always built with the
+ * case's options. Then an extension that must come before another (`Extension.before`) is moved ahead of it.
+ */
 function caseExtensions(testCase: VectorCase, given: readonly Extension[] | undefined): Extension[] | undefined {
   const items = caseExtensionList(testCase);
   if (items.length === 0) return given === undefined ? undefined : [...given];
-  const list = [...(given ?? [])];
+  const named = new Set(items.map(extensionItemName));
+  const list = (given ?? []).filter((e) => !named.has(e.name));
   for (const item of items) {
-    if (list.some((e) => e.name === extensionItemName(item))) continue;
-    if (typeof item === "string") list.push((EXTENSION_FACTORIES[item] as () => Extension)());
+    const own = typeof item === "string" ? given?.find((e) => e.name === item) : undefined;
+    if (own !== undefined) list.push(own);
+    else if (typeof item === "string") list.push((EXTENSION_FACTORIES[item] as () => Extension)());
     else if (isUse(item)) list.push((EXTENSION_FACTORIES[item.extension] as (o?: Record<string, unknown>) => Extension)(item.options));
     else list.push(item as Extension);
+  }
+  for (let i = 0; i < list.length; i++) {
+    const extension = list[i] as Extension;
+    const first = list.findIndex((e) => (extension.before ?? []).includes(e.name));
+    if (first !== -1 && first < i) {
+      list.splice(i, 1);
+      list.splice(first, 0, extension);
+    }
   }
   return list;
 }

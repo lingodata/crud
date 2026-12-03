@@ -2,6 +2,8 @@ import { assert, harness } from "../../../test-support/harness.ts";
 import { ConformanceMismatch, prepareEngineCase, providerConfigOf, runEngineCase } from "@crud-api/conformance";
 import type { VectorCase, VectorFile } from "@crud-api/conformance";
 import { createMemoryProvider } from "@crud-api/memory";
+import { metadata } from "@crud-api/metadata";
+import { relationships } from "@crud-api/relationships";
 import { Rel, UnknownTag } from "@ecson/core";
 
 const { describe, test } = harness(import.meta.url);
@@ -122,6 +124,14 @@ describe("runEngineCase", () => {
     );
     const prepared = await prepareEngineCase(caseOf({ options: { server: { extensions: ["relationships", "metadata"] } } }), file, createMemoryProvider());
     assert.deepEqual(prepared.server.description.extensions, ["relationships", "metadata"]);
+  });
+
+  test("the case's options and order win over the kit's extensions; before constraints hold (D137)", async () => {
+    const given = [metadata(), relationships()];
+    const one = await prepareEngineCase(caseOf({ options: { server: { extensions: [{ extension: "relationships", options: { maxDepth: 1 } }] } } }), file, createMemoryProvider(), { extensions: given });
+    assert.deepEqual(one.server.description.extensions, ["relationships", "metadata"]);
+    const two = await prepareEngineCase(caseOf({ options: { server: { extensions: ["metadata"] } } }), file, createMemoryProvider(), { extensions: [relationships()] });
+    assert.deepEqual(two.server.description.extensions, ["relationships", "metadata"]);
   });
 });
 

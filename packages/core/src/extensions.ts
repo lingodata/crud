@@ -64,6 +64,12 @@ export interface Extension {
   readonly versions: readonly string[];
   /** Names of the extensions this one needs (Schema needs Metadata, `schema/spec.yaml`). */
   readonly requires?: readonly string[];
+  /**
+   * Names of extensions that, when enabled too, must come after this one in `extensions`, so their hooks see what this
+   * one's hooks change (Relationships before Metadata, whose hash covers the stored Resource); construction fails
+   * otherwise (D137).
+   */
+  readonly before?: readonly string[];
   /** Needs the system storage of design 6.10 (Schema, Views, Async). */
   readonly needsSystemStorage?: boolean;
   /** Reserved Fields this extension defines and handles (FIELDS_EXTENSION_RESERVED), such as `_meta`. */
@@ -179,6 +185,10 @@ export class ExtensionRegistry {
         const owner = parameters.get(parameter.name);
         if (owner !== undefined) throw new Error(`extensions ${owner} and ${extension.name} both define the Parameter ${parameter.name}`);
         parameters.set(parameter.name, extension.name);
+      }
+      for (const later of extension.before ?? []) {
+        const at = extensions.findIndex((e) => e.name === later);
+        if (at !== -1 && at < extensions.indexOf(extension)) throw new Error(`extension ${extension.name} must come before extension ${later}`);
       }
       for (const required of extension.requires ?? []) {
         if (!names.has(required)) throw new Error(`extension ${extension.name} requires extension ${required}, which is not enabled`);

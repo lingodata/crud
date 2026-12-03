@@ -41,12 +41,18 @@ export const fieldText = (path: FieldPath): string => (path.length === 0 ? "" : 
 
 /**
  * Calls `visit` for every `Rel` in a value, with the field path that reaches it: plain objects go one segment down,
- * arrays keep the path. A `Rel` is not walked into (its `data` is not part of the Resource's own Fields).
+ * arrays, sets (`$set`) and maps (`$map`, keys and values) keep the path (D137). A `Rel` is not walked into (its
+ * `data` is not part of the Resource's own Fields).
  */
 export function forEachRel(value: unknown, visit: (rel: Rel, path: FieldPath) => void, path: FieldPath = []): void {
   if (value instanceof Rel) visit(value, path);
-  else if (Array.isArray(value)) for (const item of value) forEachRel(item, visit, path);
-  else if (isPlainObject(value)) for (const key of Object.keys(value)) forEachRel(value[key], visit, [...path, key]);
+  else if (Array.isArray(value) || value instanceof Set) for (const item of value) forEachRel(item, visit, path);
+  else if (value instanceof Map) {
+    for (const [key, item] of value) {
+      forEachRel(key, visit, path);
+      forEachRel(item, visit, path);
+    }
+  } else if (isPlainObject(value)) for (const key of Object.keys(value)) forEachRel(value[key], visit, [...path, key]);
 }
 
 /** Sets an own enumerable member, also one named `__proto__`. */
@@ -55,14 +61,32 @@ export function define(target: Record<string, unknown>, key: string, value: unkn
 }
 
 /**
- * A copy of a value with `f` applied to every `Rel` (plain objects and arrays copied only where something changed), so
- * the Resource given is never changed.
+ * A copy of a value with `f` applied to every `Rel` (plain objects, arrays, sets and maps copied only where something
+ * changed), so the Resource given is never changed.
  */
 export function mapRels<T>(value: T, f: (rel: Rel) => Rel): T {
   if (value instanceof Rel) return f(value) as T;
   if (Array.isArray(value)) {
     const items = value.map((item) => mapRels(item, f));
     return (items.some((item, i) => item !== value[i]) ? items : value) as T;
+  }
+  if (value instanceof Set) {
+    let changed = false;
+    const items = [...value].map((item) => {
+      const next = mapRels(item, f);
+      changed ||= next !== item;
+      return next;
+    });
+    return (changed ? new Set(items) : value) as T;
+  }
+  if (value instanceof Map) {
+    let changed = false;
+    const entries = [...value].map(([k, v]): [unknown, unknown] => {
+      const entry: [unknown, unknown] = [mapRels(k, f), mapRels(v, f)];
+      changed ||= entry[0] !== k || entry[1] !== v;
+      return entry;
+    });
+    return (changed ? new Map(entries) : value) as T;
   }
   if (isPlainObject(value)) {
     let copy: Record<string, unknown> | undefined;

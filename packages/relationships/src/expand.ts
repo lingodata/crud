@@ -3,6 +3,7 @@
 import { applyProjection, cloneValue, CrudError, isPlainObject, parseFieldList, type HookCtx, type Projection, type Resource } from "@crud-api/core";
 import { Rel } from "@ecson/core";
 import { collectionObjects, define, fieldText, hasExternal, idsOf, isCollectionObject, type CollectionObject, type FieldPath } from "./references.ts";
+import { withoutData } from "./write.ts";
 
 /** A node of the tree of Expand paths: the segments that continue from here. */
 interface PathNode {
@@ -144,35 +145,44 @@ export async function expand(
   ctx: HookCtx,
   maxDepth: number,
   projection: Projection | null = null,
+  maxExpanded = Number.POSITIVE_INFINITY,
 ): Promise<Resource[]> {
   if (paths.length === 0) return [...resources];
   const tree = pathTree(paths);
   const out = resources.map((resource) => cloneValue(resource));
   const all: Site[] = [];
   let roots: Root[] = out.map((object) => ({ object, node: tree, path: [], depth: 0, ...(projection !== null ? { kept: keptBy(object, projection) } : {}) }));
+  let nested = 0; // Resources placed by nested levels so far (D137)
   while (roots.length > 0) {
     const sites: Site[] = [];
     for (const root of roots) collect(root, sites);
-    const wanted = new Map<string, string[]>();
+    // D137, S58: a nested level that would take the Resources of nested expansion beyond `maxExpanded` is not expanded,
+    // as a level beyond `maxDepth` is not; the first level is bounded by the stored references themselves.
+    const size = sites.reduce((n, site) => n + collectionObjects(site.rel).reduce((m, item) => m + idsOf(item).length, 0), 0);
+    const capped = sites.length > 0 && (sites[0] as Site).depth > 1 && nested + size > maxExpanded;
+    if (!capped && sites.length > 0 && (sites[0] as Site).depth > 1) nested += size;
+    const wanted = new Map<string, Set<string>>();
     const level: Site[] = [];
     for (const site of sites) {
       const field = fieldText(site.path);
-      if (site.depth > maxDepth) {
-        ctx.warnOnce({ code: "EXPAND_DEPTH_LIMITED", message: `${field} was not expanded: nested expansion stops at depth ${maxDepth}`, field });
+      if (site.depth > maxDepth || capped) {
+        const why = capped ? `nested expansion stops at ${maxExpanded} Resources` : `nested expansion stops at depth ${maxDepth}`;
+        ctx.warnOnce({ code: "EXPAND_DEPTH_LIMITED", message: `${field} was not expanded: ${why}`, field });
         continue;
       }
       if (hasExternal(site.rel)) ctx.warnOnce({ code: "EXPAND_IGNORED", message: `${field} holds external references, which are never expanded`, field });
       const items = collectionObjects(site.rel);
       if (items.length === 0) continue;
       for (const item of items) {
-        const ids = wanted.get(item.collection) ?? [];
-        for (const id of idsOf(item)) if (typeof id === "string" && !ids.includes(id)) ids.push(id);
+        const ids = wanted.get(item.collection) ?? new Set<string>();
+        for (const id of idsOf(item)) if (typeof id === "string") ids.add(id);
         wanted.set(item.collection, ids);
       }
       level.push(site);
     }
     const read = new Map<string, Map<string, Resource | null>>();
-    for (const [collection, ids] of wanted) {
+    for (const [collection, set] of wanted) {
+      const ids = [...set];
       const resources = ids.length === 0 ? [] : await ctx.read(collection, ids);
       read.set(collection, new Map(ids.map((id, i) => [id, resources?.[i] ?? null])));
     }
@@ -185,7 +195,8 @@ export async function expand(
           ctx.warnOnce({ code: "REFERENCE_NOT_FOUND", message: `${field} refers to ${collection} ${String(id)}, which does not exist`, field, id: idMember(id, ctx) });
           return null;
         }
-        const copy = cloneValue(found); // each occurrence gets its own copy, expanded on its own path
+        // Each occurrence gets its own copy, expanded on its own path; references stored with `data` lose it (D137).
+        const copy = cloneValue(withoutData(found));
         if (site.node.children.size > 0) next.push({ object: copy, node: site.node, path: site.path, depth: site.depth });
         return copy;
       };

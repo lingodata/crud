@@ -459,3 +459,12 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Interpretation:** only the collection objects a write introduces (absent from the previous state and from the clone source, compared without `data`) are checked: their `collection` must be a Collection Slug and their IDs valid string Resource IDs (Base `ID_STRING`), and, with the check on, the Resources must exist. Resources of the same `create` do not see each other (D131).
 - **Proposal:** say in REL_VALIDATE that it applies to the relationships a write introduces, and in REL_INTERNAL what makes a collection object invalid.
 - **Status:** open.
+
+## S58 A size limit for nested expansion
+
+- **Rule:** `REL_EXPAND_NESTED`.
+- **Problem:** REL_EXPAND_NESTED lets the Server limit the depth of nested expansion, but depth alone does not bound the Result: each expanded Resource can hold many references (`ids`), so a few levels multiply (a list of 80 IDs expanded three levels deep places 512000 Resources). Nothing lets the Server bound the size, nor says how to report it.
+- **Interpretation:** the Server bounds the Resources nested expansion places in one Result (`maxExpanded`); a level that would go beyond is not expanded and is reported with `EXPAND_DEPTH_LIMITED`, `field` (D137).
+- **Proposal:** let REL_EXPAND_NESTED limit the size too, with the same Warning or a dedicated code (`EXPAND_SIZE_LIMITED`).
+- **Status:** open.
+

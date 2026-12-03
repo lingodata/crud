@@ -92,8 +92,27 @@ export interface OpContext {
   query: ParsedQuery | null;
   readonly counters: Counters;
   io: Io;
-  /** `collection` and canonical ID of the Resources `HookCtx.read` already authorized (D129). */
-  authorizedReads?: Set<string>;
+  /** What the hook context keeps for the whole operation (D129, D137). */
+  hooks?: HookState;
+}
+
+/** The state the hook contexts of one operation share (D137). */
+interface HookState {
+  /** `collection` and Resource ID, as asked, of the Resources `HookCtx.read` already authorized. */
+  readonly authorized: Set<string>;
+  /** `collection` and canonical ID of the Resources `HookCtx.read` already read (null: none). */
+  readonly reads: Map<string, Resource | null>;
+  /** The keys of the Warnings in the sink, for `warnOnce`, and how many of them were keyed. */
+  readonly warned: Set<string>;
+  keyed: number;
+}
+
+const hookState = (ctx: OpContext): HookState => (ctx.hooks ??= { authorized: new Set(), reads: new Map(), warned: new Set(), keyed: 0 });
+
+/** A Warning's code and members without its message, the identity `warnOnce` compares (D116). */
+function warningKey(warning: Warning): string {
+  const { message: _, ...members } = warning;
+  return JSON.stringify(Object.entries(members).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
 export const warnOf = (ctx: OpContext) => (warning: Warning): void => ctx.sink.warn(warning);
@@ -102,12 +121,12 @@ export const warnOf = (ctx: OpContext) => (warning: Warning): void => ctx.sink.w
 export const hookCtx = (ctx: OpContext): HookCtx => ({
   warn: warnOf(ctx),
   warnOnce: (warning) => {
-    const { message: _, ...members } = warning;
-    const same = (w: Warning) => {
-      const { message: __, ...other } = w;
-      return JSON.stringify(Object.entries(other).sort()) === JSON.stringify(Object.entries(members).sort());
-    };
-    if (!ctx.sink.list.some(same)) ctx.sink.warn(warning);
+    // The sink's Warnings are keyed once each, so a hook that reports thousands of Warnings stays linear (D137).
+    const state = hookState(ctx);
+    const list = ctx.sink.list;
+    for (; state.keyed < list.length; state.keyed++) state.warned.add(warningKey(list[state.keyed] as Warning));
+    if (state.warned.has(warningKey(warning))) return;
+    ctx.sink.warn(warning);
   },
   clock: ctx.server.clock,
   principal: ctx.request.meta?.principal,
@@ -117,12 +136,26 @@ export const hookCtx = (ctx: OpContext): HookCtx => ({
 });
 
 /**
- * `HookCtx.read` (D129): the Resources of another Collection by ID, with the operation's I/O, each distinct one
- * authorized as a `get` with the request's metadata.
+ * `HookCtx.read` (D129, D137): the Resources of another Collection by ID, with the operation's I/O. Each distinct ID
+ * is first authorized as a `get` with the request's metadata, before anything about the Collection or the ID is looked
+ * at, as a `get` would (so a refusal never depends on whether they exist). Resources already read in the operation are
+ * not read again.
  */
 async function hookRead(ctx: OpContext, collection: string, ids: readonly ResourceId[]): Promise<(Resource | null)[] | null> {
   const server = ctx.server;
-  if (typeof collection !== "string" || !isSlug(collection) || server.extensions.claimant(collection) !== undefined) return null;
+  if (typeof collection !== "string") return null;
+  const state = hookState(ctx);
+  if (server.authorize !== undefined) {
+    for (const id of new Set(ids)) {
+      const entry = JSON.stringify([collection, id]);
+      if (state.authorized.has(entry)) continue;
+      if (!(await server.authorize({ operation: "get", collection, id, ...(ctx.request.meta !== undefined ? { meta: ctx.request.meta } : {}) }))) {
+        throw new CrudError("ACCESS_DENIED", `the Client is not allowed to read the Resource ${String(id)} of ${collection}`);
+      }
+      state.authorized.add(entry);
+    }
+  }
+  if (!isSlug(collection) || server.extensions.claimant(collection) !== undefined) return null;
   const info = await server.provider.collection(collection, {});
   if (info === null) return null;
   const options = withCodec(ctx);
@@ -135,27 +168,17 @@ async function hookRead(ctx: OpContext, collection: string, ids: readonly Resour
       throw error;
     }
   });
-  const wanted = [...new Set(canonical.filter((id): id is ResourceId => id !== undefined))];
-  if (server.authorize !== undefined) {
-    const done = (ctx.authorizedReads ??= new Set());
-    for (const id of wanted) {
-      const entry = JSON.stringify([collection, id]);
-      if (done.has(entry)) continue;
-      if (!(await server.authorize({ operation: "get", collection, id, ...(ctx.request.meta !== undefined ? { meta: ctx.request.meta } : {}) }))) {
-        throw new CrudError("ACCESS_DENIED", `the Client is not allowed to read the Resource ${id} of ${collection}`);
-      }
-      done.add(entry);
-    }
-  }
-  const found = new Map<ResourceId, Resource>();
+  const entry = (id: ResourceId) => JSON.stringify([collection, id]);
+  const wanted = [...new Set(canonical.filter((id): id is ResourceId => id !== undefined && !state.reads.has(entry(id))))];
   if (wanted.length > 0) {
     const result = expectKind(await read(ctx, { kind: "findByIds", collection, key: info.key, ids: wanted, projection: null }), "findByIds");
+    for (const id of wanted) state.reads.set(entry(id), null);
     for (const resource of result.resources) {
       const id = idOf(resource, info.key, options);
-      if (id !== undefined) found.set(canonicalId(id, info.key, options), resource);
+      if (id !== undefined) state.reads.set(entry(canonicalId(id, info.key, options)), resource);
     }
   }
-  return canonical.map((id) => (id === undefined ? null : (found.get(id) ?? null)));
+  return canonical.map((id) => (id === undefined ? null : (state.reads.get(entry(id)) ?? null)));
 }
 
 /** Runs the `precondition` hooks on the current state of a Resource the write targets (D116). */
