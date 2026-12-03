@@ -175,3 +175,100 @@ describe("clone source and reserved Fields of results (D116)", () => {
     assert.equal(ok(await plain.exec({ operation: "get", collection: "items", id: "a" })).meta.reserved, undefined);
   });
 });
+
+describe("afterRead input and HookCtx.read (D129)", () => {
+  /** An extension with the Parameter `y` on `get` and `list` whose `afterRead` records its input and runs `body`. */
+  function reader(body: (ctx: HookCtx) => Promise<void> = async () => {}): { extension: Extension; inputs: unknown[] } {
+    const inputs: unknown[] = [];
+    const extension: Extension = {
+      name: "reader",
+      spec: "reader",
+      versions: ["0.1.0"],
+      parameters: [{ name: "y", operations: ["get", "list"] }],
+      afterRead: async (input, ctx) => {
+        inputs.push({ operation: input.operation, collection: input.collection, params: input.params });
+        await body(ctx);
+        return input.resources;
+      },
+    };
+    return { extension, inputs };
+  }
+  const users = { items: [{ _id: "a", n: 1 }], users: [{ _id: "u1", name: "Ana" }, { _id: "u2", name: "Bia" }] };
+
+  test("afterRead receives the operation and the extension's own Parameters", async () => {
+    const { extension, inputs } = reader();
+    const s = setup({ seed: users, server: { extensions: [extension] } });
+    ok(await s.exec({ operation: "get", collection: "items", id: "a", params: { y: 1 } }));
+    ok(await s.exec({ operation: "list", collection: "items" }));
+    assert.deepEqual(inputs, [
+      { operation: "get", collection: "items", params: { y: 1 } },
+      { operation: "list", collection: "items", params: {} },
+    ]);
+  });
+  test("read gives the Resources in the order asked, null for missing ones and invalid IDs", async () => {
+    let got: unknown;
+    const { extension } = reader(async (ctx) => {
+      got = await ctx.read("users", ["u2", "zz", "u1", "", "u2"]);
+    });
+    const s = setup({ seed: users, server: { extensions: [extension] } });
+    ok(await s.exec({ operation: "get", collection: "items", id: "a" }));
+    assert.deepEqual(got, [{ _id: "u2", name: "Bia" }, null, { _id: "u1", name: "Ana" }, null, { _id: "u2", name: "Bia" }]);
+  });
+  test("read gives null for a missing Collection, an invalid Slug and a claimed Collection", async () => {
+    const got: unknown[] = [];
+    const { extension } = reader(async (ctx) => {
+      for (const collection of ["nope", "a b", "@schema"]) got.push(await ctx.read(collection, ["u1"]));
+    });
+    const claim: Extension = { name: "schema", spec: "schema", versions: ["0.1.0"], reservedCollections: ["@schema"] };
+    const s = setup({ seed: users, server: { extensions: [extension, claim] } });
+    ok(await s.exec({ operation: "get", collection: "items", id: "a" }));
+    assert.deepEqual(got, [null, null, null]);
+  });
+  test("read authorizes each distinct Resource once, as a get with the request's metadata", async () => {
+    const asked: unknown[] = [];
+    const { extension } = reader(async (ctx) => {
+      await ctx.read("users", ["u1", "u2", "u1"]);
+      await ctx.read("users", ["u1"]);
+    });
+    const s = setup({
+      seed: users,
+      server: {
+        extensions: [extension],
+        authorize: (request) => {
+          asked.push([request.operation, request.collection, request.id ?? null, request.meta?.principal ?? null]);
+          return true;
+        },
+      },
+    });
+    ok(await s.exec({ operation: "get", collection: "items", id: "a", meta: { principal: "ana" } }));
+    assert.deepEqual(asked, [
+      ["get", "items", "a", "ana"],
+      ["get", "users", "u1", "ana"],
+      ["get", "users", "u2", "ana"],
+    ]);
+  });
+  test("a refused read fails the operation with ACCESS_DENIED", async () => {
+    const { extension } = reader(async (ctx) => {
+      await ctx.read("users", ["u1"]);
+    });
+    const s = setup({ seed: users, server: { extensions: [extension], authorize: (request) => request.collection !== "users" } });
+    const result = await s.exec({ operation: "get", collection: "items", id: "a" });
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.error.code, "ACCESS_DENIED");
+  });
+  test("read inside beforeWrite sees the stored state", async () => {
+    let got: unknown;
+    const extension: Extension = {
+      name: "w",
+      spec: "w",
+      versions: ["0.1.0"],
+      beforeWrite: async ({ next }, ctx) => {
+        got = await ctx.read("users", ["u1"]);
+        return next;
+      },
+    };
+    const s = setup({ seed: users, server: { extensions: [extension] } });
+    ok(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: { type: "merge-patch", doc: { n: 2 } } }));
+    assert.deepEqual(got, [{ _id: "u1", name: "Ana" }]);
+  });
+});

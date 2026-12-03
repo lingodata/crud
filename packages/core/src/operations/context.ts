@@ -6,7 +6,7 @@ import { assertWritableDepth } from "../depth.ts";
 import { downgrade } from "../downgrade.ts";
 import { CrudError } from "../errors.ts";
 import type { ExtensionRegistry, HookCtx } from "../extensions.ts";
-import { idOf } from "../ids.ts";
+import { assertValidId, idOf, isSlug } from "../ids.ts";
 import { applyJsonPatch, applyMergePatch } from "../patch.ts";
 import type { OperationRequest } from "../operation.ts";
 import type { CollectionInfo, Ctx, ExecCtx, Prepared, PrepareCtx, PrimitiveRequest, PrimitiveResult, Provider, ProviderCapabilities } from "../provider.ts";
@@ -92,6 +92,8 @@ export interface OpContext {
   query: ParsedQuery | null;
   readonly counters: Counters;
   io: Io;
+  /** `collection` and canonical ID of the Resources `HookCtx.read` already authorized (D129). */
+  authorizedReads?: Set<string>;
 }
 
 export const warnOf = (ctx: OpContext) => (warning: Warning): void => ctx.sink.warn(warning);
@@ -111,7 +113,50 @@ export const hookCtx = (ctx: OpContext): HookCtx => ({
   principal: ctx.request.meta?.principal,
   codec: ctx.server.codec,
   stored: (resource) => downgrade(resource, ctx.caps.nativeTypes, ctx.server.codec).resource, // D128
+  read: (collection, ids) => hookRead(ctx, collection, ids),
 });
+
+/**
+ * `HookCtx.read` (D129): the Resources of another Collection by ID, with the operation's I/O, each distinct one
+ * authorized as a `get` with the request's metadata.
+ */
+async function hookRead(ctx: OpContext, collection: string, ids: readonly ResourceId[]): Promise<(Resource | null)[] | null> {
+  const server = ctx.server;
+  if (typeof collection !== "string" || !isSlug(collection) || server.extensions.claimant(collection) !== undefined) return null;
+  const info = await server.provider.collection(collection, {});
+  if (info === null) return null;
+  const options = withCodec(ctx);
+  const canonical = ids.map((id) => {
+    try {
+      assertValidId(id, info.key, options);
+      return canonicalId(id, info.key, options);
+    } catch (error) {
+      if (error instanceof CrudError) return undefined; // the key rejects it: no such Resource
+      throw error;
+    }
+  });
+  const wanted = [...new Set(canonical.filter((id): id is ResourceId => id !== undefined))];
+  if (server.authorize !== undefined) {
+    const done = (ctx.authorizedReads ??= new Set());
+    for (const id of wanted) {
+      const entry = JSON.stringify([collection, id]);
+      if (done.has(entry)) continue;
+      if (!(await server.authorize({ operation: "get", collection, id, ...(ctx.request.meta !== undefined ? { meta: ctx.request.meta } : {}) }))) {
+        throw new CrudError("ACCESS_DENIED", `the Client is not allowed to read the Resource ${id} of ${collection}`);
+      }
+      done.add(entry);
+    }
+  }
+  const found = new Map<ResourceId, Resource>();
+  if (wanted.length > 0) {
+    const result = expectKind(await read(ctx, { kind: "findByIds", collection, key: info.key, ids: wanted, projection: null }), "findByIds");
+    for (const resource of result.resources) {
+      const id = idOf(resource, info.key, options);
+      if (id !== undefined) found.set(canonicalId(id, info.key, options), resource);
+    }
+  }
+  return canonical.map((id) => (id === undefined ? null : (found.get(id) ?? null)));
+}
 
 /** Runs the `precondition` hooks on the current state of a Resource the write targets (D116). */
 export async function precondition(ctx: OpContext, current: Resource | null): Promise<void> {

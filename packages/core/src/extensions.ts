@@ -26,6 +26,14 @@ export interface HookCtx {
    * declared `nativeTypes` in their plain JSON form (D128). Pure; the Resource given is not changed.
    */
   stored(resource: Resource): Resource;
+  /**
+   * The Resources of a Collection of the data provider with the given Resource IDs, in the order asked: `null` for each
+   * one that does not exist or whose ID the Collection's key rejects, and `null` for the whole call when the Collection
+   * does not exist, is not a Slug or is claimed by an extension (D129). It reads with the operation's I/O (the
+   * transaction, inside a write scope), and each distinct Resource is authorized as a `get` of the Client: a refusal
+   * fails the operation with ACCESS_DENIED.
+   */
+  read(collection: string, ids: readonly ResourceId[]): Promise<(Resource | null)[] | null>;
 }
 
 /**
@@ -83,8 +91,20 @@ export interface Extension {
    * PARAM_EXPECT_MATCH. Throwing a CrudError fails the operation without writing (Metadata META_DOC_CONDITIONAL).
    */
   precondition?(input: PreconditionInput, ctx: HookCtx): void | Promise<void>;
-  /** Called on the Resources read by `get` and `list`, after the provider's projection push-down and before the core's own projection (D74). */
-  afterRead?(input: { readonly collection: string; readonly resources: Resource[] }, ctx: HookCtx): Resource[] | Promise<Resource[]>;
+  /**
+   * Called on the Resources read by `get` and `list`, after the provider's projection push-down and before the core's
+   * own projection (D74), with the operation and the extension's Parameters (D129).
+   */
+  afterRead?(input: AfterReadInput, ctx: HookCtx): Resource[] | Promise<Resource[]>;
+}
+
+/** What `afterRead` receives (D129). */
+export interface AfterReadInput {
+  readonly operation: OperationName;
+  readonly collection: string;
+  readonly resources: Resource[];
+  /** The extension's own Parameters the request sent. */
+  readonly params: ExtensionParams;
 }
 
 /** What `beforeWrite` receives (D116). */
@@ -205,11 +225,15 @@ export class ExtensionRegistry {
     }
   }
 
-  /** Runs every `afterRead` hook in the order of the extensions. */
-  async afterRead(collection: string, resources: Resource[], ctx: HookCtx): Promise<Resource[]> {
-    let current = resources;
+  /** Runs every `afterRead` hook in the order of the extensions; each hook gets its own Parameters (D129). */
+  async afterRead(
+    input: Omit<AfterReadInput, "params"> & { readonly params?: Readonly<Record<string, unknown>> },
+    ctx: HookCtx,
+  ): Promise<Resource[]> {
+    const { params = {}, ...rest } = input;
+    let current = input.resources;
     for (const extension of this.list) {
-      if (extension.afterRead !== undefined) current = await extension.afterRead({ collection, resources: current }, ctx);
+      if (extension.afterRead !== undefined) current = await extension.afterRead({ ...rest, resources: current, params: paramsOf(extension, params) }, ctx);
     }
     return current;
   }
