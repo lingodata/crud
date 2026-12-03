@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "spec": "@crud-api/metadata",
+  "specVersion": "0.1.0",
+  "title": "Metadata: content hash (section 1.2, META_DOC_HASH)",
+  "cases": [
+    {"name":"META_DOC_HASH: the example of the specification","rule":"META_DOC_HASH","op":"metaHash","input":{"resource":{"type":"object","value":{"_id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90","name":"Ana","total":10}}},"expect":"5fWJ6A"},
+    {"name":"META_DOC_HASH: member order does not change the hash (canonical form)","rule":"META_DOC_HASH","op":"metaHash","input":{"resource":{"type":"object","value":{"total":10,"name":"Ana"}}},"expect":"5fWJ6A"},
+    {"name":"META_DOC_HASH: _id and _meta are left out","rule":"META_DOC_HASH","op":"metaHash","input":{"resource":{"type":"object","value":{"_id":"x","name":"Ana","total":10,"_meta":{"type":"object","value":{"version":7,"hash":"AAAAAA"}}}}},"expect":"5fWJ6A"},
+    {"name":"META_DOC_HASH: a Resource with only _id hashes the empty object","rule":"META_DOC_HASH","op":"metaHash","input":{"resource":{"type":"object","value":{"_id":"x"}}},"expect":"o6a_Qw"},
+    {"name":"META_DOC_HASH: typed values hash in their ECSON form","rule":"META_DOC_HASH","op":"metaHash","input":{"resource":{"type":"object","value":{"at":{"type":"date","value":"2026-11-01T10:00:00.000Z"}}}},"expect":"19i2lg"},
+    {"name":"META_DOC_HASH: nested objects and arrays, non-ASCII text","rule":"META_DOC_HASH","op":"metaHash","input":{"resource":{"type":"object","value":{"name":"José","tags":["a","b"],"address":{"type":"object","value":{"city":"São Paulo","zip":"01000"}}}}},"expect":"0vg_vA"}
+  ]
+}

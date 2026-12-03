@@ -98,22 +98,34 @@ function namedCodec(name: unknown): Codec {
  */
 const EXTENSION_FACTORIES: Readonly<Record<string, () => Extension>> = Object.freeze({ metadata: () => metadata() });
 
-/** The extension names a case enables, checked (D124). */
-export function caseExtensionNames(testCase: Pick<VectorCase, "options">): string[] {
+/**
+ * The extensions a case enables (D124): a name is built by the kit (an unknown name is a bug of the case); an object is
+ * a declaration without hooks (`{ name, spec, versions }`), passed to the server as it is, so that a case can declare
+ * a specification the Server implements without running its behaviour.
+ */
+export function caseExtensionList(testCase: Pick<VectorCase, "options">): (string | Extension)[] {
   const server = testCase.options?.server;
-  const names = isRecord(server) ? server.extensions : undefined;
-  if (names === undefined) return [];
-  if (!Array.isArray(names) || !names.every((n) => typeof n === "string")) throw new Error("options.server.extensions must be a list of extension names");
-  for (const name of names) if (!Object.hasOwn(EXTENSION_FACTORIES, name)) throw new Error(`options.server.extensions: unknown extension ${JSON.stringify(name)}`);
-  return [...names];
+  const items = isRecord(server) ? server.extensions : undefined;
+  if (items === undefined) return [];
+  if (!Array.isArray(items) || !items.every((n) => typeof n === "string" || isRecord(n))) {
+    throw new Error("options.server.extensions must be a list of extension names or declarations");
+  }
+  for (const item of items) {
+    if (typeof item === "string" && !Object.hasOwn(EXTENSION_FACTORIES, item)) throw new Error(`options.server.extensions: unknown extension ${JSON.stringify(item)}`);
+  }
+  return items as (string | Extension)[];
 }
 
 /** The extensions of the case's server: those of the kit's options, then the case's own not enabled already (D124). */
 function caseExtensions(testCase: VectorCase, given: readonly Extension[] | undefined): Extension[] | undefined {
-  const names = caseExtensionNames(testCase);
-  if (names.length === 0) return given === undefined ? undefined : [...given];
+  const items = caseExtensionList(testCase);
+  if (items.length === 0) return given === undefined ? undefined : [...given];
   const list = [...(given ?? [])];
-  for (const name of names) if (!list.some((e) => e.name === name)) list.push((EXTENSION_FACTORIES[name] as () => Extension)());
+  for (const item of items) {
+    const name = typeof item === "string" ? item : item.name;
+    if (list.some((e) => e.name === name)) continue;
+    list.push(typeof item === "string" ? (EXTENSION_FACTORIES[item] as () => Extension)() : item);
+  }
   return list;
 }
 
