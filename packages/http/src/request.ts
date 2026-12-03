@@ -8,7 +8,7 @@ import { EcsonError, parsePlain } from "@ecson/core";
 import type { JsonValue } from "@ecson/core";
 import { parseQueryString, UnQueryError } from "@unquery/core";
 import type { Filter } from "@unquery/core";
-import { correlationIdOf, decodeSpecs, ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, encodeSpecs, JSON_PATCH_TYPE, MERGE_PATCH_TYPE, parseAccept, parsePrefer } from "./headers.ts";
+import { correlationIdOf, decodeSpecs, ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, encodeSpecs, JSON_PATCH_TYPE, MERGE_PATCH_TYPE, parseAccept, parseEntityTags, parsePrefer } from "./headers.ts";
 import { problemResponse } from "./problem.ts";
 import { routeOf } from "./route.ts";
 import type { Route } from "./route.ts";
@@ -34,7 +34,18 @@ export interface HttpOptions {
  * 405 from routing, 400, 415). `error` is the failure the response describes (its `rule` is never sent, D95).
  */
 export type HttpRequestMapping =
-  | { kind: "operation"; operation: OperationRequest; route: Route; url: URL }
+  | {
+      kind: "operation";
+      operation: OperationRequest;
+      route: Route;
+      url: URL;
+      /**
+       * `If-None-Match` of `GET` or `HEAD` on `/:collection/:id` when the Server supports the Metadata extension
+       * (HTTP_META_IF_NONE_MATCH): `"*"`, or the opaque values of the listed entity tags, weak or strong, since the
+       * comparison is weak. Absent without the field, without Metadata, or when the field is malformed (ignored).
+       */
+      ifNoneMatch?: "*" | readonly string[];
+    }
   | { kind: "response"; response: Response; error: CrudError };
 
 /** What the HTTP specification registers on a Server (WARN_EXTENSION_CODES): the `CONDITION_IGNORED` Warning code. */
@@ -164,7 +175,7 @@ function readQueryString(server: CrudServer, search: URLSearchParams, operation:
 // ---------------------------------------------------------------------------------------------------------------------
 // Header fields (HTTP section 4)
 
-function readHeaders(headers: Headers, operation: OperationName, params: Params): Meta {
+function readHeaders(headers: Headers, operation: OperationName, params: Params, metadata: boolean): Meta {
   const meta: Meta = {};
   // HTTP_ACCEPT_WEIGHT; no field means nothing declared (HTTP_ACCEPT_ECSON_DEFAULT, META_RES_FALLBACK).
   const accept = parseAccept(headers.get("accept"));
@@ -194,9 +205,42 @@ function readHeaders(headers: Headers, operation: OperationName, params: Params)
     if (number === undefined) throw failure(400, "INVALID_INPUT", "Expect-Match must be a decimal integer", "HTTP_EXPECT_MATCH");
     params.expectMatch = number;
   }
-  // HTTP_DENY_UPSERT: `If-Match: *` on `PUT /:collection/:id`. Entity tags are Metadata (HTTP_META_IF_MATCH, deferred).
-  if (operation === "replaceById" && headers.get("if-match") === "*") params.denyUpsert = true;
+  readIfMatch(headers.get("if-match"), operation, params, metadata);
   return meta;
+}
+
+/** The writes `If-Match` applies to: `PATCH`, `PUT` and `DELETE` on `/:collection/:id` and `/:collection`. */
+const CONDITIONAL_WRITES: ReadonlySet<OperationName> = new Set(["patchById", "patchByQuery", "replaceById", "replaceByQuery", "deleteById", "deleteByQuery"]);
+
+/**
+ * `If-Match` (D125). `*` exactly is HTTP_DENY_UPSERT on `PUT /:collection/:id` and ignored elsewhere. With the Metadata
+ * extension, entity tags on the conditional writes are the expected hashes (HTTP_META_IF_MATCH, META_DOC_CONDITIONAL):
+ * the opaque values of the strong tags, always a list, since `If-Match` uses the strong comparison (RFC 9110 section
+ * 13.1.1) and a weak tag never matches; a list of weak tags only is `[]`, which never matches either, and a missing
+ * Resource fails too (HTTP_IF_MATCH_MISSING, checked by the extension). A malformed field is 400. Without Metadata,
+ * entity tags are ignored (HTTP_EXTENSION_SECTIONS).
+ */
+function readIfMatch(field: string | null, operation: OperationName, params: Params, metadata: boolean): void {
+  if (field === null) return;
+  if (!metadata || !CONDITIONAL_WRITES.has(operation)) {
+    if (operation === "replaceById" && field === "*") params.denyUpsert = true;
+    return;
+  }
+  const tags = parseEntityTags(field);
+  if (tags === undefined) throw failure(400, "INVALID_INPUT", "If-Match must be * or a list of entity tags", "HTTP_META_IF_MATCH");
+  if (tags === "*") {
+    if (operation === "replaceById") params.denyUpsert = true;
+    return;
+  }
+  params.ifMatch = tags.filter((tag) => !tag.weak).map((tag) => tag.opaque);
+}
+
+/** `If-None-Match` of a `get` by ID with the Metadata extension (HTTP_META_IF_NONE_MATCH); a malformed field is ignored (RFC 9110 section 13.1.2). */
+function readIfNoneMatch(field: string | null): "*" | string[] | undefined {
+  if (field === null) return undefined;
+  const tags = parseEntityTags(field);
+  if (tags === undefined || tags === "*") return tags;
+  return tags.map((tag) => tag.opaque);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -391,7 +435,10 @@ export async function toOperationRequest(server: CrudServer, request: Request, o
     if (route.id !== undefined) op.id = route.id;
     const warnings: Warning[] = [];
     const { filter, params } = readQueryString(server, url.searchParams, name, warnings);
-    const meta = readHeaders(request.headers, name, params);
+    // D125: the header fields of HTTP section 4.6 are read only when the Server supports the Metadata extension.
+    const metadata = server.description.extensions.includes("metadata");
+    const meta = readHeaders(request.headers, name, params, metadata);
+    const ifNoneMatch = metadata && name === "get" ? readIfNoneMatch(request.headers.get("if-none-match")) : undefined;
 
     if (SEARCHES.has(name) && request.method !== "QUERY") {
       // HTTP_BYQUERY_FILTER_REQUIRED: every Resource needs the explicit empty filter `@q={}`.
@@ -405,7 +452,7 @@ export async function toOperationRequest(server: CrudServer, request: Request, o
     if (Object.keys(params).length > 0) op.params = params;
     if (Object.keys(meta).length > 0) op.meta = meta;
     if (warnings.length > 0) op.warnings = warnings;
-    return { kind: "operation", operation: op, route, url };
+    return { kind: "operation", operation: op, route, url, ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }) };
   } catch (error) {
     if (error instanceof Failure) return { kind: "response", response: earlyResponse(server, request, error), error: error.error };
     throw error;

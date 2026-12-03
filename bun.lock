@@ -48,6 +48,7 @@
       },
       "devDependencies": {
         "@crud-api/memory": "workspace:^",
+        "@crud-api/metadata": "workspace:^",
       },
       "peerDependencies": {
         "@ecson/core": "^0.2.0",

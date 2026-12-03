@@ -6,9 +6,12 @@ import {
   decodeWarnings,
   encodeSpecs,
   encodeWarnings,
+  formatEntityTag,
   formatLinks,
   formatPreferenceApplied,
+  isEntityTagText,
   parseAccept,
+  parseEntityTags,
   parseLinks,
   parsePrefer,
   representationWeights,
@@ -368,11 +371,48 @@ describe("formatLinks and parseLinks (RFC 8288, HTTP_PAGINATION_LINKS)", () => {
   });
 });
 
+describe("entity tags (HTTP section 4.6, D125)", () => {
+  test("* and lists of strong and weak tags, with optional whitespace and empty elements (RFC 9110 sections 5.6.1, 8.8.3)", () => {
+    assert.equal(parseEntityTags("*"), "*");
+    assert.deepEqual(parseEntityTags('"5fWJ6A"'), [{ opaque: "5fWJ6A", weak: false }]);
+    assert.deepEqual(parseEntityTags('W/"a" ,\t"b",, "", '), [
+      { opaque: "a", weak: true },
+      { opaque: "b", weak: false },
+      { opaque: "", weak: false },
+    ]);
+    // a comma is an etagc character, so it does not split inside the quotes
+    assert.deepEqual(parseEntityTags('"a,b", "c"'), [
+      { opaque: "a,b", weak: false },
+      { opaque: "c", weak: false },
+    ]);
+    // obs-text is read (a Headers value is a ByteString)
+    assert.deepEqual(parseEntityTags('"\u00e9"'), [{ opaque: "\u00e9", weak: false }]);
+    // the list rule allows an empty list
+    assert.deepEqual(parseEntityTags(""), []);
+    assert.deepEqual(parseEntityTags(" , "), []);
+  });
+  test("malformed fields are undefined", () => {
+    for (const text of ["abc", '"a" "b"', '"a', 'w/"a"', 'W/ "a"', '*, "a"', '"a", *', "**", '"a b"', '"a\tb"', '"a"x', 'W/a', '"\u0100"']) {
+      assert.equal(parseEntityTags(text), undefined, text);
+    }
+  });
+  test("what can be written: etagc without obs-text", () => {
+    assert.ok(isEntityTagText("5fWJ6A"));
+    assert.ok(isEntityTagText("-_~!#,"));
+    assert.ok(isEntityTagText(""));
+    for (const text of ['a"b', "a b", "\u00e9", "a\nb", "\u007f"]) assert.equal(isEntityTagText(text), false, text);
+    assert.equal(formatEntityTag("5fWJ6A"), '"5fWJ6A"');
+  });
+});
+
 describe("package entry points", () => {
   test("@crud-api/http re-exports the headers API and declares its conformance", () => {
     assert.equal(root.parseAccept, parseAccept);
     assert.equal(root.encodeWarnings, encodeWarnings);
     assert.equal(root.correlationIdOf, correlationIdOf);
+    assert.equal(root.parseEntityTags, parseEntityTags);
+    assert.equal(root.formatEntityTag, formatEntityTag);
+    assert.equal(root.isEntityTagText, isEntityTagText);
     assert.deepEqual(root.conformance, { spec: "@crud-api/http", version: "0.2.0", base: "0.2.0", protocol: "@crud-api/http" });
   });
 });

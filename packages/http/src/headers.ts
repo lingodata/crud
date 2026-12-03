@@ -403,3 +403,66 @@ export function parseLinks(text: string | null): Record<string, string> {
   }
   return links;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Entity tags (HTTP section 4.6, Metadata extension)
+
+/** An entity tag (RFC 9110 section 8.8.3): its opaque value, without the quotes, and whether it is weak (`W/`). */
+export interface EntityTag {
+  opaque: string;
+  weak: boolean;
+}
+
+// RFC 9110 section 8.8.3: etagc = %x21 / %x23-7E / obs-text. A Headers value is a ByteString, so obs-text (%x80-FF)
+// arrives as the code points U+0080 to U+00FF.
+const ETAGC = /^[\x21\x23-\x7e\x80-\xff]$/;
+// What this package writes: etagc without obs-text, which a String of a Structured Field or a URL cannot carry either.
+const ETAG_TEXT = /^[\x21\x23-\x7e]*$/;
+const OWS = /[ \t]/;
+
+/** True when `opaque` can be sent between the quotes of an entity tag: `%x21 / %x23-7E` (no obs-text, no `"`). */
+export function isEntityTagText(opaque: string): boolean {
+  return ETAG_TEXT.test(opaque);
+}
+
+/** The strong entity tag of an opaque value (`"opaque"`), which must pass `isEntityTagText`. */
+export function formatEntityTag(opaque: string): string {
+  return `"${opaque}"`;
+}
+
+/**
+ * An `If-Match` or `If-None-Match` field (RFC 9110 sections 13.1.1, 13.1.2): `"*"` for the field `*`, else the list of
+ * entity tags (`#entity-tag`: comma-separated, optional whitespace, empty elements allowed by the list rule of RFC 9110
+ * section 5.6.1, so a field of only commas and spaces is an empty list). Undefined when the field is malformed: an
+ * element that is not `"..."` or `W/"..."` (the `W/` is case-sensitive), a character outside etagc, a missing comma,
+ * or `*` together with entity tags.
+ */
+export function parseEntityTags(text: string): "*" | EntityTag[] | undefined {
+  if (text.trim() === "*") return "*";
+  const tags: EntityTag[] = [];
+  let i = 0;
+  const skipOws = (): void => {
+    while (i < text.length && OWS.test(text[i] as string)) i += 1;
+  };
+  while (i < text.length) {
+    skipOws();
+    if (i >= text.length) break;
+    if (text[i] === ",") {
+      i += 1; // an empty list element
+      continue;
+    }
+    const weak = text.startsWith("W/", i);
+    if (weak) i += 2;
+    if (text[i] !== '"') return undefined;
+    const end = text.indexOf('"', i + 1);
+    if (end < 0) return undefined;
+    const opaque = text.slice(i + 1, end);
+    for (const char of opaque) if (!ETAGC.test(char)) return undefined;
+    tags.push({ opaque, weak });
+    i = end + 1;
+    skipOws();
+    if (i < text.length && text[i] !== ",") return undefined;
+    i += 1;
+  }
+  return tags;
+}

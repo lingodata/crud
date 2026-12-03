@@ -4,7 +4,7 @@
 import { CrudError } from "@crud-api/core";
 import type { CrudServer, OperationName, OperationResult, ResultMeta, Warning } from "@crud-api/core";
 import { serializeList, Token } from "structured-headers";
-import { encodeSpecs, encodeWarnings, formatLinks, formatPreferenceApplied } from "./headers.ts";
+import { encodeSpecs, encodeWarnings, formatEntityTag, formatLinks, formatPreferenceApplied, isEntityTagText } from "./headers.ts";
 import { problemResponse } from "./problem.ts";
 import { HTTP_PROTOCOL } from "./request.ts";
 import type { HttpOptions, HttpRequestMapping } from "./request.ts";
@@ -25,6 +25,7 @@ const PARAMETER_NAMES: Readonly<Record<string, string>> = {
   limit: "@limit",
   expectMatch: "Expect-Match", // HTTP_EXPECT_MATCH
   denyUpsert: "If-Match", // HTTP_DENY_UPSERT
+  ifMatch: "If-Match", // HTTP_META_IF_MATCH (D125)
 };
 
 /**
@@ -195,6 +196,56 @@ function paginationLinks(mapped: Mapped, meta: ResultMeta): string | null {
   return formatLinks(links);
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Metadata mirrors (HTTP section 4.6, D125)
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+interface Mirrors {
+  /** `_meta.hash` when it can be the opaque value of an entity tag. */
+  hash?: string;
+  /** IMF-fixdate of the `updated` event, or of `created` before any update. */
+  lastModified?: string;
+}
+
+/** An IMF-fixdate (RFC 9110 section 5.6.7) of a valid Date whose year has four digits; undefined otherwise. */
+function imfFixdate(value: unknown): string | undefined {
+  if (!(value instanceof Date)) return undefined;
+  const year = value.getUTCFullYear();
+  if (Number.isNaN(value.getTime()) || year < 0 || year > 9999) return undefined;
+  return value.toUTCString(); // ECMAScript: "Www, DD Mmm YYYY HH:mm:ss GMT"
+}
+
+/**
+ * What `ETag` and `Last-Modified` mirror of the stored `_meta` (`meta.reserved`) of the one Resource of the operation
+ * (HTTP_META_ETAG, META_PROTOCOL_MIRROR). The timestamp is the `updated` event's when that event exists, else the
+ * `created` event's; a value that is missing or invalid sends no field.
+ */
+function mirrorsOf(meta: ResultMeta): Mirrors {
+  const reserved = meta.reserved?._meta;
+  if (!isRecord(reserved)) return {};
+  const mirrors: Mirrors = {};
+  if (typeof reserved.hash === "string" && isEntityTagText(reserved.hash)) mirrors.hash = reserved.hash;
+  const events = reserved.events;
+  if (isRecord(events)) {
+    const event = isRecord(events.updated) ? events.updated : events.created;
+    const lastModified = isRecord(event) ? imfFixdate(event.timestamp) : undefined;
+    if (lastModified !== undefined) mirrors.lastModified = lastModified;
+  }
+  return mirrors;
+}
+
+function setMirrors(headers: Headers, mirrors: Mirrors): void {
+  if (mirrors.hash !== undefined) headers.set("ETag", formatEntityTag(mirrors.hash)); // HTTP_META_ETAG: strong
+  if (mirrors.lastModified !== undefined) headers.set("Last-Modified", mirrors.lastModified);
+}
+
+/** HTTP_META_IF_NONE_MATCH: `*` matches the Resource the `get` found; entity tags match the hash by weak comparison. */
+function notModified(ifNoneMatch: "*" | readonly string[], mirrors: Mirrors): boolean {
+  if (ifNoneMatch === "*") return true;
+  return mirrors.hash !== undefined && ifNoneMatch.includes(mirrors.hash);
+}
+
 /**
  * Maps the result of the operation `mapping` asked for to the HTTP response (HTTP sections 2.6, 4 and 5). A mapping
  * that is already a response (an early protocol failure) is returned as it is. Pure: reads nothing but its arguments.
@@ -207,6 +258,19 @@ export function toResponse(server: CrudServer, mapping: HttpRequestMapping, resu
   const { resources, meta } = result;
   const headers = commonHeaders(server, mapping, meta, options, meta.warnings);
   const status = successStatus(name, resources, meta);
+  const single = SINGLE_WRITES.has(name) || (name === "create" && !Array.isArray(mapping.operation.resources));
+
+  // HTTP_META_ETAG, META_PROTOCOL_MIRROR: only when the Server supports the Metadata extension (D125).
+  if (server.description.extensions.includes("metadata") && (name === "get" || single)) {
+    const mirrors = mirrorsOf(meta);
+    setMirrors(headers, mirrors);
+    // HTTP_META_IF_NONE_MATCH: 304 without content, with the fields a 200 would send that describe the Resource
+    // (RFC 9110 section 15.4.5) and those of every operation response (CRUD-Specs, Correlation-ID, Warning).
+    if (name === "get" && mapping.ifNoneMatch !== undefined && notModified(mapping.ifNoneMatch, mirrors)) {
+      headers.set("Vary", "Accept"); // HTTP_VARY_ACCEPT: the 200 would carry it
+      return new Response(null, { status: 304, headers });
+    }
+  }
 
   // HTTP_PREFERENCE_APPLIED: the preferences the request sent and the operation applied (`return` only on writes).
   const applied: { return?: string; handling?: string } = {};
@@ -218,7 +282,6 @@ export function toResponse(server: CrudServer, mapping: HttpRequestMapping, resu
 
   // HTTP_LOCATION: the written Resource's URL, in Content-Location when the body carries it, else Location; a 201
   // always sends Location, as RFC 9110 section 15.3.2 expects of the created Resource (HTTP_CLONE; S35, D98).
-  const single = SINGLE_WRITES.has(name) || (name === "create" && !Array.isArray(mapping.operation.resources));
   const id = meta.ids?.[0];
   if (single && typeof id === "string") {
     const location = resourceUrl(mapping, id, options);
