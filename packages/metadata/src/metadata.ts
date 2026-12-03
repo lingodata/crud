@@ -75,7 +75,7 @@ class MetaWrite {
   /** What the Client's `_meta` is compared with to know what it sent (D118). */
   readonly #baseline: Meta;
   /** A patch result: a member missing from it was removed by the Client (D118). */
-  readonly #removals: boolean;
+  #removals: boolean;
   /** Type errors come from a patch (INVALID_PATCH) or from a Resource (INVALID_INPUT). */
   readonly #code: "INVALID_INPUT" | "INVALID_PATCH";
 
@@ -111,10 +111,11 @@ class MetaWrite {
     const { next, previous, operation } = this.#input;
     const present = Object.hasOwn(next, "_meta");
     let input: Meta = {};
-    if (present) {
-      if (isPlainObject(next._meta)) input = next._meta;
-      else if (!this.#same(next._meta, previous?._meta ?? this.#input.source?.resource._meta)) this.#ignore([]);
-    }
+    // A `_meta` that is not an object is ignored as a whole: nothing in it was sent, nothing removed (D118).
+    if (present && !isPlainObject(next._meta)) {
+      if (!this.#same(next._meta, previous?._meta ?? this.#input.source?.resource._meta)) this.#ignore([]);
+      this.#removals = false;
+    } else if (present) input = next._meta as Meta;
     const { _meta: _, ...rest } = next;
     const resource: Resource = rest;
     const old = storedMeta(previous);

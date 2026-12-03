@@ -190,6 +190,14 @@ describe("writes on existing Resources (META_DOC_VERSION, META_EVENT_UPDATED, D1
     assert.equal(meta(r).status, undefined);
     assert.equal(meta(r).version, 4);
   });
+  test("a patch replacing _meta with a non-object is ignored as a whole", async () => {
+    const s = await created();
+    const { resource, meta: m } = one(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: merge({ name: "Bia", _meta: 7 }) }));
+    assert.deepEqual(ignored(m), ["_meta"]);
+    assert.equal(meta(resource).status, "draft");
+    assert.equal(meta(resource).version, 2);
+    assert.ok(meta(resource).events.created);
+  });
   test("wrong types from a patch fail with INVALID_PATCH", async () => {
     const s = await created();
     failed(await s.exec({ operation: "patchById", collection: "items", id: "a", patch: merge({ _meta: { status: 1 } }) }), "INVALID_PATCH", "META_STATUS");
