@@ -26,6 +26,7 @@ await mcp.callTool("crud.list", { collection: "orders", query: { status: "paid" 
 - Annotations (MCP_TOOL_ANNOTATIONS): `readOnlyHint` on reads, `destructiveHint` and `idempotentHint` on `crud.replace` and `crud.delete`.
 - `collectionTools: ["orders"]` adds `orders.get` to `orders.delete`, without the `collection` argument (MCP_COLLECTION_TOOLS). A name must be a Slug other than `crud`.
 - Extension arguments appear only when the Server supports the extension: `expand` with Relationships, `ifMatch` with Metadata, `crud.listByView` with `view` and `viewParams` with Views.
+- With Metadata, `ifMatch` on `crud.patch`, `crud.replace` and `crud.delete` (and their Collection tool variants) is the expected `_meta.hash`, one string (MCP_ARGS_PRECONDITIONS). The write fails with `PRECONDITION_FAILED`, as a tool result with `isError: true`, and writes nothing when the hash differs or the Resource does not exist; with `query`, every matched Resource must match. A value that is not a string is `INVALID_INPUT` (MCP_ARGS_FORMATS). Without Metadata, `ifMatch` is ignored with `PARAM_IGNORED`. Results carry `_meta` with `version`, `hash` and `events` in `structuredContent`, and `META_IGNORED` Warnings in `dev.lingodata/crud.warnings`.
 
 ## Capabilities
 
@@ -91,7 +92,7 @@ The package implements all the Base rules of the MCP specification; 132 vectors 
 
 ## Limits
 
-- Only the Base Specification is mapped. Extension arguments are ignored with `PARAM_IGNORED`, `crud.listByView` fails with `UNSUPPORTED` and the request `_meta` key `.async` is ignored; the MCP mapping rules of the extensions (Metadata, Relationships, Schema, Views, Async) are deferred (D103).
+- Only the Base Specification and the Metadata mapping (`ifMatch`, D126) are mapped. Other extension arguments are ignored with `PARAM_IGNORED`, `crud.listByView` fails with `UNSUPPORTED` and the request `_meta` key `.async` is ignored; the MCP mapping rules of the other extensions (Relationships, Schema, Views, Async) are deferred (D103).
 - Only the modern era (`2026-07-28`) is served. A 2025 revision Client (`initialize`) is refused with `-32022`: that wire cannot carry the array `structuredContent` of `crud.list` (D105, D107).
 - Nesting depth (D108, closing the limit of D104): a Resource the Server could not encode back inside a list (deeper than 999 levels with the default ECSON `DEPTH_LIMIT` of 1000, typed values counted in their ECSON form) is refused by the core with `INVALID_INPUT` (`ecsonCode: "DEPTH_LIMIT"`) before anything is written, for `crud.create`, `crud.clone`, `crud.patch` and `crud.replace`; arguments are read with the codec's limit, and a `query` object deeper than 1000 levels is `INVALID_INPUT` too. A Server built with a codec whose `maxDepth` is below 1000 is still checked against 999 for plain Resources.
 - `structuredContent` of a Server without ECSON is plain JSON, which loses the precision of typed values (S41). The base example of an MCP error and the client side of the extension are open in the specification (S43, S44).

@@ -1,6 +1,7 @@
 import { createCrudServer, CrudError, UNQUERY_JSON, UNQUERY_SQL } from "@crud-api/core";
 import type { CrudServer, CrudServerOptions, Extension, OperationRequest, OperationResult } from "@crud-api/core";
 import { createMemoryProvider } from "@crud-api/memory";
+import { metadata, metaHash } from "@crud-api/metadata";
 import type { MemoryOptions } from "@crud-api/memory";
 import { createMcpTools, McpProtocolError } from "../src/index.ts";
 import type { CallToolResult, McpToolsOptions } from "../src/index.ts";
@@ -435,14 +436,29 @@ describe("unknown arguments and Custom Parameters (MCP_ARGS_CUSTOM)", () => {
     assert.deepEqual(warningsOf(result), [["PARAM_IGNORED", "colour"]]);
   });
 
-  test("extension arguments are ignored with PARAM_IGNORED even when declared: this adapter maps the Base only", async () => {
-    const { call } = setup({ extensions: [extension("relationships"), extension("metadata")] });
+  test("expand is ignored with PARAM_IGNORED even when declared: this adapter does not map Relationships", async () => {
+    const { call } = setup({ extensions: [extension("relationships")] });
     const read = await call("crud.get", { collection: "orders", id: "r1", expand: "customer" });
     ok(read);
     assert.deepEqual(warningsOf(read), [["PARAM_IGNORED", "expand"]]);
-    const write = await call("crud.delete", { collection: "orders", id: "r1", ifMatch: "abc" });
-    ok(write);
-    assert.deepEqual(warningsOf(write), [["PARAM_IGNORED", "ifMatch"]]);
+  });
+
+  test("ifMatch without Metadata is ignored with PARAM_IGNORED (FIELDS_RESERVED_UNSUPPORTED, D126)", async () => {
+    const { call, server } = setup();
+    assert.ok(!Object.hasOwn(server.description.specs, "metadata"));
+    for (const [name, args] of [
+      ["crud.patch", { collection: "orders", id: "r1", patch: [], ifMatch: "abc" }],
+      ["crud.replace", { collection: "orders", id: "r1", resource: { n: 9 }, ifMatch: "abc" }],
+      ["crud.delete", { collection: "orders", id: "r1", ifMatch: "abc" }],
+    ] as const) {
+      const write = await call(name, args);
+      ok(write);
+      assert.deepEqual(warningsOf(write), [["PARAM_IGNORED", "ifMatch"]], name);
+    }
+    // Not a string: still ignored, since the argument is not mapped at all.
+    const odd = await call("crud.delete", { collection: "orders", id: "r2", ifMatch: 5 });
+    ok(odd);
+    assert.deepEqual(warningsOf(odd), [["PARAM_IGNORED", "ifMatch"]]);
   });
 
   test("crud.listByView, listed by a Server with Views, fails with UNSUPPORTED", async () => {
@@ -636,5 +652,123 @@ describe("thrown values never escape callTool (MCP_ERROR_PROTOCOL, D104)", () =>
     const list = await call("crud.list", { collection: "orders" });
     assert.equal(list.isError, false);
     assert.equal((list.structuredContent as unknown[]).length, 4);
+  });
+});
+
+describe("Metadata: ifMatch (MCP_ARGS_PRECONDITIONS, MCP_ARGS_FORMATS, MCP_ERROR_TOOL_RESULT, D126)", () => {
+  const withMetadata = (options: Setup = {}) => setup({ ...options, extensions: [metadata()], server: { clock: () => Date.parse(AT), ...options.server } });
+  const stored = (server: CrudServer, id: string): Promise<Record<string, unknown>> =>
+    server.execute({ operation: "get", collection: "orders", id }).then((r) => {
+      assert.ok(r.ok);
+      return r.resources as Record<string, unknown>;
+    });
+  // The seeded Resources carry no `_meta` (version 0); their hash is the one of their content.
+  const hashOf = async (server: CrudServer, id: string): Promise<string> => metaHash(await stored(server, id));
+
+  test("ifMatch reaches the operation as params.ifMatch, a string", async () => {
+    const { call, seen, server } = withMetadata();
+    const hash = await hashOf(server, "r1");
+    ok(await call("crud.delete", { collection: "orders", id: "r1", ifMatch: hash }));
+    assert.equal(seen()?.params?.["ifMatch"], hash);
+    assert.deepEqual(warningsOf(await call("crud.get", { collection: "orders", id: "r2" })), []);
+  });
+
+  test("a matching ifMatch lets crud.patch, crud.replace and crud.delete write", async () => {
+    const { call, server } = withMetadata();
+    const patched = await call("crud.patch", { collection: "orders", id: "r1", patch: [{ op: "replace", path: "/n", value: 10 }], ifMatch: await hashOf(server, "r1") });
+    ok(patched);
+    assert.equal(patched._meta?.[K("modifiedCount")], 1);
+    assert.deepEqual(warningsOf(patched), []);
+    assert.equal((await stored(server, "r1")).n, 10);
+    const replaced = await call("crud.replace", { collection: "orders", id: "r2", resource: { n: 20 }, ifMatch: await hashOf(server, "r2") });
+    ok(replaced);
+    assert.equal(replaced._meta?.[K("upserted")], false);
+    assert.equal((await stored(server, "r2")).n, 20);
+    ok(await call("crud.delete", { collection: "orders", id: "r3", ifMatch: await hashOf(server, "r3") }));
+    assert.equal((await server.execute({ operation: "get", collection: "orders", id: "r3" })).ok, false);
+  });
+
+  test("a different hash is a PRECONDITION_FAILED tool result that wrote nothing, with the MCP_ERROR_META keys", async () => {
+    const { call, server } = withMetadata();
+    const before = await stored(server, "r1");
+    for (const [name, args] of [
+      ["crud.patch", { collection: "orders", id: "r1", patch: [{ op: "replace", path: "/n", value: 10 }], ifMatch: "AAAAAA" }],
+      ["crud.replace", { collection: "orders", id: "r1", resource: { n: 10 }, ifMatch: "AAAAAA" }],
+      ["crud.delete", { collection: "orders", id: "r1", ifMatch: "AAAAAA" }],
+    ] as const) {
+      const result = await call(name, args);
+      const problem = failed(result, "PRECONDITION_FAILED");
+      assert.ok(!("status" in problem), name);
+      assert.ok(!("rule" in problem), name);
+      assert.equal(result._meta?.[K("modifiedCount")], 0, name);
+      assert.ok(typeof (result._meta?.[K("specs")] as Record<string, string>).metadata === "string", name);
+    }
+    assert.deepEqual(await stored(server, "r1"), before);
+  });
+
+  test("ifMatch on a Resource that does not exist fails with PRECONDITION_FAILED, also with crud.delete and crud.replace (no upsert)", async () => {
+    const { call, server } = withMetadata();
+    failed(await call("crud.delete", { collection: "orders", id: "gone", ifMatch: "AAAAAA" }), "PRECONDITION_FAILED");
+    failed(await call("crud.replace", { collection: "orders", id: "gone", resource: { n: 1 }, ifMatch: "AAAAAA" }), "PRECONDITION_FAILED");
+    assert.equal((await server.execute({ operation: "get", collection: "orders", id: "gone" })).ok, false);
+    failed(await call("crud.delete", { collection: "orders", id: "gone" }), "NOT_FOUND");
+  });
+
+  test("crud.patch with query: every matched Resource must match", async () => {
+    const { call, server } = withMetadata();
+    const query = { status: "paid" };
+    const wrong = await call("crud.patch", { collection: "orders", query, patch: { type: "x" }, patchFormat: "merge-patch", ifMatch: await hashOf(server, "r1") });
+    failed(wrong, "PRECONDITION_FAILED");
+    assert.equal((await stored(server, "r1")).type, undefined);
+    assert.equal((await stored(server, "r3")).type, undefined);
+    // r2 is the only open order, so its hash matches the single Resource found.
+    const right = await call("crud.patch", { collection: "orders", query: { status: "open" }, patch: { type: "x" }, patchFormat: "merge-patch", ifMatch: await hashOf(server, "r2") });
+    ok(right);
+    assert.equal(right._meta?.[K("modifiedCount")], 1);
+    assert.equal((await stored(server, "r2")).type, "x");
+  });
+
+  test("an ifMatch that is not a string is INVALID_INPUT (MCP_ARGS_FORMATS) and writes nothing", async () => {
+    const { call, server } = withMetadata();
+    for (const ifMatch of [5, true, null, ["a"], { hash: "a" }]) {
+      const result = await call("crud.delete", { collection: "orders", id: "r1", ifMatch });
+      failed(result, "INVALID_INPUT");
+      assert.equal(result._meta?.[K("modifiedCount")], 0);
+    }
+    assert.equal((await server.execute({ operation: "get", collection: "orders", id: "r1" })).ok, true);
+    // undefined counts as not sent.
+    ok(await call("crud.delete", { collection: "orders", id: "r1", ifMatch: undefined }));
+  });
+
+  test("Collection tools map ifMatch too; tools that do not declare it still ignore it", async () => {
+    const { call, server } = withMetadata({ mcp: { collectionTools: ["orders"] } });
+    failed(await call("orders.delete", { id: "r1", ifMatch: "AAAAAA" }), "PRECONDITION_FAILED");
+    ok(await call("orders.delete", { id: "r1", ifMatch: await hashOf(server, "r1") }));
+    const read = await call("crud.get", { collection: "orders", id: "r2", ifMatch: "AAAAAA" });
+    ok(read);
+    assert.deepEqual(warningsOf(read), [["PARAM_IGNORED", "ifMatch"]]);
+  });
+
+  test("the hash of a created Resource is the one metaHash computes and ifMatch accepts it", async () => {
+    const { call } = withMetadata();
+    const created = ok(await call("crud.create", { collection: "orders", resources: { _id: "n1", name: "Ana", total: 10 } })) as Record<string, unknown>[];
+    const resourceMeta = created[0]?._meta as { version: number; hash: string; events: { created: { timestamp: unknown } } };
+    assert.equal(resourceMeta.version, 1);
+    assert.equal(resourceMeta.hash, metaHash({ name: "Ana", total: 10 }));
+    assert.deepEqual(resourceMeta.events.created.timestamp, { $date: AT });
+    ok(await call("crud.delete", { collection: "orders", id: "n1", ifMatch: resourceMeta.hash }));
+  });
+
+  test("META_IGNORED Warnings and upserted reach the result _meta", async () => {
+    const { call } = withMetadata();
+    const replaced = await call("crud.replace", { collection: "orders", id: "r1", resource: { n: 1, _meta: { version: 99 } } });
+    ok(replaced);
+    assert.deepEqual(
+      ((replaced._meta?.[K("warnings")] as { code: string; field?: string }[]) ?? []).map((w) => [w.code, w.field]),
+      [["META_IGNORED", "_meta.version"]],
+    );
+    const upserted = await call("crud.replace", { collection: "orders", id: "new", resource: { n: 1 } });
+    ok(upserted);
+    assert.equal(upserted._meta?.[K("upserted")], true);
   });
 });

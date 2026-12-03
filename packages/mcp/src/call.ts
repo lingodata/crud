@@ -145,7 +145,11 @@ function operationOf(name: string, suffix: string, hasId: boolean, hasQuery: boo
  */
 function toOperation(server: CrudServer, name: string, target: ToolTarget, args: Record<string, unknown>, warnings: Warning[]): OperationRequest {
   const base = BASE_ARGUMENTS[target.suffix] as readonly string[];
-  const known = target.collection === null ? ["collection", ...base] : base;
+  // D126: with Metadata the tool declares `ifMatch` (write tools only), and it is the extension Parameter of that name.
+  // Without Metadata it stays an unknown argument, ignored with PARAM_IGNORED (D103).
+  const ifMatch = target.declared.has("ifMatch") && Object.hasOwn(server.description.specs, "metadata");
+  const arguments_ = ifMatch ? [...base, "ifMatch"] : base;
+  const known = target.collection === null ? ["collection", ...arguments_] : arguments_;
   const customParams = server.description.customParams;
   const custom: Record<string, unknown> = {};
   let hasCustom = false;
@@ -156,8 +160,8 @@ function toOperation(server: CrudServer, name: string, target: ToolTarget, args:
       define(custom, key, value);
       hasCustom = true;
     } else {
-      // MCP_ARGS_CUSTOM (Base PARAM_CUSTOM_UNKNOWN). An extension argument the tool declares (`expand`, `ifMatch`)
-      // has no Base Parameter in the core, so it is ignored the same way (D103).
+      // MCP_ARGS_CUSTOM (Base PARAM_CUSTOM_UNKNOWN). An extension argument the tool declares and the Server does not map
+      // (`expand`; `ifMatch` is mapped with Metadata, D126) has no Base Parameter in the core, so it is ignored the same way (D103).
       const why = target.declared.has(key) ? `belongs to an extension this Server does not implement` : `is neither an argument of ${name} nor a Custom Parameter`;
       warnings.push({ code: "PARAM_IGNORED", message: `the argument ${key} ${why} and was ignored`, parameter: key });
     }
@@ -186,6 +190,12 @@ function toOperation(server: CrudServer, name: string, target: ToolTarget, args:
   if (has("denyUpsert")) {
     if (typeof args.denyUpsert !== "boolean") throw invalid("the argument denyUpsert must be a boolean", "MCP_ARGS_FORMATS");
     params.denyUpsert = args.denyUpsert;
+  }
+  // MCP_ARGS_PRECONDITIONS, MCP_ARGS_FORMATS: `ifMatch` (Metadata META_DOC_CONDITIONAL) is one expected `_meta.hash`, a
+  // string; the engine's Parameter also takes a list, which MCP does not send (D126).
+  if (has("ifMatch")) {
+    if (typeof args.ifMatch !== "string") throw invalid("the argument ifMatch must be a string (the expected _meta.hash)", "MCP_ARGS_FORMATS");
+    params.ifMatch = args.ifMatch;
   }
   if (hasCustom) params.custom = custom;
 
