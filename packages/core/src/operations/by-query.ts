@@ -75,7 +75,7 @@ async function byQuery(ctx: OpContext, change: Change): Promise<Resource[]> {
         } else {
           resource = setKey(cloneValue(change.replacement), key, ids[i] as ResourceId, withCodec(ctx)); // REPLACE_QUERY_EACH: keeps each ID
         }
-        resource = await ctx.server.extensions.beforeWrite({ params: ctx.params.extension, operation, collection: ctx.info.slug, previous: current, next: resource }, hookCtx(ctx));
+        resource = await ctx.server.extensions.beforeWrite({ params: ctx.params.extension, ...(change.kind === "patch" ? { patch: change.patch } : {}), operation, collection: ctx.info.slug, previous: current, next: resource }, hookCtx(ctx));
         next.push(resource);
       }
       units = next.map((resource, i) => unit(ctx, { kind: "replace", collection: ctx.info.slug, key, id: ids[i] as ResourceId, resource }, [ids[i]]));

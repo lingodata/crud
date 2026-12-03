@@ -1,7 +1,10 @@
-// REPR_NATIVE_STORAGE, REPR_DOWNGRADE: values are stored as host values; a value whose ECSON tag is not among the
-// declared native types is stored in its plain JSON form, and the Field is reported with TYPE_DOWNGRADED.
+// REPR_NATIVE_STORAGE, REPR_DOWNGRADE (design 6.6): values are stored as host values; a value whose ECSON tag is not
+// among the provider's declared native types is stored in its plain JSON form, and the Field is reported with
+// TYPE_DOWNGRADED. Moved from `@crud-api/memory` so that providers and extensions share one definition of the stored
+// form (D128): the Metadata hash describes the Resource as stored.
 
-import { cloneValue, isPlainObject, type Resource } from "@crud-api/core";
+import { cloneValue, isPlainObject } from "./patch.ts";
+import type { Resource } from "./types.ts";
 import { createCodec, isTypedValue, UnknownTag, type Codec } from "@ecson/core";
 import { formatPath } from "@unquery/core";
 

@@ -8,12 +8,14 @@ import {
   cloneValue,
   compareResources,
   CrudError,
+  downgrade,
   ID_KEY,
   idOf,
   isPlainObject,
   mapUnQueryError,
   setKey,
   sortArrayPathWarnings,
+  tagOf,
   type CollectionInfo,
   type Ctx,
   type ExecCtx,
@@ -33,7 +35,7 @@ import {
 } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
 import { createMatcher, evaluatorOperators, UnQueryError, type Filter, type Operator } from "@unquery/core";
-import { downgrade, tagOf } from "./downgrade.ts";
+
 
 /** A write primitive request, as passed to `failWrites`. */
 export type WriteRequest = Extract<PrimitiveRequest, { kind: "insert" | "replace" | "remove" }>;

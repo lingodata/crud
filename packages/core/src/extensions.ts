@@ -21,6 +21,11 @@ export interface HookCtx {
   readonly principal: unknown;
   /** The ECSON codec of the Server (design 6.4). */
   readonly codec: Codec;
+  /**
+   * The form the data provider stores the Resource in (REPR_DOWNGRADE): values whose ECSON tag is not among its
+   * declared `nativeTypes` in their plain JSON form (D128). Pure; the Resource given is not changed.
+   */
+  stored(resource: Resource): Resource;
 }
 
 /**
@@ -92,6 +97,8 @@ export interface BeforeWriteInput {
   readonly params: ExtensionParams;
   /** `clone`: the source Resource as stored, with its canonical Resource ID. */
   readonly source?: { readonly collection: string; readonly id: ResourceId; readonly resource: Resource };
+  /** `patchById`, `patchByQuery` and `clone` with a patch: the Client's patch, so hooks know what it touched (D128). */
+  readonly patch?: { readonly type: "json-patch"; readonly ops: unknown } | { readonly type: "merge-patch"; readonly doc: unknown };
 }
 
 /** What `precondition` receives (D116). */

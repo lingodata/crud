@@ -121,7 +121,7 @@ describe("extension registry", () => {
       { name: "a", spec: "a", versions: ["0.1.0"], beforeWrite: ({ next }) => ({ ...next, a: 1 }), afterRead: ({ resources }) => resources.map((r) => ({ ...r, ra: 1 })) },
       { name: "b", spec: "b", versions: ["0.1.0"], beforeWrite: async ({ next }) => ({ ...next, b: next.a }) },
     ]);
-    const ctx = { warn: () => {}, warnOnce: () => {}, clock: () => 0, principal: undefined, codec: createCodec() };
+    const ctx = { warn: () => {}, warnOnce: () => {}, stored: (r: never) => r, clock: () => 0, principal: undefined, codec: createCodec() };
     assert.deepEqual(await registry.beforeWrite({ operation: "create", collection: "x", previous: null, next: {} }, ctx), { a: 1, b: 1 });
     assert.deepEqual(await registry.afterRead("x", [{}], ctx), [{ ra: 1 }]);
   });

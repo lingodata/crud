@@ -173,7 +173,7 @@ export async function clone(ctx: OpContext, sourceId: ResourceId, patch: PatchIn
     } // D55: a composite key cannot be generated; the copy keeps the source's key and fails with CONFLICT below.
 
     const sourceInfo = { collection: ctx.info.slug, id: sourceCanonical, resource: source };
-    next = await ctx.server.extensions.beforeWrite({ params: ctx.params.extension, operation: "clone", collection: ctx.info.slug, previous: null, next, source: sourceInfo }, hookCtx(ctx));
+    next = await ctx.server.extensions.beforeWrite({ params: ctx.params.extension, ...(patch === undefined ? {} : { patch }), operation: "clone", collection: ctx.info.slug, previous: null, next, source: sourceInfo }, hookCtx(ctx));
     const id = idOf(next, key, withCodec(ctx));
     if (id !== undefined && (await readOne(ctx, id)) !== null) throw conflict(id); // RES_CONFLICT
     const units = [unit(ctx, { kind: "insert", collection: ctx.info.slug, key, resources: [next] }, [id])];

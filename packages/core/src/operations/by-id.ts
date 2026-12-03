@@ -61,7 +61,7 @@ export async function patchById(ctx: OpContext, id: ResourceId, patch: PatchInpu
     checkFieldNames(next, "INVALID_PATCH");
     assertNoStrayId(next, key, "INVALID_PATCH"); // FIELDS_RESERVED: a patch cannot give `_id` a meaning either
     next = dropReservedChanges(current, next, ctx.server.extensions.handledFields, warnOf(ctx)); // FIELDS_RESERVED_UNSUPPORTED
-    next = await ctx.server.extensions.beforeWrite({ params: ctx.params.extension, operation: "patchById", collection: ctx.info.slug, previous: current, next }, hookCtx(ctx));
+    next = await ctx.server.extensions.beforeWrite({ params: ctx.params.extension, patch, operation: "patchById", collection: ctx.info.slug, previous: current, next }, hookCtx(ctx));
     const target = idOf(current, key, withCodec(ctx)) ?? id;
     const outcomes = await write(ctx, [unit(ctx, { kind: "replace", collection: ctx.info.slug, key, id: target, resource: next }, [target])], mode);
     return stored(outcomes[0]?.result); // RES_RESOURCES_WRITTEN

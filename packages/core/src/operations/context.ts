@@ -3,6 +3,7 @@
 import type { Codec } from "@ecson/core";
 import type { Filter, Limits } from "@unquery/core";
 import { assertWritableDepth } from "../depth.ts";
+import { downgrade } from "../downgrade.ts";
 import { CrudError } from "../errors.ts";
 import type { ExtensionRegistry, HookCtx } from "../extensions.ts";
 import { idOf } from "../ids.ts";
@@ -109,6 +110,7 @@ export const hookCtx = (ctx: OpContext): HookCtx => ({
   clock: ctx.server.clock,
   principal: ctx.request.meta?.principal,
   codec: ctx.server.codec,
+  stored: (resource) => downgrade(resource, ctx.caps.nativeTypes, ctx.server.codec).resource, // D128
 });
 
 /** Runs the `precondition` hooks on the current state of a Resource the write targets (D116). */
