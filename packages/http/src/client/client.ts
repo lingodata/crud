@@ -4,7 +4,7 @@
 
 import { CrudError, createUuidV7, isUuidHex, isWarningMemberName } from "@crud-api/core";
 import type { ProblemDetails, Resource, ResourceId, Warning } from "@crud-api/core";
-import { correlationIdOf, decodeSpecs, decodeWarnings, ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, encodeSpecs, JSON_PATCH_TYPE, MERGE_PATCH_TYPE, parseLinks } from "../headers.ts";
+import { correlationIdOf, decodeSpecs, decodeWarnings, ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, encodeSpecs, formatEntityTag, isEntityTagText, JSON_PATCH_TYPE, MERGE_PATCH_TYPE, parseLinks } from "../headers.ts";
 import { createCodec } from "@ecson/core";
 import type { Codec } from "@ecson/core";
 
@@ -107,8 +107,18 @@ export interface ListOptions extends CallOptions, SearchQuery {
   cursor?: string;
 }
 
-export interface ReplaceByIdOptions extends CallOptions {
-  /** `If-Match: *`: fail `UPSERT_DENIED` rather than create (HTTP_DENY_UPSERT). */
+/** Options of the writes that take an expected hash: `patchById`, `patchByQuery`, `replaceByQuery`, `deleteById`, `deleteByQuery`. */
+export interface ConditionalOptions extends CallOptions {
+  /**
+   * `If-Match` with the expected `_meta.hash` (or several: any of them matches) as strong entity tags, for a Server
+   * with the Metadata extension: the write fails with `412` `PRECONDITION_FAILED`, writing nothing, when the Resource
+   * has another hash or does not exist (HTTP_META_IF_MATCH, HTTP_IF_MATCH_MISSING). An empty list never matches.
+   */
+  ifMatch?: string | string[];
+}
+
+export interface ReplaceByIdOptions extends ConditionalOptions {
+  /** `If-Match: *`: fail `UPSERT_DENIED` rather than create (HTTP_DENY_UPSERT). Cannot be combined with `ifMatch`. */
   denyUpsert?: boolean;
 }
 
@@ -117,12 +127,12 @@ export interface HttpClient {
   list<T = Resource>(collection: string, options?: ListOptions): Promise<ClientResult<T[] | null>>;
   create<T = Resource>(collection: string, resources: Resource | Resource[], options?: CallOptions): Promise<ClientResult<T[] | null>>;
   clone<T = Resource>(collection: string, id: ResourceId, patch?: ClientPatch, options?: CallOptions): Promise<ClientResult<T[] | null>>;
-  patchById<T = Resource>(collection: string, id: ResourceId, patch: ClientPatch, options?: CallOptions): Promise<ClientResult<T[] | null>>;
-  patchByQuery<T = Resource>(collection: string, query: SearchQuery, patch: ClientPatch, options?: CallOptions): Promise<ClientResult<T[] | null>>;
+  patchById<T = Resource>(collection: string, id: ResourceId, patch: ClientPatch, options?: ConditionalOptions): Promise<ClientResult<T[] | null>>;
+  patchByQuery<T = Resource>(collection: string, query: SearchQuery, patch: ClientPatch, options?: ConditionalOptions): Promise<ClientResult<T[] | null>>;
   replaceById<T = Resource>(collection: string, id: ResourceId, resource: Resource, options?: ReplaceByIdOptions): Promise<ClientResult<T[] | null>>;
-  replaceByQuery<T = Resource>(collection: string, query: SearchQuery, resource: Resource, options?: CallOptions): Promise<ClientResult<T[] | null>>;
-  deleteById<T = Resource>(collection: string, id: ResourceId, options?: CallOptions): Promise<ClientResult<T[] | null>>;
-  deleteByQuery<T = Resource>(collection: string, query: SearchQuery, options?: CallOptions): Promise<ClientResult<T[] | null>>;
+  replaceByQuery<T = Resource>(collection: string, query: SearchQuery, resource: Resource, options?: ConditionalOptions): Promise<ClientResult<T[] | null>>;
+  deleteById<T = Resource>(collection: string, id: ResourceId, options?: ConditionalOptions): Promise<ClientResult<T[] | null>>;
+  deleteByQuery<T = Resource>(collection: string, query: SearchQuery, options?: ConditionalOptions): Promise<ClientResult<T[] | null>>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -192,6 +202,20 @@ function handlingPreference(strict: StrictOption | undefined): string | undefine
 function expectMatchText(value: number): string {
   if (!Number.isSafeInteger(value) || value < 0) throw invalid(`expectMatch must be a non-negative safe integer, got ${String(value)}`, "HTTP_EXPECT_MATCH");
   return String(value);
+}
+
+/**
+ * The `If-Match` field of `ifMatch` (HTTP_META_IF_MATCH): strong entity tags joined with `, `. One field cannot be both
+ * `*` and entity tags, and an opaque value holding `"` or a character outside `%x21 / %x23-7E` (RFC 9110 etagc without
+ * obs-text) cannot be written: both are refused before sending. `[]` is sent as an empty field, which never matches.
+ */
+function ifMatchField(ifMatch: string | string[], denyUpsert: boolean | undefined): string {
+  if (denyUpsert === true) throw invalid("ifMatch and denyUpsert cannot be combined: If-Match is either * or a list of entity tags", "HTTP_META_IF_MATCH");
+  const values = typeof ifMatch === "string" ? [ifMatch] : ifMatch;
+  for (const value of values) {
+    if (typeof value !== "string" || !isEntityTagText(value)) throw invalid(`the expected hash ${JSON.stringify(value)} cannot be written as an entity tag`, "HTTP_META_IF_MATCH");
+  }
+  return values.map(formatEntityTag).join(", ");
 }
 
 function defaultCorrelationId(): () => string {
@@ -287,7 +311,7 @@ interface Call {
   collection: string;
   id?: ResourceId;
   clone?: boolean;
-  options: ListOptions & { denyUpsert?: boolean };
+  options: ListOptions & { denyUpsert?: boolean; ifMatch?: string | string[] };
   body?: Body;
   /** `replaceById` reads the status `201` as an upsert. */
   upsert?: boolean;
@@ -345,7 +369,8 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     if (handling !== undefined) prefer.push(handling);
     if (prefer.length > 0) headers.set("Prefer", prefer.join(", ")); // HTTP_PREFER
     if (opts.expectMatch !== undefined) headers.set("Expect-Match", expectMatchText(opts.expectMatch)); // HTTP_EXPECT_MATCH
-    if (opts.denyUpsert === true) headers.set("If-Match", "*"); // HTTP_DENY_UPSERT
+    if (opts.ifMatch !== undefined) headers.set("If-Match", ifMatchField(opts.ifMatch, opts.denyUpsert)); // HTTP_META_IF_MATCH
+    else if (opts.denyUpsert === true) headers.set("If-Match", "*"); // HTTP_DENY_UPSERT
     if (call.body !== undefined) headers.set("Content-Type", call.body.type);
 
     const request = new Request(url, { method: call.method, headers, ...(call.body === undefined ? {} : { body: call.body.text }) });
@@ -372,8 +397,8 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     return { ok: true, status: response.status, resources: decode(response, text) as T, meta };
   }
 
-  const by = (call: Omit<Call, "options">, opts: ListOptions & { denyUpsert?: boolean } = {}): Call => ({ ...call, options: opts });
-  const searching = (query: SearchQuery, opts: CallOptions = {}): ListOptions => ({
+  const by = (call: Omit<Call, "options">, opts: Call["options"] = {}): Call => ({ ...call, options: opts });
+  const searching = (query: SearchQuery, opts: ConditionalOptions = {}): Call["options"] => ({
     ...opts,
     ...(query.conditions === undefined ? {} : { conditions: query.conditions }),
     ...(query.q === undefined ? {} : { q: query.q }),

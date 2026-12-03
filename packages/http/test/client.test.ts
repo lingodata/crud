@@ -4,6 +4,7 @@ import type { CrudServer } from "@crud-api/core";
 import { createFetchHandler } from "../src/index.ts";
 import { decodeSpecs } from "../src/headers.ts";
 import { createMemoryProvider } from "@crud-api/memory";
+import { metadata, metaHash } from "@crud-api/metadata";
 import { createHttpClient } from "../src/client/client.ts";
 import * as root from "../src/client/index.ts";
 import { conformance } from "../src/conformance.ts";
@@ -217,6 +218,43 @@ describe("requests", () => {
     assert.equal(denied.error?.code, "UPSERT_DENIED");
     await client.replaceById("orders", "new", { n: 1 });
     assert.equal(sent[2]?.headers.get("if-match"), null);
+  });
+
+  test("ifMatch is If-Match with strong entity tags (HTTP_META_IF_MATCH, HTTP_IF_MATCH_MISSING)", async () => {
+    const provider = createMemoryProvider({ collections: { orders: {} } });
+    provider.testing.seed("orders", [{ _id: "a", name: "Ana", total: 10 }]);
+    const handle = createFetchHandler(createCrudServer({ provider, extensions: [metadata()] }));
+    const sent: Headers[] = [];
+    const client = createHttpClient({ baseUrl: BASE, fetch: (request) => (sent.push(request.headers), handle(request)) });
+    const hash = metaHash({ name: "Ana", total: 10 });
+    const mismatch = await client.patchById("orders", "a", { type: "merge-patch", doc: { total: 11 } }, { ifMatch: "other" });
+    assert.equal(sent[0]?.get("if-match"), '"other"');
+    assert.equal(mismatch.status, 412);
+    assert.equal(mismatch.error?.code, "PRECONDITION_FAILED");
+    const patched = await client.patchById("orders", "a", { type: "merge-patch", doc: { total: 11 } }, { ifMatch: ["old", hash] });
+    assert.equal(sent[1]?.get("if-match"), `"old", "${hash}"`);
+    assert.equal(patched.ok, true);
+    const next = metaHash({ name: "Ana", total: 11 });
+    assert.equal((await client.patchByQuery("orders", { conditions: { name: "Ana" } }, { type: "merge-patch", doc: { total: 12 } }, { ifMatch: next })).ok, true);
+    const third = metaHash({ name: "Ana", total: 12 });
+    assert.equal((await client.replaceByQuery("orders", { conditions: { name: "Ana" } }, { name: "Ana", total: 13 }, { ifMatch: [] })).status, 412);
+    assert.equal(sent[3]?.get("if-match"), "");
+    assert.equal((await client.replaceById("orders", "a", { name: "Ana", total: 13 }, { ifMatch: third })).ok, true);
+    const missing = await client.replaceById("orders", "z", { n: 1 }, { ifMatch: third });
+    assert.equal(missing.status, 412);
+    assert.equal(missing.error?.code, "PRECONDITION_FAILED");
+    assert.equal((await client.deleteByQuery("orders", { conditions: { name: "Ana" } }, { ifMatch: "other" })).status, 412);
+    assert.equal((await client.deleteById("orders", "a", { ifMatch: metaHash({ name: "Ana", total: 13 }) })).status, 204);
+  });
+
+  test("ifMatch with denyUpsert, or with a value that cannot be an entity tag, is refused before sending", async () => {
+    const { client, sent } = rig();
+    await assert.rejects(client.replaceById("orders", "r1", { n: 1 }, { ifMatch: "x", denyUpsert: true }), { code: "INVALID_INPUT", rule: "HTTP_META_IF_MATCH" });
+    for (const value of ['a"b', "a b", "\u00e9", "a\nb"]) {
+      await assert.rejects(client.deleteById("orders", "r1", { ifMatch: value }), { code: "INVALID_INPUT", rule: "HTTP_META_IF_MATCH" }, value);
+      await assert.rejects(client.deleteById("orders", "r1", { ifMatch: ["ok", value] }), { code: "INVALID_INPUT" }, value);
+    }
+    assert.equal(sent.length, 0);
   });
 
   test("a condition key starting with @ is refused before sending: it would be a control parameter (M2)", async () => {
