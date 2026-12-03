@@ -448,7 +448,7 @@ Format: rule, problem, interpretation adopted, proposal.
 
 - **Rule:** `REL_EXPAND`, Base `PARAM_PROJECTION`.
 - **Problem:** nothing says how the Expand Parameter and the Projection Parameter combine: whether a Projection path can reach into `data` (`author.name`), whether expanded Resources are projected, and what happens to a listed relationship the Projection leaves out.
-- **Interpretation:** the Projection applies to the outer Resource, after expansion; a reference is a value, so it is kept or dropped whole, and expanded Resources are not projected; a relationship the Projection leaves out is not expanded (D132).
+- **Interpretation:** the Projection applies to the outer Resource, after expansion; a reference is a value, so it is kept or dropped whole (a path into it, `author.name`, drops it), and expanded Resources are not projected; a relationship the Projection leaves out is neither expanded nor reported (D132).
 - **Proposal:** state the order and say whether Projection paths reach into `data`.
 - **Status:** open.
 

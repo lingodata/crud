@@ -27,7 +27,7 @@ function pushdown(ctx: OpContext): Projection | null {
 }
 
 async function finish(ctx: OpContext, resources: Resource[]): Promise<Resource[]> {
-  const read = await ctx.server.extensions.afterRead({ operation: ctx.operation, collection: ctx.info.slug, resources, params: ctx.params.extension }, hookCtx(ctx));
+  const read = await ctx.server.extensions.afterRead({ operation: ctx.operation, collection: ctx.info.slug, resources, params: ctx.params.extension, projection: ctx.params.projection }, hookCtx(ctx));
   if (ctx.operation === "get") keepReserved(ctx, read[0]); // META_PROTOCOL_MIRROR (D116)
   const projection = ctx.params.projection;
   return projection === null ? read : read.map((resource) => applyProjection(resource, projection));

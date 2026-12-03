@@ -39,6 +39,6 @@ export function relationships(options: RelationshipsOptions = {}): Extension {
     warningCodes: ["REFERENCE_NOT_FOUND", "EXPAND_IGNORED", "EXPAND_DEPTH_LIMITED"],
     parameters: [{ name: "expand", operations: ["get", "list"], check: (value) => void parseExpand(value) }], // REL_EXPAND
     beforeWrite: (input, ctx) => beforeWrite(input, ctx, validate),
-    afterRead: (input, ctx) => (input.params.expand === undefined ? input.resources : expand(input.resources, parseExpand(input.params.expand), ctx, maxDepth)),
+    afterRead: (input, ctx) => (input.params.expand === undefined ? input.resources : expand(input.resources, parseExpand(input.params.expand), ctx, maxDepth, input.projection)),
   };
 }

@@ -290,3 +290,21 @@ describe("with Metadata", () => {
     assert.equal((back.resource._meta as { version: number }).version, (created.resource._meta as { version: number }).version);
   });
 });
+
+describe("expansion and the Projection, with and without push-down (D132, S56)", () => {
+  const posts = [{ _id: "p2", title: "Other", author: rel({ collection: "users", id: "zz" }), mixed: rel(["https://example.com/x"]), lines: [{ product: rel({ collection: "users", id: "zz" }) }] }];
+  for (const projection of [false, true]) {
+    test(`a relationship the Projection drops is neither expanded nor reported (push-down ${projection})`, async () => {
+      const provider = createMemoryProvider({ projection });
+      provider.testing.seed("posts", posts);
+      provider.testing.seed("users", USERS);
+      const server = createCrudServer({ provider, extensions: [relationships()] });
+      for (const fields of ["title", "-author,-mixed,-lines", "lines.other"]) {
+        const r = one(await server.execute({ operation: "get", collection: "posts", id: "p2", params: { expand: "author,mixed,lines.product", fields } }));
+        assert.deepEqual(warnings(r.meta), [], fields);
+      }
+      const kept = one(await server.execute({ operation: "get", collection: "posts", id: "p2", params: { expand: "author,lines.product", fields: "author,lines.product" } }));
+      assert.deepEqual(warnings(kept.meta), [{ code: "REFERENCE_NOT_FOUND", field: "author", id: "zz" }, { code: "REFERENCE_NOT_FOUND", field: "lines.product", id: "zz" }]);
+    });
+  }
+});

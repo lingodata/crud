@@ -1,6 +1,6 @@
 // The Expand Parameter (Relationships section 1.5, D132): the referenced Resources of the listed relationship Fields
 // go in the `data` member of their collection objects, level by level, one read per Collection and level.
-import { cloneValue, CrudError, isPlainObject, parseFieldList, type HookCtx, type Resource } from "@crud-api/core";
+import { applyProjection, cloneValue, CrudError, isPlainObject, parseFieldList, type HookCtx, type Projection, type Resource } from "@crud-api/core";
 import { Rel } from "@ecson/core";
 import { collectionObjects, define, fieldText, hasExternal, idsOf, isCollectionObject, type CollectionObject, type FieldPath } from "./references.ts";
 
@@ -50,12 +50,58 @@ interface Root {
   readonly node: PathNode;
   readonly path: FieldPath;
   readonly depth: number;
+  /** For an outer Resource with a Projection: the places of the references the Projection keeps (D132). */
+  readonly kept?: Map<object, Set<string | number>>;
+}
+
+/** Where a reference sits, standing for it while the Projection is applied: not a plain object, so it is a leaf. */
+class Slot {
+  readonly holder: object;
+  readonly key: string | number;
+  constructor(holder: object, key: string | number) {
+    this.holder = holder;
+    this.key = key;
+  }
+}
+
+function toSlots(value: unknown, holder: object, key: string | number): unknown {
+  if (value instanceof Rel) return new Slot(holder, key);
+  if (Array.isArray(value)) return value.map((item, i) => toSlots(item, value, i));
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(value)) define(out, k, toSlots(value[k], value, k));
+    return out;
+  }
+  return value;
+}
+
+/**
+ * D132, S56: the places of the references of a Resource that the Client's Projection keeps, found by applying it to a
+ * copy whose references are replaced by their places. So a relationship the Projection drops is neither expanded nor
+ * reported, whether or not the provider pushed the Projection down.
+ */
+function keptBy(resource: Record<string, unknown>, projection: Projection): Map<object, Set<string | number>> {
+  const slotted: Record<string, unknown> = {};
+  for (const k of Object.keys(resource)) define(slotted, k, toSlots(resource[k], resource, k));
+  const kept = new Map<object, Set<string | number>>();
+  const walk = (value: unknown): void => {
+    if (value instanceof Slot) {
+      const keys = kept.get(value.holder) ?? new Set();
+      keys.add(value.key);
+      kept.set(value.holder, keys);
+    } else if (Array.isArray(value)) value.forEach(walk);
+    else if (isPlainObject(value)) Object.values(value).forEach(walk);
+  };
+  walk(applyProjection(slotted, projection));
+  return kept;
 }
 
 function collect(root: Root, sites: Site[]): void {
   const visit = (holder: Site["holder"], key: string | number, node: PathNode, path: FieldPath): void => {
     const value = Array.isArray(holder) ? holder[key as number] : Object.hasOwn(holder, key) ? holder[key as string] : undefined;
-    if (value instanceof Rel) sites.push({ holder, key, rel: value, node, path, depth: root.depth + 1 });
+    if (value instanceof Rel) {
+      if (root.kept === undefined || root.kept.get(holder)?.has(key) === true) sites.push({ holder, key, rel: value, node, path, depth: root.depth + 1 });
+    }
     else if (Array.isArray(value)) for (let i = 0; i < value.length; i++) visit(value, i, node, path);
     else if (isPlainObject(value)) for (const [segment, child] of node.children) visit(value, segment, child, [...path, segment]);
     // Anything else is not a relationship: nothing to expand, nothing to report (S52).
@@ -89,14 +135,21 @@ function expanded(site: Site): Rel {
 
 /**
  * REL_EXPAND, REL_EXPAND_MISSING, REL_EXPAND_EXTERNAL, REL_EXPAND_NESTED (D132). Returns copies of the Resources with
- * the listed relationships expanded; Warnings go through `warnOnce`, so each one is reported once per operation.
+ * the listed relationships expanded; Warnings go through `warnOnce`, so each one is reported once per operation. With
+ * the Client's Projection, relationships it drops are left alone (they are not in the Result).
  */
-export async function expand(resources: readonly Resource[], paths: readonly FieldPath[], ctx: HookCtx, maxDepth: number): Promise<Resource[]> {
+export async function expand(
+  resources: readonly Resource[],
+  paths: readonly FieldPath[],
+  ctx: HookCtx,
+  maxDepth: number,
+  projection: Projection | null = null,
+): Promise<Resource[]> {
   if (paths.length === 0) return [...resources];
   const tree = pathTree(paths);
   const out = resources.map((resource) => cloneValue(resource));
   const all: Site[] = [];
-  let roots: Root[] = out.map((object) => ({ object, node: tree, path: [], depth: 0 }));
+  let roots: Root[] = out.map((object) => ({ object, node: tree, path: [], depth: 0, ...(projection !== null ? { kept: keptBy(object, projection) } : {}) }));
   while (roots.length > 0) {
     const sites: Site[] = [];
     for (const root of roots) collect(root, sites);

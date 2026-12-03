@@ -1,7 +1,7 @@
 // Extensions plugged into the engine (design section 7): the interface and the registry built at server construction.
 import type { Codec } from "@ecson/core";
 import { isSlug } from "./ids.ts";
-import type { OperationName, Resource, ResourceId } from "./types.ts";
+import type { OperationName, Projection, Resource, ResourceId } from "./types.ts";
 import { CodeRegistry, type Warning } from "./warnings.ts";
 
 /**
@@ -105,6 +105,11 @@ export interface AfterReadInput {
   readonly resources: Resource[];
   /** The extension's own Parameters the request sent. */
   readonly params: ExtensionParams;
+  /**
+   * The Client's Projection, normalized, or null when none was sent. The core applies it after the hooks (design 6.5);
+   * hooks read it to leave alone what it drops, whether or not the provider pushed it down (D129).
+   */
+  readonly projection: Projection | null;
 }
 
 /** What `beforeWrite` receives (D116). */
@@ -227,13 +232,13 @@ export class ExtensionRegistry {
 
   /** Runs every `afterRead` hook in the order of the extensions; each hook gets its own Parameters (D129). */
   async afterRead(
-    input: Omit<AfterReadInput, "params"> & { readonly params?: Readonly<Record<string, unknown>> },
+    input: Omit<AfterReadInput, "params" | "projection"> & { readonly params?: Readonly<Record<string, unknown>>; readonly projection?: Projection | null },
     ctx: HookCtx,
   ): Promise<Resource[]> {
-    const { params = {}, ...rest } = input;
+    const { params = {}, projection = null, ...rest } = input;
     let current = input.resources;
     for (const extension of this.list) {
-      if (extension.afterRead !== undefined) current = await extension.afterRead({ ...rest, resources: current, params: paramsOf(extension, params) }, ctx);
+      if (extension.afterRead !== undefined) current = await extension.afterRead({ ...rest, resources: current, params: paramsOf(extension, params), projection }, ctx);
     }
     return current;
   }

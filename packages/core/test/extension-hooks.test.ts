@@ -186,7 +186,7 @@ describe("afterRead input and HookCtx.read (D129)", () => {
       versions: ["0.1.0"],
       parameters: [{ name: "y", operations: ["get", "list"] }],
       afterRead: async (input, ctx) => {
-        inputs.push({ operation: input.operation, collection: input.collection, params: input.params });
+        inputs.push({ operation: input.operation, collection: input.collection, params: input.params, projection: input.projection });
         await body(ctx);
         return input.resources;
       },
@@ -195,14 +195,14 @@ describe("afterRead input and HookCtx.read (D129)", () => {
   }
   const users = { items: [{ _id: "a", n: 1 }], users: [{ _id: "u1", name: "Ana" }, { _id: "u2", name: "Bia" }] };
 
-  test("afterRead receives the operation and the extension's own Parameters", async () => {
+  test("afterRead receives the operation, the extension's own Parameters and the Client's Projection", async () => {
     const { extension, inputs } = reader();
     const s = setup({ seed: users, server: { extensions: [extension] } });
-    ok(await s.exec({ operation: "get", collection: "items", id: "a", params: { y: 1 } }));
+    ok(await s.exec({ operation: "get", collection: "items", id: "a", params: { y: 1, fields: "n" } }));
     ok(await s.exec({ operation: "list", collection: "items" }));
     assert.deepEqual(inputs, [
-      { operation: "get", collection: "items", params: { y: 1 } },
-      { operation: "list", collection: "items", params: {} },
+      { operation: "get", collection: "items", params: { y: 1 }, projection: { include: [["n"], ["_id"]], exclude: [] } },
+      { operation: "list", collection: "items", params: {}, projection: null },
     ]);
   });
   test("read gives the Resources in the order asked, null for missing ones and invalid IDs", async () => {
