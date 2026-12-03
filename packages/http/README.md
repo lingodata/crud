@@ -45,6 +45,14 @@ else return mapping.response;
 
 Options: `basePath` (default `""`), `queryMethod` (accept `QUERY /:collection`, default true), `json5` (read `application/json`, `application/vnd.ecson+json` and patch bodies as JSON5, default true) and `ecsonPatch` (accept the ECSON patch types, default true). `application/json` bodies are plain JSON (`{ "$date": ... }` stays an object), `application/vnd.ecson+json` bodies are decoded with the Server's codec. Patches take `application/json-patch+json` and `application/merge-patch+json`, plain JSON, and their ECSON forms `application/vnd.ecson.json-patch+json` and `application/vnd.ecson.merge-patch+json` (HTTP_PATCH_ECSON), whose Merge Patch document and JSON Patch `value` members are decoded with the Server's codec; with `ecsonPatch: false`, or on a Server without the ECSON Representation, the ECSON forms are 415. A 415 for a patch lists the patch types in `Accept` and `Accept-Patch` (D115). Unknown `@` keys and ignored conditions become request Warnings. The readings of the rules are decisions D94 (routing) and D95 (request mapping).
 
+### Metadata extension
+
+When `metadata` is among the Server's extensions (`createCrudServer({ extensions: [metadata()] })`, `@crud-api/metadata`), the adapter also maps HTTP section 4.6 (D125); without it nothing below happens, entity tags are ignored and `If-Match: *` keeps its Base meaning.
+
+- `ETag` and `Last-Modified` (HTTP_META_ETAG, META_PROTOCOL_MIRROR): on a successful `get` (and `HEAD`), `clone`, `patchById`, `replaceById` and `create` of one object, `ETag` is the strong entity tag of the stored `_meta.hash` and `Last-Modified` the IMF-fixdate of the `updated` event (of `created` before any update), whatever the Projection and also with `return=minimal`. Lists, writes by query and deletes send neither.
+- `If-Match` (HTTP_META_IF_MATCH, HTTP_IF_MATCH_MISSING): on `PATCH`, `PUT` and `DELETE` of `/:collection/:id` and `/:collection`, the strong entity tags are the expected hashes (`ifMatch`, a list: any of them matches). Weak tags never match (strong comparison), and a Resource that does not exist fails too: `412` `PRECONDITION_FAILED`, nothing written. `If-Match: *` stays `denyUpsert` on `PUT /:collection/:id` (`UPSERT_DENIED`). A field that is neither `*` nor a list of entity tags is `400` `INVALID_INPUT`.
+- `If-None-Match` (HTTP_META_IF_NONE_MATCH): on `GET` and `HEAD` of `/:collection/:id`, `*` or a tag whose value equals the hash (weak comparison) answers `304 Not Modified` without content, with `ETag`, `Last-Modified`, `Vary`, `CRUD-Specs`, `Correlation-ID` and `Warning`. A malformed field is ignored.
+
 ## Client
 
 `createHttpClient(options)` returns a Client with one method per Base operation. It reads and writes the header fields with the codecs of `@crud-api/http/headers` and never imports the Server modules (D101, D110).
@@ -72,11 +80,11 @@ else console.error(page.error?.code);
 
 ### Methods
 
-`get(collection, id)`, `list(collection, options)`, `create(collection, resources)`, `clone(collection, id, patch?)`, `patchById`, `patchByQuery(collection, query, patch)`, `replaceById(collection, id, resource)`, `replaceByQuery(collection, query, resource)`, `deleteById`, `deleteByQuery(collection, query)`. A query is `{ conditions?: { field: valueText }, q?: text }` (`q: "{}"` says every Resource); a patch is `{ type: "merge-patch", doc }` or `{ type: "json-patch", ops }`. Every method takes call options: `return` (`Prefer: return`), `strict`, `require`, `correlationId`, `fields`, `custom` (Custom Parameters), `expectMatch` (`Expect-Match`), `patchRepresentation` (for the patch of `clone`, `patchById` and `patchByQuery`); `list` adds `sort`, `page`, `limit`, `offset`, `cursor`; `replaceById` adds `denyUpsert` (`If-Match: *`).
+`get(collection, id)`, `list(collection, options)`, `create(collection, resources)`, `clone(collection, id, patch?)`, `patchById`, `patchByQuery(collection, query, patch)`, `replaceById(collection, id, resource)`, `replaceByQuery(collection, query, resource)`, `deleteById`, `deleteByQuery(collection, query)`. A query is `{ conditions?: { field: valueText }, q?: text }` (`q: "{}"` says every Resource); a patch is `{ type: "merge-patch", doc }` or `{ type: "json-patch", ops }`. Every method takes call options: `return` (`Prefer: return`), `strict`, `require`, `correlationId`, `fields`, `custom` (Custom Parameters), `expectMatch` (`Expect-Match`), `patchRepresentation` (for the patch of `clone`, `patchById` and `patchByQuery`); `list` adds `sort`, `page`, `limit`, `offset`, `cursor`; `replaceById` adds `denyUpsert` (`If-Match: *`); `patchById`, `patchByQuery`, `replaceById`, `replaceByQuery`, `deleteById` and `deleteByQuery` add `ifMatch`, the expected `_meta.hash` or a list of them, sent as strong entity tags in `If-Match` for a Server with the Metadata extension (`412` `PRECONDITION_FAILED` when none matches; `ifMatch` with `denyUpsert` is refused before sending).
 
 ### Results
 
-A call returns `{ ok, status, resources, error?, meta }` and does not throw for an HTTP outcome: a failure is `ok: false` with the Problem Details in `error` (a `STRICT_WARNINGS` one carries its Warnings in `error.warnings`). Warning members whose names do not follow WARN_MEMBER_NAMES are ignored, in `meta.warnings` and in `error.warnings` (D114). `meta` has `specs` (`CRUD-Specs`), `correlationId`, `warnings` (the `Warning` field, with codes the Client does not know kept as they are), `matchedCount`, `modifiedCount`, `upserted` (`replaceById` answered `201`), `nextCursor` (successful `list` only), `links` (`Link` by relation) and `location`. The call throws only for what the Client refuses before sending (an `allow` code that cannot be quoted, an invalid `expectMatch`, a condition key starting with `@`, which would be a control parameter), for a 2xx answer it cannot read, and for a failure of `fetch` itself. Decisions: D101.
+A call returns `{ ok, status, resources, error?, meta }` and does not throw for an HTTP outcome: a failure is `ok: false` with the Problem Details in `error` (a `STRICT_WARNINGS` one carries its Warnings in `error.warnings`). Warning members whose names do not follow WARN_MEMBER_NAMES are ignored, in `meta.warnings` and in `error.warnings` (D114). `meta` has `specs` (`CRUD-Specs`), `correlationId`, `warnings` (the `Warning` field, with codes the Client does not know kept as they are), `matchedCount`, `modifiedCount`, `upserted` (`replaceById` answered `201`), `nextCursor` (successful `list` only), `links` (`Link` by relation) and `location`. The call throws only for what the Client refuses before sending (an `allow` code that cannot be quoted, an invalid `expectMatch`, a condition key starting with `@`, which would be a control parameter, an `ifMatch` with `denyUpsert` or with a value outside `%x21 / %x23-7E`), for a 2xx answer it cannot read, and for a failure of `fetch` itself. Decisions: D101.
 
 ## Header codecs
 
@@ -100,6 +108,7 @@ correlationIdOf(new Headers({ traceparent: "00-0190a5f27c3e7b1a9f4e2d8c6b1e4a90-
 - `encodeSpecs(specs)` and `decodeSpecs(text)`: the `CRUD-Specs` and `CRUD-Require` fields, Structured Field Dictionaries of Strings (`base="0.2.0", async="0.1.0"`); `decodeSpecs` fails with `INVALID_INPUT` (rule HTTP_CRUD_REQUIRE) for anything else.
 - `correlationIdOf(headers)`: the `Correlation-ID` when it is `uuid-hex`, else the trace-id of a valid `traceparent` (W3C Trace Context) as `uuid-hex`, else undefined.
 - `formatLinks(links)` and `parseLinks(link)`: the `Link` field (RFC 8288) of paginated responses.
+- `parseEntityTags(field)`: an `If-Match` or `If-None-Match` field (RFC 9110 section 8.8.3): `"*"`, a list of `{ opaque, weak }`, or undefined when malformed. `formatEntityTag(opaque)` writes a strong tag, and `isEntityTagText(opaque)` says whether a value can be written (`%x21 / %x23-7E`).
 - `JSON_PATCH_TYPE`, `MERGE_PATCH_TYPE`, `ECSON_JSON_PATCH_TYPE` and `ECSON_MERGE_PATCH_TYPE`: the `Content-Type` of the patch types (HTTP_CONTENT_TYPE, HTTP_PATCH_ECSON), also exported by `@crud-api/http` and `@crud-api/http/client`.
 
 The detailed readings of the rules are decision D93 of `docs/decisions.md`; the httpwg suite's results, including the entries the library is known to fail, are D92.
@@ -112,7 +121,7 @@ The detailed readings of the rules are decision D93 of `docs/decisions.md`; the 
 import { conformance } from "@crud-api/http";
 ```
 
-The package implements all the Base rules of the HTTP specification and HTTP_PATCH_ECSON; 326 end to end vectors (`conformance/vectors/http/`, op `http`, run by the repository runner against `@crud-api/memory`) and 65 header codec vectors (`headers.json`) cover them, and `conformance/COVERAGE.md` lists each rule. The `Warning` and Structured Field codecs also pass the httpwg `structured-field-tests` suite except 52 known serialisation and date entries that none of the codecs reaches (D92).
+The package implements all the Base rules of the HTTP specification and HTTP_PATCH_ECSON; 374 end to end vectors (`conformance/vectors/http/`, op `http`, run by the repository runner against `@crud-api/memory`) and 65 header codec vectors (`headers.json`) cover them, and `conformance/COVERAGE.md` lists each rule. The `Warning` and Structured Field codecs also pass the httpwg `structured-field-tests` suite except 52 known serialisation and date entries that none of the codecs reaches (D92).
 
 `@crud-api/http/client` exports the same `conformance` object, which declares the HTTP Protocol specification `0.2.0` the Client speaks (vector spec id `@crud-api/http`) over the CRUD Base specification `0.2.0`. The Client is checked by its own tests against the Server adapter (`createFetchHandler`) in one process; the vectors cover the Server side.
 
@@ -124,7 +133,7 @@ import { conformance } from "@crud-api/http/client";
 
 ### Server
 
-- Only the Base Specification is mapped. The HTTP mapping rules of the extensions (Async, Metadata, Relationships, Schema, Views) are deferred: `@expand`, `@derive`, entity tags, `Prefer: respond-async` and the `/@schema` family are ignored or answered as for any unknown name (D100).
+- Of the extensions, only Metadata is mapped (D125). The HTTP mapping rules of the others (Async, Relationships, Schema, Views) are deferred: `@expand`, `@derive`, `Prefer: respond-async` and the `/@schema` family are ignored or answered as for any unknown name (D100).
 - Request bodies are read whole into memory with no size limit: set one in the host in front of the handler (D95).
 - Nesting depth (D108): `application/json` Resource bodies and patch bodies nesting deeper than 1000 levels (the limit ECSON bodies are parsed with) are 400 (`INVALID_INPUT` or `INVALID_PATCH`, `ecsonCode: "DEPTH_LIMIT"`) before the engine runs, and the engine refuses with 400 a Resource it could not answer back inside a list (deeper than 999 levels). Problem Details are written in plain JSON form, so a `bigint` in `data` is a JSON number (D109).
 - Routing follows the URL the runtime builds: `URL` removes dot segments (`%2e%2e` included) before the adapter sees the path, and a lowercase `patch` method is uppercased by Bun's `Request` but not by Node's or Deno's (D94).
@@ -133,6 +142,6 @@ import { conformance } from "@crud-api/http/client";
 
 ### Client
 
-- Only the Base Specification: the extension parameters (`@expand`, entity tags, `@derive`, Views, asynchronous operations) have no method or option (`replaceById` takes `denyUpsert`, the `If-Match: *` of the Base).
+- Of the extensions, only Metadata's `If-Match` has an option (`ifMatch`); the Client does not send `If-None-Match` nor expose `ETag` and `Last-Modified` in `meta` (the `_meta` of the body carries the same values). The other extension parameters (`@expand`, `@derive`, Views, asynchronous operations) have no method or option.
 - No retries and no automatic pagination (redirects are the `fetch` implementation's): `list` returns one page with `meta.nextCursor` and `meta.links`, and the Client cannot tell the last cursor page from a page without pagination (S37).
 - Resource bodies are always ECSON (`application/vnd.ecson+json`); `accept: "json"` changes only the Representation asked for. Patches are plain JSON unless `patchRepresentation` is `"ecson"`.
