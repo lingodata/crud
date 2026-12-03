@@ -88,7 +88,7 @@ const sdkServer = createSdkServer(mcp, { name: "orders-api", version: "1.0.0" })
 import { conformance } from "@crud-api/mcp";
 ```
 
-The package implements all the Base rules of the MCP specification; 132 vectors (`conformance/vectors/mcp/`, op `mcp`, run by the repository runner against `handle` over `@crud-api/memory`) cover them, and `conformance/COVERAGE.md` lists each rule.
+The package implements all the Base rules of the MCP specification; 132 Base vectors and 25 Metadata vectors (`conformance/vectors/mcp/`, op `mcp`, run by the repository runner against `handle` over `@crud-api/memory`) cover them, and `conformance/COVERAGE.md` lists each rule.
 
 ## Limits
 
