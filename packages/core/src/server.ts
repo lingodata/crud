@@ -144,6 +144,7 @@ export function createCrudServer(options: CrudServerOptions): CrudServer {
     authorize: options.authorize,
     onError: options.onError,
     codec,
+    clock,
   };
   const description: ServerDescription = Object.freeze({
     specs: Object.freeze(Object.fromEntries(Object.entries(specs).map(([name, versions]) => [name, Object.freeze([...versions])]))),

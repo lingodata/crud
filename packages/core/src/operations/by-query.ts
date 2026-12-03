@@ -14,6 +14,8 @@ import {
   findAll,
   inWriteScope,
   unit,
+  hookCtx,
+  precondition,
   warnOf,
   withCodec,
   type OpContext,
@@ -44,6 +46,7 @@ async function byQuery(ctx: OpContext, change: Change): Promise<Resource[]> {
         data: { matchedCount: matched.length, expectMatch: expected },
       });
     }
+    for (const current of matched) await precondition(ctx, current); // D116: e.g. Metadata META_DOC_CONDITIONAL
     const mode = decideWriteMode({ strict: ctx.strict, several: matched.length > 1, atomicity: atom, lateWarnings: ctx.caps.lateWarnings === true });
     if (matched.length === 0) {
       checkStrict(ctx);
@@ -72,7 +75,7 @@ async function byQuery(ctx: OpContext, change: Change): Promise<Resource[]> {
         } else {
           resource = setKey(cloneValue(change.replacement), key, ids[i] as ResourceId, withCodec(ctx)); // REPLACE_QUERY_EACH: keeps each ID
         }
-        resource = await ctx.server.extensions.beforeWrite({ operation, collection: ctx.info.slug, previous: current, next: resource }, { warn: warnOf(ctx) });
+        resource = await ctx.server.extensions.beforeWrite({ params: ctx.params.extension, operation, collection: ctx.info.slug, previous: current, next: resource }, hookCtx(ctx));
         next.push(resource);
       }
       units = next.map((resource, i) => unit(ctx, { kind: "replace", collection: ctx.info.slug, key, id: ids[i] as ResourceId, resource }, [ids[i]]));

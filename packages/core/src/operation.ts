@@ -14,7 +14,7 @@ import { sortKeys } from "./sorting.ts";
 import { assertClientId, assertNoStrayId, assertResource, assertSubjectId, canonicalId, checkFieldNames, dropReservedFields } from "./subject.ts";
 import { ID_KEY, OPERATIONS, type OperationName, type Projection, type Representation, type Resource, type ResourceId } from "./types.ts";
 import { LENIENT, WarningSink, type StrictPreference, type Warning } from "./warnings.ts";
-import { assertStrict, toCrudError, warnOf, type Counters, type OpContext, type ParsedParams, type ParsedQuery, type PatchInput, type ServerState } from "./operations/context.ts";
+import { assertStrict, keepReserved, toCrudError, warnOf, type Counters, type OpContext, type ParsedParams, type ParsedQuery, type PatchInput, type ServerState } from "./operations/context.ts";
 import { get, list } from "./operations/read.ts";
 import { clone, create } from "./operations/create.ts";
 import { deleteById, patchById, replaceById } from "./operations/by-id.ts";
@@ -50,6 +50,8 @@ export interface OperationRequest {
     expectMatch?: number;
     denyUpsert?: boolean;
     custom?: Record<string, unknown>;
+    /** Parameters of enabled extensions (design 7, D116), such as `ifMatch` of Metadata; unknown names are PARAM_IGNORED. */
+    [parameter: string]: unknown;
   };
   meta?: {
     accept?: Accepted[];
@@ -89,6 +91,12 @@ export interface ResultMeta {
    * Subject order, also when no Resource is returned (HTTP_LOCATION, HTTP_CLONE with `return=minimal`; D86).
    */
   ids?: ResourceId[];
+  /**
+   * The reserved Fields handled by enabled extensions (such as `_meta`) of the one Resource of `get`, `clone`,
+   * `patchById`, `replaceById` and a `create` whose Subject is one object, as stored, before the Projection and
+   * `return=minimal`, so that Protocols can mirror them (Metadata META_PROTOCOL_MIRROR, D116). Absent otherwise.
+   */
+  reserved?: Record<string, unknown>;
 }
 
 /** The Output: the Resources (get: one Resource; list and writes: a list; null when none is returned) or an error. */
@@ -99,6 +107,8 @@ export type OperationResult =
 const WRITES: ReadonlySet<OperationName> = new Set(["create", "clone", "patchById", "patchByQuery", "replaceById", "replaceByQuery", "deleteById", "deleteByQuery"]);
 const BY_QUERY: ReadonlySet<OperationName> = new Set(["patchByQuery", "replaceByQuery", "deleteByQuery"]);
 const DELETES: ReadonlySet<OperationName> = new Set(["deleteById", "deleteByQuery"]);
+/** Writes on one Resource whose stored reserved Fields go to `meta.reserved` (D116); `create` of one object too. */
+const SINGLE_WRITES: ReadonlySet<OperationName> = new Set(["clone", "patchById", "replaceById"]);
 /** Writes whose written Resource IDs go to `meta.ids` (D86). */
 const WRITES_BY_ID: ReadonlySet<OperationName> = new Set(["create", "clone", "patchById", "replaceById", "deleteById"]);
 
@@ -130,7 +140,9 @@ const ignored = (parameter: string): Warning => ({ code: "PARAM_IGNORED", messag
 /** Step 6: Parameters (PARAM_CUSTOM_UNKNOWN, field lists, sorting, pagination). */
 function parseParams(server: ServerState, ctx: { operation: OperationName; key: OpContext["info"]["key"]; caps: OpContext["caps"]; warn: (w: Warning) => void }, params: OperationRequest["params"]): ParsedParams {
   const input = params ?? {};
-  const recognized = RECOGNIZED[ctx.operation];
+  // D116: the Parameters of enabled extensions are recognized by the operations they list.
+  const own = server.extensions.parametersFor(ctx.operation);
+  const recognized = [...RECOGNIZED[ctx.operation], ...own.map((p) => p.name)];
   for (const [name, value] of Object.entries(input)) {
     if (value === undefined) continue;
     if (name === "custom") {
@@ -179,7 +191,14 @@ function parseParams(server: ServerState, ctx: { operation: OperationName; key: 
     if (typeof input.denyUpsert !== "boolean") throw new CrudError("INVALID_INPUT", "`denyUpsert` must be a boolean", { rule: "PARAM_DENY_UPSERT" });
     denyUpsert = input.denyUpsert;
   }
-  return { projection, sort, page, expectMatch, denyUpsert };
+  const extension: Record<string, unknown> = {};
+  for (const parameter of own) {
+    const value = input[parameter.name];
+    if (value === undefined) continue;
+    parameter.check?.(value);
+    extension[parameter.name] = value;
+  }
+  return { projection, sort, page, expectMatch, denyUpsert, extension };
 }
 
 /** SUB_JSON_PATCH, SUB_MERGE_PATCH: the patch is well formed, checked before anything is read. */
@@ -464,6 +483,8 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
       default:
         resources = operation === "list" ? await list(ctx) : await deleteByQuery(ctx);
     }
+    // META_PROTOCOL_MIRROR (D116): the stored Resource of a single-Resource write, before Projection and `return=minimal`.
+    if (SINGLE_WRITES.has(operation) || (operation === "create" && !Array.isArray(request.resources))) keepReserved(ctx, (resources as Resource[])[0]);
     Object.assign(meta, counters);
     meta.warnings = [...sink.list];
     if (WRITES_BY_ID.has(operation)) meta.ids = writtenIds(ctx, resources as Resource[]); // HTTP_LOCATION, HTTP_CLONE (D86)
@@ -479,6 +500,7 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
   } catch (error) {
     const failure = toCrudError(server, error);
     Object.assign(meta, counters);
+    delete meta.reserved; // D116: mirrors describe a Resource the operation returned
     if (isWrite) meta.modifiedCount = counters.modifiedCount ?? 0; // META_MODIFIED_COUNT, WRITE_MODIFIED_COUNT
     delete meta.upserted; // META_UPSERTED describes a Resource that was written
     // The failing Warnings of STRICT_WARNINGS travel in `data.warnings`; the others stay in `meta.warnings`.

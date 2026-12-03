@@ -13,6 +13,8 @@ import {
   notFound,
   readOne,
   unit,
+  hookCtx,
+  precondition,
   warnOf,
   withCodec,
   type OpContext,
@@ -52,13 +54,14 @@ export async function patchById(ctx: OpContext, id: ResourceId, patch: PatchInpu
   const key = ctx.info.key;
   return single(ctx, async (mode) => {
     const current = await readOne(ctx, id);
+    await precondition(ctx, current); // D116: before NOT_FOUND (Metadata META_DOC_CONDITIONAL)
     if (current === null) throw notFound(id);
     let next = applyPatch(current, patch);
     assertKeyUnchanged(current, next, key);
     checkFieldNames(next, "INVALID_PATCH");
     assertNoStrayId(next, key, "INVALID_PATCH"); // FIELDS_RESERVED: a patch cannot give `_id` a meaning either
     next = dropReservedChanges(current, next, ctx.server.extensions.handledFields, warnOf(ctx)); // FIELDS_RESERVED_UNSUPPORTED
-    next = await ctx.server.extensions.beforeWrite({ operation: "patchById", collection: ctx.info.slug, previous: current, next }, { warn: warnOf(ctx) });
+    next = await ctx.server.extensions.beforeWrite({ params: ctx.params.extension, operation: "patchById", collection: ctx.info.slug, previous: current, next }, hookCtx(ctx));
     const target = idOf(current, key, withCodec(ctx)) ?? id;
     const outcomes = await write(ctx, [unit(ctx, { kind: "replace", collection: ctx.info.slug, key, id: target, resource: next }, [target])], mode);
     return stored(outcomes[0]?.result); // RES_RESOURCES_WRITTEN
@@ -75,11 +78,12 @@ export async function replaceById(ctx: OpContext, id: ResourceId, replacement: R
   ctx.counters.upserted = false; // META_UPSERTED: always present for replaceById (D57)
   return single(ctx, async (mode) => {
     const current = await readOne(ctx, id);
+    await precondition(ctx, current); // D116: before UPSERT_DENIED and the upsert
     let units: WriteUnit[];
     if (current !== null) {
       const next = await ctx.server.extensions.beforeWrite(
-        { operation: "replaceById", collection: ctx.info.slug, previous: current, next: replacement },
-        { warn: warnOf(ctx) },
+        { params: ctx.params.extension, operation: "replaceById", collection: ctx.info.slug, previous: current, next: replacement },
+        hookCtx(ctx),
       );
       const target = idOf(current, key, withCodec(ctx)) ?? id;
       units = [unit(ctx, { kind: "replace", collection: ctx.info.slug, key, id: target, resource: next }, [target])];
@@ -89,8 +93,8 @@ export async function replaceById(ctx: OpContext, id: ResourceId, replacement: R
       }
       assertClientId(key.kind === "id" ? replacement._id : id, ctx.info, ctx.caps);
       const next = await ctx.server.extensions.beforeWrite(
-        { operation: "replaceById", collection: ctx.info.slug, previous: null, next: replacement },
-        { warn: warnOf(ctx) },
+        { params: ctx.params.extension, operation: "replaceById", collection: ctx.info.slug, previous: null, next: replacement },
+        hookCtx(ctx),
       );
       units = [unit(ctx, { kind: "insert", collection: ctx.info.slug, key, resources: [next] }, [id])];
     }
@@ -105,6 +109,7 @@ export async function deleteById(ctx: OpContext, id: ResourceId): Promise<Resour
   const key = ctx.info.key;
   return single(ctx, async (mode) => {
     const current = await readOne(ctx, id);
+    await precondition(ctx, current); // D116
     if (current === null) throw notFound(id);
     const target = idOf(current, key, withCodec(ctx)) ?? id;
     const outcomes = await write(ctx, [unit(ctx, { kind: "remove", collection: ctx.info.slug, key, ids: [target] }, [target])], mode);

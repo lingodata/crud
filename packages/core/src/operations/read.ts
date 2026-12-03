@@ -1,21 +1,34 @@
 // Read operations: `get` and `list` (Base 4.1, 4.2; design 6.7).
 import { applyProjection } from "../projection.ts";
 import type { PrimitiveResult } from "../provider.ts";
-import type { Page, Resource, ResourceId } from "../types.ts";
-import { checkStrict, execCtx, notFound, prepare, read, warnOf, type OpContext } from "./context.ts";
+import type { Page, Projection, Resource, ResourceId } from "../types.ts";
+import { checkStrict, execCtx, hookCtx, keepReserved, notFound, prepare, read, type OpContext } from "./context.ts";
 
 function asFind(result: PrimitiveResult): Extract<PrimitiveResult, { kind: "find" | "findByIds" }> {
   if (result.kind !== "find" && result.kind !== "findByIds") throw new Error(`the provider answered a read with a ${result.kind} result`);
   return result;
 }
 
-/** Design 6.5: the projection is pushed down when the provider declares it, and always applied again here. */
-function pushdown(ctx: OpContext) {
-  return ctx.caps.projection ? ctx.params.projection : null;
+/**
+ * Design 6.5: the projection is pushed down when the provider declares it, and always applied again here. The reserved
+ * Fields handled by enabled extensions are always read, so that hooks and Protocol mirrors see them (D116): an include
+ * list gets them, an exclude list loses them.
+ */
+function pushdown(ctx: OpContext): Projection | null {
+  const projection = ctx.caps.projection ? ctx.params.projection : null;
+  const handled = [...ctx.server.extensions.handledFields];
+  if (projection === null || handled.length === 0) return projection;
+  const isHandled = (path: readonly string[]) => path.length > 0 && handled.includes(path[0] as string);
+  if (projection.include !== null) {
+    const include = [...projection.include.filter((path) => !isHandled(path)), ...handled.map((field) => [field])];
+    return { include, exclude: projection.exclude.filter((path) => !isHandled(path)) };
+  }
+  return { include: null, exclude: projection.exclude.filter((path) => !isHandled(path)) };
 }
 
 async function finish(ctx: OpContext, resources: Resource[]): Promise<Resource[]> {
-  const read = await ctx.server.extensions.afterRead(ctx.info.slug, resources, { warn: warnOf(ctx) });
+  const read = await ctx.server.extensions.afterRead(ctx.info.slug, resources, hookCtx(ctx));
+  if (ctx.operation === "get") keepReserved(ctx, read[0]); // META_PROTOCOL_MIRROR (D116)
   const projection = ctx.params.projection;
   return projection === null ? read : read.map((resource) => applyProjection(resource, projection));
 }

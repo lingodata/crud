@@ -17,6 +17,7 @@ import {
   readOne,
   undoImplicitCollection,
   unit,
+  hookCtx,
   warnOf,
   withCodec,
   type OpContext,
@@ -85,8 +86,8 @@ export async function create(ctx: OpContext, subject: readonly Resource[]): Prom
       if (id !== undefined) clientIds.push(id);
     }
     resource = await ctx.server.extensions.beforeWrite(
-      { operation: "create", collection: ctx.info.slug, previous: null, next: resource },
-      { warn: warnOf(ctx) },
+      { params: ctx.params.extension, operation: "create", collection: ctx.info.slug, previous: null, next: resource },
+      hookCtx(ctx),
     );
     resources.push(resource);
   }
@@ -171,7 +172,8 @@ export async function clone(ctx: OpContext, sourceId: ResourceId, patch: PatchIn
       next = ctx.caps.ids.generator === "core" ? setKey(next, key, ctx.server.newId(), withCodec(ctx)) : stripKey(next, key);
     } // D55: a composite key cannot be generated; the copy keeps the source's key and fails with CONFLICT below.
 
-    next = await ctx.server.extensions.beforeWrite({ operation: "clone", collection: ctx.info.slug, previous: null, next }, { warn: warnOf(ctx) });
+    const sourceInfo = { collection: ctx.info.slug, id: sourceCanonical, resource: source };
+    next = await ctx.server.extensions.beforeWrite({ params: ctx.params.extension, operation: "clone", collection: ctx.info.slug, previous: null, next, source: sourceInfo }, hookCtx(ctx));
     const id = idOf(next, key, withCodec(ctx));
     if (id !== undefined && (await readOne(ctx, id)) !== null) throw conflict(id); // RES_CONFLICT
     const units = [unit(ctx, { kind: "insert", collection: ctx.info.slug, key, resources: [next] }, [id])];

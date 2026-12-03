@@ -4,7 +4,7 @@ import type { Codec } from "@ecson/core";
 import type { Filter, Limits } from "@unquery/core";
 import { assertWritableDepth } from "../depth.ts";
 import { CrudError } from "../errors.ts";
-import type { ExtensionRegistry } from "../extensions.ts";
+import type { ExtensionRegistry, HookCtx } from "../extensions.ts";
 import { idOf } from "../ids.ts";
 import { applyJsonPatch, applyMergePatch } from "../patch.ts";
 import type { OperationRequest } from "../operation.ts";
@@ -32,6 +32,8 @@ export interface ServerState {
   readonly onError: ((error: unknown) => void) | undefined;
   /** The ECSON codec of the Server (design 6.4, D75): sorting, composite keys, Search Queries, provider contexts. */
   readonly codec: Codec;
+  /** The injected clock, Unix time in milliseconds (extension hooks, D116). */
+  readonly clock: () => number;
 }
 
 /** The primitives the engine calls: the provider itself, or the `ProviderTx` of a transaction. */
@@ -51,6 +53,8 @@ export interface ParsedParams {
   readonly page: Page | null;
   readonly expectMatch: number | undefined;
   readonly denyUpsert: boolean;
+  /** Parameters of enabled extensions the operation recognizes, by name (D116). */
+  readonly extension: Readonly<Record<string, unknown>>;
 }
 
 /** The Search Query after step 8: an UnQuery model, or the text of a native format the provider declared. */
@@ -67,6 +71,8 @@ export interface Counters {
   nextCursor?: string | null;
   hasNext?: boolean;
   limit?: number | null;
+  /** The reserved Fields handled by extensions of the one Resource of a single-Resource operation (D116). */
+  reserved?: Record<string, unknown>;
 }
 
 export interface OpContext {
@@ -88,6 +94,22 @@ export interface OpContext {
 }
 
 export const warnOf = (ctx: OpContext) => (warning: Warning): void => ctx.sink.warn(warning);
+
+/** The context of extension hooks (D116). */
+export const hookCtx = (ctx: OpContext): HookCtx => ({ warn: warnOf(ctx), clock: ctx.server.clock, principal: ctx.request.meta?.principal, codec: ctx.server.codec });
+
+/** Runs the `precondition` hooks on the current state of a Resource the write targets (D116). */
+export async function precondition(ctx: OpContext, current: Resource | null): Promise<void> {
+  await ctx.server.extensions.precondition({ operation: ctx.operation, collection: ctx.info.slug, current, params: ctx.params.extension }, hookCtx(ctx));
+}
+
+/** META_PROTOCOL_MIRROR: keeps the handled reserved Fields of the Resource a single-Resource operation read or wrote (D116). */
+export function keepReserved(ctx: OpContext, resource: Resource | undefined): void {
+  if (resource === undefined) return;
+  const reserved: Record<string, unknown> = {};
+  for (const field of ctx.server.extensions.handledFields) if (Object.hasOwn(resource, field)) reserved[field] = resource[field];
+  if (Object.keys(reserved).length > 0) ctx.counters.reserved = reserved;
+}
 
 /** The codec option of the ID and sorting functions (D75). */
 export const withCodec = (ctx: OpContext): { readonly codec: Codec } => ({ codec: ctx.server.codec });
