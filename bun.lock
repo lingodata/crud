@@ -14,7 +14,7 @@
     },
     "packages/conformance": {
       "name": "@crud-api/conformance",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@unquery/core": "^0.2.0",
@@ -28,7 +28,7 @@
     },
     "packages/core": {
       "name": "@crud-api/core",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@unquery/core": "^0.2.0",
         "semver": "^7.8.6",
@@ -39,7 +39,7 @@
     },
     "packages/http": {
       "name": "@crud-api/http",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@unquery/core": "^0.2.0",
@@ -54,7 +54,7 @@
     },
     "packages/mcp": {
       "name": "@crud-api/mcp",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
       },
@@ -73,9 +73,23 @@
     },
     "packages/memory": {
       "name": "@crud-api/memory",
+      "version": "0.2.0",
+      "dependencies": {
+        "@crud-api/core": "workspace:^",
+        "@unquery/core": "^0.2.0",
+      },
+      "peerDependencies": {
+        "@ecson/core": "^0.2.0",
+      },
+    },
+    "packages/metadata": {
+      "name": "@crud-api/metadata",
       "version": "0.1.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
+      },
+      "devDependencies": {
+        "@crud-api/memory": "workspace:^",
         "@unquery/core": "^0.2.0",
       },
       "peerDependencies": {
@@ -93,6 +107,8 @@
     "@crud-api/mcp": ["@crud-api/mcp@workspace:packages/mcp"],
 
     "@crud-api/memory": ["@crud-api/memory@workspace:packages/memory"],
+
+    "@crud-api/metadata": ["@crud-api/metadata@workspace:packages/metadata"],
 
     "@ecson/core": ["@ecson/core@0.2.0", "", {}, "sha512-a1npPdPZSM9XH47YnhaWOzts8P0VVDWnMikPpxe0/5w+TtkQaqkPVXPiK/riADVvQ6Dldjf0lK6olv3rp7aDXA=="],
 
