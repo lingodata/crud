@@ -62,14 +62,14 @@ For each engine case (`op: "execute"`) and native storage case (`op: "inspectNat
    - `transactions`, `count`, `offset`, `cursor`, `clientIds`, `implicitCollections`, `systemCollections`, `projection`, `lateWarnings` (absent means false), `sortFields` (`sort.fields`) and `sortNullsLowest` (`sort.nullsLowest`): the same boolean;
    - `maxLimit`, `defaultLimit` (`pagination`) and `generator` (`ids.generator`): equal;
    - `idKinds` (`ids.kinds`), `operators` and `nativeTypes`: the same set (`"all"` only equals `"all"`); `queryFormats`: the same list, in order;
-   - `nativeTypesIncluding`: at least the listed ECSON tags among `nativeTypes` (`"all"` meets any list); the Metadata cases require `["$date", "$rel"]` (D124);
+   - `nativeTypesIncluding`: at least the listed ECSON tags among `nativeTypes` (`"all"` meets any list); the Metadata cases require `["$date", "$rel"]` (D124), the Relationships cases `["$rel"]` (D133);
    - `collections`: seeded through `testing.seed` with their Collection info;
    - `failWrites` and `nativeQuery`: only the factory can honour them, so returning a provider for such a config is the promise that it does;
    - any other member is unmet (`unknown option <name>`), never ignored.
 
    Any unmet requirement skips the case with `unmet requirements: <option>: requested ..., the provider declares ...; ...`. A provider whose capabilities contradict the configuration is therefore skipped, not run.
 4. A native storage case needs `testing.inspectNative`: without it the case is skipped with `testing.inspectNative missing`.
-5. The case runs (`runEngineCase` or `runInspectNativeCase`, with `extensions`, plus the extensions the case enables in `options.server.extensions`: `"metadata"` is `metadata()` of `@crud-api/metadata`, so the Metadata vectors run against any provider that meets their requirements, D124): passed, or failed with the mismatch message. A broken case (an invalid option) also fails: nothing is reported as passed unless it ran and matched.
+5. The case runs (`runEngineCase` or `runInspectNativeCase`, with `extensions`, plus the extensions the case enables in `options.server.extensions`: `"metadata"` is `metadata()` of `@crud-api/metadata` and `"relationships"` is `relationships()` of `@crud-api/relationships`, or built with the case's options from `{ "extension", "options" }`, in the case's order, so the Metadata and Relationships vectors run against any provider that meets their requirements, D124, D133, D137): passed, or failed with the mismatch message. A broken case (an invalid option) also fails: nothing is reported as passed unless it ran and matched.
 
 Then the harness checks run, once each, with a fresh provider for their configuration (the same steps 2 and 3, except that a provider without `testing.seed` and `testing.snapshot` fails the check instead of being skipped). They are reported, and registered as tests, as `check: <name>`, in the file `checks` with op `check` (so `filter` can keep or drop them):
 
