@@ -69,7 +69,6 @@
     "MCP_SCHEMA_INPUT": "phase 9: Schema",
     "MCP_SCHEMA_OUTPUT": "phase 9: Schema",
     "MCP_SCHEMA_ERRORS": "phase 9: Schema",
-    "REL_WRITE_REFERENCE": "phase 8: Relationships",
     "REL_EXTERNAL_NO_RESOLVE": "phase 8: Relationships",
     "REL_VALIDATE": "phase 8: Relationships",
     "REL_EXPAND": "phase 8: Relationships",
