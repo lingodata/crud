@@ -411,3 +411,51 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Interpretation:** a change is a different content (without `_id` and `_meta`) or status; an unchanged write keeps `_meta` (D121). A clone gets a new `_meta`: version 1, a `created` event, `ancestor`, nothing else of the source's (D122).
 - **Proposal:** define the change in META_DOC_VERSION and list what the copy's `_meta` holds in META_ANCESTOR.
 - **Status:** open.
+
+## S52 An Expand Parameter item that names no relationship
+
+- **Rule:** `REL_EXPAND`, `REL_EXPAND_EXTERNAL`.
+- **Problem:** REL_EXPAND speaks of "a field list of relationship Fields", and REL_EXPAND_EXTERNAL gives a Warning for external relationships, but nothing says what a listed Field that is absent, or that holds something other than a reference (a string, a plain object), means. Without a schema a Field can be a relationship in one Resource and not in another (Base section 2.5), so the Server cannot know it in advance.
+- **Interpretation:** such an item expands nothing and raises nothing, Resource by Resource (D132). A path through plain objects (`shipping.address`) and arrays of objects (`lines.product`) reaches the references inside them.
+- **Proposal:** say it in REL_EXPAND, or define a Warning (`EXPAND_IGNORED` with a reason) for items that reach no relationship in any Resource of the Result.
+- **Status:** open.
+
+## S53 Expansion of an array with internal and external references
+
+- **Rule:** `REL_EXPAND`, `REL_EXPAND_EXTERNAL`, `REL_EXTERNAL`.
+- **Problem:** REL_EXTERNAL allows arrays that combine forms, and the specification's example has one (`related`). REL_EXPAND expands internal relationships and REL_EXPAND_EXTERNAL forbids expanding external ones, but a Field that holds both is neither.
+- **Interpretation:** the collection objects of the array are expanded, the other items are left as they are, and the Field is reported once with `EXPAND_IGNORED` (D132).
+- **Proposal:** state the per-item reading in REL_EXPAND_EXTERNAL.
+- **Status:** open.
+
+## S54 The `-` modifier in the Expand Parameter
+
+- **Rule:** `REL_EXPAND`, Base `FIELD_LIST_TEXT`.
+- **Problem:** the Expand Parameter is a field list (Base section 3.3.1), whose items may carry the `-` modifier (omit, for projection; descending, for sorting). Nothing gives it a meaning for expansion.
+- **Interpretation:** an item with the modifier fails with `INVALID_INPUT`, rule REL_EXPAND, before anything is read (principle 5: fail rather than guess; D130).
+- **Proposal:** say in REL_EXPAND that items have no modifier and that one fails with `INVALID_INPUT`.
+- **Status:** open.
+
+## S55 Access to the Collections read by expansion and validation
+
+- **Rule:** `REL_EXPAND`, `REL_VALIDATE`.
+- **Problem:** expanding a relationship, or validating one on a write, reads Resources of another Collection that the Client did not ask for. Nothing says whether the Server must check that the Client may read them, nor what happens when it may not; a `data` filled anyway would leak them, and a `null` would claim they do not exist.
+- **Interpretation:** each referenced Resource is authorized as a `get` of the Client; a refusal fails the whole operation with `ACCESS_DENIED` (D129).
+- **Proposal:** require in REL_EXPAND and REL_VALIDATE that referenced Resources be read with the Client's permissions, and choose the outcome of a refusal (failure, or `data: null` with a dedicated Warning).
+- **Status:** open.
+
+## S56 Expansion and the Projection Parameter
+
+- **Rule:** `REL_EXPAND`, Base `PARAM_PROJECTION`.
+- **Problem:** nothing says how the Expand Parameter and the Projection Parameter combine: whether a Projection path can reach into `data` (`author.name`), whether expanded Resources are projected, and what happens to a listed relationship the Projection leaves out.
+- **Interpretation:** the Projection applies to the outer Resource, after expansion; a reference is a value, so it is kept or dropped whole, and expanded Resources are not projected; a relationship the Projection leaves out is not expanded (D132).
+- **Proposal:** state the order and say whether Projection paths reach into `data`.
+- **Status:** open.
+
+## S57 What the integrity check covers
+
+- **Rule:** `REL_VALIDATE`, `REL_INTERNAL`.
+- **Problem:** REL_VALIDATE lets the Server check "that internal relationships refer to existing Resources" on writes, but a patch or a clone carries every relationship of the stored Resource, some of which may point to Resources deleted since (the extension defines nothing on deletion). Checking them all would make unrelated writes fail. REL_INTERNAL also leaves open what the Server checks of a collection object besides its form.
+- **Interpretation:** only the collection objects a write introduces (absent from the previous state and from the clone source, compared without `data`) are checked: their `collection` must be a Collection Slug and their IDs valid string Resource IDs (Base `ID_STRING`), and, with the check on, the Resources must exist. Resources of the same `create` do not see each other (D131).
+- **Proposal:** say in REL_VALIDATE that it applies to the relationships a write introduces, and in REL_INTERNAL what makes a collection object invalid.
+- **Status:** open.
