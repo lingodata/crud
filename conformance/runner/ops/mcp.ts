@@ -8,7 +8,7 @@ import type { PreparedEngineCase, VectorCase, VectorFile } from "@crud-api/confo
 import { createMcpTools } from "@crud-api/mcp";
 import type { McpToolsOptions } from "@crud-api/mcp";
 import type { JsonValue } from "@ecson/core";
-import { memoryProviderFor } from "../memory-config.ts";
+import { engineOptionsFor, memoryProviderFor } from "../memory-config.ts";
 import type { OperationHandler } from "../registry.ts";
 import { isRecord } from "./util.ts";
 
@@ -211,7 +211,7 @@ async function runMcpCase(testCase: VectorCase, file: VectorFile): Promise<void>
   if (testCase.error !== undefined) throw new Error("mcp: JSON-RPC errors and tool execution errors are responses; use expect, never error");
   const want = testCase.expect;
   if (!isRecord(want) || !Object.hasOwn(want, "response")) throw new Error("mcp: expect must be { response, state?, ordered? }");
-  const prepared = await prepareEngineCase(testCase, file, memoryProviderFor(providerConfigOf(testCase)));
+  const prepared = await prepareEngineCase(testCase, file, memoryProviderFor(providerConfigOf(testCase)), engineOptionsFor(testCase));
   const mcp = createMcpTools(prepared.server, mcpOptionsOf(testCase));
   const answer = await mcp.handle(structuredClone(testCase.input));
   // The response as it travels: it must serialize as JSON (REPR_JSON); `undefined` members do not travel.

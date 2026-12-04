@@ -3,6 +3,7 @@ import { ConformanceMismatch, defineProviderConformance, runProviderConformance,
 import type { BundledVectorFile, ProviderConfig, VectorCase } from "@crud-api/conformance";
 import type { Extension, Provider } from "@crud-api/core";
 import { createMemoryProvider } from "@crud-api/memory";
+import type { MemoryProvider } from "@crud-api/memory";
 import { defineVectorFiles, runVectorFiles } from "../src/kit.ts";
 
 const { describe, test } = harness(import.meta.url);
@@ -70,6 +71,39 @@ describe("runVectorFiles", () => {
     assert.deepEqual(report.outcomes[0]?.status, "skipped");
     assert.equal(report.outcomes[0]?.reason, "unmet requirements: transactions: requested false, the provider declares true");
     assert.equal(report.passed, 0);
+  });
+
+  test("system: separate asks the factory for a second provider, which holds the @ Collections; a null or unmet one skips the case (D140)", async () => {
+    const schemaItem = { type: "object", value: { _id: "items", validation: "lenient", schema: { type: "object", value: { type: "object" } } } };
+    const separate = caseOf({
+      input: { operation: "get", collection: "@schema", id: "items" },
+      fixtures: { items: [], "@schema": [schemaItem] },
+      options: { server: { system: "separate", extensions: ["schema", "metadata"] } },
+      expect: { result: schemaItem, meta: {}, state: { "@schema": [schemaItem] } },
+    });
+    const created: MemoryProvider[] = [];
+    const createProvider = (): Provider => {
+      const provider = createMemoryProvider();
+      created.push(provider);
+      return provider;
+    };
+    const report = await runVectorFiles([fileOf(separate)], { createProvider });
+    assert.equal(report.passed, 1, JSON.stringify(report.outcomes));
+    assert.equal(created.length, 2);
+    assert.equal(created[0]?.testing.snapshot("@schema")?.length ?? 0, 0);
+    assert.equal(created[1]?.testing.snapshot("@schema")?.length, 1);
+
+    let calls = 0;
+    const nullSecond = await runVectorFiles([fileOf(separate)], { createProvider: () => (++calls === 1 ? createMemoryProvider() : null) });
+    assert.equal(nullSecond.outcomes[0]?.reason, "provider cannot honour configuration (system storage)");
+    calls = 0;
+    const withoutTransactions = fileOf({ ...separate, options: { ...separate.options, provider: { transactions: false } } });
+    const lyingSecond = await runVectorFiles([withoutTransactions], { createProvider: () => createMemoryProvider({ transactions: ++calls === 1 ? false : true }) });
+    assert.equal(lyingSecond.outcomes[0]?.reason, "unmet requirements of the system storage: transactions: requested false, the provider declares true");
+    // Without separate, one provider only.
+    created.length = 0;
+    await runVectorFiles([fileOf(caseOf({}))], { createProvider });
+    assert.equal(created.length, 1);
   });
 
   test("unknown members of options.provider skip the case", async () => {

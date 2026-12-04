@@ -9,7 +9,7 @@ import { createFetchHandler } from "@crud-api/http";
 import type { HttpOptions } from "@crud-api/http";
 import { decodeSpecs, decodeWarnings, parseLinks } from "@crud-api/http/headers";
 import { DisplayString, parseList } from "structured-headers";
-import { memoryProviderFor } from "../memory-config.ts";
+import { engineOptionsFor, memoryProviderFor } from "../memory-config.ts";
 import type { OperationHandler } from "../registry.ts";
 import { isRecord } from "./util.ts";
 
@@ -183,7 +183,7 @@ async function runHttpCase(testCase: VectorCase, file: VectorFile): Promise<void
   const want = testCase.expect;
   if (!isRecord(want) || typeof want.status !== "number") throw new Error("http: expect must be { status, headers?, body?, noBody?, warnings?, state?, ordered? }");
   const request = requestOf(testCase.input);
-  const prepared = await prepareEngineCase(testCase, file, memoryProviderFor(providerConfigOf(testCase)));
+  const prepared = await prepareEngineCase(testCase, file, memoryProviderFor(providerConfigOf(testCase)), engineOptionsFor(testCase));
   const handle = createFetchHandler(prepared.server, httpOptionsOf(testCase));
   const response = await handle(request);
   const text = await response.text();

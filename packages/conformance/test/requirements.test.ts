@@ -132,6 +132,13 @@ describe("unmetRequirements", () => {
     assert.deepEqual(unmetFor({ failWrites: [{ id: "b", code: "CONFLICT" }], nativeQuery: {} }), []);
   });
 
+  test("schema (D149) is met by a provider with schema hooks, unmet without them", () => {
+    assert.deepEqual(requirementsOf({ schema: { ownSchema: {} } }).find((r) => r.option === "schema"), { kind: "schemaHooks", option: "schema" });
+    assert.deepEqual(unmetFor({ schema: { ownSchema: { orders: { total: "integer" } } } }, { schema: { ownSchema: { orders: { total: "integer" } } } }), []);
+    assert.deepEqual(unmetFor({ schema: { ownSchema: {} } }), ["schema: the provider has no schema hooks (provider.schema)"]);
+    assert.throws(() => requirementsOf({ schema: 1 }), /options\.provider\.schema must be an object/);
+  });
+
   test("unknown members are unmet, never ignored", () => {
     assert.deepEqual(unmetFor({ wat: true, name: "x" }), ["unknown option wat", "unknown option name"]);
   });

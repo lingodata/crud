@@ -1,5 +1,5 @@
 import { assert, harness } from "../../../test-support/harness.ts";
-import { ConformanceMismatch, prepareEngineCase, providerConfigOf, runEngineCase } from "@crud-api/conformance";
+import { ConformanceMismatch, prepareEngineCase, providerConfigOf, runEngineCase, separateSystem, toDescription } from "@crud-api/conformance";
 import type { VectorCase, VectorFile } from "@crud-api/conformance";
 import { createMemoryProvider } from "@crud-api/memory";
 import { metadata } from "@crud-api/metadata";
@@ -132,6 +132,67 @@ describe("runEngineCase", () => {
     assert.deepEqual(one.server.description.extensions, ["relationships", "metadata"]);
     const two = await prepareEngineCase(caseOf({ options: { server: { extensions: ["metadata"] } } }), file, createMemoryProvider(), { extensions: [relationships()] });
     assert.deepEqual(two.server.description.extensions, ["relationships", "metadata"]);
+  });
+});
+
+describe("the Schema extension in the kit (D139, D140)", () => {
+  const ID_SCHEMA = { type: "object", properties: { _id: { type: "string" } } };
+  const schemaItem = (id: string, extra: Record<string, unknown> = {}) => toDescription({ _id: id, validation: "lenient", schema: ID_SCHEMA, ...extra });
+  const hasSchema = (extensions: unknown[]) => caseOf({ options: { server: { extensions } } });
+
+  test("schema is built by the kit, with options, and runs before metadata and relationships (before)", async () => {
+    const prepared = await prepareEngineCase(hasSchema(["metadata", "relationships", "schema"]), file, createMemoryProvider());
+    assert.deepEqual(prepared.server.description.extensions, ["schema", "relationships", "metadata"]);
+    await assert.rejects(prepareEngineCase(hasSchema([{ extension: "schema", options: { forceStrict: 1 } }]), file, createMemoryProvider()), /forceStrict must be a boolean/);
+  });
+
+  test("forceStrict: true stores every schema as strict, with VALIDATION_FORCED (SCHEMA_FORCED_STRICT)", async () => {
+    const testCase = caseOf({
+      input: { operation: "create", collection: "@schema", resources: schemaItem("items") },
+      fixtures: { items: [] },
+      options: { server: { extensions: ["metadata", { extension: "schema", options: { forceStrict: true } }] } },
+      expect: { result: [toDescription({ _id: "items", validation: "strict", schema: ID_SCHEMA, _meta: { version: 1, hash: "L2_l7Q", events: { created: { timestamp: new Date("2025-12-01T00:00:00.000Z") } } } })], meta: { warnings: [{ code: "VALIDATION_FORCED" }] } },
+    });
+    await runEngineCase(testCase, file, createMemoryProvider());
+  });
+
+  test("system: separate seeds the @ fixtures into the system storage and reads their state from it", async () => {
+    const system = createMemoryProvider();
+    const data = createMemoryProvider();
+    const testCase = caseOf({
+      input: { operation: "get", collection: "@schema", id: "items" },
+      fixtures: { items: [], "@schema": [schemaItem("items")] },
+      options: { server: { system: "separate", extensions: ["schema", "metadata"] } },
+      expect: { result: schemaItem("items"), meta: {}, state: { items: [], "@schema": [schemaItem("items")] } },
+    });
+    await runEngineCase(testCase, file, data, { system });
+    assert.deepEqual(data.testing.snapshot("@schema") ?? [], [], "the data provider holds no @schema Resource");
+    assert.equal(system.testing.snapshot("@schema")?.length, 1);
+    assert.equal(system.testing.snapshot("items"), undefined, "the system storage holds no data Collection");
+    const prepared = await prepareEngineCase(testCase, file, createMemoryProvider(), { system });
+    assert.equal(prepared.system, system);
+  });
+
+  test("system: separate needs the system storage from the caller; other values are bugs of the case", async () => {
+    const separate = caseOf({ options: { server: { system: "separate" } } });
+    await assert.rejects(prepareEngineCase(separate, file, createMemoryProvider()), /"separate": the caller must give the system storage/);
+    await assert.rejects(prepareEngineCase(caseOf({ options: { server: { system: "own" } } }), file, createMemoryProvider()), /options\.server\.system must be "separate", got "own"/);
+    assert.equal(separateSystem(separate), true);
+    assert.equal(separateSystem(caseOf({})), false);
+    // Without "separate" the system storage given is ignored.
+    assert.equal((await prepareEngineCase(caseOf({}), file, createMemoryProvider(), { system: createMemoryProvider() })).system, undefined);
+  });
+
+  test("options.provider.schema reaches the memory provider; meta.annotations is compared like other meta members", async () => {
+    const testCase = caseOf({
+      input: { operation: "get", collection: "items", id: "a" },
+      fixtures: { items: [item("a")], "@schema": [schemaItem("items", { _meta: { version: 3 } })] },
+      options: { server: { extensions: ["schema", "metadata"] } },
+      expect: { result: item("a"), meta: { annotations: { schema: { collection: "items", version: 3 } } } },
+    });
+    await runEngineCase(testCase, file, createMemoryProvider());
+    const wrong = { ...testCase, expect: { result: item("a"), meta: { annotations: { schema: { collection: "items", version: 4 } } } } };
+    await assert.rejects(runEngineCase(wrong, file, createMemoryProvider()), mismatch(/^meta\.annotations: expected /));
   });
 });
 

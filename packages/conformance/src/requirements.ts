@@ -53,9 +53,12 @@ export type Requirement =
   | { readonly kind: "harness"; readonly option: string; readonly member: "seed" | "snapshot" }
   /** Honoured by the factory: met when it returned a provider (`failWrites`, `nativeQuery`). */
   | { readonly kind: "configurable"; readonly option: string }
+  /** The provider has Data source schema hooks (`provider.schema`, `options.provider.schema`, D149): unmet without them. */
+  | { readonly kind: "schemaHooks"; readonly option: string }
   /** A member the kit does not know: always unmet. */
   | { readonly kind: "unknown"; readonly option: string };
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isStringList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 
 /**
@@ -99,6 +102,10 @@ export function requirementsOf(config: ProviderConfig): Requirement[] {
     } else if (option === "collections") {
       // Seeded with their Collection info through `testing.seed` (D88).
       requirements.push({ kind: "harness", option, member: "seed" });
+    } else if (option === "schema") {
+      // D149: the Data source schema simulation of `@crud-api/memory`; a provider meets it by having `schema` hooks.
+      if (!isRecord(value)) invalid(option, "an object");
+      requirements.push({ kind: "schemaHooks", option });
     } else if (CONFIGURABLE_MEMBERS.has(option)) {
       requirements.push({ kind: "configurable", option });
     } else {
@@ -160,6 +167,9 @@ export function unmetRequirements(requirements: readonly Requirement[], capabili
       case "harness":
         if (provider.testing === undefined) unmet.push(`${option}: the provider has no testing harness`);
         else if (typeof provider.testing[requirement.member] !== "function") unmet.push(`${option}: the provider has no testing.${requirement.member}`);
+        break;
+      case "schemaHooks":
+        if (provider.schema === undefined) unmet.push(`${option}: the provider has no schema hooks (provider.schema)`);
         break;
       case "configurable":
         break; // the factory returned a provider for this configuration, so it honours it (D90)

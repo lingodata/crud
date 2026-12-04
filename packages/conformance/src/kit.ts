@@ -6,7 +6,7 @@ import type { Extension, Provider } from "@crud-api/core";
 import { harnessChecks } from "./checks.ts";
 import type { HarnessCheck } from "./checks.ts";
 import { ConformanceMismatch } from "./compare.ts";
-import { providerConfigOf, runEngineCase, runInspectNativeCase } from "./engine.ts";
+import { providerConfigOf, runEngineCase, runInspectNativeCase, separateSystem } from "./engine.ts";
 import type { EngineCaseOptions, ProviderConfig } from "./engine.ts";
 import { missingHostCapabilities, requirementsOf, unmetRequirements } from "./requirements.ts";
 import { vectorFiles } from "./vectors.generated.ts";
@@ -17,7 +17,8 @@ export interface ProviderConformanceOptions {
   /**
    * Returns a fresh provider honouring `config` (a case's `options.provider`, plain JSON), or null when it cannot (the
    * case is skipped and reported). Called once per case. Members such as `failWrites` and `nativeQuery` are honoured
-   * by the factory alone: returning a provider for such a config is the promise that it does (D90).
+   * by the factory alone: returning a provider for such a config is the promise that it does (D90). A case with
+   * `options.server.system: "separate"` makes one more call with the same config, for the system storage (D140).
    */
   createProvider(config: ProviderConfig): Provider | null | Promise<Provider | null>;
   /** Extensions enabled in the server of every case. */
@@ -157,7 +158,16 @@ async function attempt({ testCase, file, runner }: Selected, options: ProviderCo
     if (unmet.length > 0) return { status: "skipped", reason: `unmet requirements: ${unmet.join("; ")}` };
     const lacking = runner.missing?.(provider);
     if (lacking !== undefined) return { status: "skipped", reason: lacking };
-    await runner.run(testCase, file, provider, options.extensions === undefined ? {} : { extensions: options.extensions });
+    // D140: `options.server.system: "separate"` needs a second provider for the system storage, created like the first.
+    let system: Provider | undefined;
+    if (separateSystem(testCase)) {
+      const created = await options.createProvider(config);
+      if (created === null) return { status: "skipped", reason: "provider cannot honour configuration (system storage)" };
+      const unmetSystem = unmetRequirements(requirements, created.capabilities(), created);
+      if (unmetSystem.length > 0) return { status: "skipped", reason: `unmet requirements of the system storage: ${unmetSystem.join("; ")}` };
+      system = created;
+    }
+    await runner.run(testCase, file, provider, { ...(options.extensions === undefined ? {} : { extensions: options.extensions }), ...(system === undefined ? {} : { system }) });
     return { status: "passed" };
   } catch (error) {
     return failure(error);

@@ -7,6 +7,7 @@ import { createCrudServer } from "@crud-api/core";
 import type { CollectionInfo, CrudServer, CrudServerOptions, Extension, KeySpec, OperationRequest, OperationResult, Path, Provider, Resource, TestHarness } from "@crud-api/core";
 import { metadata } from "@crud-api/metadata";
 import { relationships, type RelationshipsOptions } from "@crud-api/relationships";
+import { schema, type SchemaOptions } from "@crud-api/schema";
 import { createCodec } from "@ecson/core";
 import type { Codec } from "@ecson/core";
 import { parsePath } from "@unquery/core";
@@ -22,12 +23,20 @@ export type ProviderConfig = Readonly<Record<string, unknown>>;
 export interface EngineCaseOptions {
   /** Extensions enabled in the server of every case. */
   readonly extensions?: readonly Extension[];
+  /**
+   * The system storage (design 6.10) of a case with `options.server.system: "separate"` (D140): a provider other than the
+   * one under test, created for the case from the same `options.provider` (`createProvider` in the kit, another memory
+   * provider in the repository runner). Required by such a case, ignored by any other.
+   */
+  readonly system?: Provider;
 }
 
 /** A provider seeded with a case's `fixtures` and the server built for the case, ready to run its request. */
 export interface PreparedEngineCase {
   readonly server: CrudServer;
   readonly provider: Provider;
+  /** The separate system storage of the case (`options.server.system: "separate"`), when it has one. */
+  readonly system?: Provider;
   /** How the case's descriptions are read and compared: the Server codec of the case (`options.server.codec`, D88, D111). */
   readonly descriptionOptions: DescriptionOptions;
   /** The originals of the INTERNAL errors the server reported through `onError` (design 6.9), for failure messages. */
@@ -101,6 +110,7 @@ function namedCodec(name: unknown): Codec {
 const EXTENSION_FACTORIES: Readonly<Record<string, (options?: Record<string, unknown>) => Extension>> = Object.freeze({
   metadata: () => metadata(),
   relationships: (options?: Record<string, unknown>) => relationships(options as RelationshipsOptions | undefined),
+  schema: (options?: Record<string, unknown>) => schema(options as SchemaOptions | undefined),
 });
 
 /** An extension a case asks the kit to build with options (D133): `{ "extension": "relationships", "options": {...} }`. */
@@ -164,6 +174,22 @@ function caseExtensions(testCase: VectorCase, given: readonly Extension[] | unde
   }
   return list;
 }
+
+/**
+ * `options.server.system` (D140): `"separate"` runs the case with a system storage that is not the provider under test;
+ * absent, the Server picks its default (the provider itself when it accepts system Collections). Any other value is a bug
+ * of the case.
+ */
+export function separateSystem(testCase: Pick<VectorCase, "options">): boolean {
+  const server = testCase.options?.server;
+  const value = isRecord(server) ? server.system : undefined;
+  if (value === undefined) return false;
+  if (value !== "separate") throw new Error(`options.server.system must be "separate", got ${JSON.stringify(value)}`);
+  return true;
+}
+
+/** A Collection whose name starts with `@` is a system Collection (design 6.10): with a separate system, it lives there. */
+const isSystemSlug = (slug: string): boolean => slug.startsWith("@");
 
 /** The instant used when a case gives no `options.clock`: 2025-12-01T00:00:00Z (D84). */
 const DEFAULT_CLOCK = 1_764_547_200_000;
@@ -236,12 +262,19 @@ function harnessOf(provider: Provider): TestHarness {
  * (a Collection listed there without fixtures is seeded empty, so it exists as with `createMemoryProvider`), decoded
  * with the case's Server codec (`options.server.codec`, D88, D111); then builds the server from `options.server` (codec by
  * name, extensions by name: D124), `options.clock`, `options.ids`, a deterministic random source and `options.extensions`. `provider` must be
- * fresh: created for this case from `options.provider`.
+ * fresh: created for this case from `options.provider`. With `options.server.system: "separate"` the system storage is
+ * `options.system` (also fresh): the fixtures of the Collections named `@...` are seeded into it and `state` reads them
+ * from it (D140).
  */
 export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, provider: Provider, options: EngineCaseOptions = {}): Promise<PreparedEngineCase> {
   const opts = testCase.options ?? {};
   const testing = harnessOf(provider);
-  const { codec: codecName, extensions: _names, ...serverRest } = isRecord(opts.server) ? opts.server : ({} as Record<string, unknown>);
+  const { codec: codecName, extensions: _names, system: _system, ...serverRest } = isRecord(opts.server) ? opts.server : ({} as Record<string, unknown>);
+  const system = separateSystem(testCase) ? options.system : undefined;
+  if (separateSystem(testCase) && system === undefined) throw new Error('options.server.system is "separate": the caller must give the system storage (options.system)');
+  const systemTesting = system === undefined ? undefined : harnessOf(system);
+  // With a separate system storage, the Collections whose name starts with `@` are held by it (SCHEMA_COLLECTION).
+  const harnessFor = (slug: string): TestHarness => (systemTesting !== undefined && isSystemSlug(slug) ? systemTesting : testing);
   const extensions = caseExtensions(testCase, options.extensions);
   const codec = namedCodec(codecName);
   const descriptionOptions: DescriptionOptions = { codec };
@@ -251,8 +284,8 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
   for (const slug of new Set([...infos.keys(), ...Object.keys(fixtures)])) {
     const resources = (fixtures[slug] ?? []).map((r) => fromDescription(r, descriptionOptions) as Resource);
     const info = infos.get(slug);
-    if (info === undefined) testing.seed(slug, resources);
-    else testing.seed(slug, resources, info);
+    if (info === undefined) harnessFor(slug).seed(slug, resources);
+    else harnessFor(slug).seed(slug, resources, info);
   }
 
   const internalErrors: unknown[] = [];
@@ -261,6 +294,7 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
     codec,
     ...(extensions === undefined ? {} : { extensions }),
     provider,
+    ...(system === undefined ? {} : { system }),
     clock: clockOf(opts.clock),
     random: counterRandom(),
     onError: (error) => internalErrors.push(error),
@@ -273,7 +307,7 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
     if (expected === undefined) return;
     if (!isRecord(expected)) throw new Error(`${where} must be an object of Collections`);
     for (const [slug, want] of Object.entries(expected)) {
-      const got = testing.snapshot(slug);
+      const got = harnessFor(slug).snapshot(slug);
       if (want === null) {
         check(got === undefined, `${where}.${slug}: expected no Collection, got ${show(got, descriptionOptions)}`);
         continue;
@@ -284,7 +318,7 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
     }
   };
 
-  return { server, provider, descriptionOptions, internalErrors, compareState };
+  return { server, provider, ...(system === undefined ? {} : { system }), descriptionOptions, internalErrors, compareState };
 }
 
 /**

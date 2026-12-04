@@ -4,8 +4,8 @@
 import { CrudError, idOf } from "@crud-api/core";
 import { createMemoryProvider } from "@crud-api/memory";
 import type { MemoryCollectionOptions, MemoryOptions, MemoryProvider, WriteRequest } from "@crud-api/memory";
-import { keySpecOf } from "@crud-api/conformance";
-import type { ProviderConfig } from "@crud-api/conformance";
+import { keySpecOf, providerConfigOf, separateSystem } from "@crud-api/conformance";
+import type { EngineCaseOptions, ProviderConfig, VectorCase } from "@crud-api/conformance";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -61,4 +61,12 @@ function providerOptions(config: ProviderConfig): MemoryOptions {
 /** A fresh `@crud-api/memory` provider honouring a case's `options.provider` (D84). */
 export function memoryProviderFor(config: ProviderConfig): MemoryProvider {
   return createMemoryProvider(providerOptions(config));
+}
+
+/**
+ * The options the engine kit needs besides the provider (D140): for `options.server.system: "separate"`, another memory
+ * provider built from the same `options.provider` is the system storage.
+ */
+export function engineOptionsFor(testCase: Pick<VectorCase, "options">): EngineCaseOptions {
+  return separateSystem(testCase) ? { system: memoryProviderFor(providerConfigOf(testCase)) } : {};
 }
