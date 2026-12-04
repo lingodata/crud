@@ -43,10 +43,15 @@ function jsonEquals(a: unknown, b: unknown): boolean {
  * Listed members of `expected` (an object of members) must be present in `actual` (so a matcher never matches an absent
  * member) and match (`matchesJson`); unlisted members are not compared. `special` compares a member itself.
  */
-function compareSubset(actual: unknown, expected: unknown, where: string, special: Record<string, (actual: unknown, expected: unknown) => void> = {}): void {
+function compareSubset(actual: unknown, expected: unknown, where: string, special: Record<string, (actual: unknown, expected: unknown) => void> = {}, absentWhenNull = false): void {
   if (!isRecord(expected)) throw new Error(`mcp: expect ${where} must be an object of members`);
   check(isRecord(actual), `${where}: expected an object, got ${show(actual)}`);
   for (const [key, want] of Object.entries(expected)) {
+    // Members of a JSON-RPC error and of a tool are never null, so a member listed with `null` there must be absent.
+    if (absentWhenNull && want === null) {
+      check(!Object.hasOwn(actual, key), `${where}.${key}: expected no member, got ${show(actual[key])}`);
+      continue;
+    }
     check(Object.hasOwn(actual, key), `${where}.${key}: expected ${show(want)}, got no member`);
     const compare = special[key];
     if (compare !== undefined) compare(actual[key], want);
@@ -95,32 +100,42 @@ export function compareMeta(actual: unknown, expected: unknown): void {
   compareWarnings(meta[WARNINGS], wanted, `result._meta.${WARNINGS}`);
 }
 
-/** `content`: same number of items; listed item members with presence, `text` compared after `JSON.parse`. */
-function compareContent(actual: unknown, expected: unknown): void {
-  if (!Array.isArray(expected)) throw new Error("mcp: expect result.content must be a list");
-  check(Array.isArray(actual) && actual.length === expected.length, `result.content: expected ${expected.length} items, got ${show(actual)}`);
-  expected.forEach((item, i) => {
-    compareSubset(actual[i], item, `result.content[${i}]`, {
-      text: (text, want) => {
-        check(typeof text === "string", `result.content[${i}].text: expected a string, got ${show(text)}`);
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(text);
-        } catch {
-          throw new ConformanceMismatch(`result.content[${i}].text is not JSON (REPR_JSON): ${text}`);
-        }
-        check(matchesJson(parsed, want), `result.content[${i}].text: expected ${show(want)}\n   got ${text}`);
-      },
+/**
+ * `content` (tool results) and `contents` (`resources/read`): same number of items; listed item members with presence,
+ * `text` compared after `JSON.parse`.
+ */
+function contentComparer(member: "content" | "contents"): (actual: unknown, expected: unknown) => void {
+  return (actual, expected) => {
+    if (!Array.isArray(expected)) throw new Error(`mcp: expect result.${member} must be a list`);
+    check(Array.isArray(actual) && actual.length === expected.length, `result.${member}: expected ${expected.length} items, got ${show(actual)}`);
+    expected.forEach((item, i) => {
+      compareSubset(actual[i], item, `result.${member}[${i}]`, {
+        text: (text, want) => {
+          check(typeof text === "string", `result.${member}[${i}].text: expected a string, got ${show(text)}`);
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            throw new ConformanceMismatch(`result.${member}[${i}].text is not JSON (REPR_JSON): ${text}`);
+          }
+          check(matchesJson(parsed, want), `result.${member}[${i}].text: expected ${show(want)}\n   got ${text}`);
+        },
+      });
     });
-  });
+  };
 }
 
-/** `tools`: same tools in the same order; each tool's listed members with presence (`matchesJson`). */
-function compareTools(actual: unknown, expected: unknown): void {
-  if (!Array.isArray(expected)) throw new Error("mcp: expect result.tools must be a list");
-  const names = Array.isArray(actual) ? actual.map((tool) => (isRecord(tool) ? tool.name : tool)) : actual;
-  check(Array.isArray(actual) && actual.length === expected.length, `result.tools: expected ${expected.length} tools, got ${show(names)}`);
-  expected.forEach((tool, i) => compareSubset(actual[i], tool, `result.tools[${i}]`));
+/**
+ * `tools`, `resources` and `resourceTemplates` of a list result: the same items in the same order; each item's listed
+ * members with presence (`matchesJson`), `null` for a member that must be absent.
+ */
+function itemListComparer(member: string, singular: string): (actual: unknown, expected: unknown) => void {
+  return (actual, expected) => {
+    if (!Array.isArray(expected)) throw new Error(`mcp: expect result.${member} must be a list`);
+    const names = Array.isArray(actual) ? actual.map((item) => (isRecord(item) ? (item.name ?? item.uri ?? item.uriTemplate) : item)) : actual;
+    check(Array.isArray(actual) && actual.length === expected.length, `result.${member}: expected ${expected.length} ${singular}s, got ${show(names)}`);
+    expected.forEach((item, i) => compareSubset(actual[i], item, `result.${member}[${i}]`, {}, true));
+  };
 }
 
 /**
@@ -186,7 +201,7 @@ function compareResponse(actual: unknown, expected: unknown, method: unknown, pr
     check(Object.hasOwn(actual, "error"), `expected an error, got ${show(actual)}`);
     const error = actual.error;
     check(isRecord(error) && Number.isInteger(error.code) && typeof error.message === "string", `error: expected { code, message }, got ${show(error)}`);
-    compareSubset(error, expected.error, "error");
+    compareSubset(error, expected.error, "error", {}, true);
     return;
   }
 
@@ -199,7 +214,7 @@ function compareResponse(actual: unknown, expected: unknown, method: unknown, pr
   const toolResult = method === "tools/call";
   if (toolResult) checkToolResult(result);
   const { structuredContent, _meta, ...rest } = want;
-  compareSubset(result, rest, "result", { content: compareContent, tools: compareTools });
+  compareSubset(result, rest, "result", { content: contentComparer("content"), contents: contentComparer("contents"), tools: itemListComparer("tools", "tool"), resources: itemListComparer("resources", "resource"), resourceTemplates: itemListComparer("resourceTemplates", "template") });
   compareMeta(result._meta, _meta);
   if (Object.hasOwn(want, "structuredContent")) {
     check(Object.hasOwn(result, "structuredContent"), `result.structuredContent: expected ${show(structuredContent)}, got no member`);

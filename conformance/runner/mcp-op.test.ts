@@ -95,6 +95,36 @@ describe("mcp op", () => {
     await mismatch(run(list, { jsonrpc: "2.0", id: 1, result: { tools: [{ name: "crud.get", outputSchema: any }, ...tools.slice(1)] } }), /result.tools\[0\].outputSchema: .*no member/);
   });
 
+  test("a tool member listed with null must be absent (no outputSchema)", async () => {
+    const list = { jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: META } };
+    const tools = ["get", "list", "create", "clone", "patch", "replace", "delete"].map((s) => ({ name: `crud.${s}`, outputSchema: null }));
+    await run(list, { jsonrpc: "2.0", id: 1, result: { tools } });
+    await mismatch(run(list, { jsonrpc: "2.0", id: 1, result: { tools: [{ name: "crud.get", annotations: null }, ...tools.slice(1)] } }), /result.tools\[0\].annotations: expected no member/);
+  });
+
+  test("resources/*: contents texts are compared after JSON.parse, an error member listed with null must be absent", async () => {
+    const options = { server: { extensions: ["schema", "metadata"] }, provider: { nativeTypesIncluding: ["$date", "$rel"] } };
+    const read = (uri: string) => ({ jsonrpc: "2.0", id: 1, method: "resources/read", params: { _meta: META, uri } });
+    const schemaFixtures = { orders: [], "@schema": [{ type: "object", value: { _id: "orders", validation: "lenient", schema: { type: "object", value: { type: "object" } } } }] };
+    const extra = { options, fixtures: schemaFixtures } as Partial<VectorCase>;
+    const contents = (text: unknown) => [{ uri: "lingodata-crud://schema/orders", mimeType: "application/json", text }];
+    const ok = (text: unknown) => ({ jsonrpc: "2.0", id: 1, result: { contents: contents(text), ttlMs: 0, cacheScope: "private" } });
+    await run(read("lingodata-crud://schema/orders"), ok({ _id: "orders", validation: "lenient", schema: { type: "object" } }), extra);
+    await mismatch(run(read("lingodata-crud://schema/orders"), ok({ _id: "orders" }), extra), /result.contents\[0\].text/);
+    await mismatch(run(read("lingodata-crud://schema/orders"), { jsonrpc: "2.0", id: 1, result: { contents: [] } }, extra), /result.contents: expected 0 items/);
+    // `resources` and `resourceTemplates` are compared like `tools`: same items in order, listed members with presence.
+    const listed = (method: string) => ({ jsonrpc: "2.0", id: 1, method, params: { _meta: META } });
+    await run(listed("resources/list"), { jsonrpc: "2.0", id: 1, result: { resources: [{ uri: "lingodata-crud://schema/orders", mimeType: "application/json", name: any, annotations: null }] } }, extra);
+    await mismatch(run(listed("resources/list"), { jsonrpc: "2.0", id: 1, result: { resources: [] } }, extra), /result.resources: expected 0 resources/);
+    await mismatch(run(listed("resources/list"), { jsonrpc: "2.0", id: 1, result: { resources: [{ uri: "lingodata-crud://schema/orders", title: null }] } }, extra), /result.resources\[0\].title: expected no member/);
+    await run(listed("resources/templates/list"), { jsonrpc: "2.0", id: 1, result: { resourceTemplates: [{ uriTemplate: "lingodata-crud://schema/{collection}", mimeType: "application/json" }] } }, extra);
+    await mismatch(run(listed("resources/templates/list"), { jsonrpc: "2.0", id: 1, result: { resourceTemplates: [{ uriTemplate: "x" }] } }, extra), /result.resourceTemplates\[0\].uriTemplate/);
+    // A missing resource carries data.uri; a malformed URI carries no data.
+    await run(read("lingodata-crud://schema/nope"), { jsonrpc: "2.0", id: 1, error: { code: -32602, data: { uri: "lingodata-crud://schema/nope" } } }, extra);
+    await run(read("https://example.com/x"), { jsonrpc: "2.0", id: 1, error: { code: -32602, data: null } }, extra);
+    await mismatch(run(read("lingodata-crud://schema/nope"), { jsonrpc: "2.0", id: 1, error: { code: -32602, data: null } }, extra), /error.data: expected no member/);
+  });
+
   test("a notification: response null means no response", async () => {
     const note = { jsonrpc: "2.0", method: "tools/call", params: { _meta: META, name: "crud.delete", arguments: { collection: "orders", id: "a" } } };
     await run(note, null);
