@@ -2,6 +2,7 @@
 // Collection `@schema` (D139, D140).
 import { CrudError, type Extension, type ExtensionEnv, type ExtensionParameter, type Provider } from "@crud-api/core";
 import { SCHEMA_COLLECTION, schemaProvider, type SchemaEnv } from "./collection.ts";
+import { readSchema } from "./reads.ts";
 import { ajvValidator, type SchemaValidator } from "./validator.ts";
 import { checkDelete, ownsSchema, writeSchema } from "./writes.ts";
 
@@ -95,5 +96,6 @@ export function schema(options: SchemaOptions = {}): Extension & { readonly vali
     ownedValues: async (input) => (onSchema(input.collection) ? ownsSchema : null), // data Collections: D147 (validation)
     beforeWrite: (input, ctx) => (onSchema(input.collection) ? writeSchema(attached(), validator, input, ctx) : input.next), // data Collections: D147
     precondition: (input) => checkDelete(attached(), input),
+    afterRead: (input, ctx) => readSchema(attached(), input, ctx),
   };
 }

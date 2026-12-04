@@ -2,9 +2,10 @@ import { createCrudServer, type Provider } from "@crud-api/core";
 import { createMemoryProvider } from "@crud-api/memory";
 import { metadata } from "@crud-api/metadata";
 import { relationships } from "@crud-api/relationships";
+import { compile } from "@estype/core";
 import { assert, harness } from "../../../test-support/harness.ts";
 import { ajvValidator, schema } from "../src/index.ts";
-import { create, failed, ID_ONLY, many, one, setup } from "./helpers.ts";
+import { create, failed, ID_ONLY, many, one, setup, warnings } from "./helpers.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -144,5 +145,58 @@ describe("get on @schema (SCHEMA_NULL, D140)", () => {
     const s = setup();
     failed(await s.exec({ operation: "get", collection: "@schema", id: "ghost" }), "NOT_FOUND", "RES_MATCHING_REQUIRED");
     failed(await s.exec({ operation: "get", collection: "@schema", id: "not a slug" }), "NOT_FOUND", "RES_MATCHING_REQUIRED");
+  });
+});
+
+describe("reads (D144)", () => {
+  const S = { type: "object", properties: { _id: { type: "string" }, born: { estype: "date" } } };
+
+  test("reads of a data Collection with a registered schema are annotated with its Collection and version", async () => {
+    const s = setup({ seed: { orders: [{ _id: "o1" }] } });
+    const before = one(await s.exec({ operation: "get", collection: "orders", id: "o1" }));
+    assert.equal(before.meta.annotations, undefined);
+    one(await create(s, { _id: "orders", schema: ID_ONLY }));
+    const got = one(await s.exec({ operation: "get", collection: "orders", id: "o1" }));
+    assert.deepEqual(got.meta.annotations, { schema: { collection: "orders", version: 1 } });
+    const listed = many(await s.exec({ operation: "list", collection: "orders" }));
+    assert.deepEqual(listed.meta.annotations, { schema: { collection: "orders", version: 1 } });
+    const users = many(await s.exec({ operation: "list", collection: "users" }));
+    assert.equal(users.meta.annotations, undefined);
+  });
+
+  test("the version is null when the stored schema has none", async () => {
+    const s = setup({ seed: { orders: [{ _id: "o1" }] } });
+    s.provider.testing.seed("@schema", [{ _id: "orders", validation: "lenient", schema: ID_ONLY, _meta: {} }]);
+    assert.deepEqual(one(await s.exec({ operation: "get", collection: "orders", id: "o1" })).meta.annotations, { schema: { collection: "orders", version: null } });
+  });
+
+  test("compiled: true annotates the compiled schemas of the returned Resources (HTTP_SCHEMA_RAW)", async () => {
+    const s = setup();
+    one(await create(s, { _id: "orders", schema: S }));
+    const got = one(await s.exec({ operation: "get", collection: "@schema", id: "orders", params: { compiled: true } }));
+    assert.deepEqual(got.meta.annotations, { compiled: { orders: compile(S) } });
+    const listed = many(await s.exec({ operation: "list", collection: "@schema", params: { compiled: true } }));
+    assert.deepEqual(listed.meta.annotations, { compiled: { orders: compile(S) } });
+    const plain = many(await s.exec({ operation: "list", collection: "@schema" }));
+    assert.equal(plain.meta.annotations, undefined);
+  });
+
+  test("compiled: true on a placeholder is NOT_FOUND with target schema (SCHEMA_NOT_FOUND_TARGET)", async () => {
+    const s = setup();
+    const error = failed(await s.exec({ operation: "get", collection: "@schema", id: "orders", params: { compiled: true } }), "NOT_FOUND", "SCHEMA_NOT_FOUND_TARGET");
+    assert.equal(error.target, "schema");
+  });
+
+  test("compiled accepts only true", async () => {
+    const s = setup();
+    failed(await s.exec({ operation: "get", collection: "@schema", id: "orders", params: { compiled: false } }), "INVALID_INPUT");
+  });
+
+  test("derive and compiled on a data Collection are PARAM_IGNORED (D146, D138)", async () => {
+    const s = setup({ seed: { orders: [{ _id: "o1" }] } });
+    const read = one(await s.exec({ operation: "get", collection: "orders", id: "o1", params: { compiled: true } }));
+    assert.deepEqual(warnings(read.meta), [{ code: "PARAM_IGNORED", parameter: "compiled" }]);
+    const written = one(await s.exec({ operation: "create", collection: "orders", resources: { _id: "o2" }, params: { derive: true } }));
+    assert.deepEqual(warnings(written.meta), [{ code: "PARAM_IGNORED", parameter: "derive" }]);
   });
 });
