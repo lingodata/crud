@@ -347,9 +347,9 @@ function parsed(parse: () => unknown, invalid: (message: string) => Failure): un
 }
 
 /**
- * Reads the body into `op`. Returns the Representation of a Resource body (`json` for `application/json`, `ecson` for
- * ECSON: REPR_PLAIN_JSON, HTTP_PLAIN_JSON), which becomes `meta.input` with the Schema extension (D151); undefined
- * for the other bodies.
+ * Reads the body into `op`. Returns the Representation the Subject was read in (REPR_PLAIN_JSON, HTTP_PLAIN_JSON):
+ * `json` for `application/json` and the plain patch types, `ecson` for the ECSON ones (HTTP_PATCH_ECSON). It becomes
+ * `meta.input` (D151); undefined without a Subject body (no body, or the Search Query of a `QUERY`).
  */
 async function readBody(server: CrudServer, request: Request, op: OperationRequest, filter: Filter | null, options: HttpOptions): Promise<Representation | undefined> {
   const json5 = options.json5 ?? true;
@@ -420,6 +420,7 @@ async function readBody(server: CrudServer, request: Request, op: OperationReque
       throw error;
     }
     op.patch = patch;
+    return ecson ? "ecson" : "json";
   }
   return undefined;
 }
@@ -480,8 +481,8 @@ export async function toOperationRequest(server: CrudServer, request: Request, o
     }
     readRawSchema(server, request, route, name, params, meta);
     const input = await readBody(server, request, op, filter, options);
-    // D151: the Representation of the Resource body, for the validation of Schema (REPR_PLAIN_JSON).
-    if (schema && input !== undefined) meta.input = input;
+    // D151: how the Subject was read, for the extensions (`HookCtx.input`); the engine ignores it where none uses it.
+    if (input !== undefined) meta.input = input;
 
     if (Object.keys(params).length > 0) op.params = params;
     if (Object.keys(meta).length > 0) op.meta = meta;

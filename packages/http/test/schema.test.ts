@@ -313,7 +313,7 @@ describe("the raw schema (HTTP_SCHEMA_RAW, D151)", () => {
 });
 
 describe("meta.input (REPR_PLAIN_JSON, D151)", () => {
-  test("it is json for an application/json body and ecson for an ECSON one", async () => {
+  test("it is json for an application/json Resource body and ecson for an ECSON one", async () => {
     const server = makeServer(true);
     const body = { _id: "customers", schema: { $schema: "https://json-schema.org/draft/2020-12/schema", $ref: "#/$defs/a", $defs: { a: { type: "string" } } } };
     for (const [method, target] of [["POST", "/@schema"], ["PUT", "/@schema/customers"], ["PUT", "/customers/@schema"], ["PUT", "/@schema?@q={}"]] as const) {
@@ -338,18 +338,55 @@ describe("meta.input (REPR_PLAIN_JSON, D151)", () => {
     assert.equal(op.meta?.input, "json");
   });
 
-  test("it is set on every Collection (the Subject's Representation), only for bodies with a Resource", async () => {
+  test("it is set on every Collection, for every body with a Subject, and for no other request", async () => {
     const server = makeServer(true);
     assert.equal((await mapped(server, "POST", "/orders", { "content-type": "application/json" }, { _id: "a" })).meta?.input, "json");
     assert.equal((await mapped(server, "GET", "/orders/a")).meta, undefined);
     assert.equal((await mapped(server, "DELETE", "/orders/a")).meta, undefined);
-    assert.equal((await mapped(server, "PATCH", "/orders/a", { "content-type": "application/merge-patch+json" }, { a: 1 })).meta, undefined);
+    // The Search Query of a QUERY is not a Subject.
+    const query = await mapped(server, "QUERY", "/orders", { "content-type": "application/vnd.unquery+json" }, {});
+    assert.equal(query.meta?.input, undefined);
+    // A clone without a patch has no body.
+    assert.equal((await mapped(server, "POST", "/orders/a/clone")).meta, undefined);
   });
 
-  test("without Schema nothing changes: no meta.input", async () => {
+  test("a patch body is read in the Representation of its media type (HTTP_PATCH_ECSON)", async () => {
+    const server = makeServer(true);
+    const jsonPatch = [{ op: "replace", path: "/a", value: 1 }];
+    const cases: [string, string, string, unknown, "json" | "ecson"][] = [
+      ["PATCH", "/orders/a", "application/merge-patch+json", { a: 1 }, "json"],
+      ["PATCH", "/orders/a", "application/json-patch+json", jsonPatch, "json"],
+      ["PATCH", "/orders?@q={}", "application/merge-patch+json", { a: 1 }, "json"],
+      ["PATCH", "/@schema/customers", "application/merge-patch+json", { validation: "strict" }, "json"],
+      ["PATCH", "/customers/@schema", "application/json-patch+json", jsonPatch, "json"],
+      ["POST", "/orders/a/clone", "application/merge-patch+json", { a: 1 }, "json"],
+      ["PATCH", "/orders/a", "application/vnd.ecson.merge-patch+json", { a: 1 }, "ecson"],
+      ["PATCH", "/orders/a", "application/vnd.ecson.json-patch+json", jsonPatch, "ecson"],
+      ["POST", "/orders/a/clone", "application/vnd.ecson.merge-patch+json", { a: 1 }, "ecson"],
+    ];
+    for (const [method, target, type, body, expected] of cases) {
+      const op = await mapped(server, method, target, { "content-type": type }, body);
+      assert.equal(op.meta?.input, expected, `${method} ${target} ${type}`);
+    }
+  });
+
+  test("a JSON5 body keeps the Representation of its media type", async () => {
+    const server = makeServer(true);
+    const call = async (type: string, text: string): Promise<OperationRequest> => {
+      const result = await toOperationRequest(server, new Request(`${ORIGIN}/orders/a`, { method: type.includes("patch") ? "PATCH" : "PUT", headers: { "content-type": type }, body: text }));
+      if (result.kind !== "operation") assert.fail(`expected an operation, got ${result.response.status}`);
+      return result.operation;
+    };
+    assert.equal((await call("application/json", "{ _id: 'a', // note\n n: 1, }")).meta?.input, "json");
+    assert.equal((await call("application/merge-patch+json", "{ n: 1, }")).meta?.input, "json");
+    assert.equal((await call(ECSON, "{ _id: 'a', }")).meta?.input, "ecson");
+  });
+
+  test("it does not depend on Schema: the engine ignores it where no extension reads it", async () => {
     const server = makeServer(false);
-    assert.equal((await mapped(server, "POST", "/orders", { "content-type": "application/json" }, { _id: "a" })).meta, undefined);
-    assert.equal((await mapped(server, "POST", "/orders", { "content-type": ECSON }, { _id: "a" })).meta, undefined);
+    assert.equal((await mapped(server, "POST", "/orders", { "content-type": "application/json" }, { _id: "a" })).meta?.input, "json");
+    assert.equal((await mapped(server, "POST", "/orders", { "content-type": ECSON }, { _id: "a" })).meta?.input, "ecson");
+    assert.equal((await mapped(server, "PATCH", "/orders/a", { "content-type": "application/merge-patch+json" }, { a: 1 })).meta?.input, "json");
   });
 });
 
