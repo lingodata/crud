@@ -12,7 +12,7 @@ const INTERNAL_ERROR = -32603;
 const MIME_TYPE = "application/json";
 
 /** The URI of a schema Resource is this prefix and the Slug of its Collection (MCP_SCHEMA_RESOURCES, provisional scheme). */
-const URI_PREFIX = "lingodata-crud://schema/";
+export const URI_PREFIX = "lingodata-crud://schema/";
 
 /** An MCP resource template as `resources/templates/list` returns it (revision 2026-07-28). */
 export interface ResourceTemplate {

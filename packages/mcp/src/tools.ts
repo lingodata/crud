@@ -8,7 +8,7 @@ import type { CallToolResult, ToolTarget } from "./call.ts";
 import { createJsonRpcHandler } from "./jsonrpc.ts";
 import type { Implementation, JsonRpcResponse } from "./jsonrpc.ts";
 import { isObject } from "./meta.ts";
-import { createResources, listSchemaPages } from "./resources.ts";
+import { createResources, listSchemaPages, URI_PREFIX } from "./resources.ts";
 import type { McpResource, ReadResourceResult, ResourceTemplate } from "./resources.ts";
 
 /** MCP revision this adapter targets (MCP_VERSION). */
@@ -247,15 +247,23 @@ function blueprints(features: Features, views: boolean): Blueprint[] {
  * MCP_SCHEMA_INPUT (D152): the compiled schema of a Collection is the `resource` argument of `replace` and, as the
  * Resource or an array of them, `resources` of `create`. Every use is a copy, so tools share nothing. The Resource may
  * be written in the plain JSON or the ECSON form, both of which the compiled schema accepts (ESType section 2).
+ *
+ * The schema becomes a subschema of the tool's `inputSchema`, so its own `#` references (`#/$defs/...`) must keep
+ * resolving against it: a schema without an `$id` gets `lingodata-crud://schema/<collection>`, the URI of its MCP
+ * resource, which starts a new schema resource (JSON Schema 2020-12, section 8.2.1); one that has an `$id` keeps it.
+ * An `$id` may name only one schema of a document, so the array form refers to the first copy with `$ref` instead of
+ * embedding a second one.
  */
-function declareResources(properties: Properties, compiled: JsonSchema): void {
-  if ("resource" in properties) properties.resource = structuredClone(compiled);
-  if ("resources" in properties) properties.resources = { anyOf: [structuredClone(compiled), { type: "array", items: structuredClone(compiled) }] };
+function declareResources(properties: Properties, collection: string, compiled: JsonSchema): void {
+  const embedded = structuredClone(compiled);
+  if (typeof embedded.$id !== "string") embedded.$id = `${URI_PREFIX}${collection}`;
+  if ("resource" in properties) properties.resource = structuredClone(embedded);
+  if ("resources" in properties) properties.resources = { anyOf: [structuredClone(embedded), { type: "array", items: { $ref: embedded.$id } }] };
 }
 
 function build(blueprint: Blueprint, name: string, scope: string, collection: string | null, features: Features, compiled?: JsonSchema): Tool {
   const properties = blueprint.properties(features);
-  if (compiled !== undefined) declareResources(properties, compiled);
+  if (compiled !== undefined && collection !== null) declareResources(properties, collection, compiled);
   const tool: Tool = {
     name,
     title: collection === null ? blueprint.title : `${blueprint.title} of ${collection}`,
