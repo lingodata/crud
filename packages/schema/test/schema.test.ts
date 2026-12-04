@@ -1,0 +1,148 @@
+import { createCrudServer, type Provider } from "@crud-api/core";
+import { createMemoryProvider } from "@crud-api/memory";
+import { metadata } from "@crud-api/metadata";
+import { relationships } from "@crud-api/relationships";
+import { assert, harness } from "../../../test-support/harness.ts";
+import { ajvValidator, schema } from "../src/index.ts";
+import { create, failed, ID_ONLY, many, one, setup } from "./helpers.ts";
+
+const { describe, test } = harness(import.meta.url);
+
+describe("the extension (D139)", () => {
+  test("declares the specification, its codes, its Parameters and its order", () => {
+    const extension = schema();
+    assert.equal(extension.name, "schema");
+    assert.equal(extension.spec, "schema");
+    assert.deepEqual(extension.versions, ["0.1.0"]);
+    assert.deepEqual(extension.requires, ["metadata"]);
+    assert.deepEqual(extension.before, ["relationships", "metadata"]);
+    assert.equal(extension.needsSystemStorage, true);
+    assert.deepEqual(extension.reservedCollections, ["@schema"]);
+    assert.deepEqual(extension.errorCodes, ["SCHEMA_INCOMPATIBLE"]);
+    assert.deepEqual(extension.warningCodes, ["SCHEMA_VIOLATION", "VALIDATION_FORCED"]);
+    assert.deepEqual(extension.parameters?.map((p) => [p.name, [...p.operations]]), [
+      ["derive", ["create", "replaceById", "replaceByQuery"]],
+      ["compiled", ["get", "list"]],
+    ]);
+    assert.ok(extension.parameters?.every((p) => p.appliesTo?.("@schema") === true && p.appliesTo("orders") === false));
+    assert.equal(typeof extension.validator.checkSchema, "function");
+  });
+
+  test("keeps the validator it is given", () => {
+    const validator = ajvValidator();
+    assert.equal(schema({ validator }).validator, validator);
+  });
+
+  test("options are checked at construction", () => {
+    assert.throws(() => schema({ strict: true } as never), TypeError);
+    assert.throws(() => schema({ forceStrict: "yes" } as never), TypeError);
+    assert.throws(() => schema({ validator: {} } as never), TypeError);
+    assert.throws(() => schema(5 as never), TypeError);
+    assert.throws(() => schema(null as never), TypeError);
+  });
+
+  test("comes before Relationships and Metadata, and requires Metadata", () => {
+    const provider = createMemoryProvider();
+    assert.throws(() => createCrudServer({ provider, extensions: [metadata(), schema()] }), /before/);
+    assert.throws(() => createCrudServer({ provider, extensions: [relationships(), schema(), metadata()] }), /before/);
+    assert.throws(() => createCrudServer({ provider, extensions: [schema()] }), /requires/);
+    createCrudServer({ provider, extensions: [schema(), relationships(), metadata()] });
+  });
+
+  test("attach refuses a data provider without listCollections (SCHEMA_LIST_ALL)", () => {
+    const memory = createMemoryProvider();
+    const provider: Provider = { ...memory, listCollections: undefined };
+    assert.throws(() => createCrudServer({ provider, system: memory, extensions: [schema(), metadata()] }), /listCollections/);
+  });
+
+  test("one instance serves one Server", () => {
+    const extension = schema();
+    createCrudServer({ provider: createMemoryProvider(), extensions: [extension, metadata()] });
+    assert.throws(() => createCrudServer({ provider: createMemoryProvider(), extensions: [extension, metadata()] }), /already attached/);
+  });
+});
+
+describe("list on @schema (SCHEMA_COLLECTION, SCHEMA_LIST_ALL, SCHEMA_NULL, D140)", () => {
+  const registered = async () => {
+    const s = setup({ seed: { customers: [{ _id: "c1", name: "Ana" }] } });
+    one(await create(s, { _id: "users", validation: "strict", schema: ID_ONLY }));
+    return s;
+  };
+
+  test("returns one Resource per Collection, placeholders included, sorted by _id, with the Matched Count", async () => {
+    const s = await registered();
+    const { resources, meta } = many(await s.exec({ operation: "list", collection: "@schema" }));
+    assert.deepEqual(
+      resources.map((r) => [r._id, r.schema === null ? null : "schema"]),
+      [
+        ["customers", null],
+        ["orders", null],
+        ["users", "schema"],
+      ],
+    );
+    assert.deepEqual(resources[0], { _id: "customers", schema: null }); // SCHEMA_NULL: no validation, no _meta
+    assert.equal(meta.matchedCount, 3);
+    assert.equal(meta.hasNext, false);
+  });
+
+  test("never lists @schema itself, nor other system Collections (D150)", async () => {
+    const s = await registered();
+    assert.ok((await s.provider.listCollections?.({}))?.includes("@schema"));
+    const ids = many(await s.exec({ operation: "list", collection: "@schema" })).resources.map((r) => r._id);
+    assert.ok(!ids.some((id) => String(id).startsWith("@")));
+  });
+
+  test("filters with the Search Query, also on placeholders", async () => {
+    const s = await registered();
+    const nulls = many(await s.exec({ operation: "list", collection: "@schema", query: { text: '{"schema":null}' } }));
+    assert.deepEqual(nulls.resources.map((r) => r._id), ["customers", "orders"]);
+    assert.equal(nulls.meta.matchedCount, 2);
+    const strict = many(await s.exec({ operation: "list", collection: "@schema", query: { text: '{"validation":"strict"}' } }));
+    assert.deepEqual(strict.resources.map((r) => r._id), ["users"]);
+  });
+
+  test("sorts, paginates by offset and projects", async () => {
+    const s = await registered();
+    const page = many(await s.exec({ operation: "list", collection: "@schema", params: { sort: "-_id", limit: 2 } }));
+    assert.deepEqual(page.resources.map((r) => r._id), ["users", "orders"]);
+    assert.equal(page.meta.hasNext, true);
+    const next = many(await s.exec({ operation: "list", collection: "@schema", params: { sort: "-_id", limit: 2, offset: 2 } }));
+    assert.deepEqual(next.resources.map((r) => r._id), ["customers"]);
+    assert.equal(next.meta.hasNext, false);
+    const ids = many(await s.exec({ operation: "list", collection: "@schema", params: { fields: "_id" } }));
+    assert.deepEqual(ids.resources, [{ _id: "customers" }, { _id: "orders" }, { _id: "users" }]);
+  });
+
+  test("lists the stored schema of a Collection that no longer exists (S62)", async () => {
+    const s = setup();
+    s.provider.testing.seed("@schema", [{ _id: "gone", validation: "lenient", schema: ID_ONLY, _meta: { version: 1 } }]);
+    const ids = many(await s.exec({ operation: "list", collection: "@schema" })).resources.map((r) => r._id);
+    assert.deepEqual(ids, ["gone", "orders", "users"]);
+  });
+
+  test("works with a separate system storage", async () => {
+    const s = setup({ system: {} });
+    one(await create(s, { _id: "orders", schema: ID_ONLY }));
+    assert.equal(s.provider.testing.snapshot("@schema")?.length ?? 0, 0);
+    assert.equal(s.system.testing.snapshot("@schema")?.length, 1);
+    const resources = many(await s.exec({ operation: "list", collection: "@schema" })).resources;
+    assert.deepEqual(resources.map((r) => [r._id, r.validation]), [["orders", "lenient"], ["users", undefined]]);
+  });
+});
+
+describe("get on @schema (SCHEMA_NULL, D140)", () => {
+  test("of a placeholder and of a stored schema", async () => {
+    const s = setup();
+    assert.deepEqual(one(await s.exec({ operation: "get", collection: "@schema", id: "orders" })).resource, { _id: "orders", schema: null });
+    one(await create(s, { _id: "users", schema: ID_ONLY }));
+    const { resource } = one(await s.exec({ operation: "get", collection: "@schema", id: "users" }));
+    assert.deepEqual(resource, s.stored("users"));
+    assert.equal(resource.validation, "lenient");
+  });
+
+  test("of a Collection that does not exist, or a name that is not a Slug, is NOT_FOUND", async () => {
+    const s = setup();
+    failed(await s.exec({ operation: "get", collection: "@schema", id: "ghost" }), "NOT_FOUND", "RES_MATCHING_REQUIRED");
+    failed(await s.exec({ operation: "get", collection: "@schema", id: "not a slug" }), "NOT_FOUND", "RES_MATCHING_REQUIRED");
+  });
+});
