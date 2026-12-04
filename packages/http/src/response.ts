@@ -216,14 +216,15 @@ function describedBy(mapped: Mapped, meta: ResultMeta, options: HttpOptions): st
 
 /**
  * HTTP_SCHEMA_RAW: the body of a `get` that asked for the compiled schema (`params.compiled`): the schema of the Resource
- * ID as plain JSON, from `meta.annotations.compiled`; undefined when the engine gave none (the ordinary response then).
+ * ID as plain JSON (the Server codec's `stringifyPlain`), from `meta.annotations.compiled`; undefined when the engine gave none (the ordinary response then).
  */
-function rawSchema(mapped: Mapped, meta: ResultMeta): string | undefined {
+function rawSchema(server: CrudServer, mapped: Mapped, meta: ResultMeta): string | undefined {
   const { operation, id, params } = mapped.operation;
   if (operation !== "get" || params?.compiled !== true || id === undefined) return undefined;
   const compiled = meta.annotations?.compiled;
   if (!isObject(compiled) || !Object.hasOwn(compiled, id)) return undefined;
-  return JSON.stringify(compiled[id]);
+  // The Server codec's plain JSON form, as the ordinary plain response: a typed value (a `bigint` in `const`) never throws.
+  return server.codec.stringifyPlain(compiled[id]);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -325,7 +326,7 @@ export function toResponse(server: CrudServer, mapping: HttpRequestMapping, resu
 
   if (resources === null) return new Response(null, { status, headers });
   // HTTP_SCHEMA_RAW: only the compiled schema, plain JSON labeled `application/schema+json`.
-  const raw = rawSchema(mapping, meta);
+  const raw = rawSchema(server, mapping, meta);
   if (raw !== undefined) {
     headers.set("Content-Type", SCHEMA_JSON_TYPE);
     headers.set("Vary", "Accept"); // HTTP_VARY_ACCEPT

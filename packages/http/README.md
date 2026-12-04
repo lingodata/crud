@@ -140,7 +140,7 @@ The detailed readings of the rules are decision D93 of `docs/decisions.md`; the 
 import { conformance } from "@crud-api/http";
 ```
 
-The package implements all the Base rules of the HTTP specification and HTTP_PATCH_ECSON; 400 end to end vectors (`conformance/vectors/http/`, op `http`, run by the repository runner against `@crud-api/memory`) and 65 header codec vectors (`headers.json`) cover them, and `conformance/COVERAGE.md` lists each rule. The `Warning` and Structured Field codecs also pass the httpwg `structured-field-tests` suite except 52 known serialisation and date entries that none of the codecs reaches (D92).
+The package implements all the Base rules of the HTTP specification and HTTP_PATCH_ECSON; 469 end to end vectors (`conformance/vectors/http/`, op `http`, run by the repository runner against `@crud-api/memory`) and 67 header codec vectors (`headers.json`) cover them, and `conformance/COVERAGE.md` lists each rule. The `Warning` and Structured Field codecs also pass the httpwg `structured-field-tests` suite except 52 known serialisation and date entries that none of the codecs reaches (D92).
 
 `@crud-api/http/client` exports the same `conformance` object, which declares the HTTP Protocol specification `0.2.0` the Client speaks (vector spec id `@crud-api/http`) over the CRUD Base specification `0.2.0`. The Client is checked by its own tests against the Server adapter (`createFetchHandler`) in one process; the vectors cover the Server side.
 

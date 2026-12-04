@@ -281,6 +281,15 @@ describe("the raw schema (HTTP_SCHEMA_RAW, D151)", () => {
     }
   });
 
+  test("the compiled schema is written with the Server codec's plain JSON form, so a typed value does not throw", async () => {
+    const server = makeServer(true);
+    const compiled = { type: "object", properties: { n: { const: 10n }, at: { default: new Date(0) } } };
+    const result: OperationResult = { ok: true, resources: { _id: "customers" }, meta: metaOf({ annotations: { compiled: { customers: compiled } } }) };
+    const response = await respond(server, new Request(`${ORIGIN}/@schema/customers`, { headers: { accept: SCHEMA_JSON } }), result);
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), server.codec.stringifyPlain(compiled));
+  });
+
   test("another media type of the same Resource keeps the Representation response, with no compiled schema in it", async () => {
     const server = makeServer(true);
     const result: OperationResult = {
