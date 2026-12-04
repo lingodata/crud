@@ -3,6 +3,7 @@
 import { CrudError, type Extension, type ExtensionEnv, type ExtensionParameter, type Provider } from "@crud-api/core";
 import { SCHEMA_COLLECTION, schemaProvider, type SchemaEnv } from "./collection.ts";
 import { readSchema } from "./reads.ts";
+import { ownedByRegistered, validateWrite } from "./validate.ts";
 import { ajvValidator, type SchemaValidator } from "./validator.ts";
 import { checkDelete, ownsSchema, writeSchema } from "./writes.ts";
 
@@ -93,8 +94,8 @@ export function schema(options: SchemaOptions = {}): Extension & { readonly vali
       virtual = schemaProvider(env);
     },
     reservedProvider: (collection) => (onSchema(collection) ? virtual : undefined),
-    ownedValues: async (input) => (onSchema(input.collection) ? ownsSchema : null), // data Collections: D147 (validation)
-    beforeWrite: (input, ctx) => (onSchema(input.collection) ? writeSchema(attached(), validator, input, ctx) : input.next), // data Collections: D147
+    ownedValues: async (input, ctx) => (onSchema(input.collection) ? ownsSchema : ownedByRegistered(attached(), validator, input.collection, ctx)), // D141, D147.1
+    beforeWrite: (input, ctx) => (onSchema(input.collection) ? writeSchema(attached(), validator, input, ctx) : validateWrite(attached(), validator, input, ctx)), // D141, D147
     precondition: (input) => checkDelete(attached(), input),
     afterRead: (input, ctx) => readSchema(attached(), input, ctx),
   };
