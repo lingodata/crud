@@ -255,6 +255,15 @@ describe("Result annotations, the per-operation map and the input Representation
     assert.equal(f.meta.annotations, undefined);
     assert.equal(ok(await s.exec({ operation: "deleteById", collection: "items", id: "a" })).meta.annotations, undefined);
   });
+  test("an annotation named __proto__ is an own member of meta.annotations", async () => {
+    const extension = ext("p", { afterRead: (input, ctx) => (ctx.annotate("__proto__", { x: 1 }), input.resources) });
+    const s = setup({ seed: { items: [{ _id: "a" }] }, server: { extensions: [extension] } });
+    const annotations = ok(await s.exec({ operation: "get", collection: "items", id: "a" })).meta.annotations as Record<string, unknown>;
+    assert.ok(Object.hasOwn(annotations, "__proto__"));
+    assert.deepEqual(Object.getOwnPropertyDescriptor(annotations, "__proto__")?.value, { x: 1 });
+    assert.equal(Object.getPrototypeOf(annotations), Object.prototype);
+  });
+
   test("HookCtx.local is shared by the hook calls of one operation and fresh for the next", async () => {
     const maps: Map<string, unknown>[] = [];
     const sizes: number[] = [];

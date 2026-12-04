@@ -144,7 +144,8 @@ export const hookCtx = (ctx: OpContext): HookCtx => ({
   codec: ctx.server.codec,
   stored: (resource) => downgrade(resource, ctx.caps.nativeTypes, ctx.server.codec).resource, // D128
   read: (collection, ids) => hookRead(ctx, collection, ids),
-  annotate: (name, value) => void ((ctx.counters.annotations ??= {})[name] = value), // D138
+  // D138: an own data member, also for the name `__proto__` (an assignment would set the prototype instead).
+  annotate: (name, value) => void Object.defineProperty((ctx.counters.annotations ??= {}), name, { value, writable: true, enumerable: true, configurable: true }),
   local: hookState(ctx).local, // D138
   input: ctx.request.meta?.input ?? "ecson", // D138
 });
