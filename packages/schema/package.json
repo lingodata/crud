@@ -1,0 +1,61 @@
+{
+  "name": "@crud-api/schema",
+  "version": "0.1.0",
+  "description": "Schema extension of the CRUD API reference implementation: a JSON Schema per Collection, validation of written Resources, the CRUD Schema vocabulary and the ESType vocabulary",
+  "keywords": [
+    "crud",
+    "api",
+    "schema",
+    "json-schema",
+    "estype",
+    "validation",
+    "lingodata"
+  ],
+  "homepage": "https://lingodata.3gr.am/crud/",
+  "bugs": {
+    "url": "https://github.com/lingodata/crud/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lingodata/crud.git",
+    "directory": "packages/schema"
+  },
+  "license": "Apache-2.0",
+  "author": "Gustavo Gondim",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "@crud-api/source": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@crud-api/core": "workspace:^",
+    "@estype/ajv": "^0.2.0",
+    "@estype/core": "^0.2.0",
+    "ajv": "^8.20.0"
+  },
+  "peerDependencies": {
+    "@ecson/core": "^0.2.0"
+  },
+  "devDependencies": {
+    "@crud-api/memory": "workspace:^",
+    "@crud-api/metadata": "workspace:^",
+    "@crud-api/relationships": "workspace:^"
+  }
+}
