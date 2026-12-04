@@ -205,12 +205,13 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 
 /**
  * HTTP_SCHEMA_DESCRIBEDBY: the `describedby` link of a `get` or `list` of a Collection with a registered schema, to
- * `/@schema/:collection` under the base path. The engine says so with `meta.annotations.schema` (`{ collection, version }`).
+ * `/@schema/:collection`, absolute on the request's origin and under the base path like the pagination links of the same
+ * field (D98). The engine says so with `meta.annotations.schema` (`{ collection, version }`).
  */
-function describedBy(meta: ResultMeta, options: HttpOptions): string | null {
+function describedBy(mapped: Mapped, meta: ResultMeta, options: HttpOptions): string | null {
   const schema = meta.annotations?.schema;
   if (!isObject(schema) || typeof schema.collection !== "string") return null;
-  return formatLinks([{ rel: "describedby", url: `${basePathOf(options)}/@schema/${encodeURIComponent(schema.collection)}` }]);
+  return formatLinks([{ rel: "describedby", url: `${mapped.url.origin}${basePathOf(options)}/@schema/${encodeURIComponent(schema.collection)}` }]);
 }
 
 /**
@@ -319,7 +320,7 @@ export function toResponse(server: CrudServer, mapping: HttpRequestMapping, resu
   }
 
   // HTTP_PAGINATION_LINKS, then HTTP_SCHEMA_DESCRIBEDBY: one `Link` field, the pagination links first.
-  const links = [name === "list" ? paginationLinks(mapping, meta) : null, name === "get" || name === "list" ? describedBy(meta, options) : null].filter((link) => link !== null);
+  const links = [name === "list" ? paginationLinks(mapping, meta) : null, name === "get" || name === "list" ? describedBy(mapping, meta, options) : null].filter((link) => link !== null);
   if (links.length > 0) headers.set("Link", links.join(", "));
 
   if (resources === null) return new Response(null, { status, headers });

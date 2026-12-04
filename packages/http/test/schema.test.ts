@@ -394,31 +394,31 @@ describe("describedby (HTTP_SCHEMA_DESCRIBEDBY, D151)", () => {
   const annotations = { schema: { collection: "customers", version: 3 } };
   const resource: Resource = { _id: "a" };
 
-  test("get adds Link: </@schema/:collection>; rel=\"describedby\"", async () => {
+  test("get adds Link: <ORIGIN/@schema/:collection>; rel=\"describedby\", absolute like the pagination links (D98)", async () => {
     const response = await respond(makeServer(true), new Request(`${ORIGIN}/customers/a`), { ok: true, resources: resource, meta: metaOf({ annotations }) });
-    assert.equal(response.headers.get("link"), '</@schema/customers>; rel="describedby"');
-    assert.deepEqual(parseLinks(response.headers.get("link")), { describedby: "/@schema/customers" });
+    assert.equal(response.headers.get("link"), `<${ORIGIN}/@schema/customers>; rel="describedby"`);
+    assert.deepEqual(parseLinks(response.headers.get("link")), { describedby: `${ORIGIN}/@schema/customers` });
   });
 
   test("list adds it after the pagination links, and the base path is included", async () => {
     const result: OperationResult = { ok: true, resources: [resource], meta: metaOf({ annotations, limit: 1, hasNext: true, matchedCount: 3 }) };
     const response = await respond(makeServer(true), new Request(`${ORIGIN}/api/customers?@limit=1`), result, { basePath: "/api" });
     const link = response.headers.get("link") as string;
-    assert.equal(link.endsWith(', </api/@schema/customers>; rel="describedby"'), true, link);
+    assert.equal(link.endsWith(`, <${ORIGIN}/api/@schema/customers>; rel="describedby"`), true, link);
     assert.deepEqual(Object.keys(parseLinks(link)), ["next", "first", "last", "describedby"]);
-    assert.equal(parseLinks(link).describedby, "/api/@schema/customers");
+    assert.equal(parseLinks(link).describedby, `${ORIGIN}/api/@schema/customers`);
   });
 
   test("a list without pagination links has only the describedby link", async () => {
     const result: OperationResult = { ok: true, resources: [], meta: metaOf({ annotations }) };
     const response = await respond(makeServer(true), new Request(`${ORIGIN}/customers`), result);
-    assert.equal(response.headers.get("link"), '</@schema/customers>; rel="describedby"');
+    assert.equal(response.headers.get("link"), `<${ORIGIN}/@schema/customers>; rel="describedby"`);
   });
 
   test("a Collection name is encoded as a path segment", async () => {
     const result: OperationResult = { ok: true, resources: resource, meta: metaOf({ annotations: { schema: { collection: "São Paulo", version: null } } }) };
     const response = await respond(makeServer(true), new Request(`${ORIGIN}/S%C3%A3o%20Paulo/a`), result);
-    assert.equal(response.headers.get("link"), '</@schema/S%C3%A3o%20Paulo>; rel="describedby"');
+    assert.equal(response.headers.get("link"), `<${ORIGIN}/@schema/S%C3%A3o%20Paulo>; rel="describedby"`);
   });
 
   test("no annotation, no link; writes and other shapes of the annotation never add one", async () => {
@@ -438,7 +438,7 @@ describe("describedby (HTTP_SCHEMA_DESCRIBEDBY, D151)", () => {
     const response = await respond(makeServer(true), new Request(`${ORIGIN}/customers`), result);
     assert.equal(response.status, 200);
     assert.equal(await response.text(), "[]");
-    assert.equal(response.headers.get("link"), '</@schema/customers>; rel="describedby"');
+    assert.equal(response.headers.get("link"), `<${ORIGIN}/@schema/customers>; rel="describedby"`);
   });
 });
 
