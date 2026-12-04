@@ -11,7 +11,7 @@ import { createMcpTools } from "@crud-api/mcp";
 const server = createCrudServer({ provider });
 const mcp = createMcpTools(server, { collectionTools: ["orders"] });
 
-mcp.listTools();     // crud.get ... crud.delete, then orders.get ... orders.delete
+await mcp.listTools();     // crud.get ... crud.delete, then orders.get ... orders.delete
 mcp.capabilities();  // { tools: {}, extensions: { "dev.lingodata/crud": { specs: { base: "0.2.0" } } } }
 
 await mcp.callTool("crud.list", { collection: "orders", query: { status: "paid" }, sort: "-total", limit: 2 }, { traceparent });
@@ -27,11 +27,26 @@ await mcp.callTool("crud.list", { collection: "orders", query: { status: "paid" 
 - `collectionTools: ["orders"]` adds `orders.get` to `orders.delete`, without the `collection` argument (MCP_COLLECTION_TOOLS). A name must be a Slug other than `crud`.
 - Extension arguments appear only when the Server supports the extension: `expand` with Relationships, `ifMatch` with Metadata, `crud.listByView` with `view` and `viewParams` with Views.
 - With Metadata, `ifMatch` on `crud.patch`, `crud.replace` and `crud.delete` (and their Collection tool variants) is the expected `_meta.hash`, one string (MCP_ARGS_PRECONDITIONS). The write fails with `PRECONDITION_FAILED`, as a tool result with `isError: true`, and writes nothing when the hash differs or the Resource does not exist; with `query`, every matched Resource must match. A value that is not a string is `INVALID_INPUT` (MCP_ARGS_FORMATS). Without Metadata, `ifMatch` is ignored with `PARAM_IGNORED`. Results carry `_meta` with `version`, `hash` and `events` in `structuredContent`, and `META_IGNORED` Warnings in `dev.lingodata/crud.warnings`.
+- With Schema (D152), see the Schema section below: `derive`, the `crud.schema.*` tools, schema-typed Collection tools and the MCP resources.
 - With Relationships, `expand` on `crud.get`, `crud.list` and their Collection tool variants is a field list of relationship Fields, a string or an array of strings, read like `fields` (MCP_ARGS_FORMATS): another type is `INVALID_INPUT`, and the engine checks the paths (`-author` is `INVALID_INPUT`, REL_EXPAND). The referenced Resources come back in the `data` member of each `$rel` inside `structuredContent`, and `REFERENCE_NOT_FOUND` and `EXPAND_IGNORED` Warnings in `dev.lingodata/crud.warnings`. `crud.create` and the other writes keep only the reference: `data` is dropped (REL_WRITE_REFERENCE), and `expand` there is ignored with `PARAM_IGNORED`. Without Relationships, `expand` is ignored with `PARAM_IGNORED` whatever its type (D135).
+
+## Schema
+
+With `schema` among the Server's specifications (Schema extension, MCP section 6, D152) the adapter maps it as follows. `listTools()` is asynchronous for this reason.
+
+- `@schema` works with the generic tools: `crud.get` with `collection: "@schema"` and the Slug of a Collection as `id` (MCP_SCHEMA_COLLECTION). `crud.clone` on `@schema` needs `newId`, or it is `INVALID_INPUT` (MCP_SCHEMA_CLONE).
+- `crud.schema.get`, `.list`, `.create`, `.clone`, `.patch`, `.replace` and `.delete` are the tools of section 2 with the Collection fixed to `@schema` and no `collection` argument (MCP_SCHEMA_TOOLS). There is no `crud.schema.listByView`.
+- `derive` (boolean) on `crud.create`, `crud.replace`, `crud.schema.create`, `crud.schema.replace` and the Collection tools `<collection>.create` and `<collection>.replace` is the engine's `derive` Parameter. Another type is `INVALID_INPUT` (MCP_ARGS_FORMATS); `derive`, `false` included, with a Collection other than `@schema` is `INVALID_INPUT` (MCP_SCHEMA_DERIVE). Without Schema it is ignored with `PARAM_IGNORED`.
+- Results of `crud.get` and `crud.list` (and Collection tools) of a Collection with a registered schema carry `_meta["dev.lingodata/crud.schema"]` with `{ collection, version }` (MCP_SCHEMA_META), read from the engine's `annotations.schema`; `version` is `null` when the schema has none.
+- Collection tools (`collectionTools`) of a Collection with a registered schema declare its compiled schema (ESType) as the `resource` argument of `replace`, and `anyOf: [S, { type: "array", items: S }]` as `resources` of `create` (MCP_SCHEMA_INPUT). `listTools()` reads the schemas with `list` on `@schema` and `compiled: true` on every call and caches nothing; if that read fails, the tools keep their generic argument types. A schema that refers to its own root with `$ref: "#/..."` is declared as it is, so such a reference points at the tool's `inputSchema`.
+- No tool declares an `outputSchema` (MCP_SCHEMA_OUTPUT, D150): `fields` can drop required Fields, and a lenient schema does not describe what is stored.
+- Resources (MCP_SCHEMA_RESOURCES): the capability `resources: {}`, `resources/templates/list` (the template `lingodata-crud://schema/{collection}`, `application/json`), `resources/list` (one resource per schema Resource, Collections without a schema included, in one page) and `resources/read` (the schema Resource as plain JSON text). The same methods are `listResourceTemplates()`, `listResources()` and `readResource(uri)`, and the SDK binding registers the three handlers. A malformed or unknown URI is `-32602`; a Collection that does not exist is `-32602` "Resource not found" with `{ uri }` in `data`, which is what MCP `2026-07-28` requires (the `-32002` of earlier revisions is only accepted by clients).
+- Errors and Warnings (MCP_SCHEMA_ERRORS): the `errors` member of the Problem Details and the `instance` and `keyword` members of `SCHEMA_VIOLATION` Warnings pass as the engine produced them.
+- Every call carries `meta.input: "ecson"` to the engine (MCP_ARGS_ECSON): arguments are always read as ECSON.
 
 ## Capabilities
 
-`capabilities()` returns what the Server advertises in `server/discover` (MCP_EXTENSION_ID): `tools` and the `dev.lingodata/crud` extension, whose `specs` hold the highest supported version of each specification the Server implements.
+`capabilities()` returns what the Server advertises in `server/discover` (MCP_EXTENSION_ID): `tools`, `resources` with the Schema extension, and the `dev.lingodata/crud` extension, whose `specs` hold the highest supported version of each specification the Server implements.
 
 ## Tool calls
 
@@ -57,7 +72,7 @@ await mcp.handle({
 //   ttlMs: 0, cacheScope: "private", _meta: { "io.modelcontextprotocol/serverInfo": { name: "orders-api", version: "1.0.0" } } } }
 ```
 
-- `server/discover` returns the supported versions and `capabilities()`; `tools/list` returns `listTools()` in one page; both carry `ttlMs: 0` and `cacheScope: "private"`. `tools/call` returns the tool result of `callTool` with `resultType: "complete"`. `serverInfo`, when configured, goes to the `_meta` of every result.
+- `server/discover` returns the supported versions and `capabilities()`; `tools/list` returns `listTools()` in one page; both carry `ttlMs: 0` and `cacheScope: "private"`. With Schema, `resources/templates/list`, `resources/list` and `resources/read` answer as the Schema section says (a cursor on the lists is `-32602`); without it they are `-32601`. `tools/call` returns the tool result of `callTool` with `resultType: "complete"`. `serverInfo`, when configured, goes to the `_meta` of every result.
 - JSON-RPC errors (MCP_ERROR_PROTOCOL): `-32600` for a malformed message (the `id` is `null` when it cannot be read), `-32601` for any other method (including `initialize`, whose error names the supported versions), `-32602` for missing per-request `_meta` fields, a cursor, an unknown tool or malformed `tools/call` params, and `-32022` (UnsupportedProtocolVersionError, with `data.supported` and `data.requested`) for another protocol version (MCP_VERSION). A notification resolves `null`. `handle` never rejects.
 
 ## Binding to the official SDK
@@ -76,7 +91,7 @@ Deno.serve((request) => fetchHandler(request));
 const sdkServer = createSdkServer(mcp, { name: "orders-api", version: "1.0.0" }); // a low-level SDK Server
 ```
 
-- `createSdkServer(tools, info)` returns a low-level SDK `Server` that declares `tools.capabilities()` (with the `dev.lingodata/crud` extension) and handles `tools/list` with `listTools()` and `tools/call` with `callTool(name, arguments, _meta)`. The `McpProtocolError` of `callTool` (an unknown tool, malformed params) becomes the SDK's `ProtocolError` with the same code, message and data; a cursor on `tools/list` is `-32602`, as in `handle`.
+- `createSdkServer(tools, info)` returns a low-level SDK `Server` that declares `tools.capabilities()` (with the `dev.lingodata/crud` extension) and handles `tools/list` with `listTools()` and `tools/call` with `callTool(name, arguments, _meta)`, and, with the Schema extension, `resources/templates/list`, `resources/list` and `resources/read`. The `McpProtocolError` of `callTool` (an unknown tool, malformed params) becomes the SDK's `ProtocolError` with the same code, message and data; a cursor on `tools/list` is `-32602`, as in `handle`.
 - `createMcpFetchHandler(tools, info)` serves MCP `2026-07-28` with the SDK's `createMcpHandler`, statelessly (one `Server` per request). The SDK answers `server/discover` and checks the protocol headers. Clients of the 2025 revisions (`initialize`) are refused with `-32022` naming `2026-07-28`, since the 2025 wire cannot carry the array `structuredContent` of `crud.list` and other tools.
 - An SDK `Client` must negotiate the modern era: `new Client(info, { versionNegotiation: { mode: { pin: "2026-07-28" } } })` (or `mode: "auto"`) with `StreamableHTTPClientTransport`.
 - The SDK depends on `zod` at run time. The low-level `Server` does not validate arguments against `inputSchema`: the tool layer checks them, so an argument of the wrong type is a tool execution error `INVALID_INPUT`, never a JSON-RPC error (MCP_ERROR_PROTOCOL). Only `arguments` that is not an object fails in the SDK, with `-32602`.
@@ -93,7 +108,7 @@ The package implements all the Base rules of the MCP specification; 132 Base vec
 
 ## Limits
 
-- Only the Base Specification and the Metadata (`ifMatch`, D126) and Relationships (`expand`, D135) mappings are mapped. Other extension arguments are ignored with `PARAM_IGNORED`, `crud.listByView` fails with `UNSUPPORTED` and the request `_meta` key `.async` is ignored; the MCP mapping rules of the other extensions (Schema, Views, Async) are deferred (D103).
+- Only the Base Specification and the Metadata (`ifMatch`, D126), Relationships (`expand`, D135) and Schema (D152) mappings are mapped. Other extension arguments are ignored with `PARAM_IGNORED`, `crud.listByView` fails with `UNSUPPORTED` and the request `_meta` key `.async` is ignored; the MCP mapping rules of the other extensions (Views, Async) are deferred (D103).
 - Only the modern era (`2026-07-28`) is served. A 2025 revision Client (`initialize`) is refused with `-32022`: that wire cannot carry the array `structuredContent` of `crud.list` (D105, D107).
 - Nesting depth (D108, closing the limit of D104): a Resource the Server could not encode back inside a list (deeper than 999 levels with the default ECSON `DEPTH_LIMIT` of 1000, typed values counted in their ECSON form) is refused by the core with `INVALID_INPUT` (`ecsonCode: "DEPTH_LIMIT"`) before anything is written, for `crud.create`, `crud.clone`, `crud.patch` and `crud.replace`; arguments are read with the codec's limit, and a `query` object deeper than 1000 levels is `INVALID_INPUT` too. A Server built with a codec whose `maxDepth` is below 1000 is still checked against 999 for plain Resources.
 - `structuredContent` of a Server without ECSON is plain JSON, which loses the precision of typed values (S41). The base example of an MCP error and the client side of the extension are open in the specification (S43, S44).
