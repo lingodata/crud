@@ -31,8 +31,9 @@ const supported = (dialect: string): boolean => SUPPORTED_DIALECTS.includes(dial
 /**
  * D142, in this order: the dialect of every `$schema` (SCHEMA_DIALECT, NEGOTIATION), the meta-schema of the dialect and
  * both vocabularies (SCHEMA_META_SCHEMA, SCHEMA_VOCABULARY), the ESType compilation (SCHEMA_META_SCHEMA), `refCollection`
- * only with `estype: rel` (SCHEMA_REF_COLLECTION), an explicit type for `_id` (SCHEMA_ID_FIELD, S59, S60) and no `_meta`
- * (SCHEMA_NO_META_FIELD). These failures are INVALID_INPUT, as the rules name it, whatever produced the Resource.
+ * only with `estype: rel` (SCHEMA_REF_COLLECTION), an explicit type for `_id` (SCHEMA_ID_FIELD, S59, S60), no `_meta`
+ * (SCHEMA_NO_META_FIELD) and last the compilation of the ESType result by the validator (SCHEMA_META_SCHEMA, D143
+ * amended). These failures are INVALID_INPUT, as the rules name it, whatever produced the Resource.
  */
 function checkWrittenSchema(schema: unknown, validator: SchemaValidator): void {
   for (const node of subschemas(schema)) {
@@ -45,8 +46,9 @@ function checkWrittenSchema(schema: unknown, validator: SchemaValidator): void {
   if (errors.length > 0) {
     throw new CrudError("INVALID_INPUT", `the schema does not conform to its meta-schema: ${errors[0]?.error ?? ""}`, { rule: "SCHEMA_META_SCHEMA", data: { errors } });
   }
+  let compiled: unknown;
   try {
-    compile(schema as Parameters<typeof compile>[0]);
+    compiled = compile(schema as Parameters<typeof compile>[0]);
   } catch (error) {
     if (!(error instanceof EstypeError)) throw error;
     throw new CrudError("INVALID_INPUT", `the schema cannot be compiled by ESType: ${error.message}`, {
@@ -67,6 +69,16 @@ function checkWrittenSchema(schema: unknown, validator: SchemaValidator): void {
   const required = isPlainObject(schema) && Array.isArray(schema.required) ? schema.required : [];
   if (Object.hasOwn(properties as SchemaNode, "_meta") || required.includes("_meta")) {
     throw new CrudError("INVALID_INPUT", "the schema must not describe the _meta Field", { rule: "SCHEMA_NO_META_FIELD" });
+  }
+  // D143 amended: the validator compiles the schema now, so that a schema it cannot compile (an unresolvable `$ref`, an
+  // invalid `pattern`, a `$ref` cycle, an `$id` clash) is refused here instead of making its Collection unwritable.
+  try {
+    validator.compile(compiled);
+  } catch (error) {
+    // Ajv's MissingRefError keeps the name Error: the class name tells it apart.
+    const reason = error instanceof Error ? error.constructor.name || error.name : typeof error;
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new CrudError("INVALID_INPUT", `the schema cannot be compiled by the validator: ${detail}`, { rule: "SCHEMA_META_SCHEMA", data: { reason } });
   }
 }
 

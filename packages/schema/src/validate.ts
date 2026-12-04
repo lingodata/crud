@@ -2,12 +2,11 @@
 // (SCHEMA_VALIDATE_WRITES, SCHEMA_ESTYPE_VALIDATE, SCHEMA_VALUE_CONVERSION, SCHEMA_VALUE_NO_ESTYPE, SCHEMA_STRICT,
 // SCHEMA_LENIENT, SCHEMA_REF_COLLECTION, SCHEMA_VIOLATION_DETAILS; S64 to S67).
 import { checkFieldNames, CrudError, isPlainObject, isSlug, type BeforeWriteInput, type HookCtx, type OwnedValues, type Resource } from "@crud-api/core";
-import { EcsonError } from "@ecson/core";
-import { compile, EstypeError, toPointer, type Path, type Schema } from "@estype/core";
-import { createConverter, type Converter } from "@estype/core/convert";
+import { compile, toPointer, type Path, type Schema } from "@estype/core";
 import { SCHEMA_COLLECTION, type SchemaEnv } from "./collection.ts";
+import { createCollectingConverter, type CollectingConverter } from "./convert.ts";
 import { jsonTree } from "./json-tree.ts";
-import { matches, ownedValues } from "./owned.ts";
+import { ownedValues, patternTest, type PatternTest } from "./owned.ts";
 import { registeredSchema } from "./reads.ts";
 import type { OutputUnit, SchemaValidator } from "./validator.ts";
 
@@ -21,7 +20,9 @@ interface Registered {
   /** The schema compiled by ESType (SCHEMA_ESTYPE_VALIDATE): `keywordLocation` refers to it (SCHEMA_VIOLATION_DETAILS). */
   readonly compiled: Schema;
   readonly validate: (instance: unknown) => OutputUnit[];
-  readonly convert: Converter;
+  readonly convert: CollectingConverter;
+  /** `patternProperties` matching with the engine of the validator (D143 amended). */
+  readonly matches: PatternTest;
   readonly owned: OwnedValues | null;
   /** The schema has `refCollection` somewhere: the second pass of D147.2 (S65). */
   readonly refCollection: boolean;
@@ -48,14 +49,30 @@ async function registered(env: SchemaEnv, validator: SchemaValidator, collection
   let prepared: Registered | null = null;
   if (resource !== null && (typeof resource.schema === "boolean" || isPlainObject(resource.schema))) {
     const schema = resource.schema as Schema;
-    const compiled = compile(schema);
+    let compiled: Schema;
+    let validate: Registered["validate"];
+    let convert: CollectingConverter;
+    const matches = patternTest(validator.regExp);
+    try {
+      compiled = compile(schema);
+      validate = validator.compile(compiled);
+      convert = createCollectingConverter(schema, { codec: env.codec, matches });
+    } catch (error) {
+      // D147 amended: a schema stored before D143 compiled it at write time, seeded, or that a custom validator refuses.
+      // The Server is at fault, not the Client's Resource; nothing is written.
+      throw new CrudError("INTERNAL", `the registered schema of ${collection} cannot be compiled, so no Resource of it can be validated`, {
+        rule: "SCHEMA_VALIDATE_WRITES",
+        cause: error,
+      });
+    }
     prepared = {
       validation: resource.validation === "strict" ? "strict" : "lenient",
       schema,
       compiled,
-      validate: validator.compile(compiled),
-      convert: createConverter(schema, { codec: env.codec }),
-      owned: ownedValues(schema),
+      validate,
+      convert,
+      matches,
+      owned: ownedValues(schema, matches),
       refCollection: hasMember(schema, "refCollection"),
     };
   }
@@ -74,7 +91,7 @@ export async function ownedByRegistered(env: SchemaEnv, validator: SchemaValidat
  * `additionalProperties`, `prefixItems` and `items` from the instance path, plus `/estype`; where the path leaves those
  * keywords (a `$ref`, an `anyOf`), the last subschema reached, without `/estype`.
  */
-function estypeLocation(compiled: Schema, path: Path): string {
+function estypeLocation(compiled: Schema, path: Path, matches: PatternTest): string {
   let node: unknown = compiled;
   const segments: (string | number)[] = [];
   for (const segment of path) {
@@ -158,62 +175,21 @@ function convertDbTypes(
 
 const unitKey = (unit: OutputUnit): string => JSON.stringify([unit.instanceLocation, unit.keywordLocation, unit.error]);
 
-/** The value at `path` (Field names and array indexes) inside `root`, or undefined. */
-function valueAt(root: unknown, path: Path): unknown {
-  let node = root;
-  for (const segment of path) {
-    if (Array.isArray(node) && typeof segment === "number") node = node[segment];
-    else if (isPlainObject(node) && typeof segment === "string" && Object.hasOwn(node, segment)) node = node[segment];
-    else return undefined;
-  }
-  return node;
-}
-
-/** A copy of `root` with `value` at `path`, new objects and arrays along the path only; `root` is never changed. */
-function withValueAt(root: unknown, path: Path, value: unknown): unknown {
-  if (path.length === 0) return value;
-  const [head, ...rest] = path;
-  if (Array.isArray(root) && typeof head === "number" && head < root.length) {
-    const copy = [...root];
-    copy[head] = withValueAt(root[head], rest, value);
-    return copy;
-  }
-  if (isPlainObject(root) && typeof head === "string" && Object.hasOwn(root, head)) {
-    const copy = { ...root };
-    define(copy, head, withValueAt(root[head], rest, value));
-    return copy;
-  }
-  return root;
-}
-
 /**
  * D147.3 (SCHEMA_VALUE_CONVERSION, S64, S66): the ESType conversion of `body`, one unit per value that cannot be
- * converted. The converter stops at the first failure, so that value is set aside (replaced with `null`, which converts
- * to itself) and the conversion runs again until it succeeds; the values that failed are then put back as received, so
- * every other value is stored converted.
+ * converted, each such value kept as received and every other value converted. D147 amended: one pass of the collecting
+ * converter, linear in the size of the body whatever the number of failures; a path is reported once.
  */
 function convertEach(target: Registered, body: Record<string, unknown>, units: OutputUnit[]): unknown {
-  let working: unknown = body;
-  const failed: Path[] = [];
+  const { value, failures } = target.convert(body);
   const seen = new Set<string>();
-  for (;;) {
-    let converted: unknown;
-    try {
-      converted = target.convert(working);
-    } catch (error) {
-      if (!(error instanceof EstypeError) && !(error instanceof EcsonError)) throw error;
-      const path: Path = [...error.path];
-      const key = JSON.stringify(path);
-      if (!seen.has(key)) units.push({ instanceLocation: toPointer(path), keywordLocation: estypeLocation(target.compiled, path), error: error.message });
-      // The Resource itself, or a value that fails again once set aside: nothing more can be converted.
-      if (path.length === 0 || seen.has(key)) return body;
-      seen.add(key);
-      failed.push(path);
-      working = withValueAt(working, path, null);
-      continue;
-    }
-    return failed.reduce((result, path) => withValueAt(result, path, valueAt(body, path)), converted);
+  for (const { path, error } of failures) {
+    const key = JSON.stringify(path);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    units.push({ instanceLocation: toPointer(path), keywordLocation: estypeLocation(target.compiled, path, target.matches), error: error.message });
   }
+  return value;
 }
 
 /**

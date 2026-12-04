@@ -29,6 +29,7 @@ function checkOptions(options: unknown): asserts options is SchemaOptions {
     if (typeof v !== "object" || v === null || typeof v.checkSchema !== "function" || typeof v.compile !== "function") {
       throw new TypeError("schema(): validator must have the methods checkSchema and compile (SchemaValidator)");
     }
+    if (v.regExp !== undefined && typeof v.regExp !== "function") throw new TypeError("schema(): validator.regExp must be a function (pattern, flags) => RegExpLike");
   }
   if (forceStrict !== undefined && typeof forceStrict !== "boolean") throw new TypeError("schema(): forceStrict must be a boolean");
 }

@@ -152,6 +152,23 @@ describe("written schemas (SCHEMA_DIALECT, SCHEMA_META_SCHEMA, SCHEMA_REF_COLLEC
     assert.deepEqual(error.data.path, ["properties", "price"]);
   });
 
+  // D143 amended: a schema the validator cannot compile would leave its Collection unwritable, so the write refuses it.
+  const uncompilable: [string, Record<string, unknown>, string][] = [
+    ["an invalid pattern", withId({ n: { type: "string", pattern: "(" } }), "SyntaxError"],
+    ["an unresolvable $ref", withId({ n: { $ref: "#/$defs/missing" } }), "MissingRefError"],
+    ["a $ref cycle", withId({ n: { $ref: "#/$defs/x" } }, { $defs: { x: { $ref: "#/$defs/x" } } }), "RangeError"],
+    ["a nested $id clash", withId({ n: { $id: "https://json-schema.org/draft/2020-12/schema" } }), "Error"],
+  ];
+  for (const [name, schema, reason] of uncompilable) {
+    test(`a schema the validator cannot compile (${name}) is INVALID_INPUT with the reason and stores nothing`, async () => {
+      const s = setup();
+      const error = failed(await create(s, { _id: "orders", schema }), "INVALID_INPUT", "SCHEMA_META_SCHEMA");
+      assert.deepEqual(error.data, { reason });
+      assert.equal(s.stored("orders"), undefined);
+      one(await s.exec({ operation: "create", collection: "orders", resources: { _id: "o1" } })); // the Collection stays writable
+    });
+  }
+
   test("refCollection only with estype rel", async () => {
     const s = setup();
     failed(await create(s, { _id: "orders", schema: withId({ c: { type: "object", refCollection: "users" } }) }), "INVALID_INPUT", "SCHEMA_REF_COLLECTION");

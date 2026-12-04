@@ -38,6 +38,7 @@ describe("the extension (D139)", () => {
     assert.throws(() => schema({ strict: true } as never), TypeError);
     assert.throws(() => schema({ forceStrict: "yes" } as never), TypeError);
     assert.throws(() => schema({ validator: {} } as never), TypeError);
+    assert.throws(() => schema({ validator: { checkSchema: () => [], compile: () => () => [], regExp: "re2" } } as never), TypeError);
     assert.throws(() => schema(5 as never), TypeError);
     assert.throws(() => schema(null as never), TypeError);
   });

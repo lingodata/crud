@@ -59,7 +59,8 @@ Over HTTP, `@crud-api/http` maps `/@schema`, the alias `/:collection/@schema`, `
   - `validator` (default `ajvValidator()`): the JSON Schema validator (D143).
   - `forceStrict` (default `false`): every schema is stored with `validation: strict`, with the Warning `VALIDATION_FORCED` when the Client sent `lenient` (SCHEMA_FORCED_STRICT).
   - Other members or types are a `TypeError`.
-- `ajvValidator()`: the default validator, [Ajv](https://ajv.js.org/) 2020 with [`@estype/ajv`](https://github.com/lingodata/estype) and the keywords of the CRUD Schema vocabulary.
+- `ajvValidator(options?)`: the default validator, [Ajv](https://ajv.js.org/) 2020 with [`@estype/ajv`](https://github.com/lingodata/estype) and the keywords of the CRUD Schema vocabulary; properties are checked as own properties, so `required: ["__proto__"]` holds.
+  - `regExp` (default `defaultRegExp`, ECMAScript's `RegExp`): the regular expression engine, `(pattern, flags) => { test(text) }`, given to Ajv as `code.regExp`; see [Regular expressions](#regular-expressions).
 - `vocabularyMetaSchema`: the meta-schema of the CRUD Schema vocabulary (`refCollection` a Collection Slug, `dbType` a non-empty string); `VOCABULARY_URI` (`https://lingodata.dev/crud/schema/vocab/0.1`) and `META_SCHEMA_URI` (`https://lingodata.dev/crud/schema/meta/0.1`), both provisional as the specification says; `SUPPORTED_DIALECTS`: JSON Schema 2020-12 and the ESType dialect.
 - `SCHEMA_VERSION`: `"0.1.0"`; `conformance`: see below.
 
@@ -77,12 +78,28 @@ interface OutputUnit {
 interface SchemaValidator {
   /** SCHEMA_META_SCHEMA: the units of a written schema against the dialect and both vocabularies; [] when valid. */
   checkSchema(schema: unknown): OutputUnit[];
-  /** A validation function for a schema already compiled by ESType; units of the `basic` output format, [] when valid. */
+  /** A validation function for a schema already compiled by ESType; units of the `basic` output format, [] when valid. Throws for a schema it cannot compile. */
   compile(compiled: unknown): (instance: unknown) => OutputUnit[];
+  /** The regular expression engine, also used by the extension for `patternProperties`; default `defaultRegExp`. */
+  readonly regExp?: (pattern: string, flags: string) => { test(text: string): boolean };
 }
 ```
 
-Any JSON Schema 2020-12 validator that reports `basic` output units can be plugged in (design 7.4, D5). `checkSchema` must apply JSON Schema 2020-12, the ESType vocabulary meta-schema and `vocabularyMetaSchema` to every subschema; `compile` receives the schema compiled by `@estype/core`, where `refCollection` must check that a plain collection object (or each one of an array) names that Collection. `ajvValidator()` does both, removes duplicate units and keeps 64 compiled functions, the oldest removed first.
+Any JSON Schema 2020-12 validator that reports `basic` output units can be plugged in (design 7.4, D5). `checkSchema` must apply JSON Schema 2020-12, the ESType vocabulary meta-schema and `vocabularyMetaSchema` to every subschema; `compile` receives the schema compiled by `@estype/core`, where `refCollection` must check that a plain collection object (or each one of an array) names that Collection. `compile` throws for a schema it cannot compile; a written schema is compiled when it is written, so such a schema is refused then (`INVALID_INPUT`, SCHEMA_META_SCHEMA, `data.reason`), and a registered one that still cannot be compiled (stored by an older version, seeded) fails each write on its Collection with `INTERNAL`, rule SCHEMA_VALIDATE_WRITES. `ajvValidator()` does both, removes duplicate units and keeps 64 compiled functions, the oldest removed first.
+
+### Regular expressions
+
+The keywords `pattern` and `patternProperties` come from the schemas Clients write, and run against every written Resource. ECMAScript's `RegExp` backtracks: a pattern such as `^(a+)+$` takes seconds on a value of 30 characters, and blocks the Server meanwhile. A Server that lets untrusted Clients write schemas should plug a linear engine, for example [`re2`](https://www.npmjs.com/package/re2) on Node (this package depends on none):
+
+```ts
+import RE2 from "re2";
+import { metadata } from "@crud-api/metadata";
+import { ajvValidator, schema } from "@crud-api/schema";
+
+const extensions = [schema({ validator: ajvValidator({ regExp: (pattern, flags) => new RE2(pattern, flags) }) }), metadata()];
+```
+
+The engine receives the flag `u`; a pattern it refuses makes the schema fail when it is written. The extension matches `patternProperties` (owned values, conversion) with the `regExp` of the validator, each pattern compiled once per operation; a custom validator without `regExp` gets ECMAScript's.
 
 ## Behaviour
 
@@ -90,11 +107,11 @@ Decisions D138 to D154 of `docs/decisions.md` record each reading, and S59 to S7
 
 - **`@schema`** (SCHEMA_COLLECTION, SCHEMA_LIST_ALL, SCHEMA_NULL): one Resource per Collection of the data provider (each Slug of `listCollections`), plus every stored schema. A Collection without a registered schema reads as `{ "_id": "<slug>", "schema": null }` and nothing is stored for it. Every Base operation applies: filters (UnQuery), sorting, offset pages and counts; no cursor pages and no native query formats. `@schema` never lists itself, and a stored schema whose Collection was dropped outside the API is still listed.
 - **Schema Resources** (SCHEMA_RESOURCE_FIELDS, SCHEMA_VALIDATION_DEFAULT, SCHEMA_CREATE_ID, SCHEMA_CLONE_ID): `_id` (the Slug, always sent by the Client, also as `newId` of a `clone`), `validation` (`strict` or `lenient`, `lenient` by default), `schema` (an object; `null` is never written, delete the schema instead) and `_meta`. The schema is stored and returned exactly as sent, `$schema`, `$id`, `$ref` and `$defs` included, whether it came as plain JSON or as ECSON (S70).
-- **Written schemas** (SCHEMA_DIALECT, SCHEMA_META_SCHEMA, SCHEMA_ID_FIELD, SCHEMA_NO_META_FIELD, SCHEMA_REF_COLLECTION): every `$schema` must be JSON Schema 2020-12 or the ESType dialect (otherwise `NEGOTIATION`, with `data.supported`); the schema must conform to the meta-schemas (`INVALID_INPUT` with `data.errors`) and compile with ESType (`data.estypeCode`, `data.path`); `refCollection` only with `estype: "rel"`; the top-level `properties._id` must have `type` (so a boolean schema is refused, S59, S60); `_meta` must not be described.
+- **Written schemas** (SCHEMA_DIALECT, SCHEMA_META_SCHEMA, SCHEMA_ID_FIELD, SCHEMA_NO_META_FIELD, SCHEMA_REF_COLLECTION): every `$schema` must be JSON Schema 2020-12 or the ESType dialect (otherwise `NEGOTIATION`, with `data.supported`); the schema must conform to the meta-schemas (`INVALID_INPUT` with `data.errors`) and compile with ESType (`data.estypeCode`, `data.path`) and then with the validator (`data.reason`: an unresolvable `$ref`, an invalid `pattern`, a `$ref` cycle, an `$id` clash); `refCollection` only with `estype: "rel"`; the top-level `properties._id` must have `type` (so a boolean schema is refused, S59, S60); `_meta` must not be described.
 - **Writes on `@schema`** (SCHEMA_CREATE_NULL, SCHEMA_COLLECTION_MISSING, SCHEMA_COLLECTION_CREATE, SCHEMA_DELETE, SCHEMA_VERSION, SCHEMA_NO_REVALIDATION): `create` over a Collection without a schema is accepted, over a registered one it is `CONFLICT`; `replace` and `patch` of a Collection without a schema write its first version. A schema for a Collection that does not exist is `NOT_FOUND`, target `collection`, unless the data provider creates Collections implicitly, in which case the Collection is created with the schema. Deleting a schema never touches the Collection or its Resources. Changing a schema validates and changes no existing Resource.
 - **Derivation** (SCHEMA_DERIVE): `derive: true` on `create` or `replace` asks the data provider for the schema (`provider.schema.deriveSchema`); the request must not carry `schema`; a provider that cannot derive is `UNSUPPORTED`. Without `derive` the schema is stored as sent.
 - **Validation of Resources** (SCHEMA_VALIDATE_WRITES, SCHEMA_ESTYPE_VALIDATE, SCHEMA_STRICT, SCHEMA_LENIENT, SCHEMA_VIOLATION_DETAILS): every Resource that `create`, `clone`, `patch` and `replace` produce on a Collection with a registered schema is validated without `_meta`, as received (its plain JSON form for a plain JSON body, its ECSON form otherwise), against the schema compiled by ESType. Violations are `basic` output units whose `keywordLocation` refers to the compiled schema. `strict`: `INVALID_INPUT`, rule SCHEMA_STRICT, `data: { errors, id }`, nothing written, for the whole operation. `lenient`: written, with one `SCHEMA_VIOLATION` Warning per unit (`instance`, `keyword`, `id`; S67), which the strict preference of the Client turns into `STRICT_WARNINGS`. Reads never validate.
-- **Conversion** (SCHEMA_VALUE_CONVERSION, SCHEMA_VALUE_NO_ESTYPE, SCHEMA_REF_COLLECTION): a value under `estype` is converted to its host value from either form (`"2026-12-04T12:00:00Z"` or `{ "$date": ... }` to a `Date`, a collection object to a `Rel`), so a plain JSON body may carry ECSON forms in those Fields only; a value under `dbType` alone is converted by the data provider (`provider.schema.convertValue`). A value that cannot be converted is a violation at `.../estype` or `.../dbType` (S66); a lenient write stores it as received (S64). Every reference is checked against `refCollection` in its plain form, whatever form it was sent in (S65). Without either keyword, nothing is converted.
+- **Conversion** (SCHEMA_VALUE_CONVERSION, SCHEMA_VALUE_NO_ESTYPE, SCHEMA_REF_COLLECTION): a value under `estype` is converted to its host value from either form (`"2026-12-04T12:00:00Z"` or `{ "$date": ... }` to a `Date`, a collection object to a `Rel`), so a plain JSON body may carry ECSON forms in those Fields only; a value under `dbType` alone is converted by the data provider (`provider.schema.convertValue`). A value that cannot be converted is a violation at `.../estype` or `.../dbType` (S66); a lenient write stores it as received (S64). The conversion is one pass over the Resource, whatever the number of values that fail. Every reference is checked against `refCollection` in its plain form, whatever form it was sent in (S65). Without either keyword, nothing is converted.
 - **Annotations**: `get` and `list` of a Collection with a registered schema annotate `meta.annotations.schema = { collection, version }`, which HTTP turns into a `describedby` link and MCP into `_meta`.
 
 ## System storage and atomicity

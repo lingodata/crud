@@ -5,8 +5,8 @@ import { metadata } from "@crud-api/metadata";
 import { relationships } from "@crud-api/relationships";
 import { Rel } from "@ecson/core";
 import { assert, harness } from "../../../test-support/harness.ts";
-import { schema } from "../src/index.ts";
-import { ownedValues } from "../src/owned.ts";
+import { ajvValidator, schema } from "../src/index.ts";
+import { ownedValues, patternTest } from "../src/owned.ts";
 import { failed, many, merge, NOW, one, warnings } from "./helpers.ts";
 
 const { describe, test } = harness(import.meta.url);
@@ -93,6 +93,17 @@ describe("strict schemas (SCHEMA_VALIDATE_WRITES, SCHEMA_STRICT, SCHEMA_VIOLATIO
     // replace and clone are validated too
     failed(await e.exec({ operation: "replaceById", collection: "orders", id: "o1", resource: { age: "y" } }), "INVALID_INPUT", "SCHEMA_STRICT");
     failed(await e.exec({ operation: "clone", collection: "orders", id: "o1", patch: merge({ age: "z" }) }), "INVALID_INPUT", "SCHEMA_STRICT");
+  });
+
+  test("a registered schema the validator cannot compile (seeded) fails the write with INTERNAL and writes nothing (D147 amended)", async () => {
+    const provider = createMemoryProvider({ collections: { orders: {} } });
+    const bad = objectSchema({ n: { type: "string", pattern: "(" } });
+    provider.testing.seed("@schema", [{ _id: "orders", validation: "strict", schema: bad, _meta: { version: 1 } }]);
+    const server = createCrudServer({ provider, extensions: [schema(), metadata()], clock: () => NOW });
+    const error = failed(await server.execute({ operation: "create", collection: "orders", resources: { _id: "o1", n: "x" } }), "INTERNAL", "SCHEMA_VALIDATE_WRITES");
+    assert.match(error.message, /orders/);
+    assert.match(error.message, /cannot be compiled/);
+    assert.deepEqual(provider.testing.snapshot("orders") ?? [], []);
   });
 });
 
@@ -184,6 +195,19 @@ describe("estype (SCHEMA_ESTYPE_VALIDATE, SCHEMA_VALUE_CONVERSION)", () => {
     const error = failed(await create(strict, sent, JSON_INPUT), "INVALID_INPUT", "SCHEMA_STRICT");
     assert.equal((error.data as { errors: unknown[] }).errors.length, 5);
     assert.deepEqual(strict.stored("orders"), []);
+  });
+
+  test("the conversion is linear: 4000 values that cannot be converted are all reported quickly (D147 amended)", async () => {
+    const e = await env(objectSchema({ xs: { type: "array", items: { estype: "date" } } }), "strict");
+    const xs = Array.from({ length: 4000 }, (_, i) => (i === 1 ? ISO : `bad ${i}`));
+    const started = performance.now();
+    const error = failed(await create(e, { _id: "o1", xs }, JSON_INPUT), "INVALID_INPUT", "SCHEMA_STRICT");
+    const elapsed = performance.now() - started;
+    const units = (error.data as { errors: { instanceLocation: string; keywordLocation: string }[] }).errors;
+    const conversion = units.filter((u) => u.keywordLocation === "/properties/xs/items/estype");
+    assert.equal(conversion.length, 3999);
+    assert.deepEqual(conversion.slice(0, 2).map((u) => u.instanceLocation), ["/xs/0", "/xs/2"]);
+    assert.ok(elapsed < 2000, `took ${Math.round(elapsed)} ms`);
   });
 
   test("lenient: a dbType failure does not undo the conversion of another Field", async () => {
@@ -392,9 +416,39 @@ describe("owned values (D138, D147.1)", () => {
     assert.equal(owned(["b"]), true);
   });
 
+  test("patternProperties are matched with the given test, each pattern compiled once (D143 amended)", () => {
+    const compiled: string[] = [];
+    const matches = patternTest((pattern, flags) => {
+      compiled.push(pattern);
+      return new RegExp(pattern, flags);
+    });
+    const owned = ownedValues({ patternProperties: { "^d_": { estype: "date" }, "(": { estype: "date" } } }, matches);
+    assert.ok(owned !== null);
+    assert.equal(owned(["d_1"]), true);
+    assert.equal(owned(["d_2"]), true);
+    assert.equal(owned(["x"]), false);
+    assert.deepEqual(compiled, ["^d_", "("]); // an invalid pattern matches nothing and is not compiled again
+  });
+
   test("null without estype", () => {
     assert.equal(ownedValues({ type: "object", properties: { a: { type: "string" } } }), null);
     assert.equal(ownedValues(true), null);
+  });
+
+  test("the engine of the validator decides patternProperties for validation, owned values and conversion (D143 amended)", async () => {
+    // An engine that reads "^d." as a literal prefix: it matches "d.x" but not "dx", unlike ECMAScript. The other patterns
+    // (those of the meta-schemas) keep ECMAScript's meaning.
+    const literal = (pattern: string, flags: string) => (pattern === "^d." ? { test: (text: string) => text.startsWith("d.") } : new RegExp(pattern, flags));
+    const registered = objectSchema({}, { patternProperties: { "^d.": { estype: "date" } } });
+    const run = async (extension: ReturnType<typeof schema>) => {
+      const provider = createMemoryProvider({ collections: { orders: {} } });
+      const server = createCrudServer({ provider, extensions: [extension, metadata()], clock: () => NOW });
+      one(await server.execute({ operation: "create", collection: "@schema", resources: { _id: "orders", validation: "strict", schema: registered } }));
+      one(await server.execute({ operation: "create", collection: "orders", resources: { _id: "o1", dx: ISO, "d.x": ISO }, meta: JSON_INPUT }));
+      return (provider.testing.snapshot("orders") ?? []).map(({ _meta: _, ...rest }) => rest);
+    };
+    assert.deepEqual(await run(schema()), [{ _id: "o1", dx: new Date(ISO), "d.x": new Date(ISO) }]);
+    assert.deepEqual(await run(schema({ validator: ajvValidator({ regExp: literal }) })), [{ _id: "o1", dx: ISO, "d.x": new Date(ISO) }]);
   });
 
   test("a local $ref with estype converts a plain JSON body's ECSON form", async () => {

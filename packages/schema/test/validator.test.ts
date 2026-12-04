@@ -202,6 +202,49 @@ describe("jsonTree (D141)", () => {
   });
 });
 
+describe("the regular expression engine and own properties (D143 amended)", () => {
+  test("Ajv uses the engine given to ajvValidator for pattern, and exposes it", () => {
+    const seen: [string, string][] = [];
+    const regExp = (pattern: string, flags: string) => {
+      seen.push([pattern, flags]);
+      const re = new RegExp(pattern, flags);
+      return { test: (text: string) => re.test(text) };
+    };
+    const validator = ajvValidator({ regExp });
+    assert.equal(validator.regExp, regExp);
+    const validate = validator.compile({ type: "object", properties: { a: { type: "string", pattern: "^x" }, b: { type: "string", pattern: "^y" } } });
+    // The patterns of the meta-schemas go through the engine too.
+    assert.deepEqual(seen.filter(([pattern]) => pattern.length === 2), [["^x", "u"], ["^y", "u"]]);
+    assert.deepEqual(locations(validate({ a: "x1", b: "y1" })), []);
+    assert.deepEqual(locations(validate({ a: "z", b: "z" })), ["/properties/a/pattern", "/properties/b/pattern"]);
+  });
+
+  test("the default engine is ECMAScript's; regExp must be a function", () => {
+    assert.equal(typeof ajvValidator().regExp, "function");
+    assert.throws(() => ajvValidator({ regExp: "re2" as never }), TypeError);
+  });
+
+  test("required checks own properties, so __proto__ is required too", () => {
+    const validate = ajvValidator().compile({ type: "object", required: ["__proto__", "toString"] });
+    assert.deepEqual(locations(validate({})), ["/required", "/required"]);
+  });
+
+  test("a schema Ajv cannot compile throws, and the validator keeps working", () => {
+    const validator = ajvValidator();
+    assert.throws(() => validator.compile({ type: "string", pattern: "(" }), SyntaxError);
+    assert.throws(() => validator.compile({ $id: DRAFT_2020_12, $ref: "#/$defs/missing" }));
+    assert.deepEqual(validator.checkSchema({ $schema: DRAFT_2020_12, type: "object" }), []);
+    assert.equal(validator.compile({ $schema: DRAFT_2020_12, type: "string" })(1).length, 1);
+  });
+
+  test("evicting a schema whose $id is a meta-schema URI keeps the meta-schema", () => {
+    const validator = ajvValidator();
+    validator.compile({ $id: DRAFT_2020_12, type: "string" });
+    for (let i = 0; i < 64; i++) validator.compile({ const: i }); // the first schema is evicted
+    assert.equal(validator.compile({ $schema: DRAFT_2020_12, type: "string" })(1).length, 1);
+  });
+});
+
 describe("runtime smoke (Node, Bun and Deno)", () => {
   test("a schema is checked and a value validated", () => {
     const validator = ajvValidator();
