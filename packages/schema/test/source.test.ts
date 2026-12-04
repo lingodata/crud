@@ -1,4 +1,5 @@
 // Derivation (D146) and Data sources with their own schema (D148), with the schema simulation of memory (D149).
+import { CrudError, type OperationRequest, type Resource } from "@crud-api/core";
 import { assert, harness } from "../../../test-support/harness.ts";
 import { create, failed, ID_ONLY, many, one, setup, type SetupOptions, warnings } from "./helpers.ts";
 
@@ -107,6 +108,53 @@ describe("Data sources with their own schema (SCHEMA_SOURCE_APPLY, SCHEMA_DB_TYP
     one(await s.exec({ operation: "create", collection: "accounts", resources: { _id: "a1", age: "old" } }));
     failed(await s.exec({ operation: "replaceById", collection: "@schema", id: "accounts", resource: { schema: SENT } }), "SCHEMA_INCOMPATIBLE", "SCHEMA_SOURCE_INCOMPATIBLE");
     assert.deepEqual(s.stored("accounts"), before);
+  });
+
+  /** OWN with a second own-schema Collection, `people`, and a switch that fails the writes on `@schema`. */
+  function failing(seed: Record<string, Resource[]> = {}) {
+    const control = { fail: false };
+    const failWrites = (request: { collection: string }) => (control.fail && request.collection === "@schema" ? new CrudError("CONFLICT", "simulated failure of the system write") : undefined);
+    const s = setup({ memory: { schema: { ownSchema: { accounts: { name: "text", born: "timestamp" }, people: { name: "text" } } }, failWrites }, seed });
+    const columns = (collection: string) => s.provider.schema?.deriveSchema?.(collection, {});
+    return { s, control, columns };
+  }
+
+  test("a system write that fails after the Data source changed undoes the Data source change (create, SCHEMA_SOURCE_APPLY)", async () => {
+    const { s, control, columns } = failing();
+    control.fail = true;
+    failed(await create(s, { _id: "accounts", schema: SENT }), "CONFLICT");
+    assert.deepEqual(await columns("accounts"), DERIVED);
+    assert.equal(s.system.testing.snapshot("@schema")?.length ?? 0, 0);
+  });
+
+  test("a system write that fails after the Data source changed undoes the Data source change (replaceById)", async () => {
+    const { s, control, columns } = failing();
+    s.provider.testing.seed("@schema", [{ _id: "accounts", validation: "strict", schema: DERIVED, _meta: { version: 1 } }]); // registered, as derived
+    const before = { stored: s.stored("accounts"), columns: await columns("accounts") };
+    control.fail = true;
+    const replace: OperationRequest = { operation: "replaceById", collection: "@schema", id: "accounts", resource: { schema: SENT } };
+    failed(await s.exec(replace), "CONFLICT");
+    assert.deepEqual(await columns("accounts"), before.columns);
+    assert.deepEqual(s.stored("accounts"), before.stored);
+  });
+
+  test("a create of several schemas whose second apply fails undoes the first apply", async () => {
+    const { s, columns } = failing({ people: [{ _id: "p1", name: "Ana", age: "old" }] });
+    const resources = [
+      { _id: "accounts", schema: SENT },
+      { _id: "people", schema: { type: "object", properties: { _id: { type: "string" }, age: { type: "integer" } } } },
+    ];
+    failed(await s.exec({ operation: "create", collection: "@schema", resources }), "SCHEMA_INCOMPATIBLE", "SCHEMA_SOURCE_INCOMPATIBLE");
+    assert.deepEqual(await columns("accounts"), DERIVED);
+    assert.equal(s.system.testing.snapshot("@schema")?.length ?? 0, 0);
+  });
+
+  // Each Resource breaks the named check and the later ones, so only the order makes the expected failure.
+  test("the order of the checks of D148: D142, then own schema (SCHEMA_SOURCE_APPLY), then dbType", async () => {
+    const separate = setup({ ...OWN, system: {} });
+    failed(await create(separate, { _id: "accounts", schema: { properties: { n: { dbType: "varchar(9)" } } } }), "INVALID_INPUT", "SCHEMA_ID_FIELD");
+    failed(await create(separate, { _id: "accounts", schema: { properties: { _id: { type: "string" }, n: { dbType: "varchar(9)" } } } }), "UNSUPPORTED", "SCHEMA_SOURCE_APPLY");
+    failed(await create(setup(), { _id: "orders", schema: { properties: { n: { dbType: "text" } } } }), "INVALID_INPUT", "SCHEMA_ID_FIELD");
   });
 
   test("a separate system storage is UNSUPPORTED before anything changes", async () => {

@@ -58,11 +58,19 @@ describe("create on @schema (SCHEMA_RESOURCE_FIELDS, SCHEMA_VALIDATION_DEFAULT, 
     });
   }
 
-  test("the order of the checks: _id, Slug, Fields, then schema and validation (D141)", async () => {
+  // Each Resource breaks the named check and every later one, so only the order makes the expected failure.
+  test("the order of the checks of D141 and D145: _id, Slug, Fields, Collection, derive, schema, validation", async () => {
     const s = setup();
-    failed(await create(s, { schema: null, extra: 1 }), "INVALID_INPUT", "SCHEMA_CREATE_ID");
-    failed(await create(s, { _id: "a.b", schema: null, extra: 1 }), "INVALID_INPUT", "SCHEMA_COLLECTION");
-    failed(await create(s, { _id: "orders", schema: null, extra: 1 }), "INVALID_INPUT", "SCHEMA_RESOURCE_FIELDS");
+    failed(await create(s, { schema: null, validation: "loose", extra: 1 }), "INVALID_INPUT", "SCHEMA_CREATE_ID");
+    failed(await create(s, { _id: "a.b", schema: null, validation: "loose", extra: 1 }), "INVALID_INPUT", "SCHEMA_COLLECTION");
+    const fields = failed(await create(s, { _id: "ghost", schema: null, validation: "loose", extra: 1 }), "INVALID_INPUT", "SCHEMA_RESOURCE_FIELDS");
+    assert.match(fields.message, /no Field extra/);
+    failed(await create(s, { _id: "ghost", schema: null, validation: "loose" }, { derive: true }), "NOT_FOUND", "SCHEMA_COLLECTION_MISSING");
+    failed(await create(s, { _id: "orders", schema: null, validation: "loose" }, { derive: true }), "INVALID_INPUT", "SCHEMA_DERIVE_NO_SCHEMA");
+    const schema = failed(await create(s, { _id: "orders", schema: null, validation: "loose" }), "INVALID_INPUT", "SCHEMA_RESOURCE_FIELDS");
+    assert.match(schema.message, /^schema must be/);
+    const validation = failed(await create(s, { _id: "orders", schema: { $schema: "http://json-schema.org/draft-07/schema#" }, validation: "loose" }), "INVALID_INPUT", "SCHEMA_RESOURCE_FIELDS");
+    assert.match(validation.message, /^validation must be/);
   });
 
   test("a placeholder is not a conflict; a registered schema is (SCHEMA_CREATE_NULL)", async () => {
@@ -101,6 +109,23 @@ describe("written schemas (SCHEMA_DIALECT, SCHEMA_META_SCHEMA, SCHEMA_REF_COLLEC
     assert.deepEqual(error.data.supported, [...SUPPORTED_DIALECTS]);
     const embedded = withId({}, { $defs: { x: { $schema: "http://json-schema.org/draft-07/schema" } } });
     failed(await create(s, { _id: "orders", schema: embedded }), "NEGOTIATION", "SCHEMA_DIALECT");
+  });
+
+  // Each schema breaks the named check and every later one of D142.
+  test("the order of the checks of D142: dialect, meta-schema, ESType compile, refCollection, _id, _meta", async () => {
+    const s = setup();
+    const money = { estype: "acme.money" };
+    const ref = { type: "object", refCollection: "users" };
+    const meta = { _meta: { type: "object" } };
+    const draft7 = "http://json-schema.org/draft-07/schema#";
+    failed(await create(s, { _id: "orders", schema: { $schema: draft7, properties: { n: { type: 5 }, p: money, c: ref, ...meta } } }), "NEGOTIATION", "SCHEMA_DIALECT");
+    const units = failed(await create(s, { _id: "orders", schema: { properties: { n: { type: 5 }, p: money, c: ref, ...meta } } }), "INVALID_INPUT", "SCHEMA_META_SCHEMA");
+    assert.ok(Array.isArray(units.data.errors) && units.data.estypeCode === undefined);
+    const compiled = failed(await create(s, { _id: "orders", schema: { properties: { p: money, c: ref, ...meta } } }), "INVALID_INPUT", "SCHEMA_META_SCHEMA");
+    assert.equal(compiled.data.estypeCode, "COMPILE_NO_DEFAULT");
+    failed(await create(s, { _id: "orders", schema: { properties: { c: ref, ...meta } } }), "INVALID_INPUT", "SCHEMA_REF_COLLECTION");
+    failed(await create(s, { _id: "orders", schema: { properties: meta } }), "INVALID_INPUT", "SCHEMA_ID_FIELD");
+    failed(await create(s, { _id: "orders", schema: { properties: { _id: { type: "string" }, ...meta } } }), "INVALID_INPUT", "SCHEMA_NO_META_FIELD");
   });
 
   test("2020-12 and the ESType dialect are accepted, with or without an empty fragment", async () => {
