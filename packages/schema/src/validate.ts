@@ -7,7 +7,7 @@ import { compile, EstypeError, toPointer, type Path, type Schema } from "@estype
 import { createConverter, type Converter } from "@estype/core/convert";
 import { SCHEMA_COLLECTION, type SchemaEnv } from "./collection.ts";
 import { jsonTree } from "./json-tree.ts";
-import { ownedValues } from "./owned.ts";
+import { matches, ownedValues } from "./owned.ts";
 import { registeredSchema } from "./reads.ts";
 import type { OutputUnit, SchemaValidator } from "./validator.ts";
 
@@ -70,8 +70,9 @@ export async function ownedByRegistered(env: SchemaEnv, validator: SchemaValidat
 
 /**
  * S66: the `keywordLocation` of a conversion failure, since no keyword of the compiled schema fails: the location of the
- * subschema with `estype` reached by following `properties`, `additionalProperties`, `prefixItems` and `items` from the
- * instance path, plus `/estype`; where the path leaves those keywords, the last subschema reached.
+ * subschema with `estype` reached by following `properties`, `patternProperties` (the first matching pattern),
+ * `additionalProperties`, `prefixItems` and `items` from the instance path, plus `/estype`; where the path leaves those
+ * keywords (a `$ref`, an `anyOf`), the last subschema reached, without `/estype`.
  */
 function estypeLocation(compiled: Schema, path: Path): string {
   let node: unknown = compiled;
@@ -82,6 +83,12 @@ function estypeLocation(compiled: Schema, path: Path): string {
       if (isPlainObject(node.properties) && Object.hasOwn(node.properties, segment)) {
         segments.push("properties", segment);
         node = node.properties[segment];
+        continue;
+      }
+      const pattern = isPlainObject(node.patternProperties) ? Object.keys(node.patternProperties).find((p) => matches(p, segment)) : undefined;
+      if (pattern !== undefined) {
+        segments.push("patternProperties", pattern);
+        node = (node.patternProperties as Record<string, unknown>)[pattern];
         continue;
       }
       if (isPlainObject(node.additionalProperties)) {
@@ -151,12 +158,71 @@ function convertDbTypes(
 
 const unitKey = (unit: OutputUnit): string => JSON.stringify([unit.instanceLocation, unit.keywordLocation, unit.error]);
 
+/** The value at `path` (Field names and array indexes) inside `root`, or undefined. */
+function valueAt(root: unknown, path: Path): unknown {
+  let node = root;
+  for (const segment of path) {
+    if (Array.isArray(node) && typeof segment === "number") node = node[segment];
+    else if (isPlainObject(node) && typeof segment === "string" && Object.hasOwn(node, segment)) node = node[segment];
+    else return undefined;
+  }
+  return node;
+}
+
+/** A copy of `root` with `value` at `path`, new objects and arrays along the path only; `root` is never changed. */
+function withValueAt(root: unknown, path: Path, value: unknown): unknown {
+  if (path.length === 0) return value;
+  const [head, ...rest] = path;
+  if (Array.isArray(root) && typeof head === "number" && head < root.length) {
+    const copy = [...root];
+    copy[head] = withValueAt(root[head], rest, value);
+    return copy;
+  }
+  if (isPlainObject(root) && typeof head === "string" && Object.hasOwn(root, head)) {
+    const copy = { ...root };
+    define(copy, head, withValueAt(root[head], rest, value));
+    return copy;
+  }
+  return root;
+}
+
+/**
+ * D147.3 (SCHEMA_VALUE_CONVERSION, S64, S66): the ESType conversion of `body`, one unit per value that cannot be
+ * converted. The converter stops at the first failure, so that value is set aside (replaced with `null`, which converts
+ * to itself) and the conversion runs again until it succeeds; the values that failed are then put back as received, so
+ * every other value is stored converted.
+ */
+function convertEach(target: Registered, body: Record<string, unknown>, units: OutputUnit[]): unknown {
+  let working: unknown = body;
+  const failed: Path[] = [];
+  const seen = new Set<string>();
+  for (;;) {
+    let converted: unknown;
+    try {
+      converted = target.convert(working);
+    } catch (error) {
+      if (!(error instanceof EstypeError) && !(error instanceof EcsonError)) throw error;
+      const path: Path = [...error.path];
+      const key = JSON.stringify(path);
+      if (!seen.has(key)) units.push({ instanceLocation: toPointer(path), keywordLocation: estypeLocation(target.compiled, path), error: error.message });
+      // The Resource itself, or a value that fails again once set aside: nothing more can be converted.
+      if (path.length === 0 || seen.has(key)) return body;
+      seen.add(key);
+      failed.push(path);
+      working = withValueAt(working, path, null);
+      continue;
+    }
+    return failed.reduce((result, path) => withValueAt(result, path, valueAt(body, path)), converted);
+  }
+}
+
 /**
  * D147: `beforeWrite` on a data Collection with a registered schema. The Resource, without `_meta`
  * (SCHEMA_VALIDATE_WRITES), is validated as received (SCHEMA_ESTYPE_VALIDATE) against the schema compiled by ESType,
  * then converted (SCHEMA_VALUE_CONVERSION, SCHEMA_VALUE_NO_ESTYPE). `strict`: any unit fails the write with
- * INVALID_INPUT (SCHEMA_STRICT); `lenient`: one SCHEMA_VIOLATION Warning per unit (SCHEMA_LENIENT, S67), and the
- * Resource is written converted, or as received when a conversion failed (S64). Without a registered schema: unchanged.
+ * INVALID_INPUT (SCHEMA_STRICT); `lenient`: one SCHEMA_VIOLATION Warning per unit (SCHEMA_LENIENT, S67), and every
+ * value is written converted, except those that cannot be, which are written as received (S64). Without a registered
+ * schema: unchanged.
  */
 export async function validateWrite(env: SchemaEnv, validator: SchemaValidator, input: BeforeWriteInput, ctx: HookCtx): Promise<Resource> {
   const { next } = input;
@@ -169,31 +235,26 @@ export async function validateWrite(env: SchemaEnv, validator: SchemaValidator, 
 
   // D147.2: the validation tree is the value as received: a JSON tree for a plain JSON Subject, else its ECSON tree.
   const units = target.validate(ctx.input === "json" ? jsonTree(body, codec) : codec.encode(body));
+
+  // D147.3: conversion of the values with `estype`, then of those with `dbType` only (each failing one left as received).
+  const conversion: OutputUnit[] = [];
+  let result = convertEach(target, body, conversion);
+  const hooks = env.provider.schema;
+  if (hooks !== undefined) result = convertDbTypes(target.schema, result, (dbType, value) => hooks.convertValue(dbType, value), [], conversion);
+
   if (target.refCollection) {
-    // S65: `refCollection` sits in the plain branch of the compiled schema, so a reference in its ECSON form is checked
-    // through its plain form.
+    // SCHEMA_REF_COLLECTION, S65: `refCollection` sits in the plain branch of the compiled schema, so every reference is
+    // checked through the plain form of the converted value, whatever form it arrived in (a `{ "$rel": ... }` of a plain
+    // JSON body is a `Rel` once converted); a value that could not be converted is checked as received.
     const seen = new Set(units.map(unitKey));
-    for (const unit of target.validate(codec.toPlain(body))) {
-      if (unit.keywordLocation.endsWith("/refCollection") && !seen.has(unitKey(unit))) units.push(unit);
+    for (const unit of target.validate(codec.toPlain(result))) {
+      if (unit.keywordLocation.endsWith("/refCollection") && !seen.has(unitKey(unit))) {
+        seen.add(unitKey(unit));
+        units.push(unit);
+      }
     }
   }
-
-  // D147.3: conversion of the values with `estype` (S66), then of those with `dbType` only.
-  let failed = false;
-  let converted: unknown = body;
-  try {
-    converted = target.convert(body);
-  } catch (error) {
-    if (!(error instanceof EstypeError) && !(error instanceof EcsonError)) throw error;
-    failed = true;
-    units.push({ instanceLocation: toPointer(error.path), keywordLocation: estypeLocation(target.compiled, error.path), error: error.message });
-  }
-  const hooks = env.provider.schema;
-  if (hooks !== undefined) {
-    const before = units.length;
-    converted = convertDbTypes(target.schema, converted, (dbType, value) => hooks.convertValue(dbType, value), [], units);
-    failed ||= units.length > before;
-  }
+  units.push(...conversion);
 
   if (units.length > 0) {
     if (target.validation === "strict") {
@@ -207,11 +268,11 @@ export async function validateWrite(env: SchemaEnv, validator: SchemaValidator, 
     }
   }
 
-  const result = (failed ? body : converted) as Resource;
+  const written = result as Resource;
   // D147.6: an owned value that was not converted is checked as any other value (FIELDS_NAMES, FIELDS_NO_PREFIXES).
-  if (target.owned !== null) checkFieldNames(result, input.patch === undefined ? "INVALID_INPUT" : "INVALID_PATCH");
-  if (!hasMeta) return result;
-  const withMeta = { ...result };
+  if (target.owned !== null) checkFieldNames(written, input.patch === undefined ? "INVALID_INPUT" : "INVALID_PATCH");
+  if (!hasMeta) return written;
+  const withMeta = { ...written };
   define(withMeta, "_meta", meta);
   return withMeta;
 }

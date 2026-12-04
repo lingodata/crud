@@ -15,8 +15,14 @@ const unescape = (token: string): string => token.replaceAll("~1", "/").replaceA
 function resolveLocal(root: unknown, ref: string): unknown {
   if (ref === "#") return root;
   if (!ref.startsWith("#/")) return undefined;
+  let tokens: string[];
+  try {
+    tokens = ref.slice(2).split("/").map((t) => unescape(decodeURIComponent(t)));
+  } catch {
+    return undefined; // a malformed percent-encoding: unresolved, never an error of the write
+  }
   let node: unknown = root;
-  for (const token of ref.slice(2).split("/").map((t) => unescape(decodeURIComponent(t)))) {
+  for (const token of tokens) {
     if (Array.isArray(node)) node = /^(0|[1-9][0-9]*)$/.test(token) ? node[Number(token)] : undefined;
     else if (isPlainObject(node) && Object.hasOwn(node, token)) node = node[token];
     else return undefined;
@@ -44,7 +50,7 @@ function inPlace(node: unknown, root: unknown, into: Set<Node>): void {
 }
 
 /** True for a valid ECMAScript regular expression of `patternProperties` that matches `name`. */
-function matches(pattern: string, name: string): boolean {
+export function matches(pattern: string, name: string): boolean {
   try {
     return new RegExp(pattern, "u").test(name);
   } catch {
@@ -75,13 +81,16 @@ function step(node: Node, segment: string | number, out: unknown[]): void {
  * schema has no `estype`.
  */
 export function ownedValues(schema: unknown): OwnedValues | null {
+  // A quick test over every object of the schema: a member named `estype` elsewhere (a Field of `properties`, a `const`
+  // object) only makes the predicate non-null, which costs the D147.6 re-check and nothing else.
   const all = new Set<Node>();
   collect(schema, all);
   if (![...all].some(statesType)) return null;
+  const roots = new Set<Node>();
+  inPlace(schema, schema, roots);
   return (path) => {
     if (path[0] === "_meta") return false; // Metadata's Field, never validated nor converted (SCHEMA_VALIDATE_WRITES)
-    let nodes = new Set<Node>();
-    inPlace(schema, schema, nodes);
+    let nodes = roots;
     for (const segment of path) {
       const reached: unknown[] = [];
       for (const node of nodes) step(node, segment, reached);

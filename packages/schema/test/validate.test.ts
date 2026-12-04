@@ -1,6 +1,6 @@
 // D147: validation and conversion of the Resources written to a data Collection with a registered schema.
 import { createCrudServer, type OperationRequest, type OperationResult, type Resource } from "@crud-api/core";
-import { createMemoryProvider, type MemoryProvider } from "@crud-api/memory";
+import { createMemoryProvider, type MemoryOptions, type MemoryProvider } from "@crud-api/memory";
 import { metadata } from "@crud-api/metadata";
 import { relationships } from "@crud-api/relationships";
 import { Rel } from "@ecson/core";
@@ -22,8 +22,8 @@ interface Env {
  * An engine with memory (with the schema hooks of D149, no Collection with its own schema), `[schema(), relationships(),
  * metadata()]`, Collections `orders`, `users` and `companies`, and the given schema registered for `orders`.
  */
-async function env(registered: unknown, validation: "strict" | "lenient" = "strict", seed: readonly Resource[] = []): Promise<Env> {
-  const provider = createMemoryProvider({ collections: { orders: {}, users: {}, companies: {} }, schema: {} });
+async function env(registered: unknown, validation: "strict" | "lenient" = "strict", seed: readonly Resource[] = [], memory: MemoryOptions = {}): Promise<Env> {
+  const provider = createMemoryProvider({ collections: { orders: {}, users: {}, companies: {} }, schema: {}, ...memory });
   provider.testing.seed("orders", seed);
   provider.testing.seed("companies", [{ _id: "acme" }]);
   provider.testing.seed("users", [{ _id: "ann" }]);
@@ -160,11 +160,61 @@ describe("estype (SCHEMA_ESTYPE_VALIDATE, SCHEMA_VALUE_CONVERSION)", () => {
     assert.deepEqual(units.map((u) => [u.instanceLocation, u.keywordLocation]), [["/log/days/1", "/properties/log/properties/days/items/estype"]]);
   });
 
-  test("lenient: a value that cannot be converted is stored as received when its names allow it", async () => {
+  test("lenient: only the value that cannot be converted is stored as received, the others converted", async () => {
     const e = await env(objectSchema({ at: { estype: "date" }, b: { estype: "date" } }), "lenient");
     const { meta } = one(await create(e, { _id: "o1", at: "not a date", b: ISO }, JSON_INPUT));
     assert.deepEqual(warnings(meta), [{ code: "SCHEMA_VIOLATION", instance: "/at", keyword: "/properties/at/estype", id: "o1" }]);
-    assert.deepEqual(bodies(e), [{ _id: "o1", at: "not a date", b: ISO }]); // as received: nothing converted
+    assert.deepEqual(bodies(e), [{ _id: "o1", at: "not a date", b: new Date(ISO) }]);
+  });
+
+  test("every value that cannot be converted is reported, each kept as received; the others are converted", async () => {
+    const schemaOf = objectSchema({ a: { estype: "date" }, b: { estype: "date" }, c: { estype: "date" }, days: { type: "array", items: { estype: "date" } }, n: { dbType: "integer" }, m: { dbType: "integer" } });
+    const sent = { _id: "o1", a: "bad", b: { $date: ISO }, c: "worse", days: ["x", ISO], n: "abc", m: "def" };
+    const lenient = await env(schemaOf, "lenient");
+    const { meta } = one(await create(lenient, sent, JSON_INPUT));
+    assert.deepEqual(warnings(meta).map((w) => [w.instance, w.keyword]), [
+      ["/a", "/properties/a/estype"],
+      ["/c", "/properties/c/estype"],
+      ["/days/0", "/properties/days/items/estype"],
+      ["/n", "/properties/n/dbType"],
+      ["/m", "/properties/m/dbType"],
+    ]);
+    assert.deepEqual(bodies(lenient), [{ _id: "o1", a: "bad", b: new Date(ISO), c: "worse", days: ["x", new Date(ISO)], n: "abc", m: "def" }]);
+    const strict = await env(schemaOf, "strict");
+    const error = failed(await create(strict, sent, JSON_INPUT), "INVALID_INPUT", "SCHEMA_STRICT");
+    assert.equal((error.data as { errors: unknown[] }).errors.length, 5);
+    assert.deepEqual(strict.stored("orders"), []);
+  });
+
+  test("lenient: a dbType failure does not undo the conversion of another Field", async () => {
+    const e = await env(objectSchema({ at: { estype: "date" }, n: { dbType: "integer" } }), "lenient");
+    const { meta } = one(await create(e, { _id: "o1", at: { $date: ISO }, n: "abc" }, JSON_INPUT));
+    assert.deepEqual(warnings(meta), [{ code: "SCHEMA_VIOLATION", instance: "/n", keyword: "/properties/n/dbType", id: "o1" }]);
+    assert.deepEqual(bodies(e), [{ _id: "o1", at: new Date(ISO), n: "abc" }]);
+  });
+
+  test("the keywordLocation of a conversion failure behind $ref or anyOf is the last subschema reached", async () => {
+    const e = await env({ ...objectSchema({ at: { $ref: "#/$defs/when" }, either: { anyOf: [{ estype: "date" }, { type: "integer" }] } }), $defs: { when: { estype: "date" } } }, "lenient");
+    const { meta } = one(await create(e, { _id: "o1", at: "bad", either: "bad" }, JSON_INPUT));
+    assert.deepEqual(warnings(meta).map((w) => [w.instance, w.keyword]), [
+      ["/at", "/properties/at"],
+      ["/either", "/properties/either"],
+    ]);
+  });
+
+  test("the keywordLocation of a conversion failure follows patternProperties before additionalProperties", async () => {
+    const e = await env(objectSchema({}, { patternProperties: { "^d_": { estype: "date" } }, additionalProperties: { estype: "bigint" } }), "lenient");
+    const { meta } = one(await create(e, { _id: "o1", d_1: "bad" }, JSON_INPUT));
+    assert.deepEqual(warnings(meta).map((w) => w.keyword), ["/patternProperties/^d_/estype"]);
+  });
+
+  test("a Resource without a string Resource ID gets no id in its Warnings nor in the error data", async () => {
+    const memory: MemoryOptions = { generator: "provider" };
+    const lenient = await env(AGE, "lenient", [], memory);
+    assert.deepEqual(warnings(one(await create(lenient, { age: "x" })).meta), [{ code: "SCHEMA_VIOLATION", instance: "/age", keyword: "/properties/age/type" }]);
+    const strict = await env(AGE, "strict", [], memory);
+    const error = failed(await create(strict, { age: "x" }), "INVALID_INPUT", "SCHEMA_STRICT");
+    assert.equal(Object.hasOwn(error.data as object, "id"), false);
   });
 
   test("lenient: an unconverted value with a $ name is FIELDS_NO_PREFIXES", async () => {
@@ -205,6 +255,51 @@ describe("refCollection (SCHEMA_REF_COLLECTION, SCHEMA_ESTYPE_TYPE)", () => {
     const error = failed(await create(e, { _id: "o1", company: new Rel({ collection: "users", id: "ann" }) }), "INVALID_INPUT", "SCHEMA_STRICT");
     const units = (error.data as { errors: { instanceLocation: string; keywordLocation: string }[] }).errors;
     assert.deepEqual(units.map((u) => [u.instanceLocation, u.keywordLocation]), [["/company", "/properties/company/oneOf/1/allOf/0/refCollection"]]);
+  });
+
+  // SCHEMA_REF_COLLECTION: every internal reference, whatever form it arrived in: plain in a plain JSON body, ECSON in a
+  // plain JSON body, ECSON (a host `Rel`) in an ECSON body; one reference, `ids`, and an array of collection objects.
+  const LOOSE = objectSchema({ company: { estype: "rel", refCollection: "companies" } });
+  const REF_KEYWORD = "/properties/company/oneOf/1/allOf/0/refCollection";
+  const shapes: [string, unknown, unknown][] = [
+    ["one reference", { collection: "companies", id: "acme" }, { collection: "users", id: "ann" }],
+    ["ids", { collection: "companies", ids: ["acme", "initech"] }, { collection: "users", ids: ["ann", "bob"] }],
+    ["an array", [{ collection: "companies", id: "acme" }, { collection: "companies", id: "initech" }], [{ collection: "companies", id: "acme" }, { collection: "users", id: "ann" }]],
+  ];
+  const forms: [string, (value: unknown) => unknown, OperationRequest["meta"] | undefined][] = [
+    ["plain form, plain JSON body", (value) => value, JSON_INPUT],
+    ["ECSON form, plain JSON body", (value) => ({ $rel: value }), JSON_INPUT],
+    ["ECSON form, ECSON body", (value) => new Rel(value), undefined],
+  ];
+  for (const [shape, good, bad] of shapes) {
+    for (const [form, wrap, meta] of forms) {
+      test(`${shape}, ${form}: accepted for the Collection, refused (strict) or reported (lenient) for another`, async () => {
+        const strict = await env(LOOSE);
+        assert.deepEqual(one(await create(strict, { _id: "o1", company: wrap(good) }, meta)).meta.warnings, []);
+        assert.ok(strict.stored("orders")[0]?.company instanceof Rel);
+        const error = failed(await create(strict, { _id: "o2", company: wrap(bad) }, meta), "INVALID_INPUT", "SCHEMA_STRICT");
+        const units = (error.data as { errors: { instanceLocation: string; keywordLocation: string }[] }).errors;
+        // The plain form also fails the ECSON branch of the `oneOf` (units of the `basic` output format); the ECSON forms
+        // only through the second pass. Either way the refCollection unit is reported once.
+        const onRef = (keyword: unknown) => String(keyword).endsWith("/refCollection");
+        assert.deepEqual(units.filter((u) => onRef(u.keywordLocation)).map((u) => [u.instanceLocation, u.keywordLocation]), [["/company", REF_KEYWORD]]);
+        if (form !== "plain form, plain JSON body") assert.equal(units.length, 1);
+        assert.equal(strict.stored("orders").length, 1);
+        const lenient = await env(LOOSE, "lenient");
+        const reported = warnings(one(await create(lenient, { _id: "o2", company: wrap(bad) }, meta)).meta);
+        assert.deepEqual(reported.filter((w) => onRef(w.keyword)), [{ code: "SCHEMA_VIOLATION", instance: "/company", keyword: REF_KEYWORD, id: "o2" }]);
+        assert.equal(reported.length, units.length);
+        assert.ok(lenient.stored("orders")[0]?.company instanceof Rel);
+      });
+    }
+  }
+
+  test("strict: 123 without type is refused, as a value that cannot be converted", async () => {
+    const e = await env(LOOSE);
+    const error = failed(await create(e, { _id: "o1", company: 123 }, JSON_INPUT), "INVALID_INPUT", "SCHEMA_STRICT");
+    const units = (error.data as { errors: { instanceLocation: string; keywordLocation: string }[] }).errors;
+    assert.deepEqual(units.map((u) => [u.instanceLocation, u.keywordLocation]), [["/company", "/properties/company/estype"]]);
+    assert.deepEqual(e.stored("orders"), []);
   });
 
   test("without type the validator accepts 123, with type: object it refuses it; 123 never converts to a reference", async () => {
@@ -288,6 +383,13 @@ describe("owned values (D138, D147.1)", () => {
     assert.ok(owned !== null);
     assert.equal(owned(["at"]), true);
     assert.equal(owned(["l"]), false);
+  });
+
+  test("a local $ref with a malformed percent-encoding is unresolved, never an error", () => {
+    const owned = ownedValues({ properties: { at: { $ref: "#/%E0%A4%A" }, b: { estype: "date" } } });
+    assert.ok(owned !== null);
+    assert.equal(owned(["at"]), false);
+    assert.equal(owned(["b"]), true);
   });
 
   test("null without estype", () => {
