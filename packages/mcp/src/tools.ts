@@ -124,7 +124,7 @@ const IF_MATCH: JsonSchema = { type: "string", description: "Expected `_meta.has
 interface Features {
   expand: boolean;
   ifMatch: boolean;
-  /** MCP_SCHEMA_DERIVE: `crud.create` and `crud.replace` declare `derive` (D152). */
+  /** MCP_SCHEMA_DERIVE: `crud.create`, `crud.replace`, `crud.schema.create` and `crud.schema.replace` declare `derive` (D152); Collection tools do not. */
   schema: boolean;
 }
 
@@ -386,8 +386,11 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
         }
       }
       const compiled = schema && collections.length > 0 ? await compiledSchemas(server, collections) : new Map<string, JsonSchema>();
+      // MCP_SCHEMA_DERIVE: a Collection tool never declares `derive`, which only `@schema` takes (a Collection tool is never
+      // `@schema`, not a Slug); `callTool` still refuses a `derive` sent to it with INVALID_INPUT.
+      const collectionFeatures: Features = { ...features, schema: false };
       for (const collection of collections) {
-        for (const blueprint of all) tools.push(build(blueprint, `${collection}.${blueprint.suffix}`, `the ${collection} Collection`, collection, features, compiled.get(collection)));
+        for (const blueprint of all) tools.push(build(blueprint, `${collection}.${blueprint.suffix}`, `the ${collection} Collection`, collection, collectionFeatures, compiled.get(collection)));
       }
       return tools;
     },

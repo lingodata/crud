@@ -115,11 +115,14 @@ describe("tools of a Server with the Schema extension (MCP_SCHEMA_TOOLS, MCP_SCH
     for (const name of ["crud.get", "crud.list", "crud.clone", "crud.patch", "crud.delete"]) assert.ok(!("derive" in (tools[name]?.inputSchema.properties ?? {})), name);
   });
 
-  test("Collection tools declare derive on create and replace too", async () => {
-    const tools = byName(await createMcpTools(baseServer([SCHEMA]), { collectionTools: ["orders"] }).listTools());
-    assert.equal(tools["orders.create"]?.inputSchema.properties.derive?.type, "boolean");
-    assert.equal(tools["orders.replace"]?.inputSchema.properties.derive?.type, "boolean");
-    assert.ok(!("derive" in (tools["orders.get"]?.inputSchema.properties ?? {})));
+  test("Collection tools do not declare derive, which their Collection always refuses; a derive sent is still INVALID_INPUT", async () => {
+    const mcp = createMcpTools(baseServer([SCHEMA]), { collectionTools: ["orders"] });
+    const tools = byName(await mcp.listTools());
+    for (const name of ["orders.get", "orders.create", "orders.replace"]) assert.ok(!("derive" in (tools[name]?.inputSchema.properties ?? {})), name);
+    for (const name of ["crud.schema.create", "crud.schema.replace"]) assert.equal(tools[name]?.inputSchema.properties.derive?.type, "boolean", name);
+    const result = await mcp.callTool("orders.create", { resources: { _id: "a" }, derive: true });
+    assert.equal(result.isError, true);
+    assert.equal((result.structuredContent as { code: string }).code, "INVALID_INPUT");
   });
 
   test("the seven crud.schema.* tools follow the generic ones, with collection fixed and not declared", async () => {
