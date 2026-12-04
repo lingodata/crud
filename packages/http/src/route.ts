@@ -33,6 +33,8 @@ export interface RouteOptions {
   basePath?: string;
   /** Route `QUERY /:collection` to `list` (HTTP_QUERY_METHOD); default true. */
   queryMethod?: boolean;
+  /** Route `/:collection/@schema` to `@schema` (HTTP_SCHEMA_ALIAS, D151); set when the Server supports the Schema extension. Default false. */
+  schema?: boolean;
 }
 
 // HTTP_ENDPOINTS: the Base rows of the table of section 2, in the order `Allow` lists them.
@@ -51,6 +53,14 @@ const RESOURCE_METHODS: readonly (readonly [string, OperationName])[] = [
   ["DELETE", "deleteById"],
 ];
 const CLONE_METHODS: readonly (readonly [string, OperationName])[] = [["POST", "clone"]];
+// HTTP_SCHEMA_ALIAS: `/:collection/@schema` is `/@schema/:collection` for these methods only (no collection-level ones).
+const SCHEMA_ALIAS_METHODS: readonly (readonly [string, OperationName])[] = [
+  ["GET", "get"],
+  ["PATCH", "patchById"],
+  ["PUT", "replaceById"],
+  ["DELETE", "deleteById"],
+];
+const SCHEMA_COLLECTION = "@schema";
 
 function notFound(): RouteFailure {
   const error = new CrudError("NOT_FOUND", "no endpoint at this path", { target: "resource", rule: "HTTP_ENDPOINTS" });
@@ -78,6 +88,9 @@ function decode(segment: string, rule: string, what: string): string | RouteFail
  * validated by the engine (ID_INVALID: `%00` is INVALID_INPUT; `S%C3%A3o%20Paulo` is the Resource ID `São Paulo`). A literal `@` segment right after the Collection is reserved (HTTP_PATH_RESERVED)
  * and joins it, so `/orders/@views/x` is Resource `x` of the Collection `orders/@views`: the engine answers NOT_FOUND
  * or UNSUPPORTED for it (D62). Methods are compared case-sensitively (RFC 9110 section 9.1); `HEAD` routes as `GET`.
+ * With `options.schema`, `/:collection/@schema` (one literal `@schema` segment right after a Slug, nothing after it)
+ * routes as `/@schema/:collection`: `GET`, `HEAD`, `PATCH`, `PUT` and `DELETE` to the operations of the Resource
+ * `:collection` of `@schema`, any other method 405 with `Allow` (HTTP_SCHEMA_ALIAS, D151).
  */
 export function routeOf(method: string, pathname: string, options: RouteOptions = {}): RouteMatch | RouteFailure {
   const basePath = (options.basePath ?? "").replace(/\/+$/, "");
@@ -106,8 +119,13 @@ export function routeOf(method: string, pathname: string, options: RouteOptions 
   }
   const tail = segments.slice(index);
 
+  // HTTP_SCHEMA_ALIAS: the Slug is the Resource ID of `@schema`. A Slug never starts with `@`, so `/@schema/@schema` and
+  // other reserved prefixes keep their routing; so does `/:collection/@schema/:id`, a Resource of that reserved Collection.
+  const alias = options.schema === true && tail.length === 0 && index === 2 && collection === `${head}/${SCHEMA_COLLECTION}` && !head.startsWith("@");
+
   let table: readonly (readonly [string, OperationName])[];
-  if (tail.length === 0) table = COLLECTION_METHODS.filter(([m]) => m !== "QUERY" || options.queryMethod !== false);
+  if (alias) table = SCHEMA_ALIAS_METHODS;
+  else if (tail.length === 0) table = COLLECTION_METHODS.filter(([m]) => m !== "QUERY" || options.queryMethod !== false);
   else if (tail.length === 1) table = RESOURCE_METHODS;
   // `%63lone` is `clone`: percent-encoded unreserved characters are equivalent to them (RFC 3986 section 6.2.2.2).
   else if (tail.length === 2 && decode(tail[1] as string, "HTTP_ENDPOINTS", "clone") === "clone") table = CLONE_METHODS;
@@ -120,6 +138,7 @@ export function routeOf(method: string, pathname: string, options: RouteOptions 
     return { ok: false, status: 405, error, allow: table.flatMap(([m]) => (m === "GET" ? ["GET", "HEAD"] : [m])) };
   }
 
+  if (alias) return { ok: true, operation: entry[1], route: { collection: SCHEMA_COLLECTION, id: head } };
   const route: Route = { collection };
   if (tail.length > 0) {
     const id = decode(tail[0] as string, "HTTP_PATH_ID_ENCODING", "Resource ID");

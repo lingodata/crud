@@ -3,12 +3,12 @@
 // 415 for request formats) answered with Problem Details before the engine runs.
 
 import { CrudError, decodePatch, DEPTH_LIMIT, exceedsDepth, mapUnQueryError, negotiateSpecs, validateJsonPatch, validateMergePatch } from "@crud-api/core";
-import type { CrudServer, OperationName, OperationRequest, Warning } from "@crud-api/core";
+import type { CrudServer, OperationName, OperationRequest, Representation, Warning } from "@crud-api/core";
 import { EcsonError, parsePlain } from "@ecson/core";
 import type { JsonValue } from "@ecson/core";
 import { parseQueryString, UnQueryError } from "@unquery/core";
 import type { Filter } from "@unquery/core";
-import { correlationIdOf, decodeSpecs, ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, encodeSpecs, JSON_PATCH_TYPE, MERGE_PATCH_TYPE, parseAccept, parseEntityTags, parsePrefer } from "./headers.ts";
+import { correlationIdOf, decodeSpecs, ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, encodeSpecs, JSON_PATCH_TYPE, MERGE_PATCH_TYPE, parseAccept, parseEntityTags, parsePrefer, prefersSchemaJson } from "./headers.ts";
 import { problemResponse } from "./problem.ts";
 import { routeOf } from "./route.ts";
 import type { Route } from "./route.ts";
@@ -92,6 +92,8 @@ const WRITES_BY_QUERY: ReadonlySet<OperationName> = new Set(["patchByQuery", "re
 const INTEGER_CONTROLS = { "@page": "page", "@limit": "limit", "@offset": "offset" } as const;
 const TEXT_CONTROLS: Readonly<Record<string, string>> = { "@cursor": "cursor", "@fields": "fields", "@sort": "sort" };
 const RELATIONSHIPS_CONTROLS: Readonly<Record<string, string>> = { ...TEXT_CONTROLS, "@expand": "expand" };
+// HTTP_SCHEMA_DERIVE (D151): `@derive` is a boolean control when the Server supports the Schema extension.
+const BOOLEAN_CONTROLS: Readonly<Record<string, string>> = { "@derive": "derive" };
 
 // HTTP_PARAM_VALUES, HTTP_EXPECT_MATCH: a decimal integer, no sign, no leading zero.
 const DECIMAL = /^(0|[1-9][0-9]*)$/;
@@ -112,7 +114,9 @@ function readQueryString(server: CrudServer, search: URLSearchParams, operation:
   const custom = server.description.customParams.map((name) => `@${name}`);
   // D134: `@expand` is read only when the Server supports the Relationships extension.
   const textControls = server.description.extensions.includes("relationships") ? RELATIONSHIPS_CONTROLS : TEXT_CONTROLS;
-  const base = [...Object.keys(INTEGER_CONTROLS), ...Object.keys(textControls)];
+  // D151: `@derive` is read only when the Server supports the Schema extension.
+  const booleanControls = server.description.extensions.includes("schema") ? BOOLEAN_CONTROLS : {};
+  const base = [...Object.keys(INTEGER_CONTROLS), ...Object.keys(textControls), ...Object.keys(booleanControls)];
   // HTTP_CUSTOM_PARAMS: Custom Parameters are `@` plus their name; one named as a control parameter stays the control.
   const controls = [...base, ...custom.filter((key) => !base.includes(key))];
   const searches = SEARCHES.has(operation);
@@ -155,6 +159,10 @@ function readQueryString(server: CrudServer, search: URLSearchParams, operation:
       params[INTEGER_CONTROLS[key as keyof typeof INTEGER_CONTROLS]] = number;
     } else if (Object.hasOwn(textControls, key)) {
       params[textControls[key]!] = value;
+    } else if (Object.hasOwn(booleanControls, key)) {
+      // HTTP_PARAM_VALUES: exactly `true` or `false`; whether the Parameter applies (only `@schema`) is the engine's.
+      if (value !== "true" && value !== "false") throw failure(400, "INVALID_INPUT", `the parameter ${key} must be true or false`, "HTTP_PARAM_VALUES");
+      params[booleanControls[key]!] = value === "true";
     } else {
       params.custom ??= {};
       define(params.custom, key.slice(1), value);
@@ -338,11 +346,16 @@ function parsed(parse: () => unknown, invalid: (message: string) => Failure): un
   return value;
 }
 
-async function readBody(server: CrudServer, request: Request, op: OperationRequest, filter: Filter | null, options: HttpOptions): Promise<void> {
+/**
+ * Reads the body into `op`. Returns the Representation of a Resource body (`json` for `application/json`, `ecson` for
+ * ECSON: REPR_PLAIN_JSON, HTTP_PLAIN_JSON), which becomes `meta.input` with the Schema extension (D151); undefined
+ * for the other bodies.
+ */
+async function readBody(server: CrudServer, request: Request, op: OperationRequest, filter: Filter | null, options: HttpOptions): Promise<Representation | undefined> {
   const json5 = options.json5 ?? true;
   const method = request.method;
   // GET and DELETE: a body has no meaning (RFC 9110 sections 9.3.1 and 9.3.5) and is not read, not even consumed (D95).
-  if (method !== "QUERY" && !RESOURCE_BODIES.has(op.operation) && !PATCH_BODIES.has(op.operation)) return;
+  if (method !== "QUERY" && !RESOURCE_BODIES.has(op.operation) && !PATCH_BODIES.has(op.operation)) return undefined;
   const bytes = request.body === null ? new Uint8Array() : new Uint8Array(await request.arrayBuffer());
   const type = mediaType(request.headers);
 
@@ -355,7 +368,7 @@ async function readBody(server: CrudServer, request: Request, op: OperationReque
     const text = utf8(bytes, (message) => failure(400, "INVALID_INPUT", message, "SUB_SEARCH_QUERY"));
     // The conditions of the query string are combined with the body with `and` (HTTP_QUERY_METHOD, D87).
     op.query = filter === null ? { format, text } : { format, text, and: filter };
-    return;
+    return undefined;
   }
 
   if (RESOURCE_BODIES.has(op.operation)) {
@@ -371,13 +384,13 @@ async function readBody(server: CrudServer, request: Request, op: OperationReque
     // SUB_RESOURCES_CREATE: an object is one Resource, an array a list; other values are left to the engine.
     if (op.operation === "create") op.resources = value as OperationRequest["resources"];
     else op.resource = value as OperationRequest["resource"];
-    return;
+    return type === ECSON_TYPE ? "ecson" : "json";
   }
 
   if (PATCH_BODIES.has(op.operation)) {
     if (bytes.length === 0) {
       // HTTP_CLONE: the patch of a clone is optional.
-      if (op.operation === "clone") return;
+      if (op.operation === "clone") return undefined;
       throw failure(400, "INVALID_INPUT", "the request needs a body with the patch", "HTTP_CONTENT_TYPE");
     }
     const accepted = patchTypes(server, options.ecsonPatch ?? true);
@@ -408,6 +421,18 @@ async function readBody(server: CrudServer, request: Request, op: OperationReque
     }
     op.patch = patch;
   }
+  return undefined;
+}
+
+/**
+ * HTTP_SCHEMA_RAW (D151): a `get` of `@schema` whose `Accept` asks for `application/schema+json` reads the compiled
+ * schema: `params.compiled`, and plain JSON as the Output Representation (the response is built from the annotation).
+ */
+function readRawSchema(server: CrudServer, request: Request, route: Route, operation: OperationName, params: Params, meta: Meta): void {
+  if (operation !== "get" || route.collection !== "@schema" || !server.description.extensions.includes("schema")) return;
+  if (!prefersSchemaJson(request.headers.get("accept"))) return;
+  params.compiled = true;
+  meta.accept = [{ value: "json", q: 1 }];
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -431,7 +456,9 @@ function earlyResponse(server: CrudServer, request: Request, failed: Failure): R
 export async function toOperationRequest(server: CrudServer, request: Request, options: HttpOptions = {}): Promise<HttpRequestMapping> {
   const url = new URL(request.url);
   try {
-    const routed = routeOf(request.method, url.pathname, options);
+    // HTTP_SCHEMA_ALIAS (D151): `/:collection/@schema` is an endpoint only when the Server supports Schema.
+    const schema = server.description.extensions.includes("schema");
+    const routed = routeOf(request.method, url.pathname, { ...options, schema });
     if (!routed.ok) throw new Failure(routed.error, routed.status, routed.allow === undefined ? {} : { Allow: routed.allow.join(", ") });
     const { operation: name, route } = routed;
 
@@ -451,7 +478,10 @@ export async function toOperationRequest(server: CrudServer, request: Request, o
       }
       op.query = filter === null ? null : { filter }; // D87: the adapter's model
     }
-    await readBody(server, request, op, filter, options);
+    readRawSchema(server, request, route, name, params, meta);
+    const input = await readBody(server, request, op, filter, options);
+    // D151: the Representation of the Resource body, for the validation of Schema (REPR_PLAIN_JSON).
+    if (schema && input !== undefined) meta.input = input;
 
     if (Object.keys(params).length > 0) op.params = params;
     if (Object.keys(meta).length > 0) op.meta = meta;

@@ -165,6 +165,25 @@ export function representationWeights(text: string | null): { ecson: number; jso
   return { ecson: weightOf(ranges, ECSON), json: weightOf(ranges, JSON_TYPE) };
 }
 
+/** Media type of the compiled schema of `@schema` (HTTP_SCHEMA_RAW). */
+export const SCHEMA_JSON_TYPE = "application/schema+json";
+
+/**
+ * HTTP_SCHEMA_RAW (D151): whether `Accept` asks for the compiled schema (`application/schema+json`): a range that
+ * names that type, not `*\/*` or `application/*`, with a weight above 0 and at least the weight of ECSON and of plain
+ * JSON (HTTP_ACCEPT_WEIGHT); on a tie the schema, which the Client named, wins. No field or an empty one is no.
+ */
+export function prefersSchemaJson(text: string | null): boolean {
+  if (blank(text)) return false;
+  const ranges = mediaRanges(text);
+  const [type, subtype] = SCHEMA_JSON_TYPE.split("/") as [string, string];
+  const named = ranges.filter((range) => range.type === type && range.subtype === subtype).map((range) => range.q);
+  if (named.length === 0) return false;
+  const q = Math.max(...named);
+  const { ecson, json } = representationWeights(text);
+  return q > 0 && q >= ecson && q >= json;
+}
+
 /**
  * The `Accept` field as the Output Representations the core negotiates (META_RES_PREFERENCE): one entry per
  * Representation with its weight (HTTP_ACCEPT_WEIGHT), or nothing declared (no field: META_RES_FALLBACK).
