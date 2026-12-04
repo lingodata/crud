@@ -99,6 +99,10 @@ describe("hooks (D149)", () => {
     assert.equal(fromString.toISOString(), "2026-01-02T03:04:05.000Z");
     const offset = convertValue("timestamp", "2026-01-02T03:04:05+02:00") as Date;
     assert.equal(offset.toISOString(), "2026-01-02T01:04:05.000Z");
+    // Years 0000 to 0099 are not 1900 to 1999: 0000 is a leap year, 1900 is not.
+    assert.equal((convertValue("timestamp", "0000-02-29T00:00:00Z") as Date).toISOString(), "0000-02-29T00:00:00.000Z");
+    assert.equal((convertValue("timestamp", "0099-12-31T23:59:59Z") as Date).getUTCFullYear(), 99);
+    assert.throws(() => convertValue("timestamp", "0001-02-29T00:00:00Z"), (e: unknown) => e instanceof CrudError && e.code === "INVALID_INPUT");
     const epoch = convertValue("timestamp", 0);
     assert.ok(epoch instanceof Date);
     assert.equal(epoch.getTime(), 0);
@@ -181,6 +185,14 @@ describe("hooks (D149)", () => {
     });
     assert.equal(await hooks(p).deriveSchema?.("notes", {}), null);
     assert.equal(await hooks(p).deriveSchema?.("nothing", {}), null);
+  });
+
+  test("deriveSchema keeps a column named __proto__ as an own property", async () => {
+    const p = createMemoryProvider({ schema: { ownSchema: { people: JSON.parse('{"__proto__":"text"}') as Record<string, string> } } });
+    const derived = (await hooks(p).deriveSchema?.("people", {})) as { properties: Record<string, unknown> };
+    assert.ok(Object.hasOwn(derived.properties, "__proto__"));
+    assert.equal(Object.getPrototypeOf(derived.properties), Object.prototype);
+    assert.deepEqual(Object.keys(derived.properties), ["_id", "__proto__"]);
   });
 
   test("a derived property infers back its own dbType", async () => {

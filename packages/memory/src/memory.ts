@@ -219,7 +219,10 @@ function parseDateTime(text: string): Date | undefined {
   const match = ISO_DATE_TIME.exec(text);
   if (match === null) return undefined;
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  if (month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return undefined;
+  // The last day of the month; `setUTCFullYear` keeps the years 0000 to 0099, which `Date.UTC` maps to 1900 to 1999.
+  const last = new Date(0);
+  last.setUTCFullYear(year, month, 0);
+  if (month < 1 || month > 12 || day < 1 || day > last.getUTCDate()) return undefined;
   const date = new Date(text);
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
@@ -724,7 +727,8 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         const columns = state.get(collection)?.columns;
         if (columns === undefined || columns === null) return null;
         const properties: Record<string, unknown> = { [ID_KEY_FIELD]: { ...DERIVED.text, dbType: "text" } };
-        for (const [field, dbType] of columns) properties[field] = { ...DERIVED[dbType], dbType };
+        // An own data member, also for a column named `__proto__` (an assignment would set the prototype instead).
+        for (const [field, dbType] of columns) Object.defineProperty(properties, field, { value: { ...DERIVED[dbType], dbType }, writable: true, enumerable: true, configurable: true });
         return { type: "object", properties };
       },
     };
