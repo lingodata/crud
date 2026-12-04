@@ -89,6 +89,12 @@ export interface CallOptions {
    * relationship Fields, as `fields`. A Server without the Relationships extension ignores it with a Warning.
    */
   expand?: string | string[];
+  /**
+   * Derivation of a schema by the data source (Schema `SCHEMA_DERIVE`, sent as `@derive`), on `create`, `replaceById` and
+   * `replaceByQuery` of the `@schema` Collection (HTTP_SCHEMA_DERIVE). A Server without the Schema extension, or another
+   * Collection, answers with a `PARAM_IGNORED` Warning.
+   */
+  derive?: boolean;
   /** Custom Parameters, written `@name` (HTTP_CUSTOM_PARAMS). */
   custom?: Record<string, string>;
   /** `Expect-Match`: the exact number of Resources a write by query must match (HTTP_EXPECT_MATCH). */
@@ -181,6 +187,7 @@ function queryString(options: ListOptions): string {
   const list = (value: string | string[]): string => (typeof value === "string" ? value : value.join(","));
   if (options.fields !== undefined) pairs.push(pair("@fields", list(options.fields)));
   if (options.expand !== undefined) pairs.push(pair("@expand", list(options.expand)));
+  if (options.derive !== undefined) pairs.push(pair("@derive", String(options.derive))); // HTTP_SCHEMA_DERIVE
   if (options.sort !== undefined) pairs.push(pair("@sort", list(options.sort)));
   for (const key of ["page", "limit", "offset"] as const) {
     const value = options[key];
