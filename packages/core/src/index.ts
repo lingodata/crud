@@ -15,6 +15,7 @@ export type {
   PrimitiveResult,
   Provider,
   ProviderCapabilities,
+  ProviderSchemaHooks,
   ProviderTx,
   TestHarness,
 } from "./provider.ts";
@@ -39,7 +40,18 @@ export { createCrudServer, BASE_SPEC } from "./server.ts";
 export type { CrudServer, CrudServerOptions, ProtocolRegistration, ServerDescription } from "./server.ts";
 export type { OperationRequest, OperationResult, ResultMeta } from "./operation.ts";
 export { ExtensionRegistry, KNOWN_RESERVED_FIELDS } from "./extensions.ts";
-export type { AfterReadInput, BeforeWriteInput, Extension, ExtensionParameter, ExtensionParams, HookCtx, PreconditionInput } from "./extensions.ts";
+export type {
+  AfterReadInput,
+  BeforeWriteInput,
+  Extension,
+  ExtensionEnv,
+  ExtensionParameter,
+  ExtensionParams,
+  HookCtx,
+  OwnedValues,
+  OwnedValuesInput,
+  PreconditionInput,
+} from "./extensions.ts";
 export { atomicity, decideWriteMode } from "./write-policy.ts";
 export type { Atomicity, WriteMode, WritePolicyInput } from "./write-policy.ts";
 export { assertClientId, assertNoStrayId, assertResource, assertSubjectId, canonicalId, checkFieldNames, dropReservedChanges, dropReservedFields, keyIsTopLevel } from "./subject.ts";

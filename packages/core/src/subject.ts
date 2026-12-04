@@ -1,7 +1,7 @@
 // Checks of the Subject of an operation (design 6.3 step 7): Resources, Field names, reserved Fields, Resource IDs.
 import { formatPath, valuesEqual } from "@unquery/core";
 import { CrudError } from "./errors.ts";
-import { KNOWN_RESERVED_FIELDS } from "./extensions.ts";
+import { KNOWN_RESERVED_FIELDS, type OwnedValues } from "./extensions.ts";
 import { assertValidId, formatCompositeId, idKindOf, parseCompositeId, type IdOptions } from "./ids.ts";
 import { cloneValue, isPlainObject } from "./patch.ts";
 import type { CollectionInfo, ProviderCapabilities } from "./provider.ts";
@@ -17,10 +17,18 @@ export function assertResource(value: unknown, rule: string): asserts value is R
  * FIELDS_NAMES, FIELDS_NO_PREFIXES: every Field name, at every depth of plain objects (also inside arrays), is
  * non-empty and does not start with `$` or `@`. Host values (Map, Set, Date, ...) are values, not Fields, and are
  * not entered (D47). `code` is INVALID_INPUT for a Subject Resource and INVALID_PATCH for the result of a patch.
+ * `at` is the path of `value` (Field names and array indexes); the values whose path `owned` accepts, and everything
+ * inside them, are skipped: an extension reads them itself (D138).
  */
-export function checkFieldNames(value: unknown, code: "INVALID_INPUT" | "INVALID_PATCH" = "INVALID_INPUT", at: string[] = []): void {
+export function checkFieldNames(
+  value: unknown,
+  code: "INVALID_INPUT" | "INVALID_PATCH" = "INVALID_INPUT",
+  at: readonly (string | number)[] = [],
+  owned: OwnedValues | null = null,
+): void {
+  if (owned !== null && at.length > 0 && owned(at)) return;
   if (Array.isArray(value)) {
-    for (const element of value) checkFieldNames(element, code, at);
+    for (const [i, element] of value.entries()) checkFieldNames(element, code, [...at, i], owned);
     return;
   }
   if (!isPlainObject(value)) return;
@@ -31,7 +39,7 @@ export function checkFieldNames(value: unknown, code: "INVALID_INPUT" | "INVALID
     if (name.startsWith("$") || name.startsWith("@")) {
       throw new CrudError(code, `the Field name ${JSON.stringify(name)} must not start with "$" or "@"`, { rule: "FIELDS_NO_PREFIXES" });
     }
-    checkFieldNames(value[name], code, [...at, name]);
+    checkFieldNames(value[name], code, [...at, name], owned);
   }
 }
 

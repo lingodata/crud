@@ -34,7 +34,7 @@ async function byQuery(ctx: OpContext, change: Change): Promise<Resource[]> {
   const key = ctx.info.key;
   const operation = ctx.operation;
   // D49: a Collection declared atomic writes atomically only in one primitive call (`remove` with every ID).
-  const atom = atomicity(ctx.server.provider, ctx.caps, ctx.info, change.kind === "delete");
+  const atom = atomicity(ctx.provider, ctx.caps, ctx.info, change.kind === "delete");
   return inWriteScope(ctx, atom, async () => {
     const matched = await findAll(ctx, ctx.query as ParsedQuery);
     ctx.counters.matchedCount = matched.length; // META_MATCHED_COUNT: the exact set that will be written
@@ -68,7 +68,7 @@ async function byQuery(ctx: OpContext, change: Change): Promise<Resource[]> {
         if (change.kind === "patch") {
           resource = applyPatch(current, change.patch);
           assertKeyUnchanged(current, resource, key); // PATCH_NO_ID
-          checkFieldNames(resource, "INVALID_PATCH");
+          checkFieldNames(resource, "INVALID_PATCH", [], ctx.owned); // owned values skipped (D138)
           assertNoStrayId(resource, key, "INVALID_PATCH"); // FIELDS_RESERVED
           // FIELDS_RESERVED_UNSUPPORTED: each Field reported once for the operation, not per matched Resource
           resource = dropReservedChanges(current, resource, ctx.server.extensions.handledFields, warnOf(ctx), reported);

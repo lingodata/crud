@@ -48,6 +48,11 @@ export interface CollectionInfo {
   readonly atomic?: boolean;
   /** Client ID kinds accepted for this Collection, overriding `capabilities.ids.kinds` (SUB_WITH_IDS). */
   readonly idKinds?: readonly IdKind[];
+  /**
+   * A Resource the Collection shows but does not store (D138): `create`'s RES_CONFLICT pre-check and `clone`'s conflict
+   * check ignore it, and the write goes to the provider, which stores the new Resource in its place.
+   */
+  readonly isPlaceholder?: (resource: Resource) => boolean;
 }
 
 export interface Ctx {
@@ -92,7 +97,13 @@ export type PrimitiveRequest =
   | { readonly kind: "findByIds"; readonly collection: string; readonly key: KeySpec; readonly ids: readonly ResourceId[]; readonly projection: Projection | null }
   | { readonly kind: "insert"; readonly collection: string; readonly key: KeySpec; readonly resources: readonly Resource[] }
   | { readonly kind: "replace"; readonly collection: string; readonly key: KeySpec; readonly id: ResourceId; readonly resource: Resource; readonly ifVersion?: unknown }
-  | { readonly kind: "remove"; readonly collection: string; readonly key: KeySpec; readonly ids: readonly ResourceId[] };
+  | { readonly kind: "remove"; readonly collection: string; readonly key: KeySpec; readonly ids: readonly ResourceId[] }
+  /**
+   * Changes the Data source's schema of a Collection (design 7.4, D138): `prepare` is the dry run (every `dbType`
+   * accepted, else SCHEMA_INCOMPATIBLE); `execute` checks the stored data and changes the schema, or throws
+   * SCHEMA_INCOMPATIBLE changing nothing (SCHEMA_SOURCE_APPLY, SCHEMA_SOURCE_INCOMPATIBLE). Modified Count: 0.
+   */
+  | { readonly kind: "applySchema"; readonly collection: string; readonly key: KeySpec; readonly schema: Record<string, unknown> };
 
 export type PrimitiveResult =
   | { readonly kind: "find"; readonly resources: Resource[]; readonly matchedCount?: number; readonly nextCursor?: string | null }
@@ -100,7 +111,8 @@ export type PrimitiveResult =
   /** The Resources as stored, in the order of the request, with provider-generated IDs when the provider generates them. */
   | { readonly kind: "insert"; readonly resources: Resource[] }
   | { readonly kind: "replace"; readonly resource: Resource }
-  | { readonly kind: "remove"; readonly removed: number };
+  | { readonly kind: "remove"; readonly removed: number }
+  | { readonly kind: "applySchema" };
 
 /** The native form of a primitive, produced by `prepare`; opaque to the core except for `request`. */
 export interface Prepared {
@@ -136,6 +148,23 @@ export interface TestHarness {
   ): { readonly ecsonTag: string | null; readonly nativeType: string } | Promise<{ readonly ecsonTag: string | null; readonly nativeType: string }>;
 }
 
+/**
+ * What a Data source with a schema of its own offers to the Schema extension (design 7.4, D138). A provider without
+ * these hooks has no own schema, accepts no `dbType` and cannot derive a schema (D148).
+ */
+export interface ProviderSchemaHooks {
+  /** Schema section 1.5: the Data source enforces its own schema for this Collection. */
+  ownSchema(collection: string, ctx: Ctx): boolean | Promise<boolean>;
+  /** SCHEMA_DB_TYPE_CLIENT: the Data source accepts `dbType` for a Field described by `field` (pure). */
+  acceptsDbType(dbType: string, field: Readonly<Record<string, unknown>>): boolean;
+  /** SCHEMA_DB_TYPE_INFER: the dbType of a top-level Field of a Collection with its own schema (pure). */
+  inferDbType(field: Readonly<Record<string, unknown>>): string | undefined;
+  /** SCHEMA_VALUE_NO_ESTYPE: converts a value to `dbType`; throws a CrudError INVALID_INPUT when it cannot (pure). */
+  convertValue(dbType: string, value: unknown): unknown;
+  /** SCHEMA_DERIVE: the schema built from the Data source, or null when it cannot derive one. */
+  deriveSchema?(collection: string, ctx: Ctx): Promise<Record<string, unknown> | null>;
+}
+
 export interface Provider {
   readonly name: string;
   capabilities(): ProviderCapabilities;
@@ -155,5 +184,7 @@ export interface Provider {
   execute(prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult>;
   /** Runs `fn` atomically: every write of `fn` happens, or none when `fn` throws (WRITE_ATOMIC_TRANSACTIONAL). */
   transaction?<T>(fn: (tx: ProviderTx) => Promise<T>, ctx: Ctx): Promise<T>;
+  /** The Data source's own schema, for the Schema extension (design 7.4, D138); absent: none (D148). */
+  readonly schema?: ProviderSchemaHooks;
   readonly testing?: TestHarness;
 }

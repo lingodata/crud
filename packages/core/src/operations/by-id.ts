@@ -25,7 +25,7 @@ import {
 /** Runs one single-Resource write: policy, then (in a transaction when available) read, change, prepare, write. */
 async function single(ctx: OpContext, body: (mode: WriteMode) => Promise<Resource[]>): Promise<Resource[]> {
   ctx.counters.modifiedCount = 0;
-  const atom = atomicity(ctx.server.provider, ctx.caps, ctx.info, false);
+  const atom = atomicity(ctx.provider, ctx.caps, ctx.info, false);
   const mode = decideWriteMode({ strict: ctx.strict, several: false, atomicity: atom, lateWarnings: ctx.caps.lateWarnings === true });
   return inWriteScope(ctx, atom, () => body(mode));
 }
@@ -58,7 +58,7 @@ export async function patchById(ctx: OpContext, id: ResourceId, patch: PatchInpu
     if (current === null) throw notFound(id);
     let next = applyPatch(current, patch);
     assertKeyUnchanged(current, next, key);
-    checkFieldNames(next, "INVALID_PATCH");
+    checkFieldNames(next, "INVALID_PATCH", [], ctx.owned); // owned values skipped (D138)
     assertNoStrayId(next, key, "INVALID_PATCH"); // FIELDS_RESERVED: a patch cannot give `_id` a meaning either
     next = dropReservedChanges(current, next, ctx.server.extensions.handledFields, warnOf(ctx)); // FIELDS_RESERVED_UNSUPPORTED
     next = await ctx.server.extensions.beforeWrite({ params: ctx.params.extension, patch, operation: "patchById", collection: ctx.info.slug, previous: current, next }, hookCtx(ctx));

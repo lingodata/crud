@@ -1,7 +1,8 @@
 // Extensions plugged into the engine (design section 7): the interface and the registry built at server construction.
 import type { Codec } from "@ecson/core";
 import { isSlug } from "./ids.ts";
-import type { OperationName, Projection, Resource, ResourceId } from "./types.ts";
+import type { Provider } from "./provider.ts";
+import type { OperationName, Projection, Representation, Resource, ResourceId } from "./types.ts";
 import { CodeRegistry, type Warning } from "./warnings.ts";
 
 /**
@@ -34,7 +35,35 @@ export interface HookCtx {
    * fails the operation with ACCESS_DENIED.
    */
   read(collection: string, ids: readonly ResourceId[]): Promise<(Resource | null)[] | null>;
+  /**
+   * Sets `meta.annotations[name]` of the Result, kept on success only, so that Protocols can describe the Result
+   * (HTTP_SCHEMA_DESCRIBEDBY, HTTP_SCHEMA_RAW, MCP_SCHEMA_META; D138).
+   */
+  annotate(name: string, value: unknown): void;
+  /** One map per operation, shared by every hook call of that operation, for per-operation caches (D138). */
+  readonly local: Map<string, unknown>;
+  /** The Representation the Subject was read in: `request.meta.input`, `ecson` by default (REPR_PLAIN_JSON, D138). */
+  readonly input: Representation;
 }
+
+/** What `Extension.attach` receives, once, when the Server is built (D138). */
+export interface ExtensionEnv {
+  /** The data provider. */
+  readonly provider: Provider;
+  /** The system storage of design 6.10, or null when there is none. */
+  readonly system: Provider | null;
+  readonly codec: Codec;
+  /** The Server's injected clock, Unix time in milliseconds. */
+  readonly clock: () => number;
+  /** The names of the enabled extensions, in order. */
+  readonly extensions: readonly string[];
+}
+
+/**
+ * Field values an extension reads itself (D138): the predicate accepts the path (Field names and array indexes) of a
+ * value whose Field names FIELDS_NAMES and FIELDS_NO_PREFIXES do not check, nor anything inside it.
+ */
+export type OwnedValues = (path: readonly (string | number)[]) => boolean;
 
 /**
  * A Parameter an extension adds (design 7, "extra Parameters"; D116): recognized by the listed operations, so that it
@@ -45,6 +74,11 @@ export interface ExtensionParameter {
   readonly operations: readonly OperationName[];
   /** Checks the value in step 6 of design 6.3, before anything is read; throws a CrudError when it is invalid. */
   check?(value: unknown): void;
+  /**
+   * Whether the Parameter exists for the Collection (D138): when false it is not recognized there (PARAM_IGNORED,
+   * PARAM_CUSTOM_UNKNOWN), `check` does not run and hooks do not receive it. Absent: every Collection.
+   */
+  appliesTo?(collection: string): boolean;
 }
 
 /** The Parameters of one extension that the request sent, by name (D116). */
@@ -52,8 +86,8 @@ export type ExtensionParams = Readonly<Record<string, unknown>>;
 
 /**
  * An extension of the Base Specification (design 7): a factory result passed to `createCrudServer`. Phase 2 offers
- * `beforeWrite` and `afterRead`, phase 7 (Metadata) Parameters and `precondition` (D116); later phases add reserved
- * Collection handlers, extra operations and the execution mode.
+ * `beforeWrite` and `afterRead`, phase 7 (Metadata) Parameters and `precondition` (D116), phase 9 (Schema) reserved
+ * providers, `attach` and owned values (D138); later phases add extra operations and the execution mode.
  */
 export interface Extension {
   /** Unique name, such as `metadata`. */
@@ -79,6 +113,14 @@ export interface Extension {
    * pattern `*\/@views` where `*` stands for any Slug.
    */
   readonly reservedCollections?: readonly string[];
+  /**
+   * The provider that serves a reserved Collection this extension claims (D138): the whole operation runs with it, its
+   * capabilities and its transactions, and every hook runs as for a data Collection. Undefined keeps the Collection
+   * UNSUPPORTED (D62).
+   */
+  reservedProvider?(collection: string): Provider | undefined;
+  /** Called once by `createCrudServer` after the system storage is resolved; throwing stops the Server (D138). */
+  attach?(env: ExtensionEnv): void;
   /** Error codes of the extension (ERROR_EXTENSION_CODES: never a Base code). */
   readonly errorCodes?: readonly string[];
   /** Warning codes of the extension (WARN_EXTENSION_CODES: never a Base code). */
@@ -102,6 +144,19 @@ export interface Extension {
    * own projection (D74), with the operation and the extension's Parameters (D129).
    */
   afterRead?(input: AfterReadInput, ctx: HookCtx): Resource[] | Promise<Resource[]>;
+  /**
+   * The Field values this extension reads itself (D138), asked once per write that takes Resources or a patch
+   * (`create`, `clone`, `patch*`, `replace*`) after step 6 and before step 7; the predicates of every extension are
+   * OR-ed and FIELDS_NAMES and FIELDS_NO_PREFIXES skip what they accept. Null: none. An extension that owns values must
+   * not leave invalid names where it does not.
+   */
+  ownedValues?(input: OwnedValuesInput, ctx: HookCtx): Promise<OwnedValues | null>;
+}
+
+/** What `ownedValues` receives (D138). */
+export interface OwnedValuesInput {
+  readonly operation: OperationName;
+  readonly collection: string;
 }
 
 /** What `afterRead` receives (D129). */
@@ -211,9 +266,20 @@ export class ExtensionRegistry {
     return this.list.find((e) => (e.reservedCollections ?? []).some((pattern) => matchesReserved(pattern, collection)));
   }
 
-  /** The Parameters of the enabled extensions that `operation` recognizes (D116). */
-  parametersFor(operation: OperationName): ExtensionParameter[] {
-    return this.list.flatMap((e) => (e.parameters ?? []).filter((p) => p.operations.includes(operation)));
+  /** The Parameters of the enabled extensions that `operation` recognizes (D116) on `collection` (`appliesTo`, D138). */
+  parametersFor(operation: OperationName, collection: string): ExtensionParameter[] {
+    return this.list.flatMap((e) => (e.parameters ?? []).filter((p) => p.operations.includes(operation) && (p.appliesTo === undefined || p.appliesTo(collection))));
+  }
+
+  /** The `ownedValues` predicates of every extension, OR-ed; null when none owns anything (D138). */
+  async ownedValues(input: OwnedValuesInput, ctx: HookCtx): Promise<OwnedValues | null> {
+    const predicates: OwnedValues[] = [];
+    for (const extension of this.list) {
+      const owned = extension.ownedValues === undefined ? null : await extension.ownedValues(input, ctx);
+      if (owned !== null) predicates.push(owned);
+    }
+    if (predicates.length === 0) return null;
+    return predicates.length === 1 ? (predicates[0] as OwnedValues) : (path) => predicates.some((owned) => owned(path));
   }
 
   /**

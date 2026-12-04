@@ -376,6 +376,8 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         if (own !== undefined && own !== request.id) throw new TypeError(`replace: the Resource ID ${own} differs from the target ${request.id}`);
         return Object.freeze({ ...base, ...downgraded([request.resource], request.key, ctx) });
       }
+      case "applySchema":
+        throw new CrudError("UNSUPPORTED", "the memory provider has no schema of its own (design 7.4)");
       default:
         throw new TypeError(`unknown primitive ${String((request as { kind?: unknown }).kind)}`);
     }
@@ -460,6 +462,8 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         for (const id of ids) store.docs.delete(id);
         return { result: { kind: "remove", removed: ids.length }, wrote: ids.length > 0 };
       }
+      case "applySchema":
+        throw new CrudError("UNSUPPORTED", "the memory provider has no schema of its own (design 7.4)");
     }
   }
 

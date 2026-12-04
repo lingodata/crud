@@ -86,7 +86,8 @@ export const BASE_SPEC: Readonly<Record<string, readonly string[]>> = Object.fre
 /**
  * Builds a server. Throws an `Error` (the server does not start) when the configuration is invalid: an extension
  * enabled twice, a missing required extension (design 7), a reused Base code (ERROR_EXTENSION_CODES,
- * WARN_EXTENSION_CODES), or an extension that needs system storage without one (design 6.10).
+ * WARN_EXTENSION_CODES), an extension that needs system storage without one (design 6.10), or an extension whose
+ * `attach` throws (D138).
  */
 export function createCrudServer(options: CrudServerOptions): CrudServer {
   const provider = options.provider;
@@ -146,9 +147,12 @@ export function createCrudServer(options: CrudServerOptions): CrudServer {
     codec,
     clock,
   };
+  // D138: each extension sees the resolved providers once; a throwing `attach` stops the Server.
+  const names = Object.freeze(extensions.names);
+  for (const extension of extensions.list) extension.attach?.({ provider, system, codec, clock, extensions: names });
   const description: ServerDescription = Object.freeze({
     specs: Object.freeze(Object.fromEntries(Object.entries(specs).map(([name, versions]) => [name, Object.freeze([...versions])]))),
-    extensions: Object.freeze(extensions.names),
+    extensions: names,
     customParams: Object.freeze([...state.customParams]),
     // The order of step 2 of the pipeline (META_RES_FALLBACK): UnQuery first, then the provider's native formats.
     queryFormats: Object.freeze([UNQUERY_JSON, UNQUERY_SQL, ...provider.capabilities().queryFormats]),

@@ -72,7 +72,7 @@ export async function create(ctx: OpContext, subject: readonly Resource[]): Prom
   }
   const key = ctx.info.key;
   const several = subject.length > 1;
-  const atom = atomicity(ctx.server.provider, ctx.caps, ctx.info, true);
+  const atom = atomicity(ctx.provider, ctx.caps, ctx.info, true);
   const mode = decideWriteMode({ strict: ctx.strict, several, atomicity: atom, lateWarnings: ctx.caps.lateWarnings === true });
 
   const resources: Resource[] = [];
@@ -103,7 +103,9 @@ export async function create(ctx: OpContext, subject: readonly Resource[]): Prom
   }
   if (!ctx.pendingCreate && clientIds.length > 0) {
     const existing = await readByIds(ctx, clientIds);
-    const first = clientIds.find((id) => existing.has(canonicalId(id, key, withCodec(ctx))));
+    // D138: a placeholder the Collection shows but does not store is not a conflict; the provider stores in its place.
+    const taken = (resource: Resource | undefined) => resource !== undefined && ctx.info.isPlaceholder?.(resource) !== true;
+    const first = clientIds.find((id) => taken(existing.get(canonicalId(id, key, withCodec(ctx)))));
     if (first !== undefined) throw conflict(first);
   }
 
@@ -138,14 +140,14 @@ export async function create(ctx: OpContext, subject: readonly Resource[]): Prom
 export async function clone(ctx: OpContext, sourceId: ResourceId, patch: PatchInput | undefined, newId: ResourceId | undefined): Promise<Resource[]> {
   ctx.counters.modifiedCount = 0;
   const key = ctx.info.key;
-  const atom = atomicity(ctx.server.provider, ctx.caps, ctx.info, false);
+  const atom = atomicity(ctx.provider, ctx.caps, ctx.info, false);
   const mode = decideWriteMode({ strict: ctx.strict, several: false, atomicity: atom, lateWarnings: ctx.caps.lateWarnings === true });
   return inWriteScope(ctx, atom, async () => {
     const source = await readOne(ctx, sourceId);
     if (source === null) throw notFound(sourceId);
     const copy = cloneValue(source);
     let next = patch === undefined ? copy : applyPatch(copy, patch);
-    checkFieldNames(next, "INVALID_PATCH"); // D54
+    checkFieldNames(next, "INVALID_PATCH", [], ctx.owned); // D54; owned values skipped (D138)
     // FIELDS_RESERVED_UNSUPPORTED: only what the patch changed; the source's stored value is copied unchanged
     next = dropReservedChanges(source, next, ctx.server.extensions.handledFields, warnOf(ctx));
     assertNoStrayId(next, key, patch === undefined ? "INVALID_INPUT" : "INVALID_PATCH"); // FIELDS_RESERVED
@@ -175,7 +177,8 @@ export async function clone(ctx: OpContext, sourceId: ResourceId, patch: PatchIn
     const sourceInfo = { collection: ctx.info.slug, id: sourceCanonical, resource: source };
     next = await ctx.server.extensions.beforeWrite({ params: ctx.params.extension, ...(patch === undefined ? {} : { patch }), operation: "clone", collection: ctx.info.slug, previous: null, next, source: sourceInfo }, hookCtx(ctx));
     const id = idOf(next, key, withCodec(ctx));
-    if (id !== undefined && (await readOne(ctx, id)) !== null) throw conflict(id); // RES_CONFLICT
+    const found = id === undefined ? null : await readOne(ctx, id);
+    if (found !== null && ctx.info.isPlaceholder?.(found) !== true) throw conflict(id as ResourceId); // RES_CONFLICT; placeholders aside (D138)
     const units = [unit(ctx, { kind: "insert", collection: ctx.info.slug, key, resources: [next] }, [id])];
     checkStrict(ctx);
     const outcomes = await executeWrites(ctx, units, mode);

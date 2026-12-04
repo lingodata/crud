@@ -5,7 +5,7 @@ import type { Filter, Limits } from "@unquery/core";
 import { assertWritableDepth } from "../depth.ts";
 import { downgrade } from "../downgrade.ts";
 import { CrudError } from "../errors.ts";
-import type { ExtensionRegistry, HookCtx } from "../extensions.ts";
+import type { ExtensionRegistry, HookCtx, OwnedValues } from "../extensions.ts";
 import { assertValidId, idOf, isSlug } from "../ids.ts";
 import { applyJsonPatch, applyMergePatch } from "../patch.ts";
 import type { OperationRequest } from "../operation.ts";
@@ -74,12 +74,19 @@ export interface Counters {
   limit?: number | null;
   /** The reserved Fields handled by extensions of the one Resource of a single-Resource operation (D116). */
   reserved?: Record<string, unknown>;
+  /** `HookCtx.annotate`: kept on success only (D138). */
+  annotations?: Record<string, unknown>;
 }
 
 export interface OpContext {
   readonly server: ServerState;
   readonly request: OperationRequest;
   readonly operation: OperationName;
+  /**
+   * The provider of the Collection: the data provider, or the reserved provider of a claimed reserved Collection
+   * (D138). `caps`, the write policy, transactions and implicit creation are its own.
+   */
+  readonly provider: Provider;
   info: CollectionInfo;
   readonly caps: ProviderCapabilities;
   /** COLLECTION_CREATE_IMPLICIT: the Collection is created right before the first write (D51). */
@@ -94,6 +101,8 @@ export interface OpContext {
   io: Io;
   /** What the hook context keeps for the whole operation (D129, D137). */
   hooks?: HookState;
+  /** The Field values the enabled extensions read themselves, OR-ed, or null (D138). */
+  owned?: OwnedValues | null;
 }
 
 /** The state the hook contexts of one operation share (D137). */
@@ -105,9 +114,11 @@ interface HookState {
   /** The keys of the Warnings in the sink, for `warnOnce`, and how many of them were keyed. */
   readonly warned: Set<string>;
   keyed: number;
+  /** `HookCtx.local` (D138). */
+  readonly local: Map<string, unknown>;
 }
 
-const hookState = (ctx: OpContext): HookState => (ctx.hooks ??= { authorized: new Set(), reads: new Map(), warned: new Set(), keyed: 0 });
+const hookState = (ctx: OpContext): HookState => (ctx.hooks ??= { authorized: new Set(), reads: new Map(), warned: new Set(), keyed: 0, local: new Map() });
 
 /** A Warning's code and members without its message, the identity `warnOnce` compares (D116). */
 function warningKey(warning: Warning): string {
@@ -133,6 +144,9 @@ export const hookCtx = (ctx: OpContext): HookCtx => ({
   codec: ctx.server.codec,
   stored: (resource) => downgrade(resource, ctx.caps.nativeTypes, ctx.server.codec).resource, // D128
   read: (collection, ids) => hookRead(ctx, collection, ids),
+  annotate: (name, value) => void ((ctx.counters.annotations ??= {})[name] = value), // D138
+  local: hookState(ctx).local, // D138
+  input: ctx.request.meta?.input ?? "ecson", // D138
 });
 
 /**
@@ -158,6 +172,9 @@ async function hookRead(ctx: OpContext, collection: string, ids: readonly Resour
   if (!isSlug(collection) || server.extensions.claimant(collection) !== undefined) return null;
   const info = await server.provider.collection(collection, {});
   if (info === null) return null;
+  // D138: an operation on a reserved Collection runs with another provider; data Collections are read from the data
+  // provider itself, outside that provider's transaction.
+  const io: Io = ctx.provider === server.provider ? ctx.io : server.provider;
   const options = withCodec(ctx);
   const canonical = ids.map((id) => {
     try {
@@ -171,7 +188,8 @@ async function hookRead(ctx: OpContext, collection: string, ids: readonly Resour
   const entry = (id: ResourceId) => JSON.stringify([collection, id]);
   const wanted = [...new Set(canonical.filter((id): id is ResourceId => id !== undefined && !state.reads.has(entry(id))))];
   if (wanted.length > 0) {
-    const result = expectKind(await read(ctx, { kind: "findByIds", collection, key: info.key, ids: wanted, projection: null }), "findByIds");
+    const request: PrimitiveRequest = { kind: "findByIds", collection, key: info.key, ids: wanted, projection: null };
+    const result = expectKind(await io.execute(io.prepare(request, execCtx(ctx)), execCtx(ctx)), "findByIds");
     for (const id of wanted) state.reads.set(entry(id), null);
     for (const resource of result.resources) {
       const id = idOf(resource, info.key, options);
@@ -406,7 +424,7 @@ export async function executeWrites(ctx: OpContext, units: readonly WriteUnit[],
  * with the provider itself.
  */
 export async function inWriteScope<T>(ctx: OpContext, atomicity: Atomicity, body: () => Promise<T>): Promise<T> {
-  const provider = ctx.server.provider;
+  const provider = ctx.provider; // D138
   if (!atomicity.transaction || provider.transaction === undefined) return body();
   const outer = ctx.io;
   try {
@@ -431,7 +449,7 @@ export async function inWriteScope<T>(ctx: OpContext, atomicity: Atomicity, body
  */
 export async function ensureCollection(ctx: OpContext): Promise<void> {
   if (!ctx.pendingCreate) return;
-  const provider = ctx.server.provider;
+  const provider = ctx.provider; // D138
   const io = ctx.io;
   let info: CollectionInfo;
   if (io !== provider && io.createCollection !== undefined) {
@@ -454,7 +472,7 @@ export async function ensureCollection(ctx: OpContext): Promise<void> {
 export async function undoImplicitCollection(ctx: OpContext): Promise<void> {
   if (ctx.createdOutsideScope !== true || (ctx.counters.modifiedCount ?? 0) > 0) return;
   ctx.createdOutsideScope = false;
-  const provider = ctx.server.provider;
+  const provider = ctx.provider; // D138
   if (provider.dropEmptyCollection === undefined) return;
   try {
     await provider.dropEmptyCollection(ctx.info.slug, {});

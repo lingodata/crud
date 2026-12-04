@@ -14,7 +14,7 @@ import { sortKeys } from "./sorting.ts";
 import { assertClientId, assertNoStrayId, assertResource, assertSubjectId, canonicalId, checkFieldNames, dropReservedFields } from "./subject.ts";
 import { ID_KEY, OPERATIONS, type OperationName, type Projection, type Representation, type Resource, type ResourceId } from "./types.ts";
 import { LENIENT, WarningSink, type StrictPreference, type Warning } from "./warnings.ts";
-import { assertStrict, keepReserved, toCrudError, warnOf, type Counters, type OpContext, type ParsedParams, type ParsedQuery, type PatchInput, type ServerState } from "./operations/context.ts";
+import { assertStrict, hookCtx, keepReserved, toCrudError, warnOf, type Counters, type OpContext, type ParsedParams, type ParsedQuery, type PatchInput, type ServerState } from "./operations/context.ts";
 import { get, list } from "./operations/read.ts";
 import { clone, create } from "./operations/create.ts";
 import { deleteById, patchById, replaceById } from "./operations/by-id.ts";
@@ -60,6 +60,11 @@ export interface OperationRequest {
     require?: Record<string, string>;
     correlationId?: string;
     principal?: unknown;
+    /**
+     * The Representation the Subject was read in: `ecson` (default) or `json` for plain JSON bodies (REPR_PLAIN_JSON,
+     * HTTP_PLAIN_JSON); extensions read it in `HookCtx.input` (D138).
+     */
+    input?: Representation;
   };
   /**
    * Warnings the Protocol adapter found while reading the request (HTTP_UNKNOWN_CONTROL, HTTP_CONDITIONS_BY_ID,
@@ -97,6 +102,11 @@ export interface ResultMeta {
    * `return=minimal`, so that Protocols can mirror them (Metadata META_PROTOCOL_MIRROR, D116). Absent otherwise.
    */
   reserved?: Record<string, unknown>;
+  /**
+   * What extensions set with `HookCtx.annotate`, so that Protocols can describe the Result (HTTP_SCHEMA_DESCRIBEDBY,
+   * HTTP_SCHEMA_RAW, MCP_SCHEMA_META; D138). Success only; absent when none.
+   */
+  annotations?: Record<string, unknown>;
 }
 
 /** The Output: the Resources (get: one Resource; list and writes: a list; null when none is returned) or an error. */
@@ -109,6 +119,8 @@ const BY_QUERY: ReadonlySet<OperationName> = new Set(["patchByQuery", "replaceBy
 const DELETES: ReadonlySet<OperationName> = new Set(["deleteById", "deleteByQuery"]);
 /** Writes on one Resource whose stored reserved Fields go to `meta.reserved` (D116); `create` of one object too. */
 const SINGLE_WRITES: ReadonlySet<OperationName> = new Set(["clone", "patchById", "replaceById"]);
+/** Writes that take Resources or a patch: the extensions' owned values are asked before step 7 (D138). */
+const OWNING_WRITES: ReadonlySet<OperationName> = new Set(["create", "clone", "patchById", "patchByQuery", "replaceById", "replaceByQuery"]);
 /** Writes whose written Resource IDs go to `meta.ids` (D86). */
 const WRITES_BY_ID: ReadonlySet<OperationName> = new Set(["create", "clone", "patchById", "replaceById", "deleteById"]);
 
@@ -138,10 +150,15 @@ const RECOGNIZED: Readonly<Record<OperationName, readonly string[]>> = {
 const ignored = (parameter: string): Warning => ({ code: "PARAM_IGNORED", message: `the Parameter ${parameter} is not recognized and was ignored`, parameter });
 
 /** Step 6: Parameters (PARAM_CUSTOM_UNKNOWN, field lists, sorting, pagination). */
-function parseParams(server: ServerState, ctx: { operation: OperationName; key: OpContext["info"]["key"]; caps: OpContext["caps"]; warn: (w: Warning) => void }, params: OperationRequest["params"]): ParsedParams {
+function parseParams(
+  server: ServerState,
+  ctx: { operation: OperationName; collection: string; key: OpContext["info"]["key"]; caps: OpContext["caps"]; warn: (w: Warning) => void },
+  params: OperationRequest["params"],
+): ParsedParams {
   const input = params ?? {};
-  // D116: the Parameters of enabled extensions are recognized by the operations they list.
-  const own = server.extensions.parametersFor(ctx.operation);
+  // D116: the Parameters of enabled extensions are recognized by the operations they list, on the Collections they
+  // apply to (D138).
+  const own = server.extensions.parametersFor(ctx.operation, ctx.collection);
   const recognized = [...RECOGNIZED[ctx.operation], ...own.map((p) => p.name)];
   for (const [name, value] of Object.entries(input)) {
     if (value === undefined) continue;
@@ -231,7 +248,7 @@ function checkResource(ctx: OpContext, value: unknown, rule: string): Resource {
       data: { ecsonCode: "DEPTH_LIMIT" },
     });
   }
-  checkFieldNames(value); // FIELDS_NAMES, FIELDS_NO_PREFIXES
+  checkFieldNames(value, "INVALID_INPUT", [], ctx.owned); // FIELDS_NAMES, FIELDS_NO_PREFIXES; owned values skipped (D138)
   const resource = dropReservedFields(value, ctx.server.extensions.handledFields, warnOf(ctx)); // FIELDS_RESERVED_UNSUPPORTED
   assertNoStrayId(resource, ctx.info.key); // FIELDS_RESERVED
   return resource;
@@ -404,15 +421,13 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     meta.specs = negotiateSpecs(server.specs, request.meta?.require);
     // 2. Output representation and Search Query format (META_RES_PREFERENCE, META_RES_FALLBACK, META_RES_TIE).
     meta.representation = negotiateRepresentation(request.meta?.accept, server.representations);
-    const provider: Provider = server.provider;
-    const caps = provider.capabilities();
+    let provider: Provider = server.provider;
+    let caps = provider.capabilities();
     const takesQuery = operation === "list" || BY_QUERY.has(operation);
     const query = request.query;
     // A built model has no format to negotiate (D87).
-    const format =
-      takesQuery && query !== undefined && query !== null && !isModel(query)
-        ? negotiateQueryFormat(query.format, [UNQUERY_JSON, UNQUERY_SQL, ...caps.queryFormats])
-        : undefined;
+    const text = takesQuery && query !== undefined && query !== null && !isModel(query) ? query : undefined;
+    let format = text !== undefined ? negotiateQueryFormat(text.format, [UNQUERY_JSON, UNQUERY_SQL, ...caps.queryFormats]) : undefined;
     // D85: nothing later can change the Protocol's Warnings, so the strict policy runs on them before any I/O.
     assertStrict(sink, request.meta?.strict ?? LENIENT);
     // 3. Authorization.
@@ -421,18 +436,26 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     }
     // 4. Collection (COLLECTION_SLUG, COLLECTION_NOT_FOUND, COLLECTION_CREATE_IMPLICIT).
     const slug = request.collection;
+    let reserved = false;
     if (typeof slug !== "string" || !isSlug(slug)) {
       const claimant = typeof slug === "string" ? server.extensions.claimant(slug) : undefined;
-      if (claimant !== undefined) {
-        // Phase 2 has no handler for reserved Collections (D62).
+      if (claimant === undefined) throw new CrudError("NOT_FOUND", `Collection ${String(slug)} not found`, { rule: "COLLECTION_SLUG", target: "collection" });
+      const own = claimant.reservedProvider?.(slug);
+      if (own === undefined) {
+        // D62: a reserved Collection without a provider of its own cannot be used.
         throw new CrudError("UNSUPPORTED", `the Collection ${slug} of the ${claimant.name} extension cannot be used through this operation`, { rule: "COLLECTION_SLUG" });
       }
-      throw new CrudError("NOT_FOUND", `Collection ${String(slug)} not found`, { rule: "COLLECTION_SLUG", target: "collection" });
+      // D138: the whole operation runs with the reserved provider, its capabilities and its transactions.
+      reserved = true;
+      provider = own;
+      caps = own.capabilities();
+      if (text !== undefined) format = negotiateQueryFormat(text.format, [UNQUERY_JSON, UNQUERY_SQL, ...caps.queryFormats]);
     }
     let info = await provider.collection(slug, {});
     let pendingCreate = false;
     if (info === null) {
-      if (operation === "create" && caps.implicitCollections && provider.createCollection !== undefined) {
+      // D138: a reserved Collection the reserved provider does not know is NOT_FOUND, never created implicitly.
+      if (!reserved && operation === "create" && caps.implicitCollections && provider.createCollection !== undefined) {
         info = { slug, key: ID_KEY }; // COLLECTION_CREATE_IMPLICIT, created right before the first write (D51)
         pendingCreate = true;
       } else {
@@ -443,11 +466,12 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     if (!OPERATIONS.includes(operation)) throw new CrudError("UNSUPPORTED", `the operation ${String(operation)} is not supported`);
     // 6. Parameters.
     const warn = (w: Warning): void => sink.warn(w);
-    const params = parseParams(server, { operation, key: info.key, caps, warn }, request.params);
+    const params = parseParams(server, { operation, collection: slug, key: info.key, caps, warn }, request.params);
     const ctx: OpContext = {
       server,
       request,
       operation,
+      provider,
       info,
       caps,
       pendingCreate,
@@ -458,6 +482,8 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
       counters,
       io: provider,
     };
+    // D138: the Field values the extensions read themselves, between steps 6 and 7.
+    if (OWNING_WRITES.has(operation)) ctx.owned = await server.extensions.ownedValues({ operation, collection: slug }, hookCtx(ctx));
     // 7. Subject.
     const subject = checkSubject(ctx);
     // 8. Search Query.
@@ -501,6 +527,7 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     const failure = toCrudError(server, error);
     Object.assign(meta, counters);
     delete meta.reserved; // D116: mirrors describe a Resource the operation returned
+    delete meta.annotations; // D138: annotations describe a successful Result
     if (isWrite) meta.modifiedCount = counters.modifiedCount ?? 0; // META_MODIFIED_COUNT, WRITE_MODIFIED_COUNT
     delete meta.upserted; // META_UPSERTED describes a Resource that was written
     // The failing Warnings of STRICT_WARNINGS travel in `data.warnings`; the others stay in `meta.warnings`.
