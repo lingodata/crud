@@ -133,7 +133,8 @@ export function createJsonRpcHandler(tools: ToolLayer, serverInfo?: Implementati
         return complete({ resources: await resourceLayer().list(), ttlMs: 0, cacheScope: "private" });
       case "resources/read":
         // MCP_SCHEMA_RESOURCES: a missing, malformed or unknown `uri` and a missing Collection are -32602, the last with `{ uri }` in `data` (McpProtocolError).
-        return complete({ ...(await resourceLayer().read(own(body, "uri"))) });
+        // ReadResourceResult is cacheable like the lists.
+        return complete({ ...(await resourceLayer().read(own(body, "uri"))), ttlMs: 0, cacheScope: "private" });
       default: {
         const name = own(body, "name");
         if (typeof name !== "string") throw new JsonRpcError(INVALID_PARAMS, "Invalid params: tools/call needs the tool name as a string");

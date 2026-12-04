@@ -317,7 +317,7 @@ describe("result _meta (MCP_SCHEMA_META, D152 item 3)", () => {
   });
 
   test("the key is not in the _meta of a failed operation", async () => {
-    const { server } = stubbed(() => failed(new CrudError("NOT_FOUND", "no")));
+    const { server } = stubbed(() => ({ ok: false, error: new CrudError("NOT_FOUND", "no"), meta: meta({ annotations: { schema: { collection: "customers", version: "3" } } }) }));
     const result = await createMcpTools(server).callTool("crud.get", { collection: "customers", id: "x" });
     assert.equal(result.isError, true);
     assert.ok(!(K("schema") in (result._meta ?? {})));
@@ -345,7 +345,11 @@ describe("Collection tools take the compiled schema (MCP_SCHEMA_INPUT, D152 item
   // array form refers to it instead of repeating it (an `$id` names one schema of a document).
   const ID = "lingodata-crud://schema/customers";
   const embedded = { ...compiled, $id: ID };
-  const anyOf = { anyOf: [embedded, { type: "array", items: { $ref: ID } }] };
+  // The generic descriptions of the arguments stay: beside the schema for `resource`, on the wrapper for `resources`.
+  const RESOURCE = "The new Resource, in ECSON.";
+  const RESOURCES = "A Resource or an array of Resources, in ECSON.";
+  const asResource = { description: RESOURCE, ...embedded };
+  const anyOf = { description: RESOURCES, anyOf: [embedded, { type: "array", items: { $ref: ID } }] };
 
   test("listTools asks the engine for list on @schema with compiled: true", async () => {
     const { server, seen } = stubbed(schemaEngine);
@@ -358,7 +362,7 @@ describe("Collection tools take the compiled schema (MCP_SCHEMA_INPUT, D152 item
     const { server } = stubbed(schemaEngine);
     const tools = byName(await createMcpTools(server, { collectionTools: ["customers", "orders"] }).listTools());
     const replace = tools["customers.replace"] as Tool;
-    assert.deepEqual(replace.inputSchema.properties.resource, embedded);
+    assert.deepEqual(replace.inputSchema.properties.resource, asResource);
     assert.ok(replace.inputSchema.required.includes("resource"));
     const create = tools["customers.create"] as Tool;
     assert.deepEqual(create.inputSchema.properties.resources, anyOf);
@@ -399,7 +403,7 @@ describe("Collection tools take the compiled schema (MCP_SCHEMA_INPUT, D152 item
     assert.deepEqual((create[1] as { items: unknown }).items, { $ref: ID });
     ((create[1] as { items: Record<string, unknown> }).items).mutated = true;
     const second = byName(await mcp.listTools());
-    assert.deepEqual((second["customers.replace"] as Tool).inputSchema.properties.resource, embedded);
+    assert.deepEqual((second["customers.replace"] as Tool).inputSchema.properties.resource, asResource);
     assert.deepEqual((second["customers.create"] as Tool).inputSchema.properties.resources, anyOf);
   });
 
@@ -407,9 +411,9 @@ describe("Collection tools take the compiled schema (MCP_SCHEMA_INPUT, D152 item
     let schema: Record<string, unknown> = { type: "object", title: "v1" };
     const { server, seen } = stubbed((req) => found([CUSTOMERS], { annotations: { compiled: { customers: schema } } }));
     const mcp = createMcpTools(server, { collectionTools: ["customers"] });
-    assert.deepEqual(((await mcp.listTools()).find((tool) => tool.name === "customers.replace") as Tool).inputSchema.properties.resource, { type: "object", title: "v1", $id: ID });
+    assert.deepEqual(((await mcp.listTools()).find((tool) => tool.name === "customers.replace") as Tool).inputSchema.properties.resource, { description: RESOURCE, type: "object", title: "v1", $id: ID });
     schema = { type: "object", title: "v2" };
-    assert.deepEqual(((await mcp.listTools()).find((tool) => tool.name === "customers.replace") as Tool).inputSchema.properties.resource, { type: "object", title: "v2", $id: ID });
+    assert.deepEqual(((await mcp.listTools()).find((tool) => tool.name === "customers.replace") as Tool).inputSchema.properties.resource, { description: RESOURCE, type: "object", title: "v2", $id: ID });
     assert.equal(seen.length, 2);
   });
 
@@ -443,7 +447,7 @@ describe("Collection tools take the compiled schema (MCP_SCHEMA_INPUT, D152 item
     const tools = byName(await createMcpTools(server, { collectionTools: ["customers"] }).listTools());
     assert.equal(seen.length, 2);
     assert.equal(seen[1]?.params?.cursor, "page2");
-    assert.deepEqual((tools["customers.replace"] as Tool).inputSchema.properties.resource, embedded);
+    assert.deepEqual((tools["customers.replace"] as Tool).inputSchema.properties.resource, asResource);
   });
 
   test("a malformed compiled annotation is ignored", async () => {
@@ -459,9 +463,9 @@ describe("Collection tools take the compiled schema (MCP_SCHEMA_INPUT, D152 item
     const { server } = stubbed(() => found([CUSTOMERS], { annotations: { compiled: { customers: withRefs } } }));
     const tools = byName(await createMcpTools(server, { collectionTools: ["customers"] }).listTools());
     const resource = (tools["customers.replace"] as Tool).inputSchema.properties.resource;
-    assert.deepEqual(resource, { ...withRefs, $id: ID });
+    assert.deepEqual(resource, { description: RESOURCE, ...withRefs, $id: ID });
     const resources = (tools["customers.create"] as Tool).inputSchema.properties.resources;
-    assert.deepEqual(resources, { anyOf: [{ ...withRefs, $id: ID }, { type: "array", items: { $ref: ID } }] });
+    assert.deepEqual(resources, { description: RESOURCES, anyOf: [{ ...withRefs, $id: ID }, { type: "array", items: { $ref: ID } }] });
     // The source is never touched.
     assert.ok(!("$id" in withRefs));
     // `#/$defs/id` resolves against the embedded schema resource (its own `$id` starts it), and no `$id` is repeated in
@@ -479,15 +483,31 @@ describe("Collection tools take the compiled schema (MCP_SCHEMA_INPUT, D152 item
     const own = { $id: "https://example.com/customer.json", $defs: { id: { type: "string" } }, type: "object", properties: { id: { $ref: "#/$defs/id" } } };
     const { server } = stubbed(() => found([CUSTOMERS], { annotations: { compiled: { customers: own } } }));
     const tools = byName(await createMcpTools(server, { collectionTools: ["customers"] }).listTools());
-    assert.deepEqual((tools["customers.replace"] as Tool).inputSchema.properties.resource, own);
-    assert.deepEqual((tools["customers.create"] as Tool).inputSchema.properties.resources, { anyOf: [own, { type: "array", items: { $ref: own.$id } }] });
+    assert.deepEqual((tools["customers.replace"] as Tool).inputSchema.properties.resource, { description: RESOURCE, ...own });
+    assert.deepEqual((tools["customers.create"] as Tool).inputSchema.properties.resources, { description: RESOURCES, anyOf: [own, { type: "array", items: { $ref: own.$id } }] });
     assert.equal(JSON.stringify((tools["customers.create"] as Tool).inputSchema).split('"$id"').length - 1, 1);
+  });
+
+  test("a description of the schema itself wins over the generic one of resource", async () => {
+    const { server } = stubbed(() => found([CUSTOMERS], { annotations: { compiled: { customers: { type: "object", description: "A customer." } } } }));
+    const tools = byName(await createMcpTools(server, { collectionTools: ["customers"] }).listTools());
+    assert.equal(((tools["customers.replace"] as Tool).inputSchema.properties.resource as { description: string }).description, "A customer.");
+    assert.equal((tools["customers.create"] as Tool).inputSchema.properties.resources?.description, RESOURCES);
+  });
+
+  test("a compiled schema that cannot be copied leaves that Collection's tools generic; tools/list does not fail", async () => {
+    const annotations = { compiled: { customers: { type: "object", check: () => true }, orders: compiled } };
+    const { server } = stubbed(() => found([CUSTOMERS], { annotations }));
+    const tools = byName(await createMcpTools(server, { collectionTools: ["customers", "orders"] }).listTools());
+    assert.equal((tools["customers.replace"] as Tool).inputSchema.properties.resource?.type, "object");
+    assert.ok(!("$id" in ((tools["customers.replace"] as Tool).inputSchema.properties.resource ?? {})));
+    assert.equal(((tools["orders.replace"] as Tool).inputSchema.properties.resource as { $id?: string }).$id, "lingodata-crud://schema/orders");
   });
 
   test("an $id that is not a string does not count: the resource URI replaces it", async () => {
     const { server } = stubbed(() => found([CUSTOMERS], { annotations: { compiled: { customers: { type: "object", $id: 5 } } } }));
     const tools = byName(await createMcpTools(server, { collectionTools: ["customers"] }).listTools());
-    assert.deepEqual((tools["customers.replace"] as Tool).inputSchema.properties.resource, { type: "object", $id: ID });
+    assert.deepEqual((tools["customers.replace"] as Tool).inputSchema.properties.resource, { description: RESOURCE, type: "object", $id: ID });
   });
 });
 
@@ -578,7 +598,7 @@ describe("MCP resources (MCP_SCHEMA_RESOURCES, D152 item 5)", () => {
     const list = await rpc(mcp, "resources/list");
     assert.deepEqual(list.result, { resultType: "complete", resources: await mcp.listResources(), ttlMs: 0, cacheScope: "private" });
     const read = await rpc(mcp, "resources/read", { uri: URI("customers") });
-    assert.deepEqual(read.result, { resultType: "complete", ...(await mcp.readResource(URI("customers"))) });
+    assert.deepEqual(read.result, { resultType: "complete", ...(await mcp.readResource(URI("customers"))), ttlMs: 0, cacheScope: "private" });
   });
 
   test("the JSON-RPC errors: bad params, a missing Collection and a cursor are -32602", async () => {

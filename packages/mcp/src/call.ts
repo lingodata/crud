@@ -272,9 +272,15 @@ function failure(server: CrudServer, error: CrudError, meta: Record<string, unkn
   return { content: [{ type: "text", text }], structuredContent: tree, isError: true, _meta: meta };
 }
 
+/** The Metadata of a failed operation: annotations describe a successful Result only (D138), so none is reported. */
+function failedMeta(meta: ResultMeta): Pick<ResultMeta, "specs" | "warnings" | "matchedCount" | "modifiedCount" | "upserted" | "nextCursor"> {
+  const { annotations: _annotations, ...rest } = meta;
+  return rest;
+}
+
 function toResult(server: CrudServer, result: OperationResult, traceparent: string | undefined): CallToolResult {
+  if (!result.ok) return failure(server, result.error, resultMeta(failedMeta(result.meta), traceparent ?? ownTraceparent(result.meta.correlationId)));
   const meta = resultMeta(result.meta, traceparent ?? ownTraceparent(result.meta.correlationId));
-  if (!result.ok) return failure(server, result.error, meta);
   // MCP_RESULT_STRUCTURED: no envelope; the Resource, the list, the written list or null.
   const { tree, text } = serialized(server, result.resources, result.meta.representation);
   return { content: [{ type: "text", text }], structuredContent: tree, isError: false, _meta: meta };
@@ -313,7 +319,7 @@ export function createCallTool(server: CrudServer, targets: ReadonlyMap<string, 
       const crudError = error instanceof CrudError ? error : new CrudError("INTERNAL", INTERNAL_DETAIL);
       if (result !== undefined) {
         // The engine ran (a write may have committed): its Metadata is the truth (MCP_ERROR_META).
-        return failure(server, crudError, resultMeta(result.meta, traceparent ?? ownTraceparent(result.meta.correlationId)));
+        return failure(server, crudError, resultMeta(failedMeta(result.meta), traceparent ?? ownTraceparent(result.meta.correlationId)));
       }
       // The call failed before the engine ran: the Metadata a failed operation of this tool would carry
       // (MCP_ERROR_META), with the versions the Server answers without requirements, as HTTP early failures do (D103).

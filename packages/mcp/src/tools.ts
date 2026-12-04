@@ -257,8 +257,12 @@ function blueprints(features: Features, views: boolean): Blueprint[] {
 function declareResources(properties: Properties, collection: string, compiled: JsonSchema): void {
   const embedded = structuredClone(compiled);
   if (typeof embedded.$id !== "string") embedded.$id = `${URI_PREFIX}${collection}`;
-  if ("resource" in properties) properties.resource = structuredClone(embedded);
-  if ("resources" in properties) properties.resources = { anyOf: [structuredClone(embedded), { type: "array", items: { $ref: embedded.$id } }] };
+  // The generic description of the argument stays: next to the compiled schema for `resource` (unless the schema has
+  // its own), on the `anyOf` wrapper for `resources`.
+  const resource = properties.resource?.description;
+  const resources = properties.resources?.description;
+  if ("resource" in properties) properties.resource = { ...(resource === undefined ? {} : { description: resource }), ...structuredClone(embedded) };
+  if ("resources" in properties) properties.resources = { ...(resources === undefined ? {} : { description: resources }), anyOf: [structuredClone(embedded), { type: "array", items: { $ref: embedded.$id } }] };
 }
 
 function build(blueprint: Blueprint, name: string, scope: string, collection: string | null, features: Features, compiled?: JsonSchema): Tool {
@@ -313,7 +317,8 @@ function checkServerInfo(info: unknown): Implementation | undefined {
  * MCP_SCHEMA_INPUT (D152): the compiled schemas of the Collections `names` have, from `list` on `@schema` with
  * `compiled: true` (`meta.annotations.compiled`, a schema per Collection with a registered one), read on every call:
  * the Server never caches them (D150). A failure of the engine, or an annotation that is not a map of schema objects,
- * gives no schema: `tools/list` must not fail because of the schemas, and the tools stay generic.
+ * gives no schema (and so does a schema that cannot be copied): `tools/list` must not fail because of the schemas, and
+ * the tools stay generic.
  */
 async function compiledSchemas(server: CrudServer, names: readonly string[]): Promise<Map<string, JsonSchema>> {
   const found = new Map<string, JsonSchema>();
@@ -322,7 +327,13 @@ async function compiledSchemas(server: CrudServer, names: readonly string[]): Pr
       const compiled = page.meta.annotations !== undefined && Object.hasOwn(page.meta.annotations, "compiled") ? page.meta.annotations.compiled : undefined;
       if (!isObject(compiled)) continue;
       for (const name of names) {
-        if (Object.hasOwn(compiled, name) && isObject(compiled[name])) found.set(name, compiled[name] as JsonSchema);
+        if (!Object.hasOwn(compiled, name) || !isObject(compiled[name])) continue;
+        try {
+          // A schema that cannot be copied is skipped, so its tools stay generic instead of failing `tools/list`.
+          found.set(name, structuredClone(compiled[name]) as JsonSchema);
+        } catch {
+          continue;
+        }
       }
     }
   } catch {
