@@ -56,6 +56,23 @@ Every capability can be toggled, so tests can reach each branch of the core:
 - `collections`: Collections that exist from the start, empty, each with an optional `key`, `atomic` and `idKinds`.
 - `failWrites(request, resource)`: returns a `CrudError` to make that Resource's write fail, to simulate partial writes. An `insert` checks every Resource before writing any.
 
+## Schema simulation
+
+`schema` makes the provider behave as a Data source with a schema of its own (D149), so the Schema extension can be tested against it. Without the option the provider has no `schema` hooks: it has no own schema, accepts no `dbType` and cannot derive a schema, and `applySchema` is `UNSUPPORTED`.
+
+```ts
+const provider = createMemoryProvider({
+  schema: { ownSchema: { people: { name: "text", age: "integer" } } },
+});
+```
+
+- `ownSchema` lists the Collections with a schema of their own and their initial columns (Field to `dbType`). They exist from the start (their other options come from `collections`) and are never removed by `dropEmptyCollection`.
+- The `dbType` vocabulary: `text` (string), `integer` (safe integer number), `number`, `boolean`, `timestamp` (`Date`), `bigint` and `json` (any value). `acceptsDbType` is membership in it; an unknown `dbType` in the option is a `RangeError`.
+- `inferDbType` (SCHEMA_DB_TYPE_INFER): `estype` `date` or `instant`, or `type: "string"` with `format: "date-time"`, gives `timestamp`; `estype: "bigint"` gives `bigint`; `type` `string`, `integer`, `number` and `boolean` give `text`, `integer`, `number` and `boolean`; anything else gives `json`.
+- `convertValue` (SCHEMA_VALUE_NO_ESTYPE): `null` stays `null`; `timestamp` converts an ISO 8601 date-time with an offset or an integer of epoch milliseconds; `bigint` converts a digit string or an integer number; the other types keep a value of their own type. A value that cannot be converted is `INVALID_INPUT`.
+- `deriveSchema` (SCHEMA_DERIVE) returns `{ type: "object", properties }` with `_id` (`text`) and one property per column, each with its `dbType` (`bigint` is described as `{ estype: "bigint" }`, `json` as `{}`); `null` for a Collection without an own schema.
+- `applySchema` replaces the columns with the top-level properties that have a `dbType` (but `_id`). `prepare` is the dry run: an unknown `dbType` is `SCHEMA_INCOMPATIBLE`. `execute` checks, for each changed or new column, that every stored value is missing, `null` or of the new type; otherwise it fails with `SCHEMA_INCOMPATIBLE` and changes nothing (SCHEMA_SOURCE_INCOMPATIBLE). The columns live in the Collection's store, so a transaction rolls them back with its writes. The writes themselves are not checked against the columns: the Server converts values with `convertValue` first.
+
 ## Conformance
 
 `conformance` declares the CRUD Base specification `0.2.0` with the ten Base operations (`get`, `list`, `create`, `clone`, `patchById`, `patchByQuery`, `replaceById`, `replaceByQuery`, `deleteById`, `deleteByQuery`) and no extension.

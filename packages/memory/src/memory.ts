@@ -27,6 +27,7 @@ import {
   type PrimitiveResult,
   type Provider,
   type ProviderCapabilities,
+  type ProviderSchemaHooks,
   type ProviderTx,
   type Resource,
   type ResourceId,
@@ -48,6 +49,15 @@ export interface MemoryCollectionOptions {
   readonly atomic?: boolean;
   /** Client ID kinds of this Collection, overriding `idKinds` (SUB_WITH_IDS). */
   readonly idKinds?: readonly IdKind[];
+}
+
+/**
+ * The schema simulation (D149): Collections with a schema of their own, with their initial columns (Field to dbType).
+ * The `dbType` vocabulary is `text`, `integer`, `number`, `boolean`, `timestamp`, `bigint` and `json` (`DB_TYPES`).
+ */
+export interface MemorySchemaOptions {
+  /** The Collections that enforce a schema of their own, each with its initial columns; they exist from the start. */
+  readonly ownSchema?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 
 /** Every capability can be toggled, so that tests reach each branch of the core. */
@@ -99,6 +109,8 @@ export interface MemoryOptions {
   readonly collections?: Readonly<Record<string, MemoryCollectionOptions>>;
   /** Simulates a failure of one Resource's write (WRITE_PARTIAL): the returned error is thrown for that Resource. */
   readonly failWrites?: (request: WriteRequest, resource: Resource) => CrudError | undefined;
+  /** Simulates a Data source with a schema of its own (D149, design 7.4); without it the provider has no `schema` hooks (D148). */
+  readonly schema?: MemorySchemaOptions;
 }
 
 /** The capabilities, with the addition `lateWarnings` (WRITE_STRICT_LATE_WARNINGS). */
@@ -116,6 +128,11 @@ export interface MemoryProvider extends Provider {
 interface Store {
   info: CollectionInfo;
   docs: Map<ResourceId, Resource>;
+  /**
+   * The columns (Field to dbType) of a Collection with a schema of its own, `null` for any other (D149). Never mutated
+   * in place (`applySchema` swaps in a new map), so the copy-on-write snapshot of a transaction rolls them back.
+   */
+  columns: ReadonlyMap<string, string> | null;
   /** Next candidate of the provider-generated IDs (`generator: "provider"`). */
   nextId: number;
 }
@@ -132,7 +149,7 @@ function freezeInfo(slug: string, options: MemoryCollectionOptions = {}): Collec
   return Object.freeze(info);
 }
 
-const newStore = (info: CollectionInfo): Store => ({ info, docs: new Map(), nextId: 1 });
+const newStore = (info: CollectionInfo, columns: ReadonlyMap<string, string> | null = null): Store => ({ info, docs: new Map(), columns, nextId: 1 });
 
 /** Copy-on-write snapshot: Resources are never mutated in place (writes replace them), so the maps are enough. */
 const copyState = (state: State): State => new Map([...state].map(([slug, store]) => [slug, { ...store, docs: new Map(store.docs) }]));
@@ -156,6 +173,105 @@ function valueAt(resource: Resource, path: readonly string[]): unknown {
     else throw new Error(`inspectNative: no value at ${path.slice(0, i + 1).join(".")}`);
   }
   return value;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Schema simulation (D149): the dbType vocabulary, and what each one stores and converts.
+
+/** The `dbType` vocabulary of the simulated Data source (D149). */
+const DB_TYPES: ReadonlySet<string> = Object.freeze(new Set(["text", "integer", "number", "boolean", "timestamp", "bigint", "json"]));
+
+/** The JSON Schema keywords that describe a dbType in a derived schema (SCHEMA_DERIVE); `inferDbType` maps each back to it. */
+const DERIVED: Readonly<Record<string, Readonly<Record<string, unknown>>>> = Object.freeze({
+  text: { type: "string" },
+  integer: { type: "integer" },
+  number: { type: "number" },
+  boolean: { type: "boolean" },
+  timestamp: { type: "string", format: "date-time" },
+  bigint: { estype: "bigint" },
+  json: {},
+});
+
+/** Whether a stored value is of the dbType (D149); `json` takes any value. */
+function isOfDbType(dbType: string, value: unknown): boolean {
+  switch (dbType) {
+    case "text":
+      return typeof value === "string";
+    case "integer":
+      return Number.isSafeInteger(value);
+    case "number":
+      return typeof value === "number" && Number.isFinite(value);
+    case "boolean":
+      return typeof value === "boolean";
+    case "timestamp":
+      return value instanceof Date && !Number.isNaN(value.getTime());
+    case "bigint":
+      return typeof value === "bigint";
+    default:
+      return DB_TYPES.has(dbType);
+  }
+}
+
+const ISO_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+
+/** An ISO 8601 date-time with an offset, whose date exists (`Date.parse` would roll 2026-02-31 over to March). */
+function parseDateTime(text: string): Date | undefined {
+  const match = ISO_DATE_TIME.exec(text);
+  if (match === null) return undefined;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  if (month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return undefined;
+  const date = new Date(text);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+/** SCHEMA_VALUE_NO_ESTYPE: the value as the dbType stores it, or INVALID_INPUT when it cannot be converted (D149). */
+function convertValue(dbType: string, value: unknown): unknown {
+  if (value === null) return null;
+  let converted: unknown;
+  if (dbType === "timestamp") {
+    if (typeof value === "string") converted = parseDateTime(value);
+    else if (Number.isSafeInteger(value)) converted = new Date(value as number); // epoch milliseconds
+    else converted = value;
+  } else if (dbType === "bigint") {
+    if (typeof value === "string" && /^-?[0-9]+$/.test(value)) converted = BigInt(value);
+    else if (Number.isSafeInteger(value)) converted = BigInt(value as number);
+    else converted = value;
+  } else converted = value;
+  if (!isOfDbType(dbType, converted)) {
+    throw new CrudError("INVALID_INPUT", `the value cannot be converted to ${dbType}`, { rule: "SCHEMA_VALUE_NO_ESTYPE" });
+  }
+  return converted;
+}
+
+/** SCHEMA_DB_TYPE_INFER: the dbType of a top-level Field (D149). */
+function inferDbType(field: Readonly<Record<string, unknown>>): string {
+  if (field.estype === "date" || field.estype === "instant" || (field.type === "string" && field.format === "date-time")) return "timestamp";
+  if (field.estype === "bigint") return "bigint";
+  switch (field.type) {
+    case "string":
+      return "text";
+    case "integer":
+      return "integer";
+    case "number":
+      return "number";
+    case "boolean":
+      return "boolean";
+    default:
+      return "json";
+  }
+}
+
+/** The Field that holds the Resource ID of a Collection with an `id` key; the column of the ID is always `text`. */
+const ID_KEY_FIELD = "_id";
+
+/** The columns of a schema being applied: the top-level properties with a `dbType`, but the Resource ID (D149). */
+function columnsOf(schema: Record<string, unknown>): Map<string, string> {
+  const columns = new Map<string, string>();
+  const properties = isPlainObject(schema.properties) ? schema.properties : {};
+  for (const [field, property] of Object.entries(properties)) {
+    if (field !== ID_KEY_FIELD && isPlainObject(property) && typeof property.dbType === "string") columns.set(field, property.dbType);
+  }
+  return columns;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -266,6 +382,16 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
   /** Incremented on every committed write, so that a transaction detects writes made outside it. */
   let version = 0;
   for (const [slug, collection] of Object.entries(options.collections ?? {})) state.set(slug, newStore(freezeInfo(slug, collection)));
+  // D149: the Collections with a schema of their own exist from the start, with their initial columns.
+  const ownSchema = new Map<string, ReadonlyMap<string, string>>();
+  for (const [slug, columns] of Object.entries(options.schema?.ownSchema ?? {})) {
+    for (const [field, dbType] of Object.entries(columns)) {
+      if (!DB_TYPES.has(dbType)) throw new RangeError(`schema.ownSchema: ${slug}.${field} has an unknown dbType ${dbType}`);
+    }
+    const initial = new Map(Object.entries(columns));
+    ownSchema.set(slug, initial);
+    state.set(slug, newStore(state.get(slug)?.info ?? freezeInfo(slug), initial));
+  }
 
   const systemInfo = (slug: string): CollectionInfo | null => (systemCollections && isSystemCollection(slug) ? freezeInfo(slug) : null);
 
@@ -376,8 +502,16 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         if (own !== undefined && own !== request.id) throw new TypeError(`replace: the Resource ID ${own} differs from the target ${request.id}`);
         return Object.freeze({ ...base, ...downgraded([request.resource], request.key, ctx) });
       }
-      case "applySchema":
-        throw new CrudError("UNSUPPORTED", "the memory provider has no schema of its own (design 7.4)");
+      case "applySchema": {
+        // D149, SCHEMA_SOURCE_APPLY: the dry run. Every dbType must be one the Data source accepts (SCHEMA_DB_TYPE_CLIENT).
+        if (!ownSchema.has(request.collection)) throw new CrudError("UNSUPPORTED", `the Collection ${request.collection} has no schema of its own`, { rule: "SCHEMA_SOURCE_APPLY" });
+        for (const [field, dbType] of columnsOf(request.schema)) {
+          if (!DB_TYPES.has(dbType)) {
+            throw new CrudError("SCHEMA_INCOMPATIBLE", `the Data source does not accept the dbType ${dbType} (${field})`, { rule: "SCHEMA_DB_TYPE_CLIENT", data: { field, dbType } });
+          }
+        }
+        return Object.freeze(base);
+      }
       default:
         throw new TypeError(`unknown primitive ${String((request as { kind?: unknown }).kind)}`);
     }
@@ -462,8 +596,24 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         for (const id of ids) store.docs.delete(id);
         return { result: { kind: "remove", removed: ids.length }, wrote: ids.length > 0 };
       }
-      case "applySchema":
-        throw new CrudError("UNSUPPORTED", "the memory provider has no schema of its own (design 7.4)");
+      case "applySchema": {
+        // D149, SCHEMA_SOURCE_INCOMPATIBLE: a stored value of a changed or new column must be missing, null or of the new type.
+        const store = storeOf(target, request.collection, request.key, false);
+        const columns = columnsOf(request.schema);
+        for (const [field, dbType] of columns) {
+          if (store.columns?.get(field) === dbType) continue;
+          for (const [id, doc] of store.docs) {
+            const value = Object.hasOwn(doc, field) ? doc[field] : undefined;
+            if (value === undefined || value === null || isOfDbType(dbType, value)) continue;
+            throw new CrudError("SCHEMA_INCOMPATIBLE", `the stored value of ${field} in ${id} does not fit the dbType ${dbType}`, {
+              rule: "SCHEMA_SOURCE_INCOMPATIBLE",
+              data: { field, dbType, id },
+            });
+          }
+        }
+        store.columns = columns; // the whole check passed: the columns change, in this State only (a transaction's copy)
+        return { result: { kind: "applySchema" }, wrote: true };
+      }
     }
   }
 
@@ -493,7 +643,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
     // Undoes an implicit creation made outside a transaction (D51): only an empty Collection is removed.
     async dropEmptyCollection(slug: string, _ctx: Ctx): Promise<boolean> {
       const existing = state.get(slug);
-      if (existing === undefined || existing.docs.size > 0) return false;
+      if (existing === undefined || existing.docs.size > 0 || existing.columns !== null) return false; // D149: a schema of its own stays
       state.delete(slug);
       version++;
       return true;
@@ -562,6 +712,24 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
       },
     },
   };
+
+  if (options.schema !== undefined) {
+    const hooks: ProviderSchemaHooks = {
+      ownSchema: (collection) => ownSchema.has(collection),
+      acceptsDbType: (dbType) => DB_TYPES.has(dbType),
+      inferDbType,
+      convertValue,
+      // SCHEMA_DERIVE: from the columns of the committed state, `_id` first.
+      deriveSchema: async (collection) => {
+        const columns = state.get(collection)?.columns;
+        if (columns === undefined || columns === null) return null;
+        const properties: Record<string, unknown> = { [ID_KEY_FIELD]: { ...DERIVED.text, dbType: "text" } };
+        for (const [field, dbType] of columns) properties[field] = { ...DERIVED[dbType], dbType };
+        return { type: "object", properties };
+      },
+    };
+    (provider as { schema?: ProviderSchemaHooks }).schema = Object.freeze(hooks);
+  }
 
   if (capabilities.transactions) {
     provider.transaction = async <T>(fn: (tx: ProviderTx) => Promise<T>, ctx: Ctx): Promise<T> => {
