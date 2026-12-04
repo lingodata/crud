@@ -207,6 +207,20 @@ describe("replace and patch on @schema (SCHEMA_VERSION, S61, D145)", () => {
     assert.deepEqual(resource, s.stored("orders"));
   });
 
+  test("the first version over a placeholder is a creation: version 1 and events.created, no updated (D138)", async () => {
+    const s = setup();
+    const requests = [
+      { operation: "replaceById" as const, collection: "@schema", id: "orders", resource: { schema: ID_ONLY } },
+      { operation: "patchById" as const, collection: "@schema", id: "users", patch: merge({ schema: ID_ONLY }) },
+    ];
+    for (const request of requests) {
+      const meta = one(await s.exec(request)).resource._meta as { version: number; events: Record<string, { timestamp: Date }> };
+      assert.equal(meta.version, 1, request.operation);
+      assert.deepEqual(Object.keys(meta.events), ["created"], request.operation);
+      assert.deepEqual(meta.events.created?.timestamp, new Date(NOW));
+    }
+  });
+
   test("replaceById of a Collection that does not exist is NOT_FOUND collection", async () => {
     const s = setup();
     failed(await s.exec({ operation: "replaceById", collection: "@schema", id: "ghost", resource: { schema: ID_ONLY } }), "NOT_FOUND", "SCHEMA_COLLECTION_MISSING");

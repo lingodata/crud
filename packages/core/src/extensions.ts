@@ -128,8 +128,8 @@ export interface Extension {
   /** Parameters of the extension (D116). */
   readonly parameters?: readonly ExtensionParameter[];
   /**
-   * Called on each Resource about to be written, with its previous state (null on create, clone and upsert), the
-   * extension's Parameters and, for `clone`, the source Resource as stored.
+   * Called on each Resource about to be written, with its previous state (null on create, clone, upsert and a write
+   * over a placeholder, D138), the extension's Parameters and, for `clone`, the source Resource as stored.
    */
   beforeWrite?(input: BeforeWriteInput, ctx: HookCtx): Resource | Promise<Resource>;
   /**

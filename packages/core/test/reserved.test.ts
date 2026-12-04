@@ -5,6 +5,7 @@ import { createMemoryProvider } from "../../memory/src/index.ts";
 import type { Extension, ExtensionEnv, HookCtx } from "../src/extensions.ts";
 import type { Ctx, Provider, ProviderTx } from "../src/provider.ts";
 import { createCrudServer } from "../src/server.ts";
+import type { OperationRequest } from "../src/operation.ts";
 import type { Resource } from "../src/types.ts";
 import { codes, failed, NOW, ok, okList, setup, sql } from "./engine/helpers.ts";
 
@@ -102,10 +103,15 @@ describe("attach (D138)", () => {
 });
 
 describe("placeholders (D138)", () => {
-  /** A data provider that shows the placeholder `p` in `items` without storing it. */
-  function placeholders(declared: boolean) {
+  /**
+   * A data provider that shows the placeholder `p` in `items` without storing it: `findByIds` and `find` return it, and
+   * a `replace` of it stores it (an insert), as the `@schema` provider does.
+   */
+  function placeholders(declared: boolean, extensions: Extension[] = []) {
     const base = createMemoryProvider({ transactions: false });
     base.testing.seed("items", [{ _id: "a", n: 1 }]);
+    const shown = (): Resource => ({ _id: "p", n: 1, placeholder: true });
+    const stored = (): boolean => (base.testing.snapshot("items") ?? []).some((r) => r._id === "p");
     const provider: Provider = {
       ...base,
       async collection(slug, ctx) {
@@ -113,20 +119,53 @@ describe("placeholders (D138)", () => {
         return info === null || !declared ? info : { ...info, isPlaceholder: (resource: Resource) => resource.placeholder === true };
       },
       async execute(prepared, ctx) {
-        const result = await base.execute(prepared, ctx);
         const request = prepared.request;
-        if (result.kind === "findByIds" && request.kind === "findByIds" && request.ids.includes("p") && !result.resources.some((r) => r._id === "p")) {
-          return { kind: "findByIds", resources: [...result.resources, { _id: "p", placeholder: true }] };
+        if (request.kind === "replace" && request.id === "p" && !stored()) {
+          const insert = { kind: "insert" as const, collection: request.collection, key: request.key, resources: [request.resource] };
+          const written = await base.execute(base.prepare(insert, ctx), ctx);
+          return { kind: "replace", resource: (written as { resources: Resource[] }).resources[0] as Resource };
         }
+        const result = await base.execute(prepared, ctx);
+        if (stored()) return result;
+        if (result.kind === "findByIds" && request.kind === "findByIds" && request.ids.includes("p") && !result.resources.some((r) => r._id === "p")) {
+          return { kind: "findByIds", resources: [...result.resources, shown()] };
+        }
+        if (result.kind === "find") return { ...result, resources: [...result.resources, shown()] };
         return result;
       },
     };
-    return setup({ server: { provider } });
+    return setup({ server: { provider, extensions } });
   }
   test("create and clone skip RES_CONFLICT for a placeholder", async () => {
     ok(await placeholders(true).exec({ operation: "create", collection: "items", resources: { _id: "p", n: 2 } }));
     ok(await placeholders(true).exec({ operation: "clone", collection: "items", id: "a", newId: "p" }));
     failed(await placeholders(true).exec({ operation: "create", collection: "items", resources: { _id: "a" } }), "CONFLICT", "RES_CONFLICT");
+  });
+  test("writes over a placeholder are creations: beforeWrite gets previous null, precondition the placeholder", async () => {
+    const operations: OperationRequest[] = [
+      { operation: "patchById", collection: "items", id: "p", patch: { type: "merge-patch", doc: { n: 2 } } },
+      { operation: "replaceById", collection: "items", id: "p", resource: { n: 2 } },
+      { operation: "patchByQuery", collection: "items", query: sql("n = 1"), patch: { type: "merge-patch", doc: { n: 2 } } },
+      { operation: "replaceByQuery", collection: "items", query: sql("n = 1"), resource: { n: 2 } },
+    ];
+    for (const request of operations) {
+      const previous: Record<string, unknown> = {};
+      const current: Record<string, unknown> = {};
+      const recorder = ext("recorder", {
+        precondition: (input) => void (current[String(input.current?._id)] = input.current),
+        beforeWrite: (input) => ((previous[String(input.next._id)] = input.previous), input.next),
+      });
+      const r = ok(await placeholders(true, [recorder]).exec(request));
+      assert.equal(previous.p, null, request.operation);
+      assert.deepEqual(current.p, { _id: "p", n: 1, placeholder: true }, request.operation);
+      if (request.operation === "replaceById") assert.equal(r.meta.upserted, false);
+      if (request.operation.endsWith("ByQuery")) assert.deepEqual(previous.a, { _id: "a", n: 1 }, request.operation);
+    }
+    // Without isPlaceholder, the shown Resource is the previous state.
+    const previous: unknown[] = [];
+    const recorder = ext("recorder", { beforeWrite: (input) => (previous.push(input.previous), input.next) });
+    ok(await placeholders(false, [recorder]).exec({ operation: "patchById", collection: "items", id: "p", patch: { type: "merge-patch", doc: { n: 2 } } }));
+    assert.deepEqual(previous, [{ _id: "p", n: 1, placeholder: true }]);
   });
   test("without isPlaceholder the placeholder conflicts", async () => {
     failed(await placeholders(false).exec({ operation: "create", collection: "items", resources: { _id: "p" } }), "CONFLICT", "RES_CONFLICT");

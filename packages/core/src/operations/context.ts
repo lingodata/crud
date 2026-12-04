@@ -204,6 +204,15 @@ export async function precondition(ctx: OpContext, current: Resource | null): Pr
   await ctx.server.extensions.precondition({ operation: ctx.operation, collection: ctx.info.slug, current, params: ctx.params.extension }, hookCtx(ctx));
 }
 
+/**
+ * The previous state `beforeWrite` receives for a Resource a write by ID or by query targets (D138): null for a
+ * placeholder the Collection shows but does not store (`CollectionInfo.isPlaceholder`), so that the write is its
+ * creation (Metadata records `created`); `precondition` still receives the placeholder.
+ */
+export function previousOf(ctx: OpContext, current: Resource): Resource | null {
+  return ctx.info.isPlaceholder?.(current) === true ? null : current;
+}
+
 /** META_PROTOCOL_MIRROR: keeps the handled reserved Fields of the Resource a single-Resource operation read or wrote (D116). */
 export function keepReserved(ctx: OpContext, resource: Resource | undefined): void {
   if (resource === undefined) return;

@@ -50,7 +50,8 @@ export interface CollectionInfo {
   readonly idKinds?: readonly IdKind[];
   /**
    * A Resource the Collection shows but does not store (D138): `create`'s RES_CONFLICT pre-check and `clone`'s conflict
-   * check ignore it, and the write goes to the provider, which stores the new Resource in its place.
+   * check ignore it, and the write goes to the provider, which stores the new Resource in its place. A write by ID or
+   * by query over it is its creation: `beforeWrite` receives `previous: null` (`precondition` still the placeholder).
    */
   readonly isPlaceholder?: (resource: Resource) => boolean;
 }
