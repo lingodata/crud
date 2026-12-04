@@ -4,7 +4,7 @@
 import { CrudError } from "@crud-api/core";
 import type { CrudServer, OperationName, OperationResult, ResultMeta, Warning } from "@crud-api/core";
 import { serializeList, Token } from "structured-headers";
-import { encodeSpecs, encodeWarnings, formatEntityTag, formatLinks, formatPreferenceApplied, isEntityTagText } from "./headers.ts";
+import { encodeSpecs, encodeWarnings, formatEntityTag, formatLinks, formatPreferenceApplied, isEntityTagText, SCHEMA_JSON_TYPE } from "./headers.ts";
 import { problemResponse } from "./problem.ts";
 import { HTTP_PROTOCOL } from "./request.ts";
 import type { HttpOptions, HttpRequestMapping } from "./request.ts";
@@ -19,6 +19,7 @@ const JSON_TYPE = "application/json";
 const PARAMETER_NAMES: Readonly<Record<string, string>> = {
   fields: "@fields",
   expand: "@expand", // REL_EXPAND (D134)
+  derive: "@derive", // HTTP_SCHEMA_DERIVE (D151)
   sort: "@sort",
   page: "@page",
   offset: "@offset",
@@ -198,6 +199,33 @@ function paginationLinks(mapped: Mapped, meta: ResultMeta): string | null {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Schema (HTTP section 7, D151)
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * HTTP_SCHEMA_DESCRIBEDBY: the `describedby` link of a `get` or `list` of a Collection with a registered schema, to
+ * `/@schema/:collection` under the base path. The engine says so with `meta.annotations.schema` (`{ collection, version }`).
+ */
+function describedBy(meta: ResultMeta, options: HttpOptions): string | null {
+  const schema = meta.annotations?.schema;
+  if (!isObject(schema) || typeof schema.collection !== "string") return null;
+  return formatLinks([{ rel: "describedby", url: `${basePathOf(options)}/@schema/${encodeURIComponent(schema.collection)}` }]);
+}
+
+/**
+ * HTTP_SCHEMA_RAW: the body of a `get` that asked for the compiled schema (`params.compiled`): the schema of the Resource
+ * ID as plain JSON, from `meta.annotations.compiled`; undefined when the engine gave none (the ordinary response then).
+ */
+function rawSchema(mapped: Mapped, meta: ResultMeta): string | undefined {
+  const { operation, id, params } = mapped.operation;
+  if (operation !== "get" || params?.compiled !== true || id === undefined) return undefined;
+  const compiled = meta.annotations?.compiled;
+  if (!isObject(compiled) || !Object.hasOwn(compiled, id)) return undefined;
+  return JSON.stringify(compiled[id]);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Metadata mirrors (HTTP section 4.6, D125)
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -290,12 +318,18 @@ export function toResponse(server: CrudServer, mapping: HttpRequestMapping, resu
     if (resources === null || status === 201) headers.set("Location", location);
   }
 
-  if (name === "list") {
-    const link = paginationLinks(mapping, meta);
-    if (link !== null) headers.set("Link", link);
-  }
+  // HTTP_PAGINATION_LINKS, then HTTP_SCHEMA_DESCRIBEDBY: one `Link` field, the pagination links first.
+  const links = [name === "list" ? paginationLinks(mapping, meta) : null, name === "get" || name === "list" ? describedBy(meta, options) : null].filter((link) => link !== null);
+  if (links.length > 0) headers.set("Link", links.join(", "));
 
   if (resources === null) return new Response(null, { status, headers });
+  // HTTP_SCHEMA_RAW: only the compiled schema, plain JSON labeled `application/schema+json`.
+  const raw = rawSchema(mapping, meta);
+  if (raw !== undefined) {
+    headers.set("Content-Type", SCHEMA_JSON_TYPE);
+    headers.set("Vary", "Accept"); // HTTP_VARY_ACCEPT
+    return new Response(raw, { status, headers });
+  }
   // HTTP_ACCEPT, HTTP_PLAIN_JSON, REPR_PLAIN_JSON: ECSON through the Server's codec, or values in their plain JSON form.
   const plain = meta.representation === "json";
   headers.set("Content-Type", plain ? JSON_TYPE : ECSON_TYPE);

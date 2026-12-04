@@ -14,7 +14,7 @@ export interface ErrorStatusContext {
 // HTTP_ERROR_STATUS: the codes whose status depends on nothing else. PRECONDITION_FAILED (Metadata) and
 // SCHEMA_INCOMPATIBLE (Schema) are rows of the same table.
 const FIXED: Readonly<Record<string, number>> = {
-  INVALID_INPUT: 400, // 422 is for strict schemas only (section 7, Schema extension)
+  INVALID_INPUT: 400, // 422 is for strict schemas only (HTTP_SCHEMA_STATUS, below)
   NOT_FOUND: 404,
   CONFLICT: 409,
   EXPECT_MISMATCH: 412,
@@ -38,9 +38,11 @@ export function retryAfterOf(error: CrudError): number | undefined {
 /**
  * The status code of `error` (HTTP_ERROR_STATUS). `UNSUPPORTED` is 501 here: the 405 of a method an endpoint does
  * not have comes from routing, with its `Allow` field. Codes outside the table (extension codes without a mapping,
- * namespaced codes) are 500 (S32).
+ * namespaced codes) are 500 (S32). `INVALID_INPUT` with the rule SCHEMA_STRICT is 422 (HTTP_SCHEMA_STATUS).
  */
 export function errorStatus(error: CrudError, context: ErrorStatusContext = {}): number {
+  // HTTP_SCHEMA_STATUS (D151): a Resource that does not conform to a `strict` schema (Schema SCHEMA_STRICT) is 422.
+  if (error.code === "INVALID_INPUT" && error.rule === "SCHEMA_STRICT") return 422;
   const fixed = Object.hasOwn(FIXED, error.code) ? FIXED[error.code] : undefined; // not a member of Object.prototype
   if (fixed !== undefined) return fixed;
   switch (error.code) {
