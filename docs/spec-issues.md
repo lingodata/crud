@@ -468,3 +468,106 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Proposal:** let REL_EXPAND_NESTED limit the size too, with the same Warning or a dedicated code (`EXPAND_SIZE_LIMITED`).
 - **Status:** open.
 
+## S59 Boolean schemas and SCHEMA_ID_FIELD
+
+- **Rule:** Schema `SCHEMA_RESOURCE_FIELDS`, `SCHEMA_ID_FIELD`.
+- **Problem:** SCHEMA_RESOURCE_FIELDS lets `schema` be "an object or a boolean", but SCHEMA_ID_FIELD requires every written schema to describe `_id` with an explicit type and to fail with `INVALID_INPUT` when it does not. A boolean schema (`true`, `false`) describes no Field, so it can never be written.
+- **Interpretation:** a boolean schema is refused with `INVALID_INPUT`, rule SCHEMA_ID_FIELD (D142); `schema: null` stays the Server's placeholder, never a written value (D141).
+- **Proposal:** remove the boolean from SCHEMA_RESOURCE_FIELDS, or exempt boolean schemas from SCHEMA_ID_FIELD and say what `true` and `false` mean for the Collection (`false` would refuse every write).
+- **Status:** open.
+
+## S60 What "describe `_id` with an explicit type" checks
+
+- **Rule:** Schema `SCHEMA_ID_FIELD`.
+- **Problem:** JSON Schema can describe `_id` in many places (`properties`, `patternProperties`, `allOf`, `$ref`, `if`/`then`) and constrain it without `type` (`const`, `enum`, `estype`). The rule does not say where the description must be, nor which keywords count as an explicit type, so two Servers can accept different schemas.
+- **Interpretation:** the top-level `properties._id` must be an object with a `type` keyword; nothing else is followed (D142).
+- **Proposal:** state the check in the rule: for example "the top-level `properties` MUST describe `_id` with `type`".
+- **Status:** open.
+
+## S61 Operations on a SCHEMA_NULL Resource
+
+- **Rule:** Schema `SCHEMA_NULL`, `SCHEMA_CREATE_NULL`, `SCHEMA_DELETE`, `SCHEMA_VERSION`; Base `RES_CONFLICT`, `UPSERT_RESULT`, Metadata `META_EVENT_CREATED`.
+- **Problem:** the placeholder `{ _id, schema: null }` is a Resource the Client reads but the Server stores nothing for. SCHEMA_CREATE_NULL says only that `create` over it is accepted. Nothing says whether `clone` onto it is a conflict, whether `replace` and `patch` of it are upserts (`upserted`) and which version and events the first stored schema gets, nor whether deleting it succeeds (it exists for the Client) or is `NOT_FOUND` (nothing is stored).
+- **Interpretation:** `create` and `clone` onto a placeholder are not conflicts; `replaceById` and `patchById` of it write the first version, `upserted` false, `_meta.version` 1 and the `created` event; `deleteById` of it succeeds, stores nothing and counts one removal; it still reads as the placeholder afterwards (D138, D145).
+- **Proposal:** state in SCHEMA_NULL that the placeholder behaves as a Resource for reads, `replace`, `patch` and `delete`, and that writing over it creates the first version.
+- **Status:** open.
+
+## S62 Which Collections `list` on `@schema` returns
+
+- **Rule:** Schema `SCHEMA_LIST_ALL`, `SCHEMA_COLLECTION`; Base `COLLECTION_SLUG`.
+- **Problem:** SCHEMA_LIST_ALL asks for a schema Resource "for every Collection of the API". A Data source also holds Collections that are not Collections of the API (system Collections such as `@schema` itself, when it is the system storage), and a stored schema can outlive its Collection when the Collection is dropped outside the API. Nothing says whether either is listed.
+- **Interpretation:** names of the Data source that are not Slugs are left out, so `@schema` never lists itself; a stored schema is listed even when its Collection no longer exists, since it is a stored Resource (D140, D150).
+- **Proposal:** say that only Slugs are listed, and either list stored schemas of missing Collections or require that they be removed with the Collection.
+- **Status:** open.
+
+## S63 The "Derive" Parameter on another Collection in HTTP
+
+- **Rule:** HTTP `HTTP_SCHEMA_DERIVE`; MCP `MCP_SCHEMA_DERIVE`; Base `PARAM_IGNORED`.
+- **Problem:** MCP_SCHEMA_DERIVE requires `INVALID_INPUT` when `derive` is sent with a Collection other than `@schema`. HTTP_SCHEMA_DERIVE says only how `@derive` is sent, so on another Collection the Base rule for an unknown Parameter applies (`PARAM_IGNORED`). The same request fails over MCP and succeeds with a Warning over HTTP.
+- **Interpretation:** the engine and HTTP report `PARAM_IGNORED` (named `@derive` in HTTP); MCP fails with `INVALID_INPUT`, also for `derive: false`, since the rule says "sent" (D146, D151, D152).
+- **Proposal:** choose one behaviour for both Protocols, in the Schema extension (for example in SCHEMA_DERIVE).
+- **Status:** open.
+
+## S64 What a lenient write stores for a value it cannot convert
+
+- **Rule:** Schema `SCHEMA_LENIENT`, `SCHEMA_VALUE_CONVERSION`.
+- **Problem:** SCHEMA_VALUE_CONVERSION treats a value that cannot be converted as not conforming, and SCHEMA_LENIENT writes a non-conforming Resource. Nothing says what is stored for that value (as received, `null`, or nothing), nor whether the other values of the Resource are still converted.
+- **Interpretation:** each value that cannot be converted is stored as received, the others converted (D147); the Field names of what is stored are then checked as usual, so an unconverted `{ "$date": "bad" }` from a plain JSON body is still `FIELDS_NO_PREFIXES`.
+- **Proposal:** state it in SCHEMA_LENIENT.
+- **Status:** open.
+
+## S65 `refCollection` and the ECSON form of a reference
+
+- **Rule:** Schema `SCHEMA_REF_COLLECTION`, `SCHEMA_ESTYPE_VALIDATE`; ESType `COMPILE_PLAIN_BRANCH`.
+- **Problem:** SCHEMA_REF_COLLECTION requires that every internal reference in the Field point to the Collection of `refCollection`. Validation runs on the compiled schema, where the declared keywords, `refCollection` among them, sit in the plain branch only; a reference sent in ECSON form (`{ "$rel": ... }`) matches the ECSON branch, so the validator never checks its Collection.
+- **Interpretation:** after conversion, a second pass validates the plain form of every reference against the compiled schema and adds the `refCollection` units the first pass missed (D147).
+- **Proposal:** say in SCHEMA_REF_COLLECTION that the check applies to the converted value, or have ESType compile `refCollection` into both branches.
+- **Status:** open.
+
+## S66 `keywordLocation` of a conversion failure
+
+- **Rule:** Schema `SCHEMA_VIOLATION_DETAILS`, `SCHEMA_VALUE_CONVERSION`, `SCHEMA_VALUE_NO_ESTYPE`.
+- **Problem:** SCHEMA_VIOLATION_DETAILS describes violations as output units whose `keywordLocation` refers to the compiled schema. A value that passes validation but cannot be converted fails no keyword of the compiled schema, so it has no natural `keywordLocation`.
+- **Interpretation:** the location of the subschema with `estype` reached from the instance path, plus `/estype` (`/dbType` for a `dbType` conversion); when the path goes through `$ref` or `anyOf`, the last subschema reached (D147).
+- **Proposal:** define the `keywordLocation` of a conversion failure in SCHEMA_VIOLATION_DETAILS.
+- **Status:** open.
+
+## S67 What "each violation" counts
+
+- **Rule:** Schema `SCHEMA_LENIENT`, `SCHEMA_VIOLATION_DETAILS`.
+- **Problem:** SCHEMA_LENIENT asks for a `SCHEMA_VIOLATION` Warning "for each violation", and SCHEMA_VIOLATION_DETAILS describes violations as units of the `basic` output format. That format also lists the units of applicators (`/oneOf`, `/allOf`) above the failing keyword, and the compiled form of a Field with `estype` adds the units of both of its branches, so one wrong value gives several units. Nothing says whether each unit is a violation.
+- **Interpretation:** one Warning per unit, as the validator reports it, duplicates removed (D143, D147).
+- **Proposal:** say which units are violations (all of them, or the leaf units only).
+- **Status:** open.
+
+## S68 SCHEMA_ESTYPE_TYPE's rationale and SCHEMA_VALUE_CONVERSION
+
+- **Rule:** Schema `SCHEMA_ESTYPE_TYPE`, `SCHEMA_VALUE_CONVERSION`.
+- **Problem:** the rationale of SCHEMA_ESTYPE_TYPE says that `{ "estype": "rel", "refCollection": "companies" }` without `type` "accepts any plain JSON value, such as `123`". The validator does accept it, but SCHEMA_VALUE_CONVERSION then requires converting the value to a reference and treating a value that cannot be converted as not conforming; `123` cannot be converted, so the Field does not accept it after all.
+- **Interpretation:** `123` passes validation and fails conversion: a violation at `.../estype`, refused by a strict schema and reported by a lenient one (D147, D150).
+- **Proposal:** reword the rationale: without `type`, any plain JSON value passes validation, and the values that cannot be converted are caught only by the conversion.
+- **Status:** open.
+
+## S69 `-0`, `NaN` and `Infinity` against `type: "number"`
+
+- **Rule:** Schema `SCHEMA_ESTYPE_VALIDATE`, `SCHEMA_VALIDATE_WRITES`; ECSON number forms.
+- **Problem:** values are validated "as received" in their JSON form. `NaN`, `Infinity` and `-Infinity` have no JSON number, and ECSON writes them, and `-0`, as `{ "$number": ... }`, an object. A schema with `type: "number"` therefore refuses them, although they are JavaScript numbers; nothing says whether that is intended.
+- **Interpretation:** they are validated in their ECSON form, so they fail `type: "number"`; a `-0` in a plain JSON body, read as the number `-0`, is validated in its ECSON form too (D147).
+- **Proposal:** say how numbers without a JSON form are validated (in ESType or in SCHEMA_ESTYPE_VALIDATE).
+- **Status:** open.
+
+## S70 JSON Schema keywords that start with `$` in ECSON
+
+- **Rule:** Schema `SCHEMA_RESOURCE_FIELDS`, `SCHEMA_DERIVE_EXPLICIT`; Base `FIELDS_NO_PREFIXES`; ECSON escape convention.
+- **Problem:** the keywords `$schema`, `$id`, `$ref`, `$defs`, `$anchor` and `$dynamicRef` start with `$`. In an ECSON body such keys must be escaped (`$$ref`), and an unescaped single-member object such as `{ "$ref": "#/x" }` or `{ "$defs": { ... } }` decodes to an unknown tag, not to an object; a schema read as ECSON comes back with `$$` keys. Base FIELDS_NO_PREFIXES would also refuse those names inside a Resource. Nothing in the Schema extension says how the `schema` Field travels in ECSON, so a schema written as ECSON may not be "stored as sent".
+- **Interpretation:** the `schema` value is exempt from FIELDS_NO_PREFIXES and normalized to a JSON tree: an unknown tag becomes its single-member object, plain objects keep their keys, and ECSON responses escape them as ECSON requires; a schema sent as plain JSON or as ECSON is stored and returned as sent (D141).
+- **Proposal:** state that `schema` holds a JSON value whose keys follow the ECSON escape convention in ECSON bodies, and that FIELDS_NO_PREFIXES does not apply inside it.
+- **Status:** open.
+
+## S71 SCHEMA_COLLECTION_MISSING for `patch` and `delete`
+
+- **Rule:** Schema `SCHEMA_COLLECTION_MISSING`; Base `RES_MATCHING_REQUIRED`.
+- **Problem:** SCHEMA_COLLECTION_MISSING requires `NOT_FOUND` with target `collection` for any schema write for a Collection that does not exist. `patchById` and `deleteById` of `@schema/<x>` need an existing Resource (RES_MATCHING_REQUIRED), and for a Collection that does not exist there is none, not even the SCHEMA_NULL placeholder, so they fail as for any missing Resource, with target `resource`.
+- **Interpretation:** `create`, `clone` and `replace` fail with target `collection` (SCHEMA_COLLECTION_MISSING); `patchById` and `deleteById` with target `resource` (RES_MATCHING_REQUIRED) (D145).
+- **Proposal:** say which operations SCHEMA_COLLECTION_MISSING covers, or which target `patch` and `delete` give.
+- **Status:** open.
