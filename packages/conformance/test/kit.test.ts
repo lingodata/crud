@@ -4,6 +4,7 @@ import type { BundledVectorFile, ProviderConfig, VectorCase } from "@crud-api/co
 import type { Extension, Provider } from "@crud-api/core";
 import { createMemoryProvider } from "@crud-api/memory";
 import type { MemoryProvider } from "@crud-api/memory";
+import { memoryProviderFor } from "../../../conformance/runner/memory-config.ts";
 import { defineVectorFiles, runVectorFiles } from "../src/kit.ts";
 
 const { describe, test } = harness(import.meta.url);
@@ -295,5 +296,43 @@ describe("defineVectorFiles", () => {
       tests.map((t) => t.name),
       [...kitCases, "check: prepare purity", "check: insert order"],
     );
+  });
+});
+
+describe("what enabled extensions need from the providers (D153 amended)", () => {
+  const schemaFiles = vectorFiles.filter((f) => f.file.startsWith("schema/"));
+  const outcomesOf = (report: Awaited<ReturnType<typeof runVectorFiles>>) => report.outcomes.filter((o) => o.status !== "passed");
+
+  test("the bundled Schema cases pass with the memory provider", async () => {
+    const report = await runVectorFiles(schemaFiles, { createProvider: memoryProviderFor });
+    assert.deepEqual(outcomesOf(report), []);
+    assert.ok(report.passed > 200);
+  });
+
+  test("without systemCollections the Schema cases are skipped, not failed, with the reason", async () => {
+    const report = await runVectorFiles(schemaFiles, { createProvider: (config) => memoryProviderFor({ ...config, systemCollections: false }) });
+    assert.equal(report.failed, 0);
+    assert.equal(report.passed, 0);
+    const reasons = new Set(report.outcomes.map((o) => o.reason));
+    assert.ok(reasons.has("unmet requirements: extensions.schema: the system storage does not declare systemCollections"), [...reasons].join("\n"));
+    assert.ok(reasons.has("unmet requirements of the system storage: extensions.schema: the system storage does not declare systemCollections"), [...reasons].join("\n"));
+  });
+
+  test("without listCollections the Schema cases are skipped, not failed, with the reason", async () => {
+    const report = await runVectorFiles(schemaFiles, { createProvider: (config) => ({ ...memoryProviderFor(config), listCollections: undefined }) as Provider });
+    assert.equal(report.failed, 0);
+    assert.equal(report.passed, 0);
+    assert.ok(report.outcomes.every((o) => o.reason === "unmet requirements: extensions.schema: the provider has no listCollections"), String(report.outcomes[0]?.reason));
+  });
+
+  test("a separate system storage only needs systemCollections; the data provider only listCollections", async () => {
+    const separate = schemaFiles.map((f) => ({ ...f, cases: f.cases.filter((c) => (c.options?.server as { system?: string } | undefined)?.system === "separate") }));
+    let calls = 0;
+    const report = await runVectorFiles(separate, {
+      // The first provider of each case is the data provider, the second its system storage.
+      createProvider: (config) => (++calls % 2 === 1 ? memoryProviderFor({ ...config, systemCollections: false }) : ({ ...memoryProviderFor(config), listCollections: undefined } as Provider)),
+    });
+    assert.ok(report.passed > 0);
+    assert.deepEqual(outcomesOf(report), []);
   });
 });

@@ -55,6 +55,10 @@ export type Requirement =
   | { readonly kind: "configurable"; readonly option: string }
   /** The provider has Data source schema hooks (`provider.schema`, `options.provider.schema`, D149): unmet without them. */
   | { readonly kind: "schemaHooks"; readonly option: string }
+  /** An enabled extension needs system storage (design 6.10): the system storage declares `systemCollections` (D153 amended). */
+  | { readonly kind: "systemStorage"; readonly option: string }
+  /** An enabled extension lists the Collections of the data provider: it has `listCollections` (D153 amended). */
+  | { readonly kind: "listCollections"; readonly option: string }
   /** A member the kit does not know: always unmet. */
   | { readonly kind: "unknown"; readonly option: string };
 
@@ -62,12 +66,20 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 const isStringList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 
 /**
- * What a case whose `options.provider` is `config` needs from a provider: the testing harness (`testing.seed`,
- * `testing.snapshot`) always, then one requirement per member, in member order. Members absent from `config` are
- * not required: the provider runs the case with its own defaults (D90). Throws an `Error` when a member has the wrong
- * type (a bug of the case).
+ * D153 amended: what an extension a case enables needs from the providers, by extension name. `schema` keeps `@schema`
+ * in the system storage (SCHEMA_COLLECTION) and lists every Collection of the data provider (SCHEMA_LIST_ALL).
  */
-export function requirementsOf(config: ProviderConfig): Requirement[] {
+const EXTENSION_NEEDS: Readonly<Record<string, readonly ("systemStorage" | "listCollections")[]>> = Object.freeze({
+  schema: Object.freeze(["systemStorage", "listCollections"] as const),
+});
+
+/**
+ * What a case whose `options.provider` is `config` needs from a provider: the testing harness (`testing.seed`,
+ * `testing.snapshot`) always, then one requirement per member, in member order, then what the enabled `extensions`
+ * (their names) need (D153 amended). Members absent from `config` are not required: the provider runs the case with
+ * its own defaults (D90). Throws an `Error` when a member has the wrong type (a bug of the case).
+ */
+export function requirementsOf(config: ProviderConfig, extensions: readonly string[] = []): Requirement[] {
   const requirements: Requirement[] = [
     { kind: "harness", option: "testing.seed", member: "seed" },
     { kind: "harness", option: "testing.snapshot", member: "snapshot" },
@@ -112,8 +124,19 @@ export function requirementsOf(config: ProviderConfig): Requirement[] {
       requirements.push({ kind: "unknown", option });
     }
   }
+  for (const name of new Set(extensions)) {
+    if (!Object.hasOwn(EXTENSION_NEEDS, name)) continue;
+    for (const kind of EXTENSION_NEEDS[name] ?? []) requirements.push({ kind, option: `extensions.${name}` });
+  }
   return requirements;
 }
+
+/**
+ * The part a provider plays for a case (D140): `"both"` when it is the data provider and the system storage, else
+ * `"data"` or `"system"` (`options.server.system: "separate"`). The members of `options.provider` apply to both;
+ * `systemStorage` only to the system storage, `listCollections` only to the data provider.
+ */
+export type ProviderRole = "both" | "data" | "system";
 
 const show = (value: unknown): string => (value === undefined ? "none" : JSON.stringify(value));
 
@@ -138,9 +161,10 @@ function declared(requirement: Requirement, capabilities: ProviderCapabilities):
 
 /**
  * The requirements `provider` does not meet, one message each (`<option>: requested ..., the provider declares ...`),
- * in order; empty when the case can run. `capabilities` is `provider.capabilities()`, read once by the caller.
+ * in order; empty when the case can run. `capabilities` is `provider.capabilities()`, read once by the caller; `role`
+ * the part the provider plays (D153 amended).
  */
-export function unmetRequirements(requirements: readonly Requirement[], capabilities: ProviderCapabilities, provider: Provider): string[] {
+export function unmetRequirements(requirements: readonly Requirement[], capabilities: ProviderCapabilities, provider: Provider, role: ProviderRole = "both"): string[] {
   const unmet: string[] = [];
   for (const requirement of requirements) {
     const { option } = requirement;
@@ -170,6 +194,12 @@ export function unmetRequirements(requirements: readonly Requirement[], capabili
         break;
       case "schemaHooks":
         if (provider.schema === undefined) unmet.push(`${option}: the provider has no schema hooks (provider.schema)`);
+        break;
+      case "systemStorage":
+        if (role !== "data" && !capabilities.systemCollections) unmet.push(`${option}: the system storage does not declare systemCollections`);
+        break;
+      case "listCollections":
+        if (role !== "system" && typeof provider.listCollections !== "function") unmet.push(`${option}: the provider has no listCollections`);
         break;
       case "configurable":
         break; // the factory returned a provider for this configuration, so it honours it (D90)

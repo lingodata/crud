@@ -6,7 +6,7 @@ import type { Extension, Provider } from "@crud-api/core";
 import { harnessChecks } from "./checks.ts";
 import type { HarnessCheck } from "./checks.ts";
 import { ConformanceMismatch } from "./compare.ts";
-import { providerConfigOf, runEngineCase, runInspectNativeCase, separateSystem } from "./engine.ts";
+import { caseExtensionList, extensionItemName, providerConfigOf, runEngineCase, runInspectNativeCase, separateSystem } from "./engine.ts";
 import type { EngineCaseOptions, ProviderConfig } from "./engine.ts";
 import { missingHostCapabilities, requirementsOf, unmetRequirements } from "./requirements.ts";
 import { vectorFiles } from "./vectors.generated.ts";
@@ -139,7 +139,9 @@ async function attempt({ testCase, file, runner }: Selected, options: ProviderCo
   let requirements;
   try {
     config = providerConfigOf(testCase);
-    requirements = requirementsOf(config);
+    // D153 amended: the extensions of the case's server, the kit's own included, need things from the providers too.
+    const extensions = [...(options.extensions ?? []).map((e) => e.name), ...caseExtensionList(testCase).map(extensionItemName)];
+    requirements = requirementsOf(config, extensions);
     // D91: a harness check needs `testing.seed` and `testing.snapshot` as any case, but a provider without them fails
     // the check with that reason instead of being skipped: the checks are properties every provider must have.
     if (testCase.op === "check") requirements = requirements.filter((r) => r.kind !== "harness");
@@ -154,16 +156,17 @@ async function attempt({ testCase, file, runner }: Selected, options: ProviderCo
   }
   if (provider === null) return { status: "skipped", reason: "provider cannot honour configuration" };
   try {
-    const unmet = unmetRequirements(requirements, provider.capabilities(), provider);
+    const separate = separateSystem(testCase);
+    const unmet = unmetRequirements(requirements, provider.capabilities(), provider, separate ? "data" : "both");
     if (unmet.length > 0) return { status: "skipped", reason: `unmet requirements: ${unmet.join("; ")}` };
     const lacking = runner.missing?.(provider);
     if (lacking !== undefined) return { status: "skipped", reason: lacking };
     // D140: `options.server.system: "separate"` needs a second provider for the system storage, created like the first.
     let system: Provider | undefined;
-    if (separateSystem(testCase)) {
+    if (separate) {
       const created = await options.createProvider(config);
       if (created === null) return { status: "skipped", reason: "provider cannot honour configuration (system storage)" };
-      const unmetSystem = unmetRequirements(requirements, created.capabilities(), created);
+      const unmetSystem = unmetRequirements(requirements, created.capabilities(), created, "system");
       if (unmetSystem.length > 0) return { status: "skipped", reason: `unmet requirements of the system storage: ${unmetSystem.join("; ")}` };
       system = created;
     }

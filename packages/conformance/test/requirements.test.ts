@@ -69,6 +69,30 @@ describe("requirementsOf", () => {
   });
 });
 
+describe("requirements of enabled extensions (D153 amended)", () => {
+  test("schema needs system storage and listCollections; other extensions nothing", () => {
+    const requirements = requirementsOf({}, ["metadata", "schema", "schema", "relationships"]);
+    assert.deepEqual(
+      requirements.slice(2).map((r) => [r.kind, r.option]),
+      [
+        ["systemStorage", "extensions.schema"],
+        ["listCollections", "extensions.schema"],
+      ],
+    );
+  });
+
+  test("systemStorage applies to the system storage, listCollections to the data provider", () => {
+    const requirements = requirementsOf({}, ["schema"]);
+    const without = createMemoryProvider({ systemCollections: false });
+    const noList = { ...createMemoryProvider(), listCollections: undefined } as Provider;
+    assert.deepEqual(unmetRequirements(requirements, without.capabilities(), without), ["extensions.schema: the system storage does not declare systemCollections"]);
+    assert.deepEqual(unmetRequirements(requirements, without.capabilities(), without, "data"), []);
+    assert.deepEqual(unmetRequirements(requirements, without.capabilities(), without, "system"), ["extensions.schema: the system storage does not declare systemCollections"]);
+    assert.deepEqual(unmetRequirements(requirements, noList.capabilities(), noList), ["extensions.schema: the provider has no listCollections"]);
+    assert.deepEqual(unmetRequirements(requirements, noList.capabilities(), noList, "system"), []);
+  });
+});
+
 describe("unmetRequirements", () => {
   test("every boolean member must equal the declared capability", () => {
     const members: [string, MemoryOptions][] = [

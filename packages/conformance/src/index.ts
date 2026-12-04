@@ -7,7 +7,7 @@ export type { EngineCaseOptions, PreparedEngineCase, ProviderConfig } from "./en
 export type { BundledVectorFile, VectorCase, VectorError, VectorFile } from "./vectors.ts";
 export { vectorFiles } from "./vectors.generated.ts";
 export { hostCapabilities, missingHostCapabilities, requirementsOf, unmetRequirements } from "./requirements.ts";
-export type { Requirement } from "./requirements.ts";
+export type { ProviderRole, Requirement } from "./requirements.ts";
 export { defineProviderConformance, runProviderConformance } from "./kit.ts";
 export type { CaseOutcome, ConformanceReport, ProviderConformanceOptions } from "./kit.ts";
 export { checkInsertOrder, checkPreparePurity, harnessChecks } from "./checks.ts";
