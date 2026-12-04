@@ -6,7 +6,9 @@
     "FIELDS_EXTENSION_RESERVED": "rule for extension specifications (name reserved Fields with a leading _ and list them); checked by reviewing the extension specifications. What a Server does with a listed reserved Field is FIELDS_RESERVED and FIELDS_RESERVED_UNSUPPORTED, which have engine vectors",
     "WARN_UNKNOWN_CODES": "client-side rule: no operation of the Server observes it; checked in packages/http/test/client.test.ts, which runs the Client against createFetchHandler over @crud-api/memory and against a stub fetch sending Warning codes the Client does not know, outside the vector format"
   },
-  "unsupported": {},
+  "unsupported": {
+    "SCHEMA_LIST_CACHE": "MAY, not used: the implementation never caches the enumeration of the Collections of the Data source, so every list on @schema sees the current ones (D150)"
+  },
   "deferred": {
     "ASYNC_CLIENT_PREFER": "phase 11: Async",
     "ASYNC_CLIENT_REQUIRE": "phase 11: Async",
@@ -69,13 +71,6 @@
     "MCP_SCHEMA_INPUT": "phase 9: Schema",
     "MCP_SCHEMA_OUTPUT": "phase 9: Schema",
     "MCP_SCHEMA_ERRORS": "phase 9: Schema",
-    "SCHEMA_LIST_CACHE": "phase 9: Schema",
-    "SCHEMA_ESTYPE_VALIDATE": "phase 9: Schema",
-    "SCHEMA_VALUE_CONVERSION": "phase 9: Schema",
-    "SCHEMA_VALUE_NO_ESTYPE": "phase 9: Schema",
-    "SCHEMA_VALIDATE_WRITES": "phase 9: Schema",
-    "SCHEMA_STRICT": "phase 9: Schema",
-    "SCHEMA_LENIENT": "phase 9: Schema",
     "VIEW_COLLECTION": "phase 10: Views",
     "VIEW_SLUG": "phase 10: Views",
     "VIEW_ID_CONFLICT": "phase 10: Views",
