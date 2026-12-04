@@ -36,7 +36,7 @@ The HTTP adapter (`@crud-api/http`) mirrors `_meta` in `ETag` and `Last-Modified
 - `metaHash(resource, codec?)`: the content hash of META_DOC_HASH. `contentOf` and `canonicalContent` give the content it is computed from; `crc32` and `base64url` are the two steps.
 - `METADATA_VERSION`: `"0.1.0"`.
 
-It reads the stored form of a Resource through the hook context (`stored`, D128) and the Client's patch through `beforeWrite`, both from `@crud-api/core` 0.3.0. The extension declares the error code `PRECONDITION_FAILED`, the Warning code `META_IGNORED` and the Parameter `ifMatch` (`patchById`, `patchByQuery`, `replaceById`, `replaceByQuery`, `deleteById`, `deleteByQuery`). Put it last in `extensions` when other extensions change Resources in `beforeWrite` (such as `relationships()`, which drops the `data` of references), so the hash covers their changes.
+It reads the stored form of a Resource through the hook context (`stored`, D128) and the Client's patch through `beforeWrite`, both from `@crud-api/core` 0.3.0. The extension declares the error code `PRECONDITION_FAILED`, the Warning code `META_IGNORED` and the Parameter `ifMatch` (`patchById`, `patchByQuery`, `replaceById`, `replaceByQuery`, `deleteById`, `deleteByQuery`). Put it last in `extensions` when other extensions change Resources in `beforeWrite` (such as `relationships()`, which drops the `data` of references, and `schema()`, which converts values), so the hash covers their changes; those extensions declare it (`before`), and the other order fails when the server is built.
 
 ## Behaviour
 

@@ -23,11 +23,11 @@ if (page.ok) console.log(page.resources, page.meta.matchedCount);
 else console.log(page.error.code, page.error.message);
 ```
 
-`execute` never throws for an operation that fails: it returns `{ ok: false, error, meta }`, where `error` is a `CrudError` (Base error codes, `toProblemDetails` for RFC 9457) and `meta` still carries the negotiated specification versions, representation, Correlation ID, Warnings and, for writes, the Modified Count. `createCrudServer` throws when the configuration is invalid (an extension enabled twice or missing a required extension, a reused Base code, an extension that needs system storage without one).
+`execute` never throws for an operation that fails: it returns `{ ok: false, error, meta }`, where `error` is a `CrudError` (Base error codes, `toProblemDetails` for RFC 9457) and `meta` still carries the negotiated specification versions, representation, Correlation ID, Warnings and, for writes, the Modified Count. `createCrudServer` throws when the configuration is invalid (an extension enabled twice or missing a required extension, a reused Base code, an extension that needs system storage without one, an extension whose `attach` refuses the configuration).
 
 ## The engine
 
-An `OperationRequest` is protocol-neutral: `operation` (one of the ten Base operations), `collection`, the Subject (`id`, `resources`, `resource`, `patch`, `newId`, `query`), `params` (`fields`, `sort`, `page`, `offset`, `cursor`, `limit`, `expectMatch`, `denyUpsert`, `custom`) and `meta` (`accept`, `returnPreference`, `strict`, `require`, `correlationId`, `principal`), plus the adapter's `warnings`. Values are host values of the ECSON model; the core converts nothing and never serializes.
+An `OperationRequest` is protocol-neutral: `operation` (one of the ten Base operations), `collection`, the Subject (`id`, `resources`, `resource`, `patch`, `newId`, `query`), `params` (`fields`, `sort`, `page`, `offset`, `cursor`, `limit`, `expectMatch`, `denyUpsert`, `custom`) and `meta` (`accept`, `returnPreference`, `strict`, `require`, `correlationId`, `principal`, `input`), plus the adapter's `warnings`. Values are host values of the ECSON model; the core converts nothing and never serializes.
 
 Each operation goes through the steps of the design, and the first failure stops it:
 
@@ -49,7 +49,7 @@ Only then does anything get written. Reads and writes are composed from provider
 
 - `provider`: the data provider.
 - `system`: the system storage of extensions such as Schema, Views and Async; by default the data provider when it declares `systemCollections`, otherwise none.
-- `extensions`: extension objects (`name`, `spec`, `versions`, `requires`, `needsSystemStorage`, `reservedFields`, `reservedCollections`, `errorCodes`, `warningCodes`, `beforeWrite`, `afterRead`).
+- `extensions`: extension objects (`name`, `spec`, `versions`, `requires`, `before`, `needsSystemStorage`, `reservedFields`, `reservedCollections`, `errorCodes`, `warningCodes`, `parameters` and the hooks below).
 - `specs`: specifications and versions declared (default `{ base: ["0.2.0"] }`, plus each extension's).
 - `representations`: Output representations (default `["ecson", "json"]`).
 - `limits`: `maxLimit`, `defaultLimit` and UnQuery `query` limits.
@@ -60,6 +60,21 @@ Only then does anything get written. Reads and writes are composed from provider
 - `onError`: receives the original of every `INTERNAL` error, which never reaches the Client; a throwing `onError` is ignored.
 - `codec`: the ECSON codec (`@ecson/core` `createCodec`) with the types of the enabled extensions; used for sorting, composite keys and Search Queries, and passed to the provider as `ctx.codec`. Default: `createCodec()`, the core, References (`$rel`, `Rel`) and Error (`$error`) type sets of `@ecson/core` 0.2.0 (D111). Exposed as `server.codec`.
 
+### Extension hooks
+
+Extensions (such as `@crud-api/metadata`, `@crud-api/relationships` and `@crud-api/schema`) plug into the steps above through generic hooks; the decisions that introduced them are D116, D129, D137 and D138.
+
+- `parameters`: extra Parameters (`{ name, operations, check?, appliesTo? }`), recognized by the listed operations (and, with `appliesTo`, only on the Collections it accepts), checked in step 6 and given to the extension's hooks in `params`.
+- `beforeWrite(input, ctx)`: each Resource about to be written, with its previous state (`null` on create, clone, upsert and a write over a placeholder), the extension's Parameters, the clone source and the Client's patch; returns the Resource to write.
+- `precondition(input, ctx)`: the current state of each Resource a write by ID or by query targets, before anything changes; throwing fails the operation.
+- `afterRead(input, ctx)`: the Resources read by `get` and `list`, with the Parameters and the Client's Projection.
+- `ownedValues(input, ctx)`: a predicate over Field paths whose values the extension reads itself, so FIELDS_NAMES and FIELDS_NO_PREFIXES skip them (Schema owns the `schema` Field of `@schema` and the values under `estype`).
+- `reservedCollections` and `reservedProvider(collection)`: a provider that serves a reserved Collection (`@schema`); the whole operation runs with it, its capabilities and its transactions. A claimed name without one is `UNSUPPORTED`.
+- `attach(env)`: called once when the Server is built, with the data provider, the system storage, the codec, the clock and the enabled extensions; throwing stops the Server.
+- `before`: extensions that must come after this one in `extensions`.
+- `CollectionInfo.isPlaceholder(resource)`: a Resource the Collection shows but does not store, which is not a conflict for `create` and `clone`.
+- `HookCtx`: `warn`, `warnOnce`, `clock`, `principal`, `codec`, `stored` (the stored form of a Resource), `read(collection, ids)` (Resources of a data Collection, authorized as a `get` of the Client), `annotate(name, value)` (sets `meta.annotations[name]` of a successful result, for the Protocols), `local` (a `Map` shared by the hooks of one operation) and `input` (the Representation the Subject was read in, from `meta.input`).
+
 ### For Protocol adapters
 
 - `query` is text in a negotiated format (`{ format, text }`), the same text combined with conditions read elsewhere (`{ format, text, and }`, where `and` is an UnQuery model, such as the query string of an HTTP `QUERY` request), or a model the adapter already built (`{ filter }`). Limits and the provider's operators apply to the final model; a native format cannot be combined with `and` (`UNSUPPORTED`).
@@ -68,12 +83,14 @@ Only then does anything get written. Reads and writes are composed from provider
 - `server.registerProtocol({ name, warningCodes, errorCodes })` registers the codes a Protocol specification defines (`CONDITION_IGNORED` for HTTP). It is idempotent, and throws (registering nothing) on a Base code or a code another extension or Protocol owns.
 - `server.description` lists the specifications, extensions, `customParams`, `queryFormats` (UnQuery JSON, UnQuery SQL, then the provider's) and `representations`.
 - `meta.limit` is the page size a `list` used (the requested `limit`, the maximum it was reduced to, the default limit, or `null` for a page without limit; D97), so an adapter can build the links of the next page (`Link` header fields).
+- `meta.input` says how the Subject was read: `"ecson"` (the default) or `"json"` for a plain JSON body (REPR_PLAIN_JSON); Schema validates what the Client sent in that form.
+- `meta.annotations` (absent when none) carries what extensions annotate on a successful result, for the Protocol to describe it: `schema` (`{ collection, version }`) and `compiled` (the compiled schemas of a read on `@schema` with `params.compiled`).
 - `meta.ids` lists the canonical IDs written by `create`, `clone`, `patchById`, `replaceById` and `deleteById`, in Subject order, also with `returnPreference: "minimal"` (for `Location` header fields).
 - `exceedsDepth(tree, max)`, `DEPTH_LIMIT` and `RESOURCE_MAX_DEPTH` bound the bodies and arguments an adapter reads with the same iterative walk the engine uses, so hostile nesting cannot overflow the stack (D108).
 
 ## Providers
 
-A provider implements `Provider` (`capabilities`, `collection`, `createCollection`, `dropEmptyCollection`, `prepare`, `execute`, `transaction`, `testing`; `testing.inspectNative` optionally tells how a stored value is kept, for the conformance kit). `prepare` is pure and synchronous: it translates a primitive and reports the Warnings that depend only on the input, so that the core can fail before writing. Both `prepare` and `execute` receive the Server's ECSON codec as `ctx.codec`. A `find` that sorts reads values with `getPath` (or sorts natively by the same rules) and reports from `execute` the `SORT_ARRAY_PATH` Warnings of `sortArrayPathWarnings` over every matched Resource (`SORTING_ARRAY_PATH`). An implicit Collection is created inside the transaction when the transaction object has `createCollection`; otherwise it is created before the writes and removed again with `dropEmptyCollection` when the `create` writes nothing. Capabilities declare what the provider can do exactly (operators, pagination, sorting, counts, transactions, ID kinds, native types, implicit and system Collections, `lateWarnings`); the core rejects anything outside them.
+A provider implements `Provider` (`capabilities`, `collection`, `listCollections`, `createCollection`, `dropEmptyCollection`, `prepare`, `execute`, `transaction`, `schema`, `testing`; `testing.inspectNative` optionally tells how a stored value is kept, for the conformance kit). `prepare` is pure and synchronous: it translates a primitive and reports the Warnings that depend only on the input, so that the core can fail before writing. Both `prepare` and `execute` receive the Server's ECSON codec as `ctx.codec`. A `find` that sorts reads values with `getPath` (or sorts natively by the same rules) and reports from `execute` the `SORT_ARRAY_PATH` Warnings of `sortArrayPathWarnings` over every matched Resource (`SORTING_ARRAY_PATH`). An implicit Collection is created inside the transaction when the transaction object has `createCollection`; otherwise it is created before the writes and removed again with `dropEmptyCollection` when the `create` writes nothing. A provider whose Data source enforces a schema of its own implements `schema` (`ProviderSchemaHooks`: `ownSchema`, `acceptsDbType`, `inferDbType`, `convertValue`, optional `deriveSchema`) and the `applySchema` primitive, whose `prepare` is a dry run and whose `execute` changes the Data source's schema or fails with `SCHEMA_INCOMPATIBLE` changing nothing (D138). Capabilities declare what the provider can do exactly (operators, pagination, sorting, counts, transactions, ID kinds, native types, implicit and system Collections, `lateWarnings`); the core rejects anything outside them.
 
 ## Conformance
 
