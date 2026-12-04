@@ -881,10 +881,10 @@ describe("Relationships: expand (MCP_TOOLS, MCP_ARGS_FORMATS, MCP_COLLECTION_TOO
     assert.deepEqual(author.value, { collection: "users", id: "u1" });
   });
 
-  test("capabilities list relationships and expand is declared on get and list only", () => {
+  test("capabilities list relationships and expand is declared on get and list only", async () => {
     const { server } = withRelationships();
     const tools = createMcpTools(server, { collectionTools: ["posts"] });
-    const declaring = tools.listTools().filter((tool) => "expand" in (tool.inputSchema.properties as Record<string, unknown>)).map((tool) => tool.name);
+    const declaring = (await tools.listTools()).filter((tool) => "expand" in (tool.inputSchema.properties as Record<string, unknown>)).map((tool) => tool.name);
     assert.deepEqual(declaring, ["crud.get", "crud.list", "posts.get", "posts.list"]);
     assert.equal((tools.capabilities().extensions["dev.lingodata/crud"] as { specs: Record<string, string> }).specs.relationships, "0.1.0");
   });

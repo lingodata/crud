@@ -85,18 +85,34 @@ export function ownTraceparent(correlationId: string): string | undefined {
 }
 
 /**
+ * MCP_SCHEMA_META (D152): the `schema` annotation of a read of a Collection with a registered schema, `{ collection,
+ * version }` (`version` null when the schema has none stored, D144), as the value of the `_meta` key
+ * `dev.lingodata/crud.schema`; undefined for an annotation that is absent or not of that shape.
+ */
+function schemaLink(annotations: ResultMeta["annotations"]): { collection: string; version: unknown } | undefined {
+  const link = annotations !== undefined && Object.hasOwn(annotations, "schema") ? annotations.schema : undefined;
+  if (!isObject(link) || typeof link.collection !== "string") return undefined;
+  return { collection: link.collection, version: link.version ?? null };
+}
+
+/**
  * Result `_meta` (MCP_META_KEYS, MCP_ERROR_META): `specs`, the counts, `upserted` when the engine reports it, the
  * Warnings when there are any (the failing Warnings of STRICT_WARNINGS are never among them, MCP_STRICT_WARNINGS:
- * the engine keeps them in the error data), `nextCursor` when it is a string, and the request's `traceparent` when it
- * was valid (MCP_META_TRACEPARENT, D103).
+ * the engine keeps them in the error data), `nextCursor` when it is a string, the link to the schema of the read
+ * Collection (MCP_SCHEMA_META, D152) and the request's `traceparent` when it was valid (MCP_META_TRACEPARENT, D103).
  */
-export function resultMeta(meta: Pick<ResultMeta, "specs" | "warnings" | "matchedCount" | "modifiedCount" | "upserted" | "nextCursor">, traceparent: string | undefined): Record<string, unknown> {
+export function resultMeta(
+  meta: Pick<ResultMeta, "specs" | "warnings" | "matchedCount" | "modifiedCount" | "upserted" | "nextCursor" | "annotations">,
+  traceparent: string | undefined,
+): Record<string, unknown> {
   const out: Record<string, unknown> = { [metaKey("specs")]: { ...meta.specs } };
   if (typeof meta.matchedCount === "number") out[metaKey("matchedCount")] = meta.matchedCount;
   if (typeof meta.modifiedCount === "number") out[metaKey("modifiedCount")] = meta.modifiedCount;
   if (typeof meta.upserted === "boolean") out[metaKey("upserted")] = meta.upserted;
   if (meta.warnings.length > 0) out[metaKey("warnings")] = meta.warnings.map((warning) => ({ ...warning }));
   if (typeof meta.nextCursor === "string") out[metaKey("nextCursor")] = meta.nextCursor;
+  const link = schemaLink(meta.annotations);
+  if (link !== undefined) out[metaKey("schema")] = link;
   if (traceparent !== undefined) out.traceparent = traceparent;
   return out;
 }

@@ -7,6 +7,9 @@ import { EcsonError } from "@ecson/core";
 import type { JsonValue } from "@ecson/core";
 import { correlationIdOf, isObject, ownTraceparent, readRequestMeta, resultMeta } from "./meta.ts";
 
+/** The Collection of schemas (Schema `SCHEMA_COLLECTION`, MCP_SCHEMA_COLLECTION). */
+export const SCHEMA_COLLECTION = "@schema";
+
 /** JSON-RPC `Invalid params`: the code MCP uses for an unknown tool and a malformed request. */
 export const INVALID_PARAMS = -32602;
 
@@ -34,7 +37,7 @@ export interface CallToolResult {
 /** What a tool name stands for: the operation suffix (`get` ... `delete`, `listByView`), its Collection, its arguments. */
 export interface ToolTarget {
   readonly suffix: string;
-  /** The Collection of a Collection tool (MCP_COLLECTION_TOOLS); null for the generic `crud.*` tools. */
+  /** The Collection of a Collection tool (MCP_COLLECTION_TOOLS) or `@schema` for a `crud.schema.*` tool (MCP_SCHEMA_TOOLS); null for the generic `crud.*` tools. */
   readonly collection: string | null;
   /** Every argument the tool declares in its `inputSchema`, extension arguments included. */
   readonly declared: ReadonlySet<string>;
@@ -151,7 +154,10 @@ function toOperation(server: CrudServer, name: string, target: ToolTarget, args:
   // D135: with Relationships the tools that declare `expand` (get and list, and their Collection tools) take it as the
   // extension Parameter of that name; without it, it is ignored the same way (D103).
   const expand = target.declared.has("expand") && Object.hasOwn(server.description.specs, "relationships");
-  const arguments_ = [...base, ...(ifMatch ? ["ifMatch"] : []), ...(expand ? ["expand"] : [])];
+  // D152: with Schema the tools that declare `derive` (create and replace) take it as the extension Parameter of that name.
+  const schema = Object.hasOwn(server.description.specs, "schema");
+  const derive = target.declared.has("derive") && schema;
+  const arguments_ = [...base, ...(ifMatch ? ["ifMatch"] : []), ...(expand ? ["expand"] : []), ...(derive ? ["derive"] : [])];
   const known = target.collection === null ? ["collection", ...arguments_] : arguments_;
   const customParams = server.description.customParams;
   const custom: Record<string, unknown> = {};
@@ -164,7 +170,7 @@ function toOperation(server: CrudServer, name: string, target: ToolTarget, args:
       hasCustom = true;
     } else {
       // MCP_ARGS_CUSTOM (Base PARAM_CUSTOM_UNKNOWN). An extension argument the tool declares and the Server does not map
-      // (`expand` is mapped with Relationships, D135, `ifMatch` with Metadata, D126) has no Base Parameter in the core, so it is ignored the same way (D103).
+      // (`expand` is mapped with Relationships, D135, `ifMatch` with Metadata, D126, `derive` with Schema, D152) has no Base Parameter in the core, so it is ignored the same way (D103).
       const why = target.declared.has(key) ? `belongs to an extension this Server does not implement` : `is neither an argument of ${name} nor a Custom Parameter`;
       warnings.push({ code: "PARAM_IGNORED", message: `the argument ${key} ${why} and was ignored`, parameter: key });
     }
@@ -202,6 +208,13 @@ function toOperation(server: CrudServer, name: string, target: ToolTarget, args:
   }
   // MCP_ARGS_FORMATS: `expand` (Relationships REL_EXPAND) is a field list like `fields`; the engine checks its paths.
   if (has("expand")) params.expand = fieldList("expand", args.expand);
+  // MCP_SCHEMA_DERIVE (Schema SCHEMA_DERIVE): `derive` is a boolean, and only `@schema` can derive; the engine would say
+  // PARAM_IGNORED for another Collection, so MCP refuses it itself (D152).
+  if (has("derive")) {
+    if (typeof args.derive !== "boolean") throw invalid("the argument derive must be a boolean", "MCP_ARGS_FORMATS");
+    if (collection !== SCHEMA_COLLECTION) throw invalid(`the argument derive applies only to the ${SCHEMA_COLLECTION} Collection`, "MCP_SCHEMA_DERIVE");
+    params.derive = args.derive;
+  }
   if (hasCustom) params.custom = custom;
 
   if (target.suffix === "create") {
@@ -222,6 +235,10 @@ function toOperation(server: CrudServer, name: string, target: ToolTarget, args:
     if (has("patch")) request.patch = patchOf(server, args.patch, format);
   }
   if (has("newId")) request.newId = text("newId", args.newId);
+  // MCP_SCHEMA_CLONE (Schema SCHEMA_CLONE_ID): the schema of a Collection is identified by it, so a clone needs `newId`.
+  if (schema && target.suffix === "clone" && collection === SCHEMA_COLLECTION && request.newId === undefined) {
+    throw invalid(`${name} on ${SCHEMA_COLLECTION} needs the argument newId`, "MCP_SCHEMA_CLONE");
+  }
 
   if (Object.keys(params).length > 0) request.params = params;
   if (warnings.length > 0) request.warnings = warnings;
@@ -284,6 +301,8 @@ export function createCallTool(server: CrudServer, targets: ReadonlyMap<string, 
         throw new CrudError("UNSUPPORTED", "the listByView operation of the Views extension is not supported by this Server", { rule: "MCP_TOOLS" });
       }
       const request = toOperation(server, name, target, args ?? {}, warnings);
+      // MCP_ARGS_ECSON (D152): the Resources and patches were read as ECSON; the Schema extension reads it in `HookCtx.input`.
+      if (Object.hasOwn(server.description.specs, "schema")) operationMeta.input = "ecson";
       if (Object.keys(operationMeta).length > 0) request.meta = operationMeta;
       result = await server.execute(request);
       return toResult(server, result, traceparent);

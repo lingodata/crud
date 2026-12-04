@@ -9,22 +9,48 @@ import type { Implementation } from "./jsonrpc.ts";
 import type { McpTools } from "./tools.ts";
 
 /**
- * A low-level SDK `Server` whose capabilities are the tool layer's (`tools` and the `dev.lingodata/crud` extension,
- * MCP_EXTENSION_ID) and whose `tools/list` and `tools/call` handlers delegate to it. Usable with any SDK transport;
+ * A low-level SDK `Server` whose capabilities are the tool layer's (`tools`, `resources` with the Schema extension and
+ * the `dev.lingodata/crud` extension, MCP_EXTENSION_ID) and whose `tools/list`, `tools/call` and `resources/*` handlers delegate to it. Usable with any SDK transport;
  * over a 2025-era transport (stdio, `connect`) `crud.list` and other array results fail the SDK's 2025 result schema,
  * so serve it with `createMcpFetchHandler` (D107).
  */
 export function createSdkServer(tools: McpTools, info: Implementation): Server {
   const server = new Server({ name: info.name, version: info.version }, { capabilities: tools.capabilities() });
 
-  server.setRequestHandler("tools/list", (request) => {
+  server.setRequestHandler("tools/list", async (request) => {
     // A single page, as `handle` answers (D105): this Server never issues a cursor, so any cursor is invalid.
     if (request.params !== undefined && Object.hasOwn(request.params, "cursor")) {
       throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Invalid params: invalid cursor (the tool list has a single page)");
     }
     // The casts only bridge the SDK's JSON-value index signatures; the values are the tool layer's JSON as they are.
-    return { tools: tools.listTools() as SdkTool[] };
+    return { tools: (await tools.listTools()) as SdkTool[] };
   });
+
+  // MCP_SCHEMA_RESOURCES (D152): the three `resources/*` handlers, only for a Server that declares the capability.
+  if (tools.capabilities().resources !== undefined) {
+    const noCursor = (params: { cursor?: string } | undefined, what: string): void => {
+      if (params !== undefined && Object.hasOwn(params, "cursor")) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Invalid params: invalid cursor (the ${what} list has a single page)`);
+    };
+    // The tool layer's McpProtocolError (-32602 for a malformed URI, -32602 with `{ uri }` for a missing Collection) keeps its code and data.
+    const guarded = async <T>(run: () => Promise<T> | T): Promise<T> => {
+      try {
+        return await run();
+      } catch (error) {
+        if (error instanceof ProtocolError) throw error;
+        if (error instanceof McpProtocolError) throw new ProtocolError(error.code, error.message, error.data);
+        throw new ProtocolError(ProtocolErrorCode.InternalError, "Internal error");
+      }
+    };
+    server.setRequestHandler("resources/templates/list", (request) => {
+      noCursor(request.params, "resource template");
+      return { resourceTemplates: tools.listResourceTemplates() };
+    });
+    server.setRequestHandler("resources/list", (request) => {
+      noCursor(request.params, "resource");
+      return guarded(async () => ({ resources: await tools.listResources() }));
+    });
+    server.setRequestHandler("resources/read", (request) => guarded(async () => ({ ...(await tools.readResource(request.params.uri)) })));
+  }
 
   server.setRequestHandler("tools/call", async (request) => {
     const { name, arguments: args, _meta } = request.params;

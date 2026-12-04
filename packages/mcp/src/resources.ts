@@ -1,0 +1,136 @@
+// MCP resources of the Schema extension (MCP section 6.2, MCP_SCHEMA_RESOURCES, D152): the schema Resource of every
+// Collection, listed and read through `resources/templates/list`, `resources/list` and `resources/read`. The
+// engine's `list` and `get` on `@schema` are the source, so resources and tools describe the same schemas.
+import { isSlug } from "@crud-api/core";
+import type { CrudServer, OperationRequest, OperationResult } from "@crud-api/core";
+import { INVALID_PARAMS, McpProtocolError, SCHEMA_COLLECTION } from "./call.ts";
+
+/** JSON-RPC `Internal error`: an engine failure `resources/*` cannot map to a better code (D105, D104). */
+const INTERNAL_ERROR = -32603;
+
+/** The MIME type of the schema Resource (MCP_SCHEMA_RESOURCES). */
+const MIME_TYPE = "application/json";
+
+/** The URI of a schema Resource is this prefix and the Slug of its Collection (MCP_SCHEMA_RESOURCES, provisional scheme). */
+const URI_PREFIX = "lingodata-crud://schema/";
+
+/** An MCP resource template as `resources/templates/list` returns it (revision 2026-07-28). */
+export interface ResourceTemplate {
+  uriTemplate: string;
+  name: string;
+  title: string;
+  description: string;
+  mimeType: string;
+}
+
+/** An MCP resource as `resources/list` returns it. */
+export interface McpResource {
+  uri: string;
+  name: string;
+  title: string;
+  mimeType: string;
+}
+
+/** What `resources/read` returns: the text of the resource, with its URI and MIME type. */
+export interface ReadResourceResult {
+  contents: { uri: string; mimeType: string; text: string }[];
+}
+
+/** The three methods of the `resources` capability, over a Server that supports the Schema extension. */
+export interface ResourceLayer {
+  listTemplates(): ResourceTemplate[];
+  list(): Promise<McpResource[]>;
+  read(uri: unknown): Promise<ReadResourceResult>;
+}
+
+const uriOf = (collection: string): string => `${URI_PREFIX}${collection}`;
+
+const failure = (): McpProtocolError => new McpProtocolError(INTERNAL_ERROR, "Internal error");
+
+/** The Slug of the Collection a schema URI names, or null for a URI that is not `lingodata-crud://schema/{slug}`. */
+function collectionOf(uri: unknown): string | null {
+  if (typeof uri !== "string" || !uri.startsWith(URI_PREFIX)) return null;
+  const collection = uri.slice(URI_PREFIX.length);
+  return isSlug(collection) ? collection : null;
+}
+
+/**
+ * `list` on `@schema`, every page (D152: the Server never caches the enumeration, D150). Resolves the OK results,
+ * one per page, in order; rejects with the CrudError of a failed page. The loop stops when a page has no cursor or
+ * repeats one it already followed, so an engine that misreports a cursor cannot hold it.
+ */
+export async function listSchemaPages(server: CrudServer, params: NonNullable<OperationRequest["params"]> = {}): Promise<Extract<OperationResult, { ok: true }>[]> {
+  const pages: Extract<OperationResult, { ok: true }>[] = [];
+  const followed = new Set<string>();
+  let cursor: string | undefined;
+  for (;;) {
+    const result = await server.execute({ operation: "list", collection: SCHEMA_COLLECTION, params: cursor === undefined ? params : { ...params, cursor } });
+    if (!result.ok) throw result.error;
+    pages.push(result);
+    const next = result.meta.nextCursor;
+    if (typeof next !== "string" || followed.has(next)) return pages;
+    followed.add(next);
+    cursor = next;
+  }
+}
+
+/** Creates the `resources/*` methods over `server` (MCP_SCHEMA_RESOURCES). */
+export function createResources(server: CrudServer): ResourceLayer {
+  return {
+    listTemplates() {
+      return [
+        {
+          uriTemplate: `${URI_PREFIX}{collection}`,
+          name: "schema",
+          title: "Schema of a Collection",
+          description: "The schema Resource of a Collection (_id, validation, schema and _meta); `schema` is null when the Collection has no registered schema.",
+          mimeType: MIME_TYPE,
+        },
+      ];
+    },
+
+    async list() {
+      try {
+        const resources: McpResource[] = [];
+        for (const page of await listSchemaPages(server)) {
+          for (const resource of Array.isArray(page.resources) ? page.resources : []) {
+            if (typeof resource._id !== "string") continue;
+            resources.push({ uri: uriOf(resource._id), name: resource._id, title: `Schema of ${resource._id}`, mimeType: MIME_TYPE });
+          }
+        }
+        return resources;
+      } catch {
+        // D104, D105: an engine failure is never reported beyond a generic JSON-RPC error.
+        throw failure();
+      }
+    },
+
+    async read(uri) {
+      // An unknown or malformed URI is -32602 (MCP_SCHEMA_RESOURCES); the engine is not asked.
+      const collection = collectionOf(uri);
+      if (collection === null) throw new McpProtocolError(INVALID_PARAMS, `Invalid params: ${typeof uri === "string" ? uri : "the uri"} is not a schema resource (${URI_PREFIX}{collection})`);
+      let result: OperationResult;
+      try {
+        result = await server.execute({ operation: "get", collection: SCHEMA_COLLECTION, id: collection });
+      } catch {
+        throw failure();
+      }
+      if (!result.ok) {
+        const { error } = result;
+        // A Collection that does not exist is a resource that does not exist; the placeholder of a Collection without a
+        // schema is a Resource (SCHEMA_NULL) and reads fine. MCP `2026-07-28` (server/resources, "Error Handling") MUST
+        // answer -32602 with the URI in `data` (the -32002 of earlier revisions is only accepted by clients; D152 names
+        // -32002, which this revision no longer allows a Server to send).
+        if (error.code === "NOT_FOUND") throw new McpProtocolError(INVALID_PARAMS, "Resource not found", { uri });
+        if (error.code === "INVALID_INPUT") throw new McpProtocolError(INVALID_PARAMS, `Invalid params: ${String(uri)} is not a schema resource`);
+        throw new McpProtocolError(INTERNAL_ERROR, "Internal error", { code: error.code });
+      }
+      try {
+        // The schema Resource as plain JSON text (MCP_SCHEMA_RESOURCES, MIME application/json).
+        return { contents: [{ uri: uri as string, mimeType: MIME_TYPE, text: server.codec.stringifyPlain(result.resources) }] };
+      } catch {
+        throw failure();
+      }
+    },
+  };
+}

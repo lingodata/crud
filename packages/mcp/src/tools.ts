@@ -1,11 +1,15 @@
 // Tool definitions of the MCP Protocol adapter (MCP section 2, design 8.2): the tools a Server exposes and the
-// capability it advertises, with `callTool` (call.ts) and the JSON-RPC dispatcher `handle` (jsonrpc.ts). No SDK.
+// capability it advertises, with `callTool` (call.ts), the JSON-RPC dispatcher `handle` (jsonrpc.ts) and, with the
+// Schema extension, the MCP resources (resources.ts). No SDK.
 import { isSlug, negotiateSpecs } from "@crud-api/core";
 import type { CrudServer } from "@crud-api/core";
-import { createCallTool } from "./call.ts";
+import { createCallTool, INVALID_PARAMS, McpProtocolError, SCHEMA_COLLECTION } from "./call.ts";
 import type { CallToolResult, ToolTarget } from "./call.ts";
 import { createJsonRpcHandler } from "./jsonrpc.ts";
 import type { Implementation, JsonRpcResponse } from "./jsonrpc.ts";
+import { isObject } from "./meta.ts";
+import { createResources, listSchemaPages } from "./resources.ts";
+import type { McpResource, ReadResourceResult, ResourceTemplate } from "./resources.ts";
 
 /** MCP revision this adapter targets (MCP_VERSION). */
 export const MCP_VERSION = "2026-07-28";
@@ -30,6 +34,8 @@ export interface JsonSchema {
   enum?: string[];
   items?: JsonSchema;
   anyOf?: JsonSchema[];
+  /** Any other keyword: the compiled schema of a Collection tool's Resources is declared as it is (MCP_SCHEMA_INPUT). */
+  [keyword: string]: unknown;
 }
 
 export interface ToolAnnotations {
@@ -49,10 +55,26 @@ export interface Tool {
 }
 
 export interface McpTools {
-  /** What the Server advertises in `server/discover` (MCP_EXTENSION_ID): the highest version of each specification. */
-  capabilities(): { tools: Record<string, never>; extensions: { [MCP_EXTENSION_ID]: { specs: Record<string, string> } } };
-  /** The tools, in a fixed order; a fresh copy on every call. */
-  listTools(): Tool[];
+  /**
+   * What the Server advertises in `server/discover` (MCP_EXTENSION_ID): the highest version of each specification, and
+   * `resources` when it supports the Schema extension (MCP_SCHEMA_RESOURCES, D152).
+   */
+  capabilities(): { tools: Record<string, never>; resources?: Record<string, never>; extensions: { [MCP_EXTENSION_ID]: { specs: Record<string, string> } } };
+  /**
+   * The tools, in a fixed order; a fresh copy on every call. Asynchronous since the Schema extension (MCP_SCHEMA_INPUT,
+   * D152): the Collection tools of a Collection with a registered schema declare it, read from the engine on every call.
+   */
+  listTools(): Promise<Tool[]>;
+  /** The MCP resource templates (`resources/templates/list`): one with the Schema extension, none without it (MCP_SCHEMA_RESOURCES). */
+  listResourceTemplates(): ResourceTemplate[];
+  /** The MCP resources (`resources/list`): one schema Resource per Collection with the Schema extension. Rejects with `McpProtocolError`. */
+  listResources(): Promise<McpResource[]>;
+  /**
+   * The text of one resource (`resources/read`): the schema Resource of a Collection as plain JSON. Rejects with
+   * `McpProtocolError`: -32602 for an unknown or malformed URI and for a Collection that does not exist (the last one with
+   * `{ uri }` in `data`, as MCP `2026-07-28` requires).
+   */
+  readResource(uri: string): Promise<ReadResourceResult>;
   /**
    * Runs a tool (MCP sections 2 to 4). Failed operations, malformed arguments included, are tool results with
    * `isError: true`; it rejects with `McpProtocolError` only for an unknown tool or a malformed request
@@ -61,7 +83,8 @@ export interface McpTools {
   callTool(name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>): Promise<CallToolResult>;
   /**
    * One parsed JSON-RPC message of MCP `2026-07-28` (a `JsonRpcRequest` when well formed): `server/discover`,
-   * `tools/list` and `tools/call`; JSON-RPC errors only for the errors JSON-RPC and MCP define (MCP_ERROR_PROTOCOL).
+   * `tools/list` and `tools/call` (and the three `resources/*` methods with the Schema extension); JSON-RPC errors only
+   * for the errors JSON-RPC and MCP define (MCP_ERROR_PROTOCOL).
    * Resolves `null` for a notification, which gets no response; never rejects (D105).
    */
   handle(message: unknown): Promise<JsonRpcResponse | null>;
@@ -101,7 +124,11 @@ const IF_MATCH: JsonSchema = { type: "string", description: "Expected `_meta.has
 interface Features {
   expand: boolean;
   ifMatch: boolean;
+  /** MCP_SCHEMA_DERIVE: `crud.create` and `crud.replace` declare `derive` (D152). */
+  schema: boolean;
 }
+
+const DERIVE: JsonSchema = { type: "boolean", description: "Derive the schema from the data source instead of sending one (the Collection must be @schema)." };
 
 /** A tool definition; `scope` reads "a Collection" for the generic tools and `the "orders" Collection` for the others. */
 interface Blueprint {
@@ -152,7 +179,7 @@ function blueprints(features: Features, views: boolean): Blueprint[] {
       suffix: "create",
       title: "Create Resources",
       description: (scope) => `Creates one Resource or an array of Resources in ${scope}.`,
-      properties: () => ({ resources: resourceOrList("A Resource or an array of Resources, in ECSON."), fields: FIELDS() }),
+      properties: ({ schema }) => ({ resources: resourceOrList("A Resource or an array of Resources, in ECSON."), fields: FIELDS(), ...(schema ? { derive: { ...DERIVE } } : {}) }),
       required: ["resources"],
     },
     {
@@ -186,7 +213,7 @@ function blueprints(features: Features, views: boolean): Blueprint[] {
       suffix: "replace",
       title: "Replace Resources",
       description: (scope) => `Replaces the Resource with the given ID, or every Resource matching a Search Query, in ${scope}; send \`id\` or \`query\`, not both.`,
-      properties: ({ ifMatch }) => ({
+      properties: ({ ifMatch, schema }) => ({
         id: { ...ID },
         query: query(),
         resource: { type: "object", description: "The new Resource, in ECSON." },
@@ -194,6 +221,7 @@ function blueprints(features: Features, views: boolean): Blueprint[] {
         denyUpsert: { type: "boolean", description: "Fail instead of creating the Resource when the ID does not exist." },
         ...(ifMatch ? { ifMatch: { ...IF_MATCH } } : {}),
         fields: FIELDS(),
+        ...(schema ? { derive: { ...DERIVE } } : {}),
       }),
       required: ["resource"],
       annotations: { destructiveHint: true, idempotentHint: true },
@@ -215,8 +243,19 @@ function blueprints(features: Features, views: boolean): Blueprint[] {
   return list;
 }
 
-function build(blueprint: Blueprint, name: string, scope: string, collection: string | null, features: Features): Tool {
+/**
+ * MCP_SCHEMA_INPUT (D152): the compiled schema of a Collection is the `resource` argument of `replace` and, as the
+ * Resource or an array of them, `resources` of `create`. Every use is a copy, so tools share nothing. The Resource may
+ * be written in the plain JSON or the ECSON form, both of which the compiled schema accepts (ESType section 2).
+ */
+function declareResources(properties: Properties, compiled: JsonSchema): void {
+  if ("resource" in properties) properties.resource = structuredClone(compiled);
+  if ("resources" in properties) properties.resources = { anyOf: [structuredClone(compiled), { type: "array", items: structuredClone(compiled) }] };
+}
+
+function build(blueprint: Blueprint, name: string, scope: string, collection: string | null, features: Features, compiled?: JsonSchema): Tool {
   const properties = blueprint.properties(features);
+  if (compiled !== undefined) declareResources(properties, compiled);
   const tool: Tool = {
     name,
     title: collection === null ? blueprint.title : `${blueprint.title} of ${collection}`,
@@ -263,16 +302,40 @@ function checkServerInfo(info: unknown): Implementation | undefined {
 }
 
 /**
- * Creates the tool layer for a Server. Arguments that belong to an extension (`expand`, `ifMatch`, `view`,
- * `viewParams`, `crud.listByView`) are declared only when the Server supports that extension's specification:
+ * MCP_SCHEMA_INPUT (D152): the compiled schemas of the Collections `names` have, from `list` on `@schema` with
+ * `compiled: true` (`meta.annotations.compiled`, a schema per Collection with a registered one), read on every call:
+ * the Server never caches them (D150). A failure of the engine, or an annotation that is not a map of schema objects,
+ * gives no schema: `tools/list` must not fail because of the schemas, and the tools stay generic.
+ */
+async function compiledSchemas(server: CrudServer, names: readonly string[]): Promise<Map<string, JsonSchema>> {
+  const found = new Map<string, JsonSchema>();
+  try {
+    for (const page of await listSchemaPages(server, { compiled: true })) {
+      const compiled = page.meta.annotations !== undefined && Object.hasOwn(page.meta.annotations, "compiled") ? page.meta.annotations.compiled : undefined;
+      if (!isObject(compiled)) continue;
+      for (const name of names) {
+        if (Object.hasOwn(compiled, name) && isObject(compiled[name])) found.set(name, compiled[name] as JsonSchema);
+      }
+    }
+  } catch {
+    return new Map();
+  }
+  return found;
+}
+
+/**
+ * Creates the tool layer for a Server. Arguments that belong to an extension (`expand`, `ifMatch`, `derive`,
+ * `view`, `viewParams`, `crud.listByView`, `crud.schema.*`) are declared only when the Server supports that extension's specification:
  * a Base Server declares none (MCP_TOOLS, D102).
  *
- * `callTool` maps the Base only: declared extension arguments are ignored with PARAM_IGNORED and `crud.listByView`
- * fails with UNSUPPORTED (D103). `handle` is the JSON-RPC dispatcher over the same tools (jsonrpc.ts, D105).
+ * `callTool` maps the Base, Metadata (`ifMatch`), Relationships (`expand`) and Schema (`derive`, `crud.schema.*`, D152):
+ * other declared extension arguments are ignored with PARAM_IGNORED and `crud.listByView` fails with UNSUPPORTED (D103).
+ * `handle` is the JSON-RPC dispatcher over the same tools (jsonrpc.ts, D105).
  */
 export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}): McpTools {
   const specs = server.description.specs;
-  const features: Features = { expand: Object.hasOwn(specs, "relationships"), ifMatch: Object.hasOwn(specs, "metadata") };
+  const schema = Object.hasOwn(specs, "schema");
+  const features: Features = { expand: Object.hasOwn(specs, "relationships"), ifMatch: Object.hasOwn(specs, "metadata"), schema };
   const views = Object.hasOwn(specs, "views");
   const all = blueprints(features, views);
   const collections = checkCollectionTools(options.collectionTools ?? [], all.map((blueprint) => blueprint.suffix));
@@ -283,23 +346,40 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
     const declared = new Set(Object.keys(blueprint.properties(features)));
     targets.set(`crud.${blueprint.suffix}`, { suffix: blueprint.suffix, collection: null, declared: new Set(["collection", ...declared]) });
     for (const collection of collections) targets.set(`${collection}.${blueprint.suffix}`, { suffix: blueprint.suffix, collection, declared });
+    // MCP_SCHEMA_TOOLS: `crud.schema.*` are the tools of section 2 with the Collection fixed to `@schema` (not `listByView`).
+    if (schema && blueprint.suffix !== "listByView") targets.set(`crud.schema.${blueprint.suffix}`, { suffix: blueprint.suffix, collection: SCHEMA_COLLECTION, declared });
   }
 
   const callTool = createCallTool(server, targets);
+  const resources = schema ? createResources(server) : undefined;
   const tools = {
     capabilities() {
-      // The highest version of each specification the Server supports (MCP_SPEC_RANGES, META_CRUD_SPECS).
-      return { tools: {}, extensions: { [MCP_EXTENSION_ID]: { specs: negotiateSpecs(specs) } } };
+      // The highest version of each specification the Server supports (MCP_SPEC_RANGES, META_CRUD_SPECS); MCP resources
+      // are a capability of the Schema extension only (MCP_SCHEMA_RESOURCES, D152).
+      return { tools: {}, ...(schema ? { resources: {} } : {}), extensions: { [MCP_EXTENSION_ID]: { specs: negotiateSpecs(specs) } } };
     },
-    listTools() {
+    async listTools() {
       const all = blueprints(features, views);
       const tools = all.map((blueprint) => build(blueprint, `crud.${blueprint.suffix}`, "a Collection", null, features));
+      if (schema) {
+        for (const blueprint of all) {
+          if (blueprint.suffix !== "listByView") tools.push(build(blueprint, `crud.schema.${blueprint.suffix}`, `the ${SCHEMA_COLLECTION} Collection`, SCHEMA_COLLECTION, features));
+        }
+      }
+      const compiled = schema && collections.length > 0 ? await compiledSchemas(server, collections) : new Map<string, JsonSchema>();
       for (const collection of collections) {
-        for (const blueprint of all) tools.push(build(blueprint, `${collection}.${blueprint.suffix}`, `the ${collection} Collection`, collection, features));
+        for (const blueprint of all) tools.push(build(blueprint, `${collection}.${blueprint.suffix}`, `the ${collection} Collection`, collection, features, compiled.get(collection)));
       }
       return tools;
     },
+    listResourceTemplates: () => resources?.listTemplates() ?? [],
+    listResources: async () => (resources === undefined ? [] : await resources.list()),
+    async readResource(uri: string) {
+      // Without the Schema extension the Server exposes no resource: every URI is unknown (-32602).
+      if (resources === undefined) throw new McpProtocolError(INVALID_PARAMS, "Invalid params: this Server exposes no resources");
+      return resources.read(uri);
+    },
     callTool,
   } satisfies Omit<McpTools, "handle">;
-  return { ...tools, handle: createJsonRpcHandler(tools, serverInfo) };
+  return { ...tools, handle: createJsonRpcHandler({ ...tools, ...(resources === undefined ? {} : { resources }) }, serverInfo) };
 }

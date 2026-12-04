@@ -1,9 +1,11 @@
 // JSON-RPC dispatcher of the MCP Protocol adapter (MCP revision `2026-07-28`, design 8.2): `server/discover`,
-// `tools/list` and `tools/call` over the tool layer, without the SDK. JSON-RPC errors are only the errors MCP and
+// `tools/list` and `tools/call` over the tool layer, and with the Schema extension `resources/templates/list`,
+// `resources/list` and `resources/read` (MCP_SCHEMA_RESOURCES, D152), without the SDK. JSON-RPC errors are only the errors MCP and
 // JSON-RPC define (MCP_ERROR_PROTOCOL); failed operations stay tool results (call.ts). D105.
 import { INVALID_PARAMS, McpProtocolError } from "./call.ts";
 import type { CallToolResult } from "./call.ts";
 import { isObject } from "./meta.ts";
+import type { ResourceLayer } from "./resources.ts";
 
 /** JSON-RPC `Invalid Request`: the message is not a valid request object. */
 export const INVALID_REQUEST = -32600;
@@ -46,8 +48,10 @@ export interface JsonRpcResponse {
 /** What the dispatcher needs from the tool layer. */
 export interface ToolLayer {
   capabilities(): unknown;
-  listTools(): unknown[];
+  listTools(): Promise<unknown[]>;
   callTool(name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>): Promise<CallToolResult>;
+  /** The `resources/*` methods, present only on a Server that supports the Schema extension (MCP_SCHEMA_RESOURCES, D152). */
+  resources?: ResourceLayer;
 }
 
 class JsonRpcError extends Error {
@@ -84,6 +88,7 @@ function checkRequestMeta(params: Record<string, unknown> | undefined): Record<s
 }
 
 const METHODS = new Set(["server/discover", "tools/list", "tools/call"]);
+const RESOURCE_METHODS = new Set(["resources/templates/list", "resources/list", "resources/read"]);
 
 /**
  * Creates `handle`: one JSON-RPC message in, its response out (`null` for a notification, which gets none). It never
@@ -102,6 +107,12 @@ export function createJsonRpcHandler(tools: ToolLayer, serverInfo?: Implementati
     return { resultType: "complete", ...rest, ...(meta === undefined ? {} : { _meta: meta }) };
   };
 
+  /** The layer of the `resources/*` methods; `handle` has already answered -32601 when there is none. */
+  const resourceLayer = (): ResourceLayer => {
+    if (tools.resources === undefined) throw new JsonRpcError(METHOD_NOT_FOUND, "Method not found");
+    return tools.resources;
+  };
+
   async function dispatch(method: string, params: Record<string, unknown> | undefined): Promise<Record<string, unknown>> {
     const meta = checkRequestMeta(params);
     const body = params as Record<string, unknown>;
@@ -112,7 +123,17 @@ export function createJsonRpcHandler(tools: ToolLayer, serverInfo?: Implementati
       case "tools/list":
         // A single page: this Server never issues a cursor, so any cursor is invalid (MCP pagination, -32602).
         if (Object.hasOwn(body, "cursor")) throw new JsonRpcError(INVALID_PARAMS, "Invalid params: invalid cursor (the tool list has a single page)");
-        return complete({ tools: tools.listTools(), ttlMs: 0, cacheScope: "private" });
+        return complete({ tools: await tools.listTools(), ttlMs: 0, cacheScope: "private" });
+      case "resources/templates/list":
+        if (Object.hasOwn(body, "cursor")) throw new JsonRpcError(INVALID_PARAMS, "Invalid params: invalid cursor (the resource template list has a single page)");
+        return complete({ resourceTemplates: resourceLayer().listTemplates(), ttlMs: 0, cacheScope: "private" });
+      case "resources/list":
+        // All the schema resources in one page, as the tools (D152): any cursor is invalid.
+        if (Object.hasOwn(body, "cursor")) throw new JsonRpcError(INVALID_PARAMS, "Invalid params: invalid cursor (the resource list has a single page)");
+        return complete({ resources: await resourceLayer().list(), ttlMs: 0, cacheScope: "private" });
+      case "resources/read":
+        // MCP_SCHEMA_RESOURCES: a missing, malformed or unknown `uri` and a missing Collection are -32602, the last with `{ uri }` in `data` (McpProtocolError).
+        return complete({ ...(await resourceLayer().read(own(body, "uri"))) });
       default: {
         const name = own(body, "name");
         if (typeof name !== "string") throw new JsonRpcError(INVALID_PARAMS, "Invalid params: tools/call needs the tool name as a string");
@@ -137,7 +158,7 @@ export function createJsonRpcHandler(tools: ToolLayer, serverInfo?: Implementati
     // A notification is never answered (JSON-RPC 2.0 section 4.1); none of the methods served here is one.
     if (!hasId) return null;
     try {
-      if (!METHODS.has(method)) {
+      if (!METHODS.has(method) && !(tools.resources !== undefined && RESOURCE_METHODS.has(method))) {
         if (method === "initialize") {
           // MCP 2026-07-28 basic/versioning: a modern-only Server SHOULD name its versions in the error to `initialize`.
           throw new JsonRpcError(METHOD_NOT_FOUND, `Method not found: initialize (this Server speaks MCP ${SUPPORTED_VERSIONS.join(", ")} without a handshake; use server/discover)`, { supported: [...SUPPORTED_VERSIONS] });

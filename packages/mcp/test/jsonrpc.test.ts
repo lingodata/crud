@@ -66,7 +66,7 @@ describe("server/discover", () => {
     assert.ok(!("serverInfo" in result));
   });
 
-  test("a serverInfo that is not { name, version } strings throws at creation", () => {
+  test("a serverInfo that is not { name, version } strings throws at creation", async () => {
     const { server } = setup();
     for (const serverInfo of [null, "x", { name: "a" }, { name: "a", version: 1 }]) {
       assert.throws(() => createMcpTools(server, { serverInfo } as unknown as McpToolsOptions), /serverInfo/);
@@ -78,7 +78,7 @@ describe("tools/list", () => {
   test("every tool, with cache hints", async () => {
     const { mcp } = setup({ collectionTools: ["orders"] });
     const result = await resultOf(mcp.handle(request("tools/list")));
-    assert.deepEqual(result, { resultType: "complete", tools: mcp.listTools(), ttlMs: 0, cacheScope: "private" });
+    assert.deepEqual(result, { resultType: "complete", tools: (await mcp.listTools()), ttlMs: 0, cacheScope: "private" });
   });
 
   test("serverInfo in _meta when configured", async () => {
@@ -153,7 +153,7 @@ describe("tools/call", () => {
     const thrower = (error: unknown) =>
       createJsonRpcHandler({
         capabilities: () => ({ tools: {}, extensions: { "dev.lingodata/crud": { specs: {} } } }),
-        listTools: () => [],
+        listTools: async () => [],
         callTool: (): Promise<CallToolResult> => Promise.reject(error),
       });
     const call = request("tools/call", { name: "crud.get", arguments: {} });

@@ -36,22 +36,22 @@ describe("package surface", () => {
 });
 
 describe("listTools (MCP_TOOLS)", () => {
-  test("a Base Server exposes the seven generic tools, in a fixed order", () => {
-    const tools = createMcpTools(serverWith()).listTools();
+  test("a Base Server exposes the seven generic tools, in a fixed order", async () => {
+    const tools = await createMcpTools(serverWith()).listTools();
     assert.deepEqual(tools.map((tool) => tool.name), BASE_TOOLS);
   });
 
-  test("the list is deterministic and fresh on every call", () => {
+  test("the list is deterministic and fresh on every call", async () => {
     const mcp = createMcpTools(serverWith());
-    const first = mcp.listTools();
-    assert.deepEqual(mcp.listTools(), first);
+    const first = await mcp.listTools();
+    assert.deepEqual(await mcp.listTools(), first);
     (first[0] as Tool).description = "changed";
-    assert.notEqual(mcp.listTools()[0]?.description, "changed");
+    assert.notEqual((await mcp.listTools())[0]?.description, "changed");
   });
 
-  test("no two calls share an object or array, at any depth", () => {
+  test("no two calls share an object or array, at any depth", async () => {
     const mcp = createMcpTools(serverWith([extension("relationships"), extension("metadata"), extension("views")]), { collectionTools: ["orders"] });
-    const pristine = JSON.stringify(mcp.listTools());
+    const pristine = JSON.stringify(await mcp.listTools());
     // Mutates every object and array of one result; a later result must not see any of it.
     const vandalize = (value: unknown): void => {
       if (Array.isArray(value)) {
@@ -62,12 +62,12 @@ describe("listTools (MCP_TOOLS)", () => {
         (value as Record<string, unknown>).mutated = true;
       }
     };
-    vandalize(mcp.listTools());
-    assert.equal(JSON.stringify(mcp.listTools()), pristine);
+    vandalize(await mcp.listTools());
+    assert.equal(JSON.stringify(await mcp.listTools()), pristine);
   });
 
-  test("every tool has a title, a one-line description and a JSON Schema object", () => {
-    for (const tool of createMcpTools(serverWith()).listTools()) {
+  test("every tool has a title, a one-line description and a JSON Schema object", async () => {
+    for (const tool of await createMcpTools(serverWith()).listTools()) {
       assert.ok(tool.title.length > 0, tool.name);
       assert.ok(tool.description.length > 0, tool.name);
       assert.ok(!tool.description.includes("\n"), `${tool.name} description is one line`);
@@ -77,8 +77,8 @@ describe("listTools (MCP_TOOLS)", () => {
     }
   });
 
-  test("arguments follow the MCP_TOOLS table, without extension arguments", () => {
-    const tools = byName(createMcpTools(serverWith()).listTools());
+  test("arguments follow the MCP_TOOLS table, without extension arguments", async () => {
+    const tools = byName(await createMcpTools(serverWith()).listTools());
     assert.deepEqual(argumentsOf(tools["crud.get"] as Tool), ["collection", "fields", "id"]);
     assert.deepEqual(argumentsOf(tools["crud.list"] as Tool), ["collection", "cursor", "fields", "limit", "offset", "page", "query", "sort"]);
     assert.deepEqual(argumentsOf(tools["crud.create"] as Tool), ["collection", "fields", "resources"]);
@@ -88,8 +88,8 @@ describe("listTools (MCP_TOOLS)", () => {
     assert.deepEqual(argumentsOf(tools["crud.delete"] as Tool), ["collection", "expectMatch", "id", "query"]);
   });
 
-  test("required arguments (id or query is left to the Server, MCP_TOOLS)", () => {
-    const tools = byName(createMcpTools(serverWith()).listTools());
+  test("required arguments (id or query is left to the Server, MCP_TOOLS)", async () => {
+    const tools = byName(await createMcpTools(serverWith()).listTools());
     const required = (name: string) => [...(tools[name] as Tool).inputSchema.required].sort();
     assert.deepEqual(required("crud.get"), ["collection", "id"]);
     assert.deepEqual(required("crud.list"), ["collection"]);
@@ -100,22 +100,22 @@ describe("listTools (MCP_TOOLS)", () => {
     assert.deepEqual(required("crud.delete"), ["collection"]);
   });
 
-  test("no extension argument and no extension tool on a Base Server", () => {
-    const tools = createMcpTools(serverWith()).listTools();
+  test("no extension argument and no extension tool on a Base Server", async () => {
+    const tools = await createMcpTools(serverWith()).listTools();
     for (const tool of tools) for (const name of ["expand", "viewParams", "ifMatch", "view"]) assert.ok(!(name in tool.inputSchema.properties), `${tool.name}.${name}`);
     assert.ok(!tools.some((tool) => tool.name === "crud.listByView" || tool.name.startsWith("crud.views.") || tool.name.startsWith("crud.schema.")));
   });
 
-  test("the schema never forbids more arguments (MCP_ARGS_CUSTOM)", () => {
-    for (const tool of createMcpTools(serverWith([extension("relationships"), extension("metadata"), extension("views")]), { collectionTools: ["orders"] }).listTools()) {
+  test("the schema never forbids more arguments (MCP_ARGS_CUSTOM)", async () => {
+    for (const tool of await createMcpTools(serverWith([extension("relationships"), extension("metadata"), extension("views")]), { collectionTools: ["orders"] }).listTools()) {
       assert.ok(!("additionalProperties" in tool.inputSchema), `${tool.name} sets additionalProperties`);
       assert.ok(!JSON.stringify(tool.inputSchema).includes('"additionalProperties":false'), tool.name);
       assert.ok(!JSON.stringify(tool.inputSchema).includes('"unevaluatedProperties"'), `${tool.name} sets unevaluatedProperties`);
     }
   });
 
-  test("argument schemas follow MCP_ARGS_FORMATS", () => {
-    const tools = byName(createMcpTools(serverWith()).listTools());
+  test("argument schemas follow MCP_ARGS_FORMATS", async () => {
+    const tools = byName(await createMcpTools(serverWith()).listTools());
     const list = (tools["crud.list"] as Tool).inputSchema.properties;
     assert.deepEqual(list["query"]?.anyOf, [{ type: "object" }, { type: "string" }]);
     assert.deepEqual(list["fields"]?.anyOf, [{ type: "string" }, { type: "array", items: { type: "string" } }]);
@@ -132,20 +132,22 @@ describe("listTools (MCP_TOOLS)", () => {
     assert.deepEqual(create["resources"]?.anyOf, [{ type: "object" }, { type: "array", items: { type: "object" } }]);
   });
 
-  test("the schemas are plain JSON (round trip through JSON.stringify)", () => {
-    const tools = createMcpTools(serverWith()).listTools();
+  test("the schemas are plain JSON (round trip through JSON.stringify)", async () => {
+    const tools = await createMcpTools(serverWith()).listTools();
     assert.deepEqual(JSON.parse(JSON.stringify(tools)), tools);
   });
 });
 
 describe("listTools: annotations (MCP_TOOL_ANNOTATIONS)", () => {
-  const tools = byName(createMcpTools(serverWith([extension("views")])).listTools());
+  const listed = async (): Promise<Record<string, Tool>> => byName(await createMcpTools(serverWith([extension("views")])).listTools());
 
-  test("reads are read only", () => {
+  test("reads are read only", async () => {
+    const tools = await listed();
     for (const name of ["crud.get", "crud.list", "crud.listByView"]) assert.equal((tools[name] as Tool).annotations?.readOnlyHint, true, name);
   });
 
-  test("replace and delete are destructive and idempotent", () => {
+  test("replace and delete are destructive and idempotent", async () => {
+    const tools = await listed();
     for (const name of ["crud.replace", "crud.delete"]) {
       assert.equal((tools[name] as Tool).annotations?.destructiveHint, true, name);
       assert.equal((tools[name] as Tool).annotations?.idempotentHint, true, name);
@@ -153,7 +155,8 @@ describe("listTools: annotations (MCP_TOOL_ANNOTATIONS)", () => {
     }
   });
 
-  test("no other tool claims a hint the specification does not list", () => {
+  test("no other tool claims a hint the specification does not list", async () => {
+    const tools = await listed();
     for (const name of ["crud.create", "crud.clone", "crud.patch"]) {
       const annotations = (tools[name] as Tool).annotations ?? {};
       assert.notEqual(annotations.readOnlyHint, true, name);
@@ -168,23 +171,23 @@ describe("listTools: annotations (MCP_TOOL_ANNOTATIONS)", () => {
 });
 
 describe("listTools: extension arguments (appear only with the extension)", () => {
-  test("Relationships adds expand to get and list", () => {
-    const tools = byName(createMcpTools(serverWith([extension("relationships")])).listTools());
+  test("Relationships adds expand to get and list", async () => {
+    const tools = byName(await createMcpTools(serverWith([extension("relationships")])).listTools());
     assert.deepEqual((tools["crud.get"] as Tool).inputSchema.properties["expand"]?.anyOf, [{ type: "string" }, { type: "array", items: { type: "string" } }]);
     assert.ok("expand" in (tools["crud.list"] as Tool).inputSchema.properties);
     assert.ok(!("expand" in (tools["crud.create"] as Tool).inputSchema.properties));
     assert.ok(!("ifMatch" in (tools["crud.patch"] as Tool).inputSchema.properties));
   });
 
-  test("Metadata adds ifMatch to patch, replace and delete", () => {
-    const tools = byName(createMcpTools(serverWith([extension("metadata")])).listTools());
+  test("Metadata adds ifMatch to patch, replace and delete", async () => {
+    const tools = byName(await createMcpTools(serverWith([extension("metadata")])).listTools());
     for (const name of ["crud.patch", "crud.replace", "crud.delete"]) assert.equal((tools[name] as Tool).inputSchema.properties["ifMatch"]?.type, "string", name);
     for (const name of ["crud.get", "crud.list", "crud.create", "crud.clone"]) assert.ok(!("ifMatch" in (tools[name] as Tool).inputSchema.properties), name);
     assert.ok(!("expand" in (tools["crud.get"] as Tool).inputSchema.properties));
   });
 
-  test("Views adds crud.listByView with view and viewParams, after crud.list", () => {
-    const tools = createMcpTools(serverWith([extension("views")])).listTools();
+  test("Views adds crud.listByView with view and viewParams, after crud.list", async () => {
+    const tools = await createMcpTools(serverWith([extension("views")])).listTools();
     assert.deepEqual(tools.map((tool) => tool.name), ["crud.get", "crud.list", "crud.listByView", "crud.create", "crud.clone", "crud.patch", "crud.replace", "crud.delete"]);
     const view = byName(tools)["crud.listByView"] as Tool;
     assert.deepEqual(argumentsOf(view), ["collection", "cursor", "fields", "limit", "offset", "page", "query", "sort", "view", "viewParams"]);
@@ -192,15 +195,15 @@ describe("listTools: extension arguments (appear only with the extension)", () =
     assert.equal(view.inputSchema.properties["viewParams"]?.type, "object");
   });
 
-  test("an extension that adds no tool argument changes nothing", () => {
-    const base = createMcpTools(serverWith()).listTools();
-    assert.deepEqual(createMcpTools(serverWith([extension("async")])).listTools(), base);
+  test("an extension that adds no tool argument changes nothing", async () => {
+    const base = await createMcpTools(serverWith()).listTools();
+    assert.deepEqual((await createMcpTools(serverWith([extension("async")])).listTools()), base);
   });
 });
 
 describe("listTools: Collection tools (MCP_COLLECTION_TOOLS)", () => {
-  test("collectionTools adds one tool per operation, without the collection argument", () => {
-    const tools = createMcpTools(serverWith(), { collectionTools: ["orders"] }).listTools();
+  test("collectionTools adds one tool per operation, without the collection argument", async () => {
+    const tools = await createMcpTools(serverWith(), { collectionTools: ["orders"] }).listTools();
     const names = tools.map((tool) => tool.name);
     assert.deepEqual(names, [...BASE_TOOLS, ...BASE_TOOLS.map((name) => name.replace("crud.", "orders."))]);
     const generic = byName(tools);
@@ -215,17 +218,17 @@ describe("listTools: Collection tools (MCP_COLLECTION_TOOLS)", () => {
     }
   });
 
-  test("several Collections keep the given order; duplicates count once", () => {
-    const names = createMcpTools(serverWith(), { collectionTools: ["orders", "users", "orders"] }).listTools().map((tool) => tool.name);
+  test("several Collections keep the given order; duplicates count once", async () => {
+    const names = (await createMcpTools(serverWith(), { collectionTools: ["orders", "users", "orders"] }).listTools()).map((tool) => tool.name);
     assert.equal(names.length, 21);
     assert.deepEqual(names.slice(7, 9), ["orders.get", "orders.list"]);
     assert.deepEqual(names.slice(14, 16), ["users.get", "users.list"]);
   });
 
-  test("Collection tools follow the extensions of the Server", () => {
-    const names = createMcpTools(serverWith([extension("views"), extension("metadata")]), { collectionTools: ["orders"] }).listTools().map((tool) => tool.name);
+  test("Collection tools follow the extensions of the Server", async () => {
+    const names = (await createMcpTools(serverWith([extension("views"), extension("metadata")]), { collectionTools: ["orders"] }).listTools()).map((tool) => tool.name);
     assert.ok(names.includes("orders.listByView"));
-    const tools = byName(createMcpTools(serverWith([extension("metadata")]), { collectionTools: ["orders"] }).listTools());
+    const tools = byName(await createMcpTools(serverWith([extension("metadata")]), { collectionTools: ["orders"] }).listTools());
     assert.ok("ifMatch" in (tools["orders.patch"] as Tool).inputSchema.properties);
     assert.ok(!("collection" in (tools["orders.patch"] as Tool).inputSchema.properties));
   });
@@ -234,13 +237,13 @@ describe("listTools: Collection tools (MCP_COLLECTION_TOOLS)", () => {
     for (const bad of ["", "a b", "orders/@views", "@schema", "a.b"]) assert.throws(() => createMcpTools(serverWith(), { collectionTools: [bad] }), /collectionTools/, bad);
   });
 
-  test("a Collection whose tool names exceed the MCP limit of 128 characters: configuration error", () => {
+  test("a Collection whose tool names exceed the MCP limit of 128 characters: configuration error", async () => {
     // `.replace`, `.create` and `.delete` are the longest suffixes (7 characters) of a Base Server.
-    assert.equal(createMcpTools(serverWith(), { collectionTools: ["a".repeat(120)] }).listTools().length, 14);
+    assert.equal((await createMcpTools(serverWith(), { collectionTools: ["a".repeat(120)] }).listTools()).length, 14);
     assert.throws(() => createMcpTools(serverWith(), { collectionTools: ["a".repeat(121)] }), /collectionTools.*128/);
     // With Views, `.listByView` (10 characters) is the longest.
     assert.throws(() => createMcpTools(serverWith([extension("views")]), { collectionTools: ["a".repeat(118)] }), /collectionTools.*128/);
-    assert.equal(createMcpTools(serverWith([extension("views")]), { collectionTools: ["a".repeat(117)] }).listTools().length, 16);
+    assert.equal((await createMcpTools(serverWith([extension("views")]), { collectionTools: ["a".repeat(117)] }).listTools()).length, 16);
   });
 
   test("a Collection called crud would shadow the generic tools: configuration error", () => {
