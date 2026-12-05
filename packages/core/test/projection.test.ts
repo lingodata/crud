@@ -2,7 +2,7 @@ import { assert, harness } from "../../../test-support/harness.ts";
 
 const { describe, test } = harness(import.meta.url);
 import { parseFieldList } from "../src/field-list.ts";
-import { applyProjection, keyPaths, normalizeProjection, samePath } from "../src/projection.ts";
+import { applyProjection, intersectProjections, keyPaths, normalizeProjection, samePath } from "../src/projection.ts";
 import type { KeySpec, Projection, Resource } from "../src/types.ts";
 
 const ID: KeySpec = { kind: "id" };
@@ -184,5 +184,52 @@ describe("keyPaths and samePath (ID_COMP_KEY_FIELDS)", () => {
     assert.equal(samePath(["a", "b"], ["a", "b"]), true);
     assert.equal(samePath(["a.b"], ["a", "b"]), false);
     assert.equal(samePath(["a"], ["a", "b"]), false);
+  });
+});
+
+describe("intersectProjections (D155, VIEW_COMBO_FIELDS)", () => {
+  const p = (fields: string): Projection => normalizeProjection(parseFieldList(fields), ID);
+  // Plain objects, arrays of objects and scalars, scalars where a path expects an object, and missing Fields.
+  const resources: Resource[] = [
+    user(),
+    { _id: "u2", name: "Bia", address: { street: "Rua B", city: "RJ", geo: { lat: 1, lng: 2 } }, tags: [] },
+    { _id: "u3", address: "unknown", items: [{ sku: "a", qty: 1, meta: { color: "red", size: 2 } }, 7, [1], { sku: "b" }] },
+    { _id: "u4", items: { sku: "c", qty: 3 }, password: null },
+    { _id: "u5" },
+  ];
+  const pairs: [string, Projection | null, Projection | null][] = [
+    ["include / include", p("name,address"), p("name,password")],
+    ["include / include, nested prefix kept longer", p("address,name"), p("address.city,tags")],
+    ["include / include, longer path on the first side", p("address.geo.lat,items.sku"), p("address,items")],
+    ["include / include, divergent siblings keep the emptied container", p("address.city,items.meta.color"), p("address.zip,items.meta.size,items.qty")],
+    ["include / exclude", p("address,name,password"), p("-address.zip,-password")],
+    ["exclude / include", p("-address.street,-tags"), p("address,items.sku")],
+    ["exclude / exclude", p("-password"), p("-address.zip,-tags")],
+    ["the Resource ID omitted on one side", p("name,-_id"), p("name,address")],
+    ["null / include", null, p("items.qty,name")],
+    ["exclude / null", p("-items.meta,-name"), null],
+  ];
+  for (const [name, a, b] of pairs) {
+    test(`${name}: equals the sequential application`, () => {
+      const both = intersectProjections(a, b);
+      for (const resource of resources) {
+        const sequential = [a, b].reduce<Resource>((r, projection) => (projection === null ? r : applyProjection(r, projection)), resource);
+        assert.deepEqual(both === null ? resource : applyProjection(resource, both), sequential, JSON.stringify(resource));
+      }
+    });
+  }
+
+  test("null is the identity", () => {
+    assert.equal(intersectProjections(null, null), null);
+    assert.deepEqual(intersectProjections(p("name"), null), p("name"));
+    assert.deepEqual(intersectProjections(null, p("-tags")), p("-tags"));
+  });
+
+  test("include lists intersected by prefix (the longer path kept), exclude lists united", () => {
+    assert.deepEqual(intersectProjections(p("_id,total,name"), p("name,status")), { include: [["_id"], ["name"]], exclude: [] });
+    assert.deepEqual(intersectProjections(p("address,-address.zip"), p("address.city,-tags")), {
+      include: [["address", "city"], ["_id"]],
+      exclude: [["address", "zip"], ["tags"]],
+    });
   });
 });

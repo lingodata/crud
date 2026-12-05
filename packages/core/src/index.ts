@@ -17,6 +17,7 @@ export type {
   ProviderCapabilities,
   ProviderSchemaHooks,
   ProviderTx,
+  RenderedQuery,
   TestHarness,
 } from "./provider.ts";
 export { assertOperators, mapUnQueryError, parseSearchQuery, UNQUERY_JSON, UNQUERY_SQL } from "./query.ts";
@@ -29,7 +30,8 @@ export { assertValidId, createUuidV7, formatCompositeId, idKindOf, idOf, isIdStr
 export type { IdOptions } from "./ids.ts";
 export { formatFieldList, formatFieldPath, parseFieldList } from "./field-list.ts";
 export type { FieldListItem, FieldListOptions } from "./field-list.ts";
-export { applyProjection, keyPaths, normalizeProjection, samePath } from "./projection.ts";
+export { applyProjection, intersectProjections, keyPaths, normalizeProjection, samePath } from "./projection.ts";
+export { jsonTree } from "./json-tree.ts";
 export { compareResources, compareSortValues, crossesArray, getPath, sortArrayPathWarning, sortArrayPathWarnings, sortKeys } from "./sorting.ts";
 export type { SortOptions } from "./sorting.ts";
 export { assertWritableDepth, DEPTH_LIMIT, exceedsDepth, RESOURCE_MAX_DEPTH } from "./depth.ts";
@@ -45,9 +47,12 @@ export type {
   BeforeWriteInput,
   Extension,
   ExtensionEnv,
+  ExtensionListOperation,
   ExtensionParameter,
   ExtensionParams,
   HookCtx,
+  ListOperationInput,
+  ListPlan,
   OwnedValues,
   OwnedValuesInput,
   PreconditionInput,

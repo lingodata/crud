@@ -121,3 +121,52 @@ export function applyProjection(resource: Resource, projection: Projection): Res
   if (projection.exclude.length === 0) return selected === resource ? (copy(resource) as Resource) : selected;
   return remove(selected, trieOf(projection.exclude));
 }
+
+// The include paths of the intersection of two include tries (D155), appended to `include`. A path selected whole on
+// one side keeps what the other side selects under it (the longer path); where both select parts of the same
+// container and no part is common, a witness path keeps the container as `select` leaves it (an empty object, or
+// empty objects in an array): it is included and excluded at once, so the sequential application is matched.
+function intersectInto(a: Trie, b: Trie, prefix: Path, include: Path[], witnesses: Path[]): void {
+  for (const [name, x] of a) {
+    const y = b.get(name);
+    if (y === undefined) continue;
+    const path = [...prefix, name];
+    if (x === true && y === true) include.push(path);
+    else if (x === true) leaves(y as Trie, path, include);
+    else if (y === true) leaves(x, path, include);
+    else {
+      const before = include.length;
+      intersectInto(x, y, path, include, witnesses);
+      if (include.length === before) {
+        const witness = [...path, x.keys().next().value as string];
+        include.push(witness);
+        witnesses.push(witness);
+      }
+    }
+  }
+}
+
+function leaves(trie: Trie, prefix: Path, out: Path[]): void {
+  for (const [name, node] of trie) {
+    if (node === true) out.push([...prefix, name]);
+    else leaves(node, [...prefix, name], out);
+  }
+}
+
+/**
+ * The Projection that applies two normalized Projections in sequence (D155, VIEW_COMBO_FIELDS: the Client's narrows
+ * the View's): for every Resource, `applyProjection(r, intersectProjections(a, b))` deep-equals
+ * `applyProjection(applyProjection(r, a), b)`. Include lists are intersected by path prefix, the longer path kept;
+ * exclude lists are united (selection and removal commute); null is the identity.
+ */
+export function intersectProjections(a: Projection | null, b: Projection | null): Projection | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  const exclude: Path[] = [];
+  for (const path of [...a.exclude, ...b.exclude]) if (!has(exclude, path)) exclude.push(path);
+  if (a.include === null || b.include === null) return { include: a.include ?? b.include, exclude };
+  const include: Path[] = [];
+  const witnesses: Path[] = [];
+  intersectInto(trieOf(a.include), trieOf(b.include), [], include, witnesses);
+  return { include, exclude: [...exclude, ...witnesses] };
+}

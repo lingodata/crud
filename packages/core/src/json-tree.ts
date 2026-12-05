@@ -1,6 +1,7 @@
-// D141: the `schema` of a Schema Resource is stored as a JSON tree, not as an ECSON tree.
-import { isPlainObject } from "@crud-api/core";
+// D141: the `schema` of a Schema Resource is stored as a JSON tree, not as an ECSON tree. In the core since D155, so
+// that Views reads its `params` and `schema` the same way.
 import { UnknownTag, type Codec } from "@ecson/core";
+import { isPlainObject } from "./patch.ts";
 
 /**
  * D141: normalizes a `schema` value to a JSON tree without escaping. A JSON Schema has keys that start with `$`

@@ -1,18 +1,19 @@
 // What every operation shares: the state of the server, the context of one operation and the I/O helpers that
 // compose provider primitives (design 6.7) under the write policy (design 6.8).
 import type { Codec } from "@ecson/core";
-import type { Filter, Limits } from "@unquery/core";
+import type { Filter, Limits, ParseOptions } from "@unquery/core";
 import { assertWritableDepth } from "../depth.ts";
 import { downgrade } from "../downgrade.ts";
 import { CrudError } from "../errors.ts";
-import type { ExtensionRegistry, HookCtx, OwnedValues } from "../extensions.ts";
+import type { ExtensionRegistry, HookCtx, ListPlan, OwnedValues } from "../extensions.ts";
+import type { FieldListItem } from "../field-list.ts";
 import { assertValidId, idOf, isSlug } from "../ids.ts";
 import { applyJsonPatch, applyMergePatch } from "../patch.ts";
 import type { OperationRequest } from "../operation.ts";
 import type { CollectionInfo, Ctx, ExecCtx, Prepared, PrepareCtx, PrimitiveRequest, PrimitiveResult, Provider, ProviderCapabilities } from "../provider.ts";
 import { sortKeys } from "../sorting.ts";
 import { canonicalId } from "../subject.ts";
-import type { OperationName, Page, Projection, Representation, Resource, ResourceId, SortKey } from "../types.ts";
+import type { OperationName, Page, Projection, Representation, Resource, ResourceId, SortKey, SortPath } from "../types.ts";
 import { strictPolicy, type CodeRegistry, type StrictPreference, type Warning, type WarningSink } from "../warnings.ts";
 import type { Atomicity, WriteMode } from "../write-policy.ts";
 
@@ -50,6 +51,8 @@ export interface ParsedParams {
   readonly projection: Projection | null;
   /** Sort keys of `list` (SORTING_DEFAULT always applied). */
   readonly sort: readonly SortKey[];
+  /** The Client's Sorting Parameter as parsed, empty when none: a list operation's plan sorts before it (D155). */
+  readonly sortItems: readonly FieldListItem<SortPath>[];
   /** The page of `list`. */
   readonly page: Page | null;
   readonly expectMatch: number | undefined;
@@ -103,6 +106,8 @@ export interface OpContext {
   hooks?: HookState;
   /** The Field values the enabled extensions read themselves, OR-ed, or null (D138). */
   owned?: OwnedValues | null;
+  /** The plan of an extension list operation, from step 7 (D155); `list` combines it with the Client's. */
+  plan?: ListPlan;
 }
 
 /** The state the hook contexts of one operation share (D137). */
@@ -221,6 +226,12 @@ export function keepReserved(ctx: OpContext, resource: Resource | undefined): vo
   for (const field of ctx.server.extensions.handledFields) if (Object.hasOwn(resource, field)) reserved[field] = resource[field];
   if (Object.keys(reserved).length > 0) ctx.counters.reserved = reserved;
 }
+
+/** The options of `parseSearchQuery`: the Server's limits and its codec for ECSON values (design 6.4, D75). */
+export const searchQueryOptions = (ctx: OpContext): ParseOptions => {
+  const limits = ctx.server.limits.query;
+  return { ...(limits !== undefined ? { limits } : {}), ecson: ctx.server.codec };
+};
 
 /** The codec option of the ID and sorting functions (D75). */
 export const withCodec = (ctx: OpContext): { readonly codec: Codec } => ({ codec: ctx.server.codec });

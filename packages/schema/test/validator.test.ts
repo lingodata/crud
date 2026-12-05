@@ -1,7 +1,7 @@
 import { compile as estypeCompile, DIALECT_URI } from "@estype/core";
 import { createCodec, UnknownTag } from "@ecson/core";
 import { assert, harness } from "../../../test-support/harness.ts";
-import { jsonTree } from "../src/json-tree.ts";
+import { jsonTree } from "@crud-api/core";
 import {
   ajvValidator,
   conformance,

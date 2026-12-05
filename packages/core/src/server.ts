@@ -147,9 +147,11 @@ export function createCrudServer(options: CrudServerOptions): CrudServer {
     codec,
     clock,
   };
-  // D138: each extension sees the resolved providers once; a throwing `attach` stops the Server.
+  // D138: each extension sees the resolved providers once; a throwing `attach` stops the Server. D155: and the other
+  // enabled extensions by name.
   const names = Object.freeze(extensions.names);
-  for (const extension of extensions.list) extension.attach?.({ provider, system, codec, clock, extensions: names });
+  const extension = (name: string): Extension | undefined => extensions.list.find((e) => e.name === name);
+  for (const enabled of extensions.list) enabled.attach?.({ provider, system, codec, clock, extensions: names, extension });
   const description: ServerDescription = Object.freeze({
     specs: Object.freeze(Object.fromEntries(Object.entries(specs).map(([name, versions]) => [name, Object.freeze([...versions])]))),
     extensions: names,

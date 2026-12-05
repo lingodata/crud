@@ -14,7 +14,20 @@ import { sortKeys } from "./sorting.ts";
 import { assertClientId, assertNoStrayId, assertResource, assertSubjectId, canonicalId, checkFieldNames, dropReservedFields } from "./subject.ts";
 import { ID_KEY, OPERATIONS, type OperationName, type Projection, type Representation, type Resource, type ResourceId } from "./types.ts";
 import { LENIENT, WarningSink, type StrictPreference, type Warning } from "./warnings.ts";
-import { assertStrict, hookCtx, keepReserved, toCrudError, warnOf, type Counters, type OpContext, type ParsedParams, type ParsedQuery, type PatchInput, type ServerState } from "./operations/context.ts";
+import {
+  assertStrict,
+  hookCtx,
+  keepReserved,
+  searchQueryOptions,
+  toCrudError,
+  warnOf,
+  type Counters,
+  type OpContext,
+  type ParsedParams,
+  type ParsedQuery,
+  type PatchInput,
+  type ServerState,
+} from "./operations/context.ts";
 import { get, list } from "./operations/read.ts";
 import { clone, create } from "./operations/create.ts";
 import { deleteById, patchById, replaceById } from "./operations/by-id.ts";
@@ -34,6 +47,10 @@ export interface OperationRequest {
   patch?: { type: "json-patch"; ops: unknown } | { type: "merge-patch"; doc: unknown };
   /** Resource ID of the copy made by `clone`, "as the Protocol defines" (SUB_CLONE). */
   newId?: ResourceId;
+  /** Name of the View of `listByView` (SUB_VIEW); read by the extension that declares the operation (D155). */
+  view?: string;
+  /** Values of the View parameters of `listByView`, as the Protocol read them (SUB_SEARCH_QUERY_COMBO, D155). */
+  viewParams?: Readonly<Record<string, unknown>>;
   /**
    * Search Query of `list` and the ByQuery operations; absent or null means none (SUB_EMPTY). Text in a negotiated
    * format, optionally combined with `and` with conditions the Protocol read elsewhere (HTTP_QUERY_METHOD: the query
@@ -132,7 +149,8 @@ function isModel(query: NonNullable<OperationRequest["query"]>): query is { filt
 /**
  * Parameters each operation recognizes (step 6): Projection (PARAM_PROJECTION, PARAM_PROJECTION_WRITE), Sorting
  * and Pagination for `list` (PARAM_SORTING, PARAM_PAGINATION), Expect Match (PARAM_EXPECT_MATCH), Deny Upsert
- * (PARAM_DENY_UPSERT). The Base defines no Projection for deletes, so `fields` is ignored there (D59).
+ * (PARAM_DENY_UPSERT). The Base defines no Projection for deletes, so `fields` is ignored there (D59). `listByView`, of
+ * the `list` verb, recognizes those of `list` (D155).
  */
 const RECOGNIZED: Readonly<Record<OperationName, readonly string[]>> = {
   get: ["fields"],
@@ -145,6 +163,7 @@ const RECOGNIZED: Readonly<Record<OperationName, readonly string[]>> = {
   replaceByQuery: ["fields", "expectMatch"],
   deleteById: [],
   deleteByQuery: ["expectMatch"],
+  listByView: ["fields", "sort", "page", "offset", "cursor", "limit"],
 };
 
 const ignored = (parameter: string): Warning => ({ code: "PARAM_IGNORED", message: `the Parameter ${parameter} is not recognized and was ignored`, parameter });
@@ -152,7 +171,7 @@ const ignored = (parameter: string): Warning => ({ code: "PARAM_IGNORED", messag
 /** Step 6: Parameters (PARAM_CUSTOM_UNKNOWN, field lists, sorting, pagination). */
 function parseParams(
   server: ServerState,
-  ctx: { operation: OperationName; collection: string; key: OpContext["info"]["key"]; caps: OpContext["caps"]; warn: (w: Warning) => void },
+  ctx: { operation: OperationName; collection: string; key: OpContext["info"]["key"]; caps: OpContext["caps"]; warn: (w: Warning) => void; listVerb: boolean },
   params: OperationRequest["params"],
 ): ParsedParams {
   const input = params ?? {};
@@ -175,8 +194,9 @@ function parseParams(
   if (has("fields")) projection = normalizeProjection(parseFieldList(input.fields as string | string[], { target: "fields" }), ctx.key);
 
   let sort = sortKeys(null, ctx.key);
+  let sortItems: ParsedParams["sortItems"] = [];
   let page: ParsedParams["page"] = null;
-  if (ctx.operation === "list") {
+  if (ctx.listVerb) {
     // FIELD_LIST_NO_INDEX: the Sorting Parameter is the field list that may have indexes (SORTING_ARRAY_PATH).
     const items = has("sort") ? parseFieldList(input.sort as string | string[], { target: "sort", indexes: true }) : null;
     // SORTING_NULLS (design 6.5): a provider that cannot order null and missing lowest cannot sort at all.
@@ -184,6 +204,7 @@ function parseParams(
       throw new CrudError("UNSUPPORTED", "this Collection cannot be sorted by Fields", { rule: "SORTING_NULLS" });
     }
     sort = sortKeys(items, ctx.key); // SORTING_DEFAULT
+    sortItems = items ?? [];
     const p = ctx.caps.pagination;
     const maxes = [server.limits.maxLimit, p.maxLimit].filter((n): n is number => n !== undefined);
     const maxLimit = maxes.length > 0 ? Math.min(...maxes) : undefined;
@@ -215,7 +236,7 @@ function parseParams(
     parameter.check?.(value);
     extension[parameter.name] = value;
   }
-  return { projection, sort, page, expectMatch, denyUpsert, extension };
+  return { projection, sort, sortItems, page, expectMatch, denyUpsert, extension };
 }
 
 /** SUB_JSON_PATCH, SUB_MERGE_PATCH: the patch is well formed, checked before anything is read. */
@@ -355,9 +376,7 @@ function parseQuery(ctx: OpContext, format: string | undefined): ParsedQuery | n
     }
     return null; // SUB_EMPTY
   }
-  const limits = ctx.server.limits.query;
-  // design 6.4: ECSON values of the Search Query are read with the Server's codec (D75)
-  const options = { ...(limits !== undefined ? { limits } : {}), ecson: ctx.server.codec };
+  const options = searchQueryOptions(ctx); // design 6.4: ECSON values are read with the Server's codec (D75)
   let filter: Filter;
   if (isModel(query)) {
     filter = parseSearchQuery({ filter: query.filter }, options); // D26: limits still apply to a built model
@@ -423,7 +442,10 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     meta.representation = negotiateRepresentation(request.meta?.accept, server.representations);
     let provider: Provider = server.provider;
     let caps = provider.capabilities();
-    const takesQuery = operation === "list" || BY_QUERY.has(operation);
+    // D155: an operation an enabled extension adds (`listByView`) is of the `list` verb.
+    const extra = server.extensions.isListOperation(operation);
+    const listVerb = operation === "list" || extra;
+    const takesQuery = listVerb || BY_QUERY.has(operation);
     const query = request.query;
     // A built model has no format to negotiate (D87).
     const text = takesQuery && query !== undefined && query !== null && !isModel(query) ? query : undefined;
@@ -437,6 +459,10 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     // 4. Collection (COLLECTION_SLUG, COLLECTION_NOT_FOUND, COLLECTION_CREATE_IMPLICIT).
     const slug = request.collection;
     let reserved = false;
+    if (extra && (typeof slug !== "string" || !isSlug(slug) || server.extensions.claimant(slug) !== undefined)) {
+      // D155, S79: an operation an extension adds runs on a data Collection, never on a reserved or claimed name.
+      throw new CrudError("NOT_FOUND", `Collection ${String(slug)} not found`, { rule: "VIEW_COLLECTION", target: "collection" });
+    }
     if (typeof slug !== "string" || !isSlug(slug)) {
       const claimant = typeof slug === "string" ? server.extensions.claimant(slug) : undefined;
       if (claimant === undefined) throw new CrudError("NOT_FOUND", `Collection ${String(slug)} not found`, { rule: "COLLECTION_SLUG", target: "collection" });
@@ -462,11 +488,11 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
         throw new CrudError("NOT_FOUND", `Collection ${slug} not found`, { rule: "COLLECTION_NOT_FOUND", target: "collection" });
       }
     }
-    // 5. Operation.
-    if (!OPERATIONS.includes(operation)) throw new CrudError("UNSUPPORTED", `the operation ${String(operation)} is not supported`);
+    // 5. Operation: a Base operation, or one an enabled extension declares (D155).
+    if (!extra && !OPERATIONS.includes(operation)) throw new CrudError("UNSUPPORTED", `the operation ${String(operation)} is not supported`);
     // 6. Parameters.
     const warn = (w: Warning): void => sink.warn(w);
-    const params = parseParams(server, { operation, collection: slug, key: info.key, caps, warn }, request.params);
+    const params = parseParams(server, { operation, collection: slug, key: info.key, caps, warn, listVerb }, request.params);
     const ctx: OpContext = {
       server,
       request,
@@ -484,8 +510,9 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     };
     // D138: the Field values the extensions read themselves, between steps 6 and 7.
     if (OWNING_WRITES.has(operation)) ctx.owned = await server.extensions.ownedValues({ operation, collection: slug }, hookCtx(ctx));
-    // 7. Subject.
+    // 7. Subject; for an extension list operation, its plan (D155).
     const subject = checkSubject(ctx);
+    if (extra) ctx.plan = await server.extensions.resolveList({ operation, collection: slug, info, request, params: request.params ?? {}, caps }, hookCtx(ctx));
     // 8. Search Query.
     ctx.query = takesQuery ? parseQuery(ctx, format) : null;
     // 9 to 11 and the execution: each composition runs the hooks, the write policy, `prepare` and the strict policy.
@@ -507,7 +534,7 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
         resources = subject.id !== undefined ? await replaceById(ctx, subject.id, subject.resource) : await replaceByQuery(ctx, subject.resource);
         break;
       default:
-        resources = operation === "list" ? await list(ctx) : await deleteByQuery(ctx);
+        resources = listVerb ? await list(ctx) : await deleteByQuery(ctx);
     }
     // META_PROTOCOL_MIRROR (D116): the stored Resource of a single-Resource write, before Projection and `return=minimal`.
     if (SINGLE_WRITES.has(operation) || (operation === "create" && !Array.isArray(request.resources))) keepReserved(ctx, (resources as Resource[])[0]);

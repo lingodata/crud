@@ -1,8 +1,11 @@
 // Extensions plugged into the engine (design section 7): the interface and the registry built at server construction.
 import type { Codec } from "@ecson/core";
+import type { Filter } from "@unquery/core";
+import type { FieldListItem } from "./field-list.ts";
 import { isSlug } from "./ids.ts";
-import type { Provider } from "./provider.ts";
-import type { OperationName, Projection, Representation, Resource, ResourceId } from "./types.ts";
+import type { OperationRequest } from "./operation.ts";
+import type { CollectionInfo, Provider, ProviderCapabilities, RenderedQuery } from "./provider.ts";
+import { OPERATIONS, type OperationName, type Projection, type Representation, type Resource, type ResourceId, type SortPath } from "./types.ts";
 import { CodeRegistry, type Warning } from "./warnings.ts";
 
 /**
@@ -57,6 +60,8 @@ export interface ExtensionEnv {
   readonly clock: () => number;
   /** The names of the enabled extensions, in order. */
   readonly extensions: readonly string[];
+  /** The enabled extension instance with that name, undefined when none (Views reads Schema's validator; D155). */
+  extension(name: string): Extension | undefined;
 }
 
 /**
@@ -85,9 +90,48 @@ export interface ExtensionParameter {
 export type ExtensionParams = Readonly<Record<string, unknown>>;
 
 /**
+ * An operation of the `list` verb an extension adds (design 7, "extra operations"; D155), such as `listByView`: the
+ * core runs steps 1 to 6 of design 6.3 as for `list` on a data Collection, `resolve` is step 7 (the Subject), and the
+ * `list` composition then runs with the plan combined with the Client's Search Query and Parameters.
+ */
+export interface ExtensionListOperation {
+  /** Never a Base operation, nor declared by two extensions: construction fails (D155). */
+  readonly name: OperationName;
+  /** Reads the Subject (`request.view`, `request.viewParams`) into a plan; throws a CrudError to fail the operation. */
+  resolve(input: ListOperationInput, ctx: HookCtx): Promise<ListPlan>;
+}
+
+/** What `ExtensionListOperation.resolve` receives (D155). */
+export interface ListOperationInput {
+  readonly operation: OperationName;
+  /** A data Collection: a Slug no extension claims, which exists (VIEW_COLLECTION, S79). */
+  readonly collection: string;
+  readonly info: CollectionInfo;
+  readonly request: OperationRequest;
+  /** The extension's own Parameters the request sent. */
+  readonly params: ExtensionParams;
+  /** The data provider's capabilities, such as `queryFormats` and `nativeCombination`. */
+  readonly caps: ProviderCapabilities;
+}
+
+/**
+ * What a list operation runs (D155), combined by the core with the Client's Search Query, Sorting and Projection:
+ * `filter` and-ed before the Client's (VIEW_COMBO_QUERY), or `native`, a rendered query in a format the provider
+ * declared (`find` with `view`); `sort` before the Client's keys (VIEW_COMBO_SORT); `projection` intersected with the
+ * Client's (VIEW_COMBO_FIELDS).
+ */
+export interface ListPlan {
+  readonly filter: Filter | null;
+  readonly native?: { readonly format: string; readonly query: RenderedQuery };
+  readonly sort: readonly FieldListItem<SortPath>[];
+  readonly projection: Projection | null;
+}
+
+/**
  * An extension of the Base Specification (design 7): a factory result passed to `createCrudServer`. Phase 2 offers
  * `beforeWrite` and `afterRead`, phase 7 (Metadata) Parameters and `precondition` (D116), phase 9 (Schema) reserved
- * providers, `attach` and owned values (D138); later phases add extra operations and the execution mode.
+ * providers, `attach` and owned values (D138), phase 10 (Views) extra list operations (D155); later phases add the
+ * execution mode.
  */
 export interface Extension {
   /** Unique name, such as `metadata`. */
@@ -127,6 +171,8 @@ export interface Extension {
   readonly warningCodes?: readonly string[];
   /** Parameters of the extension (D116). */
   readonly parameters?: readonly ExtensionParameter[];
+  /** Operations of the `list` verb the extension adds, such as `listByView` (D155). */
+  readonly operations?: readonly ExtensionListOperation[];
   /**
    * Called on each Resource about to be written, with its previous state (null on create, clone, upsert and a write
    * over a placeholder, D138), the extension's Parameters and, for `clone`, the source Resource as stored.
@@ -226,6 +272,7 @@ export class ExtensionRegistry {
   readonly codes: CodeRegistry;
   /** Reserved Fields handled by an enabled extension: they are kept (FIELDS_RESERVED_UNSUPPORTED does not apply). */
   readonly handledFields: ReadonlySet<string>;
+  readonly #operations = new Map<string, { readonly extension: Extension; readonly operation: ExtensionListOperation }>();
 
   constructor(extensions: readonly Extension[], codes: CodeRegistry = new CodeRegistry()) {
     const names = new Set<string>();
@@ -240,6 +287,13 @@ export class ExtensionRegistry {
         const owner = parameters.get(parameter.name);
         if (owner !== undefined) throw new Error(`extensions ${owner} and ${extension.name} both define the Parameter ${parameter.name}`);
         parameters.set(parameter.name, extension.name);
+      }
+      // D155: an extra operation never replaces a Base operation, and one name has one owner.
+      for (const operation of extension.operations ?? []) {
+        if (OPERATIONS.includes(operation.name)) throw new Error(`extension ${extension.name} declares the Base operation ${operation.name}`);
+        const owner = this.#operations.get(operation.name);
+        if (owner !== undefined) throw new Error(`extensions ${owner.extension.name} and ${extension.name} both declare the operation ${operation.name}`);
+        this.#operations.set(operation.name, { extension, operation });
       }
       for (const later of extension.before ?? []) {
         const at = extensions.findIndex((e) => e.name === later);
@@ -266,9 +320,30 @@ export class ExtensionRegistry {
     return this.list.find((e) => (e.reservedCollections ?? []).some((pattern) => matchesReserved(pattern, collection)));
   }
 
-  /** The Parameters of the enabled extensions that `operation` recognizes (D116) on `collection` (`appliesTo`, D138). */
+  /** Whether an enabled extension declares `operation` as an operation of the `list` verb (D155). */
+  isListOperation(operation: OperationName): boolean {
+    return this.#operations.has(operation);
+  }
+
+  /**
+   * The Parameters of the enabled extensions that `operation` recognizes (D116) on `collection` (`appliesTo`, D138); an
+   * extension list operation also recognizes those of `list` (S81, D155).
+   */
   parametersFor(operation: OperationName, collection: string): ExtensionParameter[] {
-    return this.list.flatMap((e) => (e.parameters ?? []).filter((p) => p.operations.includes(operation) && (p.appliesTo === undefined || p.appliesTo(collection))));
+    const asList = this.#operations.has(operation);
+    const listed = (p: ExtensionParameter) => p.operations.includes(operation) || (asList && p.operations.includes("list"));
+    return this.list.flatMap((e) => (e.parameters ?? []).filter((p) => listed(p) && (p.appliesTo === undefined || p.appliesTo(collection))));
+  }
+
+  /** Step 7 of an extension list operation: its owner's `resolve`, with the owner's own Parameters (D155). */
+  async resolveList(
+    input: Omit<ListOperationInput, "params"> & { readonly params?: Readonly<Record<string, unknown>> },
+    ctx: HookCtx,
+  ): Promise<ListPlan> {
+    const entry = this.#operations.get(input.operation);
+    if (entry === undefined) throw new Error(`no extension declares the operation ${input.operation}`);
+    const { params = {}, ...rest } = input;
+    return entry.operation.resolve({ ...rest, params: paramsOf(entry.extension, params) }, ctx);
   }
 
   /** The `ownedValues` predicates of every extension, OR-ed; null when none owns anything (D138). */

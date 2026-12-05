@@ -1,9 +1,8 @@
 // Writes on `@schema`: the checks of a schema Resource (D141), of the written schema (D142), derivation (D146), the
 // Collection it describes (D145) and the Data sources with their own schema (D148).
-import { CrudError, isPlainObject, isSlug, type BeforeWriteInput, type HookCtx, type OperationName, type OwnedValues, type PreconditionInput, type Resource } from "@crud-api/core";
+import { CrudError, isPlainObject, isSlug, jsonTree, type BeforeWriteInput, type HookCtx, type OperationName, type OwnedValues, type PreconditionInput, type Resource } from "@crud-api/core";
 import { children, compile, EstypeError } from "@estype/core";
 import { SCHEMA_COLLECTION, type SchemaEnv } from "./collection.ts";
-import { jsonTree } from "./json-tree.ts";
 import type { SchemaValidator } from "./validator.ts";
 import { SUPPORTED_DIALECTS } from "./vocabulary.ts";
 

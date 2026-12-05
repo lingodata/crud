@@ -25,7 +25,10 @@ export type IdKind = "uuid-hex" | "uuid-base64url" | "slug" | "string";
 /** Resource Representations of the Output (REPR_ECSON, REPR_PLAIN_JSON). */
 export type Representation = "ecson" | "json";
 
-/** The Base operations (section 2.4); `listByView` belongs to the Views extension. */
+/**
+ * The Base operations (section 2.4), and `listByView`, an operation of the `list` verb the Views extension declares
+ * (`Extension.operations`, D155); `OPERATIONS` lists only the Base ones.
+ */
 export type OperationName =
   | "get"
   | "list"
@@ -36,7 +39,8 @@ export type OperationName =
   | "replaceById"
   | "replaceByQuery"
   | "deleteById"
-  | "deleteByQuery";
+  | "deleteByQuery"
+  | "listByView";
 
 export const OPERATIONS: readonly OperationName[] = Object.freeze([
   "get",

@@ -1,11 +1,10 @@
 // D147: validation and conversion of the Resources written to a data Collection with a registered schema
 // (SCHEMA_VALIDATE_WRITES, SCHEMA_ESTYPE_VALIDATE, SCHEMA_VALUE_CONVERSION, SCHEMA_VALUE_NO_ESTYPE, SCHEMA_STRICT,
 // SCHEMA_LENIENT, SCHEMA_REF_COLLECTION, SCHEMA_VIOLATION_DETAILS; S64 to S67).
-import { checkFieldNames, CrudError, isPlainObject, isSlug, type BeforeWriteInput, type HookCtx, type OwnedValues, type Resource } from "@crud-api/core";
+import { checkFieldNames, CrudError, isPlainObject, isSlug, jsonTree, type BeforeWriteInput, type HookCtx, type OwnedValues, type Resource } from "@crud-api/core";
 import { compile, toPointer, type Path, type Schema } from "@estype/core";
 import { SCHEMA_COLLECTION, type SchemaEnv } from "./collection.ts";
 import { createCollectingConverter, type CollectingConverter } from "./convert.ts";
-import { jsonTree } from "./json-tree.ts";
 import { ownedValues, patternTest, type PatternTest } from "./owned.ts";
 import { registeredSchema } from "./reads.ts";
 import type { OutputUnit, SchemaValidator } from "./validator.ts";

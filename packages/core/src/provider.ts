@@ -14,6 +14,12 @@ export interface ProviderCapabilities {
   readonly operators: ReadonlySet<Operator>;
   /** Native Search Query formats, as media types (SEARCH_QUERY_FORMATS); usually empty. */
   readonly queryFormats: readonly string[];
+  /**
+   * What the provider applies to the items a native view query returns (`find` with `view`, D155): the Client's filter
+   * (VIEW_COMBO_QUERY) and sort keys (VIEW_COMBO_SORT). Absent: neither, and the core fails such a combination with
+   * UNSUPPORTED (VIEW_COMBO_UNSUPPORTED, VIEW_SORT_FIELDS).
+   */
+  readonly nativeCombination?: { readonly filter: boolean; readonly sort: boolean };
   readonly pagination: { readonly offset: boolean; readonly cursor: boolean; readonly maxLimit?: number; readonly defaultLimit?: number };
   /** `nullsLowest` must be true to sort at all (SORTING_NULLS). */
   readonly sort: { readonly fields: boolean; readonly nullsLowest: boolean };
@@ -76,6 +82,15 @@ export interface ExecCtx extends Ctx {
   readonly codec?: Codec;
 }
 
+/**
+ * A native query rendered from a template (D155): text whose value segments the provider binds as parameters of the
+ * Data source, never inserted as raw text (VIEW_TEMPLATE_ENCODING), or a JSON value whose exact interpolation tags were
+ * replaced by host values with their types (VIEW_TEMPLATE_OBJECT, S74).
+ */
+export type RenderedQuery =
+  | { readonly kind: "text"; readonly segments: readonly (string | { readonly value: unknown })[] }
+  | { readonly kind: "json"; readonly value: unknown };
+
 export type PrimitiveRequest =
   | {
       readonly kind: "find";
@@ -84,6 +99,13 @@ export type PrimitiveRequest =
       readonly filter: Filter | null;
       /** A Search Query in a native format the provider declared (SEARCH_QUERY_FORMATS); `filter` is then null. */
       readonly native?: { readonly format: string; readonly text: string };
+      /**
+       * A rendered native view query in a format the provider declared (D155): the provider runs it, then applies
+       * `filter`, `sort`, `projection` and `page` to the items it returns (VIEW_COMBO_QUERY, HAVING-like for aggregated
+       * rows). `filter` is then the Client's, null unless `nativeCombination.filter`; `sort` is empty (the native
+       * order) unless `nativeCombination.sort`.
+       */
+      readonly view?: { readonly format: string; readonly query: RenderedQuery };
       /**
        * The sort keys, whose paths may have indexes. SORTING_ARRAY_PATH (D112): `getPath` and `compareResources`
        * read them as the rule says; the provider reports `SORT_ARRAY_PATH` in `execute` for each key path that crosses
