@@ -157,7 +157,10 @@ describe("aggregated Views (VIEW_AGGREGATED) and combination (VIEW_COMBO_*)", ()
     const s = await withViews({ ...PAID, sort: "month" });
     // Paid: o1 (jan, 10), o2 (jan, 20), o4 (feb, 15); by month, then -total among equal months.
     assert.deepEqual(ids(await byView(s, "paid", { params: { sort: "-total" } })), ["o4", "o2", "o1"]);
-    assert.deepEqual(ids(await byView(s, "paid", { query: { format: UNQUERY_JSON, text: '{"year": 2026}' }, params: { sort: "-total" } })), ["o2", "o1"]);
+    assert.deepEqual(ids(await byView(s, "paid", { query: { format: UNQUERY_JSON, text: '{"month": "jan"}' }, params: { sort: "-total" } })), ["o2", "o1"]);
+    // S85: `year` is not among the View's fields, so the Client may neither filter nor sort by it.
+    failed(await byView(s, "paid", { query: { format: UNQUERY_JSON, text: '{"year": 2026}' } }), "UNSUPPORTED", "VIEW_COMBO_UNSUPPORTED");
+    failed(await byView(s, "paid", { params: { sort: "year" } }), "UNSUPPORTED", "VIEW_COMBO_UNSUPPORTED");
     const narrowed = many(await byView(s, "paid", { params: { fields: "total,year", sort: "-total", limit: 1, offset: 1 } }));
     assert.deepEqual(narrowed.resources, [{ _id: "o2", total: 20 }]);
     assert.equal(narrowed.meta.matchedCount, 3);

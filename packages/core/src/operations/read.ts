@@ -61,12 +61,54 @@ interface Shape {
 const comboUnsupported = (what: string): CrudError =>
   new CrudError("UNSUPPORTED", `${what} cannot be combined with this View`, { rule: "VIEW_COMBO_UNSUPPORTED" });
 
+/** Field names of a path, indexes dropped: a Projection selects through arrays (PROJECTION_ARRAY_PATH). */
+const namesOf = (path: readonly (string | number)[]): string[] => path.filter((segment): segment is string => typeof segment === "string");
+
+const isPrefix = (prefix: readonly string[], path: readonly string[]): boolean => prefix.length <= path.length && prefix.every((segment, i) => segment === path[i]);
+
+/**
+ * S85: whether the items of a View keep the value at `path` whole. An include list must list it or an ancestor; an
+ * exclude list must not omit it, an ancestor or a descendant.
+ */
+function kept(projection: Projection, path: readonly string[]): boolean {
+  if (projection.include !== null && !projection.include.some((p) => isPrefix(p, path))) return false;
+  return !projection.exclude.some((p) => isPrefix(p, path) || isPrefix(path, p));
+}
+
+/** Every field path a filter reads, depth first; inside an `elemMatch` operand, paths are joined to the array's. */
+function filterPaths(filter: Filter, prefix: readonly string[], out: string[][]): string[][] {
+  if (filter.type === "condition") {
+    const path = [...prefix, ...namesOf(filter.path)];
+    out.push(path);
+    if (filter.op === "elemMatch") filterPaths(filter.operand as Filter, path, out);
+  } else if (filter.type === "not") filterPaths(filter.filter, prefix, out);
+  else for (const f of filter.filters) filterPaths(f, prefix, out);
+  return out;
+}
+
+/**
+ * VIEW_COMBO_QUERY, VIEW_COMBO_SORT (S85): the Client's Search Query and Sorting Parameter apply to the items the View
+ * returns, where the Fields its `fields` hide are absent. A Client filter or sort path the View does not keep is
+ * refused before reading, so hidden values never decide which items come back nor their order.
+ */
+function assertVisible(projection: Projection | null, filter: Filter | null, sort: readonly { readonly path: readonly (string | number)[] }[]): void {
+  if (projection === null) return;
+  for (const path of filter === null ? [] : filterPaths(filter, [], [])) {
+    if (path.length > 0 && !kept(projection, path)) throw comboUnsupported(`a Search Query on ${path.join(".")}, a Field the View does not return,`);
+  }
+  for (const item of sort) {
+    const path = namesOf(item.path);
+    if (!kept(projection, path)) throw comboUnsupported(`a Sorting Parameter on ${path.join(".")}, a Field the View does not return,`);
+  }
+}
+
 /**
  * D155: the plan of an extension list operation combined with the Client's Search Query and Parameters. The Projection
  * is the intersection (VIEW_COMBO_FIELDS). Without `native`: the filters are and-ed, top-level conjunctions flattened,
  * and the whole is checked again (VIEW_COMBO_QUERY); the Client's sort keys come after the plan's (VIEW_COMBO_SORT).
  * With `native`, the provider applies the Client's filter and sort keys to the items of the native query only as its
- * `nativeCombination` declares; with no sort key at all, the native order is kept (`sort: []`).
+ * `nativeCombination` declares; with no sort key at all, the native order is kept (`sort: []`). Either way the Client's
+ * filter and sort paths must be Fields the View's `fields` keep (S85).
  */
 function shape(ctx: OpContext): Shape {
   const query = ctx.query ?? { filter: null };
@@ -78,6 +120,7 @@ function shape(ctx: OpContext): Shape {
   if (query.native !== undefined) throw comboUnsupported(`a Search Query in ${query.native.format}`);
   const projection = intersectProjections(plan.projection, ctx.params.projection);
   const client = ctx.params.sortItems;
+  assertVisible(plan.projection, query.filter, client); // S85
   const key = ctx.info.key;
   if (plan.native === undefined) {
     // SORTING_NULLS for the View's own keys: a provider that cannot sort by Fields cannot apply them.

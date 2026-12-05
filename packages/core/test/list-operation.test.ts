@@ -97,6 +97,35 @@ describe("listByView combination over the memory provider (D155)", () => {
     assert.deepEqual(viewOnly.resources[0], { _id: "o1", name: "Davi", total: 150 });
   });
 
+  test("S85: a Client filter or sort path the View's fields hide is UNSUPPORTED, rule VIEW_COMBO_UNSUPPORTED, before reading", async () => {
+    const reads: string[] = [];
+    const include = views(plan({ projection: fields("name,customer.name,items") })).extension;
+    const s = setup({ seed: { orders: ORDERS }, server: { extensions: [include] } });
+    for (const query of ["total >= 100", "status = 'paid' OR name = 'Ana'", "NOT (total = 1)", "customer = 'x'", "customer.age = 3"]) {
+      failed(await s.exec(byView({ query: sql(query) })), "UNSUPPORTED", "VIEW_COMBO_UNSUPPORTED");
+    }
+    failed(await s.exec(byView({ params: { sort: "-total" } })), "UNSUPPORTED", "VIEW_COMBO_UNSUPPORTED");
+    failed(await s.exec(byView({ params: { sort: "customer" } })), "UNSUPPORTED", "VIEW_COMBO_UNSUPPORTED");
+    // Kept paths: listed, below a listed path (also through an index), and the Resource ID.
+    okList(await s.exec(byView({ query: sql("name = 'Ana' AND customer.name = 'x' AND items[0].sku = 'a' AND _id = 'o4'"), params: { sort: "items[0].qty,-name,customer.name,_id" } })));
+    const exclude = views(plan({ projection: fields("-total,-customer.secret") })).extension;
+    const e = setup({ seed: { orders: ORDERS }, server: { extensions: [exclude] } });
+    for (const query of ["total = 150", "customer.secret = 1", "customer.secret.a = 1", "customer = 'x'"]) {
+      failed(await e.exec(byView({ query: sql(query) })), "UNSUPPORTED", "VIEW_COMBO_UNSUPPORTED");
+    }
+    failed(await e.exec(byView({ params: { sort: "customer" } })), "UNSUPPORTED", "VIEW_COMBO_UNSUPPORTED");
+    assert.deepEqual(ids(okList(await e.exec(byView({ query: sql("status = 'paid' AND customer.name = 'x' OR name = 'Ana'"), params: { sort: "name" } }))).resources), ["o4"]);
+    const reading = setup({ seed: { orders: ORDERS }, server: { extensions: [include, { name: "spy", spec: "spy", versions: ["0.1.0"], afterRead: async (input: AfterReadInput) => { reads.push(input.operation); return input.resources; } } as Extension] } });
+    failed(await reading.exec(byView({ query: sql("total >= 100") })), "UNSUPPORTED", "VIEW_COMBO_UNSUPPORTED");
+    assert.deepEqual(reads, []);
+  });
+
+  test("S85: the View's own filter and sort may use the Fields its fields hide", async () => {
+    const { extension } = views(plan({ filter: filter("total >= 150"), sort: sortItems("-total"), projection: fields("name") }));
+    const s = setup({ seed: { orders: ORDERS }, server: { extensions: [extension] } });
+    assert.deepEqual(okList(await s.exec(byView({ params: { sort: "name" } }))).resources, [{ _id: "o3", name: "Caio" }, { _id: "o4", name: "Ana" }, { _id: "o1", name: "Davi" }]);
+  });
+
   test("afterRead receives the intersected Projection and the operation name", async () => {
     const reads: AfterReadInput[] = [];
     const { extension } = views(plan({ projection: fields("_id,total,name") }), { afterRead: (input) => (reads.push(input), input.resources) });
@@ -280,6 +309,15 @@ describe("native view queries (D155)", () => {
     failed(await s.exec(byView({ query: sql("total >= 100") })), "UNSUPPORTED", "VIEW_COMBO_UNSUPPORTED");
     assert.equal(s.finds.length, 0);
     failed(await nativeServer(plan({ native: NATIVE })).exec(byView({ query: sql("total >= 100") })), "UNSUPPORTED", "VIEW_COMBO_UNSUPPORTED");
+  });
+
+  test("S85: with nativeCombination, a Client filter or sort path the View's fields hide is UNSUPPORTED before the find", async () => {
+    const s = nativeServer(plan({ native: NATIVE, projection: fields("month,-_id") }), { combination: { filter: true, sort: true } });
+    failed(await s.exec(byView({ query: sql("total >= 15") })), "UNSUPPORTED", "VIEW_COMBO_UNSUPPORTED");
+    failed(await s.exec(byView({ params: { sort: "total" } })), "UNSUPPORTED", "VIEW_COMBO_UNSUPPORTED");
+    failed(await s.exec(byView({ params: { sort: "_id" } })), "UNSUPPORTED", "VIEW_COMBO_UNSUPPORTED");
+    assert.equal(s.finds.length, 0);
+    okList(await s.exec(byView({ query: sql("month >= 2"), params: { sort: "-month" } })));
   });
 
   test("Client sort keys without nativeCombination.sort are UNSUPPORTED, rule VIEW_COMBO_UNSUPPORTED", async () => {
