@@ -813,6 +813,11 @@ describe("listByView (D163)", () => {
     await assert.rejects(client.listByView("orders", "by-year", { params: { "@year": 1 } }), TypeError);
     await assert.rejects(client.listByView("orders", "by-year", { params: { "a.b": 1 } }), TypeError);
     await assert.rejects(client.listByView("orders", "by-year", { params: { year: 1 }, conditions: { year: "2" } }), TypeError);
+    // An object with an @ key would be read back as an UnQuery condition (HTTP_VIEW_PARAM_VALUES), not as the value.
+    await assert.rejects(client.listByView("orders", "by-year", { params: { year: { "@gt": 1 } } }), TypeError);
+    await assert.rejects(client.listByView("orders", "by-year", { params: { year: { a: 1, "@eq": 2 } } }), TypeError);
     assert.equal(sent.length, 0);
+    await client.listByView("orders", "by-year", { params: { year: { a: { "@gt": 1 } }, list: [{ "@gt": 1 }] } });
+    assert.equal(sent.length, 1);
   });
 });

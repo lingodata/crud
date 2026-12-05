@@ -2,7 +2,7 @@
 // specification (`specs/http`). It reads and writes the header fields of HTTP section 4 with the codecs of
 // `../headers.ts` (shared with the Server adapter, D93) and never imports the Server modules (D110).
 
-import { CrudError, createUuidV7, isSlug, isUuidHex, isWarningMemberName } from "@crud-api/core";
+import { CrudError, createUuidV7, isPlainObject, isSlug, isUuidHex, isWarningMemberName } from "@crud-api/core";
 import type { ProblemDetails, Resource, ResourceId, Warning } from "@crud-api/core";
 import { correlationIdOf, decodeSpecs, decodeWarnings, ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, encodeSpecs, formatEntityTag, isEntityTagText, JSON_PATCH_TYPE, MERGE_PATCH_TYPE, parseLinks } from "../headers.ts";
 import { createCodec } from "@ecson/core";
@@ -150,7 +150,7 @@ export interface HttpClient {
    * Runs the View `view` of `collection` (Views extension, `GET /:collection/:view`, HTTP_PATH_VIEW_PRECEDENCE): the
    * View's items, filtered, sorted and paged as `list` does. A Server without the Views extension, or without that View,
    * reads the Resource of that ID instead. A View or parameter name that is not a Slug is a TypeError, as is a parameter
-   * also given as a condition.
+   * also given as a condition, or a parameter value that is an object with an `@` key (read back as a condition).
    */
   listByView<T = Resource>(collection: string, view: string, options?: ListByViewOptions): Promise<ClientResult<T[] | null>>;
   create<T = Resource>(collection: string, resources: Resource | Resource[], options?: CallOptions): Promise<ClientResult<T[] | null>>;
@@ -208,6 +208,10 @@ function queryString(options: ListByViewOptions, codec: Codec): string {
     if (!isSlug(name)) throw new TypeError(`listByView(): the View parameter name ${JSON.stringify(name)} is not a Slug`);
     if (Object.hasOwn(options.conditions ?? {}, name)) throw new TypeError(`listByView(): ${name} is given both as a View parameter and as a condition`);
     if (value === undefined) continue;
+    // HTTP_VIEW_PARAM_VALUES: an object with an `@` key is read back as an UnQuery condition, never as this value.
+    if (isPlainObject(value) && Object.keys(value).some((key) => key.startsWith("@"))) {
+      throw new TypeError(`listByView(): the value of ${name} is an object with an @ key, which the Server reads as a condition, not as a value`);
+    }
     // HTTP_VIEW_PARAM_VALUES: JSON text, which UnQuery reads first, as the value itself (never a condition).
     pairs.push(pair(name, codec.stringify(value)));
   }
