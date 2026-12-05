@@ -14,7 +14,9 @@ export const VIEWS_VERSION = "0.1.0";
 export interface ViewsOptions {
   /**
    * Configuration Views, by Collection Slug: read-only View Resources, checked when the Server is built as a write
-   * would check them; writes on them are UNSUPPORTED (VIEW_WRITE_UNSUPPORTED).
+   * would check them; writes on them are UNSUPPORTED (VIEW_WRITE_UNSUPPORTED). Checks that need the Data source do
+   * not run then (D156): a configuration View of a Collection that does not exist is unreachable, and one named like an
+   * existing Resource is not detected (new Resources with its name are still refused, VIEW_ID_CONFLICT).
    */
   readonly views?: Readonly<Record<string, readonly Resource[]>>;
 }
@@ -75,9 +77,10 @@ function configure(options: ViewsOptions, server: ExtensionEnv, validator: Schem
 }
 
 /**
- * The Views extension: pass it to `createCrudServer({ extensions: [schema(), views(), metadata()] })`, after Schema and
- * before Metadata, whose hash covers the View as stored (D156). It needs the system storage of design 6.10. One
- * instance serves one Server.
+ * The Views extension: pass it to `createCrudServer({ extensions: [schema(), views(), metadata()] })`. It requires Schema
+ * and Metadata and must come before Metadata, whose hash covers the View as stored (D156); its place relative to Schema
+ * is free (Schema's validator is read in `attach`). It needs the system storage of design 6.10. One instance serves one
+ * Server.
  */
 export function views(options: ViewsOptions = {}): Extension {
   checkOptions(options);
