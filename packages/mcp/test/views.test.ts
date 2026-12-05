@@ -53,13 +53,13 @@ interface Rig {
 
 type Engine = (request: OperationRequest, real: CrudServer) => OperationResult | Promise<OperationResult>;
 
-function rig(options: { mcp?: McpToolsOptions; views?: ViewsOptions; engine?: Engine; seed?: boolean } = {}): Rig {
+function rig(options: { mcp?: McpToolsOptions; views?: ViewsOptions; engine?: Engine; seed?: boolean; customParams?: string[] } = {}): Rig {
   const provider = createMemoryProvider({ collections: { orders: {}, events: {}, customers: {} }, pipeline: true });
   if (options.seed !== false) {
     provider.testing.seed("orders", ORDERS);
     provider.testing.seed("events", EVENTS);
   }
-  const real = createCrudServer({ provider, extensions: [schema(), views(options.views), metadata()] });
+  const real = createCrudServer({ provider, extensions: [schema(), views(options.views), metadata()], ...(options.customParams !== undefined ? { customParams: options.customParams } : {}) });
   const seen: OperationRequest[] = [];
   const server: CrudServer = {
     ...real,
@@ -352,6 +352,15 @@ describe("a tool per View (MCP_VIEW_TOOLS)", () => {
     const list = byName(await r.mcp.listTools())["orders.list"] as Tool;
     assert.ok(!("view" in list.inputSchema.properties));
     assert.deepEqual(ids(await r.call("orders.list", { limit: 1, sort: "_id" })), ["o1"]);
+  });
+
+  test("a View with a parameter named like a Server Custom Parameter gets no tool (MCP_ARGS_CUSTOM, S77); the Custom Parameter stays one", async () => {
+    const r = rig({ mcp: { viewTools: ["orders"] }, customParams: ["tenant"] });
+    await create(r, [{ _id: "w", query: { status: "{{tenant}}" }, params: { type: "object", properties: { tenant: { type: "string" } } } }, PAID]);
+    assert.deepEqual((await r.mcp.listTools()).map((tool) => tool.name).filter((name) => name.startsWith("orders.")), ["orders.paid"]);
+    assert.equal((await rejection(r.call("orders.w", { tenant: "acme" }))).code, -32602);
+    ok(await r.call("orders.paid", { tenant: "acme" }));
+    assert.deepEqual((r.seen.at(-1) as OperationRequest).params?.custom, { tenant: "acme" });
   });
 
   test("a View whose tool name would pass 128 characters gets no tool; the call is an unknown tool", async () => {

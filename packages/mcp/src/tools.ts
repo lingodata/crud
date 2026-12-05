@@ -137,6 +137,8 @@ interface Features {
   ifMatch: boolean;
   /** MCP_SCHEMA_DERIVE: `crud.create`, `crud.replace`, `crud.schema.create` and `crud.schema.replace` declare `derive` (D152); Collection tools do not. */
   schema: boolean;
+  /** The Server's Custom Parameters: arguments of every tool (MCP_ARGS_CUSTOM), so no View parameter may take their names (S77). */
+  custom: ReadonlySet<string>;
 }
 
 const DERIVE: JsonSchema = { type: "boolean", description: "Derive the schema from the data source instead of sending one (the Collection must be @schema)." };
@@ -366,7 +368,8 @@ interface ViewTool {
  * MCP_VIEW_TOOLS (D164): the tool of the View `name` of `collection`, from its Resource and its compiled `params`
  * (`meta.annotations.compiledViews[name]`, D156), or null when the View gets none: a name that is also the suffix of a
  * tool of section 2 (`orders.list` stays the Collection's own), a tool name beyond the MCP limit, a parameter named like
- * an argument `callTool` maps itself, or a compiled schema that is not an object that can be copied (S77).
+ * an argument `callTool` maps itself or like a Server Custom Parameter (MCP_ARGS_CUSTOM), or a compiled schema that is
+ * not an object that can be copied (S77).
  */
 function viewToolOf(collection: string, name: string, view: Resource, entry: unknown, features: Features, suffixes: readonly string[]): ViewTool | null {
   const toolName = `${collection}.${name}`;
@@ -385,7 +388,7 @@ function viewToolOf(collection: string, name: string, view: Resource, entry: unk
     if (params.properties !== undefined) {
       if (!isObject(params.properties)) return null;
       for (const [parameter, schema] of Object.entries(params.properties)) {
-        if (RESERVED_ARGUMENTS.has(parameter) || !isObject(schema)) return null;
+        if (RESERVED_ARGUMENTS.has(parameter) || features.custom.has(parameter) || !isObject(schema)) return null;
         properties[parameter] = schema as JsonSchema;
       }
     }
@@ -506,7 +509,7 @@ async function compiledSchemas(server: CrudServer, names: readonly string[]): Pr
 export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}): McpTools {
   const specs = server.description.specs;
   const schema = Object.hasOwn(specs, "schema");
-  const features: Features = { expand: Object.hasOwn(specs, "relationships"), ifMatch: Object.hasOwn(specs, "metadata"), schema };
+  const features: Features = { expand: Object.hasOwn(specs, "relationships"), ifMatch: Object.hasOwn(specs, "metadata"), schema, custom: new Set(server.description.customParams) };
   const views = Object.hasOwn(specs, "views");
   const all = blueprints(features, views);
   const suffixes = all.map((blueprint) => blueprint.suffix);
