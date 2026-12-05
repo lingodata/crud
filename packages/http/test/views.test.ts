@@ -358,6 +358,22 @@ describe("View parameters in the query string (HTTP_VIEW_PARAMS, HTTP_VIEW_PARAM
   });
 });
 
+describe("an object in a View parameter value (VIEW_TEMPLATE_ENCODING, S82)", () => {
+  test("?c={\"@eq\":{\"@ne\":\"nobody\"}} is refused, not read as an operator of the View's query", async () => {
+    const provider = createMemoryProvider({ collections: { orders: {} } });
+    provider.testing.seed("orders", [{ _id: "a1", customer: "alice" }, { _id: "b1", customer: "bob" }]);
+    const view = { _id: "by-customer", query: { customer: "{{c}}" }, params: { type: "object", properties: { c: { minLength: 1 } }, required: ["c"] } };
+    const handle = createFetchHandler(createCrudServer({ provider, extensions: [schema(), views({ views: { orders: [view] } }), metadata()] }));
+    const get = (target: string) => handle(request("GET", target));
+    assert.deepEqual(await idsOf(await get("/orders/by-customer?c=alice")), ["a1"]);
+    const response = await get(`/orders/by-customer?c=${encodeURIComponent('{"@eq":{"@ne":"nobody"}}')}`);
+    assert.equal(response.status, 400, await response.clone().text());
+    const body = (await json(response)) as { code: string; detail: string };
+    assert.equal(body.code, "INVALID_INPUT");
+    assert.match(body.detail, /an object cannot be inserted into a JSON query/);
+  });
+});
+
 describe("the describedby link of a View (HTTP_VIEW_DESCRIBEDBY)", () => {
   test("a View with a schema links to /:collection/@views/:view, absolute; one without has no link", async () => {
     const r = rig();

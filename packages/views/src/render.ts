@@ -4,7 +4,7 @@
 import { CrudError, isPlainObject, jsonTree, parseSearchQuery, UNQUERY_JSON, UNQUERY_SQL, type RenderedQuery, type Resource } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
 import type { Filter } from "@unquery/core";
-import { encodeJson, encodeSqlLiteral, exactTag } from "./encode.ts";
+import { assertNoObject, encodeJson, encodeSqlLiteral, exactTag } from "./encode.ts";
 import { renderSegments, renderText, type Template } from "./template.ts";
 import { formatOf, supportedFormats, templateOf } from "./writes.ts";
 
@@ -24,7 +24,8 @@ function lookup(values: Readonly<Record<string, unknown>>, name: string): unknow
 
 /**
  * VIEW_TEMPLATE_OBJECT: each string of the object that is exactly one interpolation tag becomes the value with its type;
- * other strings and every key stay as they are. A tag without a value is INVALID_INPUT (S72); `null` is a value.
+ * other strings and every key stay as they are. A tag without a value is INVALID_INPUT (S72); `null` is a value. A
+ * plain-object value, also inside a list, is VIEW_TEMPLATE_ENCODING (S82), in UnQuery JSON and native object queries.
  */
 function replaceTags(value: unknown, values: Readonly<Record<string, unknown>>): unknown {
   if (typeof value === "string") {
@@ -32,6 +33,7 @@ function replaceTags(value: unknown, values: Readonly<Record<string, unknown>>):
     if (name === null) return value;
     const found = lookup(values, name);
     if (found === undefined) throw new CrudError("INVALID_INPUT", `the parameter ${name} of the query has no value`, { rule: "VIEW_TEMPLATE_OBJECT", data: { parameter: name } });
+    assertNoObject(found); // S82: the provider cannot tell an inserted object from the query's own structure
     return found;
   }
   if (Array.isArray(value)) return value.map((element) => replaceTags(element, values));

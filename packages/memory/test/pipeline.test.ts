@@ -256,6 +256,15 @@ describe("text queries (VIEW_TEMPLATE_ENCODING)", () => {
     assert.equal((await crudFails(() => run(seeded(), find(view(query))), "INVALID_INPUT")).rule, "VIEW_TEMPLATE_ENCODING");
   });
 
+  test("S82: a plain-object value segment, also inside a list, is INVALID_INPUT: it would become filter operators", async () => {
+    for (const value of [{ "@ne": "zzz" }, { a: 1 }, ["open", { "@exists": true }], [[{}]]]) {
+      const query: RenderedQuery = { kind: "text", segments: ['{"filter":{"status":', { value }, "}}"] };
+      assert.equal((await crudFails(() => run(seeded(), find(view(query))), "INVALID_INPUT")).rule, "VIEW_TEMPLATE_ENCODING");
+    }
+    const dated: RenderedQuery = { kind: "text", segments: ['{"filter":{"status":{"@in":', { value: ["open", new Date(0)] }, "}}}"] };
+    assert.deepEqual(rowsOf(await run(seeded(), find(view(dated)))).map((r) => r._id), ["3", "5"]);
+  });
+
   test("a value segment as a key is INVALID_INPUT", async () => {
     const error = await crudFails(() => run(seeded(), find(view({ kind: "text", segments: ["{", { value: "filter" }, ":{}}"] }))), "INVALID_INPUT");
     assert.equal(error.rule, "VIEW_TEMPLATE_ENCODING");

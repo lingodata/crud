@@ -42,6 +42,15 @@ export type PipelineSource = { readonly kind: "native"; readonly text: string } 
 const encodingError = (message: string): CrudError => new CrudError("INVALID_INPUT", message, { rule: "VIEW_TEMPLATE_ENCODING" });
 
 /**
+ * S82: a bound value is data, but a plain object (also inside a list) put back in the pipeline would be read as filter
+ * structure (UnQuery operators). Checked on the host value, so ECSON typed values (a `Date`) stay values.
+ */
+function assertNoObject(value: unknown): void {
+  if (Array.isArray(value)) for (const element of value) assertNoObject(element);
+  else if (isPlainObject(value)) throw encodingError("an object cannot be bound in a pipeline: it would change the query");
+}
+
+/**
  * VIEW_TEMPLATE_ENCODING: the text of a rendered view query, whose value segments are bound, never pasted. Each value
  * becomes a unique placeholder JSON string (one that no text segment contains), so the text parses as JSON and the
  * placeholders are then replaced by their values, with their types. A value inside a string literal would be pasted
@@ -66,6 +75,7 @@ function parseText(segments: readonly (string | { readonly value: unknown })[], 
       continue;
     }
     if (inString) throw encodingError("a bound value cannot be inside a string literal of a native query");
+    assertNoObject(segment.value);
     const placeholder = `${prefix}${bound.size}`;
     bound.set(placeholder, segment.value);
     text += JSON.stringify(placeholder);

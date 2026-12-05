@@ -88,20 +88,21 @@ describe("encodeJson (D159)", () => {
     assert.equal(encodeJson("a\nb", codec), '"a\\nb"');
   });
 
-  test("numbers, booleans, arrays and plain objects", () => {
+  test("numbers, booleans and arrays", () => {
     assert.equal(encodeJson(1.5, codec), "1.5");
     assert.equal(encodeJson(true, codec), "true");
     assert.equal(encodeJson([1, "a"], codec), '[1,"a"]');
-    assert.equal(encodeJson({ a: 1 }, codec), '{"a":1}');
+  });
+
+  test("S82: a plain object, also inside a list, is INVALID_INPUT rule VIEW_TEMPLATE_ENCODING", () => {
+    for (const value of [{ a: 1 }, { "@ne": 1 }, { $gt: 1 }, Object.create(null), [1, { a: 1 }], [[{}]]]) {
+      assert.throws(() => encodeJson(value, codec), (error: unknown) => error instanceof CrudError && error.code === "INVALID_INPUT" && error.rule === "VIEW_TEMPLATE_ENCODING");
+    }
   });
 
   test("a Date is its ECSON form", () => {
     assert.equal(encodeJson(new Date("2026-11-01T00:00:00.000Z"), codec), JSON.stringify(codec.encode(new Date("2026-11-01T00:00:00.000Z"))));
     assert.equal(encodeJson(new Date("2026-11-01T00:00:00.000Z"), codec), '{"$date":"2026-11-01T00:00:00.000Z"}');
-  });
-
-  test("a key that starts with $ is kept (jsonTree does not escape it)", () => {
-    assert.equal(encodeJson({ $gt: 1 }, codec), '{"$gt":1}');
   });
 });
 

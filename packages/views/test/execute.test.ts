@@ -6,7 +6,7 @@ import { metadata } from "@crud-api/metadata";
 import { schema } from "@crud-api/schema";
 import { assert, harness } from "../../../test-support/harness.ts";
 import { views } from "../src/index.ts";
-import { byView, createView, failed, ids, many, ok, setup, type Setup } from "./helpers.ts";
+import { byView, createView, failed, ids, many, NOW, ok, setup, type Setup } from "./helpers.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -113,6 +113,35 @@ describe("rendering per format (D159)", () => {
     const view = { _id: "pipe", queryFormat: MEMORY_PIPELINE_FORMAT, query: { filter: { status: "{{status}}" } }, params: { type: "object", properties: { status: { type: "string" } } } };
     const s = await withViews(view);
     assert.deepEqual(ids(await byView(s, "pipe", { viewParams: { status: "open" } })), ["o3", "o5"]);
+  });
+
+  test("S82: a plain-object value (also inside a list) is VIEW_TEMPLATE_ENCODING in UnQuery JSON and native JSON forms, so it never becomes operators", async () => {
+    const loose = { type: "object", properties: { s: { minLength: 1 } } }; // no `type`: objects pass the schema
+    const s = await withViews(
+      { _id: "object", query: { status: "{{s}}" }, params: loose },
+      { _id: "in", query: { status: { "@in": "{{s}}" } }, params: loose },
+      { _id: "text", queryFormat: UNQUERY_JSON, query: '{"status": {{s}}}', params: loose },
+      { _id: "listed", queryFormat: UNQUERY_JSON, query: '{"status": {"@in": [{{#s}}{{.}},{{/s}}"none"]}}', params: loose },
+      { _id: "pipe-text", queryFormat: MEMORY_PIPELINE_FORMAT, query: '{"filter": {"status": {{s}}}}', params: loose },
+      { _id: "pipe-object", queryFormat: MEMORY_PIPELINE_FORMAT, query: { filter: { status: "{{s}}" } }, params: loose },
+    );
+    for (const view of ["object", "text", "pipe-text", "pipe-object"]) {
+      failed(await byView(s, view, { viewParams: { s: { "@ne": "zzz" } } }), "INVALID_INPUT", "VIEW_TEMPLATE_ENCODING");
+      failed(await byView(s, view, { viewParams: { s: { plain: 1 } } }), "INVALID_INPUT", "VIEW_TEMPLATE_ENCODING");
+    }
+    for (const view of ["in", "listed"]) failed(await byView(s, view, { viewParams: { s: ["paid", { "@ne": "zzz" }] } }), "INVALID_INPUT", "VIEW_TEMPLATE_ENCODING");
+    for (const view of ["in", "pipe-text"]) failed(await byView(s, view, { viewParams: { s: [[{ "@exists": true }]] } }), "INVALID_INPUT", "VIEW_TEMPLATE_ENCODING");
+    // Scalars, lists of scalars and ECSON typed values (a Date) are still values.
+    assert.deepEqual(ids(await byView(s, "object", { viewParams: { s: "open" } })), ["o3", "o5"]);
+    assert.deepEqual(ids(await byView(s, "in", { viewParams: { s: ["open", "x"] } })), ["o3", "o5"]);
+    assert.deepEqual(ids(await byView(s, "listed", { viewParams: { s: ["open"] } })), ["o3", "o5"]);
+    assert.deepEqual(ids(await byView(s, "pipe-text", { viewParams: { s: "open" } })), ["o3", "o5"]);
+    for (const view of ["object", "text", "pipe-text", "pipe-object"]) assert.deepEqual(ids(await byView(s, view, { viewParams: { s: new Date(NOW) } })), []);
+  });
+
+  test("S82: a plain-object section context still renders its scalar members", async () => {
+    const s = await withViews({ _id: "ctx", queryFormat: UNQUERY_JSON, query: '{"status": {{#s}}{{name}}{{/s}}}', params: { type: "object", properties: { s: { type: "object" } } } });
+    assert.deepEqual(ids(await byView(s, "ctx", { viewParams: { s: { name: "open" } } })), ["o3", "o5"]);
   });
 
   test("a format the data provider no longer declares is NEGOTIATION", async () => {

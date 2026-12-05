@@ -1,6 +1,6 @@
 // D159: the encoders of the query formats. A value of a Parameter is inserted into a query template only through one of
 // these, so it stays one value of the query and cannot become syntax (VIEW_TEMPLATE_ENCODING).
-import { CrudError, jsonTree } from "@crud-api/core";
+import { CrudError, isPlainObject, jsonTree } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
 import { OpaqueTemporal } from "@ecson/core";
 
@@ -10,8 +10,25 @@ function refuse(message: string): never {
   throw new CrudError("INVALID_INPUT", `the value cannot be inserted into an UnQuery SQL query: ${message}`, { rule: RULE });
 }
 
-/** The JSON text of a value for a UnQuery JSON query template: `JSON.stringify` of its JSON tree (D141, ECSON form for host values). */
+/**
+ * S82: a plain object (also inside a list) has no encoding as one value in a JSON query: UnQuery JSON reads an object
+ * with `@` keys as operators, and a native JSON query reads any object as structure. Checked on the host value, before
+ * `jsonTree`, so ECSON typed values (a `Date`, a Decimal) stay values. INVALID_INPUT, rule VIEW_TEMPLATE_ENCODING.
+ */
+export function assertNoObject(value: unknown): void {
+  if (Array.isArray(value)) {
+    for (const element of value) assertNoObject(element);
+    return;
+  }
+  if (isPlainObject(value)) throw new CrudError("INVALID_INPUT", "an object cannot be inserted into a JSON query: it would change the query", { rule: RULE });
+}
+
+/**
+ * The JSON text of a value for a UnQuery JSON query template: `JSON.stringify` of its JSON tree (D141, ECSON form for
+ * host values). A plain object is refused (`assertNoObject`).
+ */
 export function encodeJson(value: unknown, codec: Codec): string {
+  assertNoObject(value);
   return JSON.stringify(jsonTree(value, codec));
 }
 
