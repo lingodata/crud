@@ -9,5 +9,5 @@
     "types": []
   },
   "include": ["src/**/*.ts"],
-  "references": [{ "path": "../core/tsconfig.build.json" }, { "path": "../metadata/tsconfig.build.json" }, { "path": "../relationships/tsconfig.build.json" }, { "path": "../schema/tsconfig.build.json" }]
+  "references": [{ "path": "../core/tsconfig.build.json" }, { "path": "../metadata/tsconfig.build.json" }, { "path": "../relationships/tsconfig.build.json" }, { "path": "../schema/tsconfig.build.json" }, { "path": "../views/tsconfig.build.json" }]
 }

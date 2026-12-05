@@ -39,6 +39,9 @@ const SET_MEMBERS: Readonly<Record<string, (c: ProviderCapabilities) => readonly
  */
 const CONFIGURABLE_MEMBERS = new Set(["failWrites", "nativeQuery"]);
 
+/** The media type of the `pipeline` format of `@crud-api/memory` (D162); the kit does not depend on memory at runtime, so it is repeated. */
+const PIPELINE_FORMAT = "application/vnd.crud-api.memory-pipeline+json";
+
 /** One thing a case needs from the provider created for it. */
 export type Requirement =
   /** A capability equal to `value`: the boolean members, `maxLimit`, `defaultLimit`, `generator`. */
@@ -59,6 +62,11 @@ export type Requirement =
   | { readonly kind: "systemStorage"; readonly option: string }
   /** An enabled extension lists the Collections of the data provider: it has `listCollections` (D153 amended). */
   | { readonly kind: "listCollections"; readonly option: string }
+  /**
+   * The native `pipeline` format (`options.provider.pipeline`, D162, D165): the provider declares it in `queryFormats` and its
+   * `nativeCombination` equals `filter` and `sort` (each true unless the member says `false`).
+   */
+  | { readonly kind: "pipeline"; readonly option: string; readonly filter: boolean; readonly sort: boolean }
   /** A member the kit does not know: always unmet. */
   | { readonly kind: "unknown"; readonly option: string };
 
@@ -66,11 +74,13 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 const isStringList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 
 /**
- * D153 amended: what an extension a case enables needs from the providers, by extension name. `schema` keeps `@schema`
- * in the system storage (SCHEMA_COLLECTION) and lists every Collection of the data provider (SCHEMA_LIST_ALL).
+ * D153 amended, D165: what an extension a case enables needs from the providers, by extension name. `schema` keeps
+ * `@schema` in the system storage (SCHEMA_COLLECTION) and lists every Collection of the data provider (SCHEMA_LIST_ALL);
+ * `views` keeps `<slug>/@views` in the system storage (VIEW_COLLECTION).
  */
 const EXTENSION_NEEDS: Readonly<Record<string, readonly ("systemStorage" | "listCollections")[]>> = Object.freeze({
   schema: Object.freeze(["systemStorage", "listCollections"] as const),
+  views: Object.freeze(["systemStorage"] as const),
 });
 
 /**
@@ -118,6 +128,12 @@ export function requirementsOf(config: ProviderConfig, extensions: readonly stri
       // D149: the Data source schema simulation of `@crud-api/memory`; a provider meets it by having `schema` hooks.
       if (!isRecord(value)) invalid(option, "an object");
       requirements.push({ kind: "schemaHooks", option });
+    } else if (option === "pipeline") {
+      // D165: `true` or `{ filter?, sort? }` as in `createMemoryProvider`, each flag default true; a case that needs no pipeline leaves it out.
+      if (value !== true && !isRecord(value)) invalid(option, "true or an object { filter?, sort? }");
+      const flags = isRecord(value) ? value : {};
+      for (const flag of ["filter", "sort"]) if (flags[flag] !== undefined && typeof flags[flag] !== "boolean") invalid(`${option}.${flag}`, "a boolean");
+      requirements.push({ kind: "pipeline", option, filter: flags.filter !== false, sort: flags.sort !== false });
     } else if (CONFIGURABLE_MEMBERS.has(option)) {
       requirements.push({ kind: "configurable", option });
     } else {
@@ -192,6 +208,17 @@ export function unmetRequirements(requirements: readonly Requirement[], capabili
         if (provider.testing === undefined) unmet.push(`${option}: the provider has no testing harness`);
         else if (typeof provider.testing[requirement.member] !== "function") unmet.push(`${option}: the provider has no testing.${requirement.member}`);
         break;
+      case "pipeline": {
+        const formats = capabilities.queryFormats;
+        const combination = capabilities.nativeCombination;
+        const met = formats.includes(PIPELINE_FORMAT) && combination?.filter === requirement.filter && combination.sort === requirement.sort;
+        if (!met) {
+          unmet.push(
+            `${option}: requested the format ${PIPELINE_FORMAT} with nativeCombination ${show({ filter: requirement.filter, sort: requirement.sort })}, the provider declares ${show(formats)} with nativeCombination ${show(combination)}`,
+          );
+        }
+        break;
+      }
       case "schemaHooks":
         if (provider.schema === undefined) unmet.push(`${option}: the provider has no schema hooks (provider.schema)`);
         break;

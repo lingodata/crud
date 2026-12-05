@@ -48,6 +48,7 @@
     "@crud-api/metadata": "workspace:^",
     "@crud-api/relationships": "workspace:^",
     "@crud-api/schema": "workspace:^",
+    "@crud-api/views": "workspace:^",
     "@unquery/core": "^0.2.0"
   },
   "peerDependencies": {

@@ -8,6 +8,7 @@ import type { CollectionInfo, CrudServer, CrudServerOptions, Extension, KeySpec,
 import { metadata } from "@crud-api/metadata";
 import { relationships, type RelationshipsOptions } from "@crud-api/relationships";
 import { schema, type SchemaOptions } from "@crud-api/schema";
+import { views, type ViewsOptions } from "@crud-api/views";
 import { createCodec } from "@ecson/core";
 import type { Codec } from "@ecson/core";
 import { parsePath } from "@unquery/core";
@@ -111,6 +112,7 @@ const EXTENSION_FACTORIES: Readonly<Record<string, (options?: Record<string, unk
   metadata: () => metadata(),
   relationships: (options?: Record<string, unknown>) => relationships(options as RelationshipsOptions | undefined),
   schema: (options?: Record<string, unknown>) => schema(options as SchemaOptions | undefined),
+  views: (options?: Record<string, unknown>) => views(options as ViewsOptions | undefined),
 });
 
 /** An extension a case asks the kit to build with options (D133): `{ "extension": "relationships", "options": {...} }`. */
@@ -188,8 +190,11 @@ export function separateSystem(testCase: Pick<VectorCase, "options">): boolean {
   return true;
 }
 
-/** A Collection whose name starts with `@` is a system Collection (design 6.10): with a separate system, it lives there. */
-const isSystemSlug = (slug: string): boolean => slug.startsWith("@");
+/**
+ * A Collection whose name starts with `@` (`@schema`) or has a segment starting with `@` (`orders/@views`, D165) is a
+ * system Collection (design 6.10): with a separate system, it lives there.
+ */
+const isSystemSlug = (slug: string): boolean => slug.startsWith("@") || slug.includes("/@");
 
 /** The instant used when a case gives no `options.clock`: 2025-12-01T00:00:00Z (D84). */
 const DEFAULT_CLOCK = 1_764_547_200_000;
@@ -263,7 +268,7 @@ function harnessOf(provider: Provider): TestHarness {
  * with the case's Server codec (`options.server.codec`, D88, D111); then builds the server from `options.server` (codec by
  * name, extensions by name: D124), `options.clock`, `options.ids`, a deterministic random source and `options.extensions`. `provider` must be
  * fresh: created for this case from `options.provider`. With `options.server.system: "separate"` the system storage is
- * `options.system` (also fresh): the fixtures of the Collections named `@...` are seeded into it and `state` reads them
+ * `options.system` (also fresh): the fixtures of the Collections named `@...` or `<slug>/@...` are seeded into it and `state` reads them
  * from it (D140).
  */
 export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, provider: Provider, options: EngineCaseOptions = {}): Promise<PreparedEngineCase> {

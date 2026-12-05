@@ -81,6 +81,15 @@ describe("requirements of enabled extensions (D153 amended)", () => {
     );
   });
 
+  test("views needs system storage only (D165)", () => {
+    assert.deepEqual(requirementsOf({}, ["views", "metadata"]).slice(2).map((r) => [r.kind, r.option]), [["systemStorage", "extensions.views"]]);
+    const without = createMemoryProvider({ systemCollections: false });
+    const requirements = requirementsOf({}, ["views"]);
+    assert.deepEqual(unmetRequirements(requirements, without.capabilities(), without), ["extensions.views: the system storage does not declare systemCollections"]);
+    assert.deepEqual(unmetRequirements(requirements, without.capabilities(), without, "data"), []);
+    assert.deepEqual(unmetRequirements(requirements, createMemoryProvider().capabilities(), createMemoryProvider()), []);
+  });
+
   test("systemStorage applies to the system storage, listCollections to the data provider", () => {
     const requirements = requirementsOf({}, ["schema"]);
     const without = createMemoryProvider({ systemCollections: false });
@@ -154,6 +163,20 @@ describe("unmetRequirements", () => {
 
   test("failWrites and nativeQuery are the factory's business: met once it returned a provider", () => {
     assert.deepEqual(unmetFor({ failWrites: [{ id: "b", code: "CONFLICT" }], nativeQuery: {} }), []);
+  });
+
+  test("pipeline (D165) is met by the memory pipeline format with the same combination flags", () => {
+    assert.deepEqual(requirementsOf({ pipeline: true }).find((r) => r.option === "pipeline"), { kind: "pipeline", option: "pipeline", filter: true, sort: true });
+    assert.deepEqual(requirementsOf({ pipeline: { sort: false } }).find((r) => r.option === "pipeline"), { kind: "pipeline", option: "pipeline", filter: true, sort: false });
+    assert.deepEqual(unmetFor({ pipeline: true }, { pipeline: true }), []);
+    assert.deepEqual(unmetFor({ pipeline: {} }, { pipeline: { filter: true } }), []);
+    assert.deepEqual(unmetFor({ pipeline: { sort: false } }, { pipeline: { sort: false } }), []);
+    const format = "application/vnd.crud-api.memory-pipeline+json";
+    assert.deepEqual(unmetFor({ pipeline: true }), [`pipeline: requested the format ${format} with nativeCombination {"filter":true,"sort":true}, the provider declares [] with nativeCombination none`]);
+    assert.equal(unmetFor({ pipeline: true }, { pipeline: { sort: false } }).length, 1, "another combination is unmet");
+    assert.equal(unmetFor({ pipeline: { filter: false, sort: false } }, { pipeline: true }).length, 1);
+    assert.throws(() => requirementsOf({ pipeline: false }), /options\.provider\.pipeline must be true or an object/);
+    assert.throws(() => requirementsOf({ pipeline: { sort: 1 } }), /options\.provider\.pipeline\.sort must be a boolean/);
   });
 
   test("schema (D149) is met by a provider with schema hooks, unmet without them", () => {

@@ -196,6 +196,47 @@ describe("the Schema extension in the kit (D139, D140)", () => {
   });
 });
 
+describe("the Views extension in the kit (D165)", () => {
+  const view = (id: string, extra: Record<string, unknown> = {}) => toDescription({ _id: id, query: { total: { "@gte": 10 } }, ...extra });
+  const viewsCase = (partial: Partial<VectorCase>) => caseOf({ options: { server: { extensions: ["schema", "views", "metadata"] } }, ...partial });
+
+  test("views is built by the kit; a View read on <slug>/@views is a stored Resource", async () => {
+    const prepared = await prepareEngineCase(viewsCase({}), file, createMemoryProvider());
+    assert.ok(prepared.server.description !== undefined);
+    await runEngineCase(
+      viewsCase({ input: { operation: "get", collection: "items/@views", id: "big" }, fixtures: { items: [], "items/@views": [view("big")] }, expect: { result: view("big"), meta: {} } }),
+      file,
+      createMemoryProvider(),
+    );
+  });
+
+  test("{ extension: views, options: { views } } gives configuration Views; listByView runs them with the pipeline format", async () => {
+    const testCase = viewsCase({
+      input: { operation: "listByView", collection: "items", view: "big" },
+      options: { server: { extensions: ["schema", "metadata", { extension: "views", options: { views: { items: [{ _id: "big", query: { total: { "@gte": 10 } } }] } } }] }, provider: { pipeline: true } },
+      fixtures: { items: [item("a", { total: 5 }), item("b", { total: 15 })] },
+      expect: { result: [item("b", { total: 15 })], meta: {} },
+    });
+    await runEngineCase(testCase, file, createMemoryProvider({ pipeline: true }));
+    await assert.rejects(prepareEngineCase(viewsCase({ options: { server: { extensions: ["schema", "metadata", { extension: "views", options: { wat: 1 } }] } } }), file, createMemoryProvider()), /unknown option wat/);
+  });
+
+  test("system: separate sends the <slug>/@views fixtures and state to the system storage", async () => {
+    const system = createMemoryProvider();
+    const data = createMemoryProvider();
+    const testCase = viewsCase({
+      input: { operation: "get", collection: "items/@views", id: "big" },
+      fixtures: { items: [], "items/@views": [view("big")] },
+      options: { server: { system: "separate", extensions: ["schema", "views", "metadata"] } },
+      expect: { result: view("big"), meta: {}, state: { items: [], "items/@views": [view("big")] } },
+    });
+    await runEngineCase(testCase, file, data, { system });
+    assert.deepEqual(data.testing.snapshot("items/@views") ?? [], [], "the data provider holds no View");
+    assert.equal(system.testing.snapshot("items/@views")?.length, 1);
+    assert.equal(system.testing.snapshot("items"), undefined);
+  });
+});
+
 describe("prepareEngineCase", () => {
   test("seeds options.provider.collections info, so any provider gets the key; listed Collections exist", async () => {
     const provider = createMemoryProvider(); // knows nothing of the key: the info comes with seed
