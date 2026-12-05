@@ -221,6 +221,27 @@ describe("the Views extension in the kit (D165)", () => {
     await assert.rejects(prepareEngineCase(viewsCase({ options: { server: { extensions: ["schema", "metadata", { extension: "views", options: { wat: 1 } }] } } }), file, createMemoryProvider()), /unknown option wat/);
   });
 
+  test("viewParams is read as ECSON: a { $date } reaches the template as a Date, an ISO string as the string the Schema converts", async () => {
+    const at = (iso: string) => new Date(iso);
+    const since = view("since", {
+      query: { at: { "@gte": "{{since}}" } },
+      params: { type: "object", properties: { since: { type: "string", format: "date-time", estype: "date" } }, required: ["since"] },
+    });
+    const run = (viewParams: unknown, result: unknown[]) =>
+      runEngineCase(
+        viewsCase({
+          input: { operation: "listByView", collection: "events", view: "since", viewParams },
+          fixtures: { events: [toDescription({ _id: "e1", at: at("2026-01-10T00:00:00.000Z") }), toDescription({ _id: "e2", at: at("2026-09-10T00:00:00.000Z") })], "events/@views": [since] },
+          expect: { result, meta: {} },
+        }),
+        file,
+        createMemoryProvider(),
+      );
+    const e2 = toDescription({ _id: "e2", at: at("2026-09-10T00:00:00.000Z") });
+    await run({ since: { $date: "2026-06-01T00:00:00.000Z" } }, [e2]);
+    await run({ since: "2026-06-01T00:00:00.000Z" }, [e2]);
+  });
+
   test("system: separate sends the <slug>/@views fixtures and state to the system storage", async () => {
     const system = createMemoryProvider();
     const data = createMemoryProvider();

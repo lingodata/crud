@@ -10,7 +10,7 @@ import { relationships, type RelationshipsOptions } from "@crud-api/relationship
 import { schema, type SchemaOptions } from "@crud-api/schema";
 import { views, type ViewsOptions } from "@crud-api/views";
 import { createCodec } from "@ecson/core";
-import type { Codec } from "@ecson/core";
+import type { Codec, JsonValue } from "@ecson/core";
 import { parsePath } from "@unquery/core";
 import { check, compareError, compareMeta, ConformanceMismatch, show, warningsMatch } from "./compare.ts";
 import { fromDescription, matches } from "./describe.ts";
@@ -235,6 +235,8 @@ function requestOf(input: unknown, options: DescriptionOptions): OperationReques
   const request: Record<string, unknown> = { ...i };
   if (i.resources !== undefined) request.resources = fromDescription(i.resources, options);
   if (i.resource !== undefined) request.resource = fromDescription(i.resource, options);
+  // `viewParams` takes the ECSON form (README, section 7): a `{ "$date": ... }` reaches the engine as the Date, as an MCP call's does.
+  if (isRecord(i.viewParams)) request.viewParams = (options.codec ?? createCodec()).decode(i.viewParams as JsonValue);
   return request as unknown as OperationRequest;
 }
 
@@ -328,7 +330,7 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
 
 /**
  * Runs an engine case (`execute`): input an `OperationRequest` as JSON (`resources` and `resource` in the description
- * language; `patch`, `query`, `params` and `meta` plain JSON); expect `{ result, meta, state?, ordered? }` or `error`
+ * language; `viewParams` in ECSON form; `patch`, `query`, `params` and `meta` plain JSON); expect `{ result, meta, state?, ordered? }` or `error`
  * (`{ rule, code, target?, data?, state?, meta?, ordered? }`). Resolves when the case passes; throws
  * `ConformanceMismatch` when it does not (a thrown exception, rather than a result, is a failure whatever the case
  * expects), or an `Error` when the case itself is invalid.
