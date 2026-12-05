@@ -15,6 +15,7 @@ import {
   mapUnQueryError,
   setKey,
   sortArrayPathWarnings,
+  sortKeys,
   tagOf,
   type CollectionInfo,
   type Ctx,
@@ -36,6 +37,7 @@ import {
 } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
 import { createMatcher, evaluatorOperators, UnQueryError, type Filter, type Operator } from "@unquery/core";
+import { DEFAULT_CODEC, groupRows, MEMORY_PIPELINE_FORMAT, parsePipeline, type Group } from "./pipeline.ts";
 
 
 /** A write primitive request, as passed to `failWrites`. */
@@ -103,6 +105,12 @@ export interface MemoryOptions {
   readonly operators?: Iterable<Operator>;
   /** Native Search Query formats declared (SEARCH_QUERY_FORMATS); default none. Needs `nativeQuery`. */
   readonly queryFormats?: readonly string[];
+  /**
+   * The native `pipeline` format (D162): declared in `queryFormats` and run by the provider itself, for `list` with a
+   * native Search Query and for the native queries of Views. `filter` and `sort` say whether the provider combines the
+   * Client's filter and sort with the items of a view query (`nativeCombination`); each default true.
+   */
+  readonly pipeline?: boolean | { readonly filter?: boolean; readonly sort?: boolean };
   /** Translates a native Search Query into a filter, inside `prepare` (pure). */
   readonly nativeQuery?: (format: string, text: string) => Filter | null;
   /** Collections that exist from the start, empty. */
@@ -306,6 +314,8 @@ function decodeCursor(cursor: string): number {
 const BRAND = Symbol("@crud-api/memory prepared");
 
 interface FindPlan {
+  /** D162: the pipeline of a native query or view query; its items are the ones filtered, sorted and paged. */
+  readonly pipeline: { readonly matcher: ((doc: unknown) => boolean) | null; readonly group: Group | null } | null;
   readonly matcher: ((doc: unknown) => boolean) | null;
   readonly offset: number;
   readonly limit: number | null;
@@ -351,6 +361,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
   const systemCollections = options.systemCollections ?? true;
   const pushProjection = options.projection ?? false;
   const nativeQuery = options.nativeQuery;
+  const pipeline = options.pipeline === undefined || options.pipeline === false ? null : { filter: true, sort: true, ...(options.pipeline === true ? {} : options.pipeline) };
   const failWrites = options.failWrites;
 
   const pagination: { offset: boolean; cursor: boolean; maxLimit?: number; defaultLimit?: number } = {
@@ -362,7 +373,8 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
 
   const capabilities: MemoryCapabilities = Object.freeze({
     operators: Object.freeze(new Set(options.operators ?? evaluatorOperators)),
-    queryFormats: Object.freeze([...(options.queryFormats ?? [])]),
+    queryFormats: Object.freeze([...(options.queryFormats ?? []), ...(pipeline === null ? [] : [MEMORY_PIPELINE_FORMAT])]),
+    ...(pipeline === null ? {} : { nativeCombination: Object.freeze({ filter: pipeline.filter, sort: pipeline.sort }) }),
     pagination: Object.freeze(pagination),
     sort: Object.freeze({ fields: options.sortFields ?? true, nullsLowest: options.sortNullsLowest ?? true }),
     projection: pushProjection,
@@ -433,7 +445,23 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
 
   function prepareFind(request: PrimitiveRequest & { kind: "find" }, ctx: PrepareCtx): FindPlan {
     let filter = request.filter;
-    if (request.native !== undefined) {
+    let piped: FindPlan["pipeline"] = null;
+    const codec = ctx.codec ?? DEFAULT_CODEC;
+    const pipelineOf = (parsed: ReturnType<typeof parsePipeline>): NonNullable<FindPlan["pipeline"]> => {
+      if (parsed.filter === null) return { matcher: null, group: parsed.group };
+      const f = parsed.filter;
+      assertOperators(f, capabilities.operators, name); // PROVIDER_EXACT_OR_FAIL, as for the Client's filter
+      return { matcher: mapped(() => createMatcher(f, { ecson: codec })), group: parsed.group };
+    };
+    if (request.view !== undefined) {
+      // D155: a rendered native view query, only in a format declared (the core refuses the others before).
+      if (pipeline === null || request.view.format !== MEMORY_PIPELINE_FORMAT) {
+        throw new CrudError("UNSUPPORTED", `the view query format ${request.view.format} is not supported`, { rule: "VIEW_QUERY_FORMAT" });
+      }
+      piped = pipelineOf(parsePipeline({ kind: "view", query: request.view.query }, codec));
+    } else if (request.native !== undefined && pipeline !== null && request.native.format === MEMORY_PIPELINE_FORMAT) {
+      piped = pipelineOf(parsePipeline({ kind: "native", text: request.native.text }, codec));
+    } else if (request.native !== undefined) {
       const { format, text } = request.native;
       // SEARCH_QUERY_FORMATS: only the declared native formats, translated by the configured function.
       if (!capabilities.queryFormats.includes(format) || nativeQuery === undefined) {
@@ -459,10 +487,10 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
     if (page.kind === "offset") {
       if (!(Number.isSafeInteger(page.offset) && page.offset >= 0)) throw new RangeError("page.offset must be a non-negative integer");
       if (page.offset > 0 && !capabilities.pagination.offset) throw new CrudError("UNSUPPORTED", "offset pages are not supported", { rule: "PAGINATION_OFFSET" });
-      return { matcher, offset: page.offset, limit: page.limit };
+      return { pipeline: piped, matcher, offset: page.offset, limit: page.limit };
     }
     if (!capabilities.pagination.cursor) throw new CrudError("UNSUPPORTED", "cursor pages are not supported", { rule: "PAGINATION_CURSOR" });
-    return { matcher, offset: page.cursor === null ? 0 : decodeCursor(page.cursor), limit: page.limit };
+    return { pipeline: piped, matcher, offset: page.cursor === null ? 0 : decodeCursor(page.cursor), limit: page.limit };
   }
 
   function downgraded(resources: readonly Resource[], key: KeySpec, ctx: PrepareCtx): { resources: Resource[]; warnings: Warning[] } {
@@ -532,6 +560,12 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
       case "find": {
         const plan = p.find as FindPlan;
         let docs = [...storeOf(target, request.collection, request.key, false).docs.values()];
+        if (plan.pipeline !== null) {
+          // D162: the native query runs over the Resources in `_id` order, then the Client's filter, sort and page apply to its items.
+          docs.sort(compareResources(sortKeys(null, request.key), codecOf(ctx)));
+          if (plan.pipeline.matcher !== null) docs = docs.filter(plan.pipeline.matcher);
+          if (plan.pipeline.group !== null) docs = groupRows(plan.pipeline.group, docs, ctx.codec ?? DEFAULT_CODEC);
+        }
         if (plan.matcher !== null) docs = docs.filter(plan.matcher);
         if (request.sort.length > 0) {
           docs.sort(compareResources(request.sort, codecOf(ctx))); // stable: insertion order on ties
