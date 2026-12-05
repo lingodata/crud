@@ -4,6 +4,8 @@
 import { createCrudServer, CrudError } from "@crud-api/core";
 import type { CrudServer, Extension, OperationRequest, OperationResult, Resource, Warning } from "@crud-api/core";
 import { createMemoryProvider } from "@crud-api/memory";
+import { metadata } from "@crud-api/metadata";
+import { schema } from "@crud-api/schema";
 import { createMcpTools, MCP_VERSION } from "../src/index.ts";
 import type { CallToolResult, JsonRpcResponse, McpTools, Tool } from "../src/index.ts";
 import { assert, harness } from "../../../test-support/harness.ts";
@@ -547,6 +549,16 @@ describe("MCP resources (MCP_SCHEMA_RESOURCES, D152 item 5)", () => {
     const resources = await createMcpTools(server).listResources();
     assert.deepEqual(resources.map((resource) => resource.name), ["orders", "customers"]);
     assert.equal(seen[1]?.params?.cursor, "p2");
+  });
+
+  test("resources/list follows offset pages of the real engine, which reports hasNext without a cursor (D164)", async () => {
+    const names = Array.from({ length: 25 }, (_, i) => `c${String(i).padStart(2, "0")}`);
+    for (const limits of [{ maxLimit: 10 }, { defaultLimit: 10 }, {}]) {
+      const provider = createMemoryProvider({ collections: Object.fromEntries(names.map((name) => [name, {}])) });
+      const server = createCrudServer({ provider, limits, extensions: [schema(), metadata()] });
+      const resources = await createMcpTools(server).listResources();
+      assert.deepEqual(resources.map((resource) => resource.name).sort(), names, JSON.stringify(limits));
+    }
   });
 
   test("resources/read returns the schema Resource as plain JSON text", async () => {

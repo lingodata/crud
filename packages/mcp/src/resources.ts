@@ -56,21 +56,32 @@ function collectionOf(uri: unknown): string | null {
 
 /**
  * `list` on `collection`, every page. Resolves the OK results, one per page, in order; rejects with the CrudError of a
- * failed page. The loop stops when a page has no cursor or repeats one it already followed, so an engine that
- * misreports a cursor cannot hold it.
+ * failed page. A page with a cursor is followed by its cursor (PAGINATION_CURSOR); a page without one that reports
+ * `hasNext` and the `limit` it used is followed by the next offset (offset pages, as the memory engine gives under
+ * `maxLimit` or `defaultLimit`, D164). The loop stops when a page has neither, repeats a cursor it already followed,
+ * or is an empty offset page, so an engine that misreports its pages cannot hold it.
  */
 export async function listPages(server: CrudServer, collection: string, params: NonNullable<OperationRequest["params"]> = {}): Promise<Extract<OperationResult, { ok: true }>[]> {
   const pages: Extract<OperationResult, { ok: true }>[] = [];
   const followed = new Set<string>();
-  let cursor: string | undefined;
+  let page: { cursor: string } | { offset: number } | undefined;
+  let offset = 0;
   for (;;) {
-    const result = await server.execute({ operation: "list", collection, params: cursor === undefined ? params : { ...params, cursor } });
+    const result = await server.execute({ operation: "list", collection, params: page === undefined ? params : { ...params, ...page } });
     if (!result.ok) throw result.error;
     pages.push(result);
     const next = result.meta.nextCursor;
-    if (typeof next !== "string" || followed.has(next)) return pages;
-    followed.add(next);
-    cursor = next;
+    if (typeof next === "string") {
+      if (followed.has(next)) return pages;
+      followed.add(next);
+      page = { cursor: next };
+      continue;
+    }
+    const limit = result.meta.limit;
+    const count = Array.isArray(result.resources) ? result.resources.length : 0;
+    if (result.meta.hasNext !== true || typeof limit !== "number" || limit <= 0 || count === 0) return pages;
+    offset += limit;
+    page = { offset };
   }
 }
 

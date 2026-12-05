@@ -467,6 +467,15 @@ describe("a tool per View (MCP_VIEW_TOOLS)", () => {
     assert.ok(listing.every((request) => request.operation === "list" && request.params?.compiledViews === true));
   });
 
+  test("tools/list follows offset pages of the real engine (hasNext without a cursor): every View gets its tool (D164)", async () => {
+    const many = Array.from({ length: 25 }, (_, i) => ({ _id: `v${String(i).padStart(2, "0")}`, query: {} }));
+    for (const limits of [{ maxLimit: 10 }, { defaultLimit: 10 }, {}]) {
+      const server = createCrudServer({ provider: createMemoryProvider({ collections: { orders: {} } }), limits, extensions: [schema(), views({ views: { orders: many } }), metadata()] });
+      const tools = await createMcpTools(server, { viewTools: ["orders"] }).listTools();
+      assert.deepEqual(tools.map((tool) => tool.name).filter((name) => name.startsWith("orders.")).sort(), many.map((view) => `orders.${view._id}`), JSON.stringify(limits));
+    }
+  });
+
   test("when listing the Views fails, tools/list still answers with the other tools and no View tool", async () => {
     const fail = (kind: "result" | "throw" | "page"): Rig =>
       rig({
