@@ -211,7 +211,8 @@ export function unmetRequirements(requirements: readonly Requirement[], capabili
       case "pipeline": {
         const formats = capabilities.queryFormats;
         const combination = capabilities.nativeCombination;
-        const met = formats.includes(PIPELINE_FORMAT) && combination?.filter === requirement.filter && combination.sort === requirement.sort;
+        // An undeclared nativeCombination (or flag) means "cannot combine", as the core reads it.
+        const met = formats.includes(PIPELINE_FORMAT) && (combination?.filter ?? false) === requirement.filter && (combination?.sort ?? false) === requirement.sort;
         if (!met) {
           unmet.push(
             `${option}: requested the format ${PIPELINE_FORMAT} with nativeCombination ${show({ filter: requirement.filter, sort: requirement.sort })}, the provider declares ${show(formats)} with nativeCombination ${show(combination)}`,

@@ -175,6 +175,12 @@ describe("unmetRequirements", () => {
     assert.deepEqual(unmetFor({ pipeline: true }), [`pipeline: requested the format ${format} with nativeCombination {"filter":true,"sort":true}, the provider declares [] with nativeCombination none`]);
     assert.equal(unmetFor({ pipeline: true }, { pipeline: { sort: false } }).length, 1, "another combination is unmet");
     assert.equal(unmetFor({ pipeline: { filter: false, sort: false } }, { pipeline: true }).length, 1);
+    // An undeclared nativeCombination means the provider cannot combine (the core reads it so): it meets { filter: false, sort: false }.
+    const bare = createMemoryProvider({ pipeline: true });
+    const caps = { ...bare.capabilities() };
+    delete (caps as { nativeCombination?: unknown }).nativeCombination;
+    assert.deepEqual(unmetRequirements(requirementsOf({ pipeline: { filter: false, sort: false } }), caps, bare), []);
+    assert.equal(unmetRequirements(requirementsOf({ pipeline: true }), caps, bare).length, 1);
     assert.throws(() => requirementsOf({ pipeline: false }), /options\.provider\.pipeline must be true or an object/);
     assert.throws(() => requirementsOf({ pipeline: { sort: 1 } }), /options\.provider\.pipeline\.sort must be a boolean/);
   });
