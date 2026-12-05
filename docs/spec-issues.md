@@ -571,3 +571,107 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Interpretation:** `create`, `clone` and `replace` fail with target `collection` (SCHEMA_COLLECTION_MISSING); `patchById` and `deleteById` with target `resource` (RES_MATCHING_REQUIRED) (D145).
 - **Proposal:** say which operations SCHEMA_COLLECTION_MISSING covers, or which target `patch` and `delete` give.
 - **Status:** open.
+
+## S72 VIEW_TEMPLATE_OBJECT with a parameter that has no value
+
+- **Rule:** Views `VIEW_TEMPLATE_OBJECT`, `VIEW_PARAMS`.
+- **Problem:** VIEW_TEMPLATE_OBJECT replaces each string that is exactly an interpolation tag with "the parameter value with its type". An optional parameter without `default` that the Client omits has no value, and an object query has no sections to leave the member out, so nothing says what replaces the tag: the string itself, `null`, a missing member, or a failure.
+- **Interpretation:** a tag whose value is missing fails the execution with `INVALID_INPUT`, rule VIEW_TEMPLATE_OBJECT, `data.parameter`; a `null` value is inserted as JSON `null`, since it is a value with a type (D159).
+- **Proposal:** say in VIEW_TEMPLATE_OBJECT what a tag without a value gives (for example, the member is removed, or the execution fails), or require a `default` for every optional parameter used in an object query.
+- **Status:** open.
+
+## S73 `null` and missing values in interpolations
+
+- **Rule:** Views `VIEW_TEMPLATE`, `VIEW_TEMPLATE_ENCODING`.
+- **Problem:** VIEW_TEMPLATE_ENCODING requires every interpolation tag to insert the value encoded for the query format, and `null` has an encoding in every format (`null` in JSON, `NULL` in SQL). Mustache inserts nothing for a missing or `null` value. The two readings give different queries (`year = ` against `year = NULL`), and the rule does not say which applies.
+- **Interpretation:** as Mustache: a missing or `null` value interpolates nothing, and the encoder is never called with it (D158); a template that needs the value guards it with a section.
+- **Proposal:** say in VIEW_TEMPLATE that a missing or `null` value inserts nothing, as the Mustache specification defines, or that `null` is encoded like any value.
+- **Status:** open.
+
+## S74 Object queries in a native format
+
+- **Rule:** Views `VIEW_TEMPLATE_OBJECT`, `VIEW_QUERY`, `VIEW_TEMPLATE_ENCODING`.
+- **Problem:** VIEW_QUERY lets `query` be a native query of the Data source, and a native format can be JSON (a MongoDB aggregation pipeline), so `query` can be an object in a native format. VIEW_TEMPLATE_OBJECT is written for the UnQuery JSON syntax only, and VIEW_TEMPLATE applies only to strings, so nothing says how parameters reach an object query in a native format.
+- **Interpretation:** the exact-tag rule of VIEW_TEMPLATE_OBJECT applies to object queries in any format: each string that is exactly a tag is replaced by the value with its type, which the Data source receives as a value, never as text (D159).
+- **Proposal:** extend VIEW_TEMPLATE_OBJECT to object queries in any format.
+- **Status:** open.
+
+## S75 The View's own `sort` over a native query the Data source cannot sort
+
+- **Rule:** Views `VIEW_SORT_FIELDS`, `VIEW_COMBO_SORT`, `VIEW_COMBO_UNSUPPORTED`.
+- **Problem:** VIEW_COMBO_UNSUPPORTED covers a Sorting Parameter the Client sends that the Server cannot combine with the View. A View may have its own `sort` over a native query whose items the Data source cannot sort (the native query fixes its own order). That is not a combination with a Client Parameter, and VIEW_SORT_FIELDS only says `sort` is applied as the Sorting Parameter of `list`.
+- **Interpretation:** the execution fails with `UNSUPPORTED`, rule VIEW_SORT_FIELDS (the Client's keys in the same situation are VIEW_COMBO_UNSUPPORTED); a View without `sort` and a Client without keys keep the native order (D155).
+- **Proposal:** say in VIEW_SORT_FIELDS that a `sort` the Server cannot apply to the items of the query fails with `UNSUPPORTED`.
+- **Status:** open.
+
+## S76 `queryFormat` without `query`
+
+- **Rule:** Views `VIEW_QUERY_FORMAT`, `VIEW_QUERY`.
+- **Problem:** VIEW_QUERY_FORMAT says `queryFormat` is the media type of the format of `query`, required with a string `query` and defaulting for an object one. A View without `query` (it matches every Resource, VIEW_QUERY) may still carry `queryFormat`; nothing says whether that is invalid or ignored.
+- **Interpretation:** `queryFormat` without `query` is `INVALID_INPUT`, rule VIEW_QUERY_FORMAT: it describes nothing, and a View that keeps it would be read as having a query (D160).
+- **Proposal:** say in VIEW_QUERY_FORMAT that `queryFormat` MUST NOT be present without `query`, or that it is then ignored.
+- **Status:** open.
+
+## S77 Name and argument collisions of MCP_VIEW_TOOLS
+
+- **Rule:** MCP `MCP_VIEW_TOOLS`, `MCP_COLLECTION_TOOLS`, `MCP_TOOLS`.
+- **Problem:** MCP_VIEW_TOOLS gives an example tool name `<collection>.<view>` and an `inputSchema` with the View parameters besides the optional arguments of `crud.list`. A View named like a Collection tool suffix (`orders.list`, `orders.delete`) takes the name of that tool, a parameter named like a `crud.list` argument (`limit`, `query`, `fields`) cannot be told from it, and a long View name can exceed the 128 characters MCP allows for tool names. Nothing says what the Server does then.
+- **Interpretation:** no tool for such a View: a name equal to a Collection tool suffix (`get`, `list`, `listByView`, `create`, `clone`, `patch`, `replace`, `delete`), a parameter named like an argument of `crud.list` or like `expand`, `ifMatch` or `derive` (whatever the enabled extensions), or a tool name over 128 characters; the View stays reachable through `crud.listByView` (D164).
+- **Proposal:** say in MCP_VIEW_TOOLS how such Views are named or left out, or forbid the colliding names in VIEW_PARAMS and VIEW_SLUG.
+- **Status:** open.
+
+## S78 Section truthiness of `0`, `""` and `null`
+
+- **Rule:** Views `VIEW_TEMPLATE` (the note of section 1.3); Mustache specification.
+- **Problem:** the note says a section includes its content "only when the parameter is set and not false", and Views follow the Mustache specification, which leaves falsy values to the host language: in JavaScript `0` and `""` are falsy, in other languages they are not. The same View would then render differently across implementations, for example `{{#max}} AND total <= {{max}}{{/max}}` with `max: 0`.
+- **Interpretation:** "set and not false" is read literally: missing, `null`, `false` and the empty list are false; `0` and `""` are set and render the section (D158).
+- **Proposal:** list the false values in the note (or in VIEW_TEMPLATE), independently of the host language.
+- **Status:** open.
+
+## S79 `listByView` on reserved Collections
+
+- **Rule:** Views `VIEW_COLLECTION`, `SUB_VIEW`; Base `COLLECTION_SLUG`, `COLLECTION_NOT_FOUND`.
+- **Problem:** `listByView` runs a View of a Collection, and Views exist only for Collections whose names are Slugs. Nothing says what `listByView` on a reserved or system Collection (`orders/@views`, `@schema`) gives: `UNSUPPORTED` (the operation does not apply), `NOT_FOUND` for the View, or `NOT_FOUND` for the Collection.
+- **Interpretation:** `NOT_FOUND`, target `collection`, rule VIEW_COLLECTION: such a name is not a Collection that can have Views (D155).
+- **Proposal:** say in VIEW_COLLECTION or SUB_VIEW which Collections `listByView` accepts and what it gives for the others.
+- **Status:** open.
+
+## S80 A View parameter repeated in the HTTP query string
+
+- **Rule:** HTTP `HTTP_VIEW_PARAMS`, `HTTP_VIEW_PARAM_VALUES`, `HTTP_PARAM_VALUES`.
+- **Problem:** HTTP_VIEW_PARAMS makes keys equal to declared parameters View parameters, and HTTP_VIEW_PARAM_VALUES reads each value as an UnQuery value. A key repeated in the query string (`?year=2025&year=2026`) gives two values; UnQuery reads repeated condition keys as a conjunction, which has no meaning for a parameter, and nothing says which value applies or whether the request fails.
+- **Interpretation:** 400 `INVALID_INPUT`, rule HTTP_VIEW_PARAM_VALUES, like a repeated control parameter (HTTP_PARAM_VALUES); the client refuses to send a parameter also given among the conditions (D163).
+- **Proposal:** say in HTTP_VIEW_PARAM_VALUES that a View parameter given more than once is invalid.
+- **Status:** open.
+
+## S81 Parameters of extensions on `listByView`
+
+- **Rule:** Views section 1.4 (the paragraph after VIEW_PARAMS_CONVERT); Base `PARAM_CUSTOM_UNKNOWN`; Relationships `REL_EXPAND`.
+- **Problem:** the Result of `listByView` "accepts the pagination, projection, sorting and custom Parameters of `list`". Extensions add Parameters to `list` by name (Relationships `expand` on `get` and `list`); nothing says whether those count among the Parameters of `list` that `listByView` accepts, so `expand` on a View may be ignored with `PARAM_IGNORED` or applied.
+- **Interpretation:** a Parameter an extension declares for `list` is recognized by `listByView` too, and its hooks receive it as for `list` (D155).
+- **Proposal:** say that `listByView` accepts every Parameter of `list`, those of extensions included.
+- **Status:** open.
+
+## S82 A parameter value with no encoding for the query format
+
+- **Rule:** Views `VIEW_TEMPLATE_ENCODING`; section 1.6.
+- **Problem:** VIEW_TEMPLATE_ENCODING requires every value to be inserted encoded for the query format and forbids raw text, but some values have no encoding in some formats: an object has no UnQuery SQL literal, nor has a non-finite number or a string with control characters. The rule names no error for them.
+- **Interpretation:** such a value fails the execution with `INVALID_INPUT`, rule VIEW_TEMPLATE_ENCODING (section 1.6 reports invalid parameters with `INVALID_INPUT`), before the query runs (D159).
+- **Proposal:** say in VIEW_TEMPLATE_ENCODING that a value with no encoding for the format fails with `INVALID_INPUT`.
+- **Status:** open.
+
+## S83 Matched Count of `listByView`
+
+- **Rule:** Base `META_MATCHED_COUNT`; Views `VIEW_COMBO_QUERY`, `VIEW_AGGREGATED` (and the note "Pagination applies to the items after the combination").
+- **Problem:** META_MATCHED_COUNT counts "the Resources matched by the Search Query". For `listByView` the items are those of the View combined with the Client's Search Query, and an aggregated View returns rows that are not Resources (VIEW_AGGREGATED). Nothing says whether the Matched Count counts the View's items, the combination, or only Resources.
+- **Interpretation:** the Matched Count counts the items of the combination, after the Client's Search Query and before pagination, aggregated rows included, as pagination does (D155).
+- **Proposal:** say in section 1.4 that the Matched Count of `listByView` counts the items after the combination.
+- **Status:** open.
+
+## S84 A list in an UnQuery SQL template
+
+- **Rule:** Views `VIEW_TEMPLATE_ENCODING`; UnQuery SQL `literal`.
+- **Problem:** VIEW_TEMPLATE_ENCODING inserts a value "as a literal for the UnQuery SQL syntax". A list parameter (`statuses: ["paid", "sent"]`) used as `status IN {{statuses}}` is not a literal of the grammar, and Mustache's own way (a section over the list) cannot place the commas between items without a trailing one. Nothing says whether a list can be inserted at all.
+- **Interpretation:** a non-empty list of scalars is written as a parenthesized list of literals, `('paid', 'sent')`, so `IN {{statuses}}` works; an empty list or a list inside a list has no encoding (S82) (D159).
+- **Proposal:** say how a list is encoded for UnQuery SQL, or that lists have no encoding there.
+- **Status:** open.
