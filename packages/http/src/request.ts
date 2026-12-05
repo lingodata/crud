@@ -482,8 +482,9 @@ function readRawSchema(server: CrudServer, request: Request, route: Route, opera
 
 /**
  * HTTP_VIEW_SCHEMA_RAW (D163): a `get` of a View (`/:collection/@views/:view`) whose `Accept` asks for
- * `application/schema+json` reads the compiled `params` and `schema` of the View (`params.compiledViews`), and plain JSON
- * as the Output Representation; the response is built from the annotation (response.ts).
+ * `application/schema+json` sets `params.compiledViews` (the engine then annotates the compiled `params` and `schema`
+ * of the View) and plain JSON as the Output Representation; the response sends only the compiled `schema` of that
+ * annotation (response.ts).
  */
 function readRawViewSchema(server: CrudServer, request: Request, route: Route, operation: OperationName, params: Params, meta: Meta): void {
   if (operation !== "get" || !server.description.extensions.includes("views")) return;
