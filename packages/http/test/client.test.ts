@@ -7,6 +7,8 @@ import { decodeSpecs } from "../src/headers.ts";
 import { createMemoryProvider } from "@crud-api/memory";
 import { metadata, metaHash } from "@crud-api/metadata";
 import { relationships } from "@crud-api/relationships";
+import { schema } from "@crud-api/schema";
+import { views } from "@crud-api/views";
 import { createHttpClient } from "../src/client/client.ts";
 import * as root from "../src/client/index.ts";
 import { conformance } from "../src/conformance.ts";
@@ -728,5 +730,89 @@ describe("failures and Warnings", () => {
     } finally {
       globalThis.fetch = original;
     }
+  });
+});
+
+describe("listByView (D163)", () => {
+  const BY_YEAR = {
+    _id: "by-year",
+    query: { year: "{{year}}", at: { "@gte": "{{from}}" } },
+    params: {
+      type: "object",
+      properties: { year: { type: "integer" }, from: { type: "string", format: "date-time", estype: "date" } },
+      required: ["year", "from"],
+    },
+    schema: { type: "object" },
+  };
+
+  function viewsRig(): Pick<Rig, "client" | "sent"> {
+    const provider = createMemoryProvider({ collections: { orders: {} } });
+    provider.testing.seed("orders", [
+      { _id: "o1", year: 2026, at: new Date("2026-01-10T00:00:00.000Z"), status: "paid" },
+      { _id: "o2", year: 2026, at: new Date("2026-05-10T00:00:00.000Z"), status: "paid" },
+      { _id: "o3", year: 2026, at: new Date("2026-06-10T00:00:00.000Z"), status: "open" },
+      { _id: "o4", year: 2026, at: new Date("2026-07-10T00:00:00.000Z"), status: "paid" },
+      { _id: "o5", year: 2025, at: new Date("2025-07-10T00:00:00.000Z"), status: "paid" },
+    ]);
+    const server = createCrudServer({ provider, extensions: [schema(), views({ views: { orders: [BY_YEAR] } }), metadata()] });
+    const handle = createFetchHandler(server);
+    const sent: Rig["sent"] = [];
+    const client = createHttpClient({
+      baseUrl: BASE,
+      fetch: async (request) => {
+        sent.push({ method: request.method, url: new URL(request.url), headers: request.headers, body: await request.clone().text() });
+        return handle(request);
+      },
+    });
+    return { client, sent };
+  }
+
+  test("GET /:collection/:view with each parameter as its ECSON JSON text, read back as typed values", async () => {
+    const { client, sent } = viewsRig();
+    const from = new Date("2026-03-01T00:00:00.000Z");
+    const result = await client.listByView("orders", "by-year", { params: { year: 2026, from }, conditions: { status: "paid" }, limit: 1, fields: ["_id"] });
+    assert.equal(result.status, 200, JSON.stringify(result.error));
+    assert.equal(sent[0]?.method, "GET");
+    assert.equal(sent[0]?.url.pathname, "/orders/by-year");
+    assert.deepEqual([...(sent[0]?.url.searchParams ?? [])], [
+      ["status", "paid"],
+      ["year", "2026"],
+      ["from", '{"$date":"2026-03-01T00:00:00.000Z"}'],
+      ["@fields", "_id"],
+      ["@limit", "1"],
+    ]);
+    assert.deepEqual(result.resources, [{ _id: "o2" }]);
+    assert.equal(result.meta.matchedCount, 2);
+    assert.equal(result.meta.links.describedby, `${BASE}/orders/@views/by-year`);
+    // The next page keeps the parameters.
+    const next = result.meta.links.next;
+    assert.ok(next !== undefined && new URL(next).searchParams.get("from") === '{"$date":"2026-03-01T00:00:00.000Z"}');
+  });
+
+  test("a string parameter is sent as JSON text, so it is never read as a condition or a number", async () => {
+    const { client, sent } = viewsRig();
+    const result = await client.listByView("orders", "by-year", { params: { year: "2026", from: "2026-03-01T00:00:00Z" } });
+    assert.equal(sent[0]?.url.searchParams.get("year"), '"2026"');
+    assert.equal(sent[0]?.url.searchParams.get("from"), '"2026-03-01T00:00:00Z"');
+    // The engine validates the values: "2026" is not an integer (VIEW_PARAMS_VALIDATE).
+    assert.equal(result.status, 400);
+    const converted = await client.listByView("orders", "by-year", { params: { year: 2026, from: "2026-06-01T00:00:00Z" } });
+    assert.deepEqual((converted.resources ?? []).map((r) => r._id), ["o3", "o4"]);
+  });
+
+  test("an undefined parameter is not sent", async () => {
+    const { client, sent } = viewsRig();
+    await client.listByView("orders", "by-year", { params: { year: 2026, from: undefined } });
+    assert.deepEqual([...(sent[0]?.url.searchParams.keys() ?? [])], ["year"]);
+  });
+
+  test("a View or parameter name that is not a Slug, or a parameter also given as a condition, is a TypeError before sending", async () => {
+    const { client, sent } = viewsRig();
+    await assert.rejects(client.listByView("orders", "@home"), TypeError);
+    await assert.rejects(client.listByView("orders", "by year"), TypeError);
+    await assert.rejects(client.listByView("orders", "by-year", { params: { "@year": 1 } }), TypeError);
+    await assert.rejects(client.listByView("orders", "by-year", { params: { "a.b": 1 } }), TypeError);
+    await assert.rejects(client.listByView("orders", "by-year", { params: { year: 1 }, conditions: { year: "2" } }), TypeError);
+    assert.equal(sent.length, 0);
   });
 });

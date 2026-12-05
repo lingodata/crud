@@ -2,7 +2,7 @@
 // specification (`specs/http`). It reads and writes the header fields of HTTP section 4 with the codecs of
 // `../headers.ts` (shared with the Server adapter, D93) and never imports the Server modules (D110).
 
-import { CrudError, createUuidV7, isUuidHex, isWarningMemberName } from "@crud-api/core";
+import { CrudError, createUuidV7, isSlug, isUuidHex, isWarningMemberName } from "@crud-api/core";
 import type { ProblemDetails, Resource, ResourceId, Warning } from "@crud-api/core";
 import { correlationIdOf, decodeSpecs, decodeWarnings, ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, encodeSpecs, formatEntityTag, isEntityTagText, JSON_PATCH_TYPE, MERGE_PATCH_TYPE, parseLinks } from "../headers.ts";
 import { createCodec } from "@ecson/core";
@@ -118,6 +118,16 @@ export interface ListOptions extends CallOptions, SearchQuery {
   cursor?: string;
 }
 
+/** Options of `listByView` (Views extension, D163): a `list`'s, plus the values of the View parameters. */
+export interface ListByViewOptions extends ListOptions {
+  /**
+   * Values of the View parameters, by name (a Slug, Views VIEW_PARAMS), each sent as a query string key with its ECSON
+   * JSON text as value, so the Server reads it back as that value (HTTP_VIEW_PARAMS, HTTP_VIEW_PARAM_VALUES): `2026` a
+   * number, `"2026"` a string, a `Date` an ECSON `$date`. An undefined value is not sent (the parameter is omitted).
+   */
+  params?: Readonly<Record<string, unknown>>;
+}
+
 /** Options of the writes that take an expected hash: `patchById`, `patchByQuery`, `replaceByQuery`, `deleteById`, `deleteByQuery`. */
 export interface ConditionalOptions extends CallOptions {
   /**
@@ -136,6 +146,13 @@ export interface ReplaceByIdOptions extends ConditionalOptions {
 export interface HttpClient {
   get<T = Resource>(collection: string, id: ResourceId, options?: CallOptions): Promise<ClientResult<T | null>>;
   list<T = Resource>(collection: string, options?: ListOptions): Promise<ClientResult<T[] | null>>;
+  /**
+   * Runs the View `view` of `collection` (Views extension, `GET /:collection/:view`, HTTP_PATH_VIEW_PRECEDENCE): the
+   * View's items, filtered, sorted and paged as `list` does. A Server without the Views extension, or without that View,
+   * reads the Resource of that ID instead. A View or parameter name that is not a Slug is a TypeError, as is a parameter
+   * also given as a condition.
+   */
+  listByView<T = Resource>(collection: string, view: string, options?: ListByViewOptions): Promise<ClientResult<T[] | null>>;
   create<T = Resource>(collection: string, resources: Resource | Resource[], options?: CallOptions): Promise<ClientResult<T[] | null>>;
   clone<T = Resource>(collection: string, id: ResourceId, patch?: ClientPatch, options?: CallOptions): Promise<ClientResult<T[] | null>>;
   patchById<T = Resource>(collection: string, id: ResourceId, patch: ClientPatch, options?: ConditionalOptions): Promise<ClientResult<T[] | null>>;
@@ -175,13 +192,24 @@ function invalid(message: string, rule: string): CrudError {
   return new CrudError("INVALID_INPUT", message, { rule });
 }
 
-/** The query string of a call, without `?`: conditions, `@q`, then control parameters and Custom Parameters (HTTP_CONTROL_PARAMS). */
-function queryString(options: ListOptions): string {
+/**
+ * The query string of a call, without `?`: conditions, View parameters, `@q`, then control parameters and Custom
+ * Parameters (HTTP_CONTROL_PARAMS).
+ */
+function queryString(options: ListByViewOptions, codec: Codec): string {
   const pairs: string[] = [];
   for (const [field, text] of Object.entries(options.conditions ?? {})) {
     // HTTP_CONTROL_PARAMS: a key starting with `@` is a control parameter, so it cannot be sent as a condition.
     if (field.startsWith("@")) throw invalid(`the condition key ${field} starts with @, which names a control parameter`, "HTTP_CONTROL_PARAMS");
     pairs.push(pair(field, text));
+  }
+  for (const [name, value] of Object.entries(options.params ?? {})) {
+    // VIEW_PARAMS: a parameter name is a Slug; one also given as a condition would be the parameter twice (S80).
+    if (!isSlug(name)) throw new TypeError(`listByView(): the View parameter name ${JSON.stringify(name)} is not a Slug`);
+    if (Object.hasOwn(options.conditions ?? {}, name)) throw new TypeError(`listByView(): ${name} is given both as a View parameter and as a condition`);
+    if (value === undefined) continue;
+    // HTTP_VIEW_PARAM_VALUES: JSON text, which UnQuery reads first, as the value itself (never a condition).
+    pairs.push(pair(name, codec.stringify(value)));
   }
   if (options.q !== undefined) pairs.push(pair("@q", options.q));
   const list = (value: string | string[]): string => (typeof value === "string" ? value : value.join(","));
@@ -323,8 +351,10 @@ interface Call {
   method: string;
   collection: string;
   id?: ResourceId;
+  /** The View of `listByView`, the segment after the Collection. */
+  view?: string;
   clone?: boolean;
-  options: ListOptions & { denyUpsert?: boolean; ifMatch?: string | string[] };
+  options: ListByViewOptions & { denyUpsert?: boolean; ifMatch?: string | string[] };
   body?: Body;
   /** `replaceById` reads the status `201` as an upsert. */
   upsert?: boolean;
@@ -368,8 +398,13 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     const opts = call.options;
     let path = `${base}/${collectionPath(call.collection)}`;
     if (call.id !== undefined) path += `/${idSegment(call.id)}`;
+    if (call.view !== undefined) {
+      // VIEW_SLUG: a View name is a Slug, so its segment needs no encoding; anything else would address a Resource.
+      if (typeof call.view !== "string" || !isSlug(call.view)) throw new TypeError(`listByView(): the View name ${JSON.stringify(call.view)} is not a Slug`);
+      path += `/${call.view}`;
+    }
     if (call.clone === true) path += "/clone";
-    const query = queryString(opts);
+    const query = queryString(opts, codec);
     const url = query === "" ? path : `${path}?${query}`;
 
     const headers = new Headers({ Accept: accept });
@@ -420,6 +455,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
   return {
     get: (collection, id, opts) => run(by({ method: "GET", collection, id }, opts)),
     list: (collection, opts) => run(by({ method: "GET", collection }, opts)),
+    listByView: (collection, view, opts) => run(by({ method: "GET", collection, view }, opts)),
     create: (collection, resources, opts) => run(by({ method: "POST", collection, body: resourceBody(resources) }, opts)),
     clone: (collection, id, patch, opts) => run(by({ method: "POST", collection, id, clone: true, ...(patch === undefined ? {} : { body: patchBody(patch, opts) }) }, opts)),
     patchById: (collection, id, patch, opts) => run(by({ method: "PATCH", collection, id, body: patchBody(patch, opts) }, opts)),
