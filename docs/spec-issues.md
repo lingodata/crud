@@ -655,9 +655,9 @@ Format: rule, problem, interpretation adopted, proposal.
 ## S82 A parameter value with no encoding for the query format
 
 - **Rule:** Views `VIEW_TEMPLATE_ENCODING`; section 1.6.
-- **Problem:** VIEW_TEMPLATE_ENCODING requires every value to be inserted encoded for the query format and forbids raw text, but some values have no encoding in some formats: an object has no UnQuery SQL literal, nor has a non-finite number or a string with control characters. The rule names no error for them.
-- **Interpretation:** such a value fails the execution with `INVALID_INPUT`, rule VIEW_TEMPLATE_ENCODING (section 1.6 reports invalid parameters with `INVALID_INPUT`), before the query runs (D159).
-- **Proposal:** say in VIEW_TEMPLATE_ENCODING that a value with no encoding for the format fails with `INVALID_INPUT`.
+- **Problem:** VIEW_TEMPLATE_ENCODING requires every value to be inserted encoded for the query format and forbids raw text, but some values have no encoding in some formats: an object has no UnQuery SQL literal, nor has a non-finite number or a string with control characters. In a JSON query (UnQuery JSON, or a native JSON format), an object has a JSON encoding, but not as one value: UnQuery JSON reads an object whose keys start with `@` as operators (`{"status": {"@ne": "x"}}`), and a native JSON query reads any object as its own structure, so an object given as a parameter changes the query, which the rule's caution says encoding must prevent. The rule names no error for them.
+- **Interpretation:** such a value fails the execution with `INVALID_INPUT`, rule VIEW_TEMPLATE_ENCODING (section 1.6 reports invalid parameters with `INVALID_INPUT`), before the query runs (D159). In JSON queries this covers every plain object, also inside a list, whether the template is a string or an object and whatever the format (UnQuery JSON, and native JSON queries such as the memory pipeline, D162); typed values (a date) stay values. Wrapping an object as `{"@eq": object}` was not chosen: it does not work at operand positions (`{"@in": "{{s}}"}`) nor in native formats.
+- **Proposal:** say in VIEW_TEMPLATE_ENCODING that a value with no encoding for the format fails with `INVALID_INPUT`, and that in JSON formats an object or a list holding one is such a value (or define an escape for literal objects).
 - **Status:** open.
 
 ## S83 Matched Count of `listByView`
@@ -674,4 +674,20 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** VIEW_TEMPLATE_ENCODING inserts a value "as a literal for the UnQuery SQL syntax". A list parameter (`statuses: ["paid", "sent"]`) used as `status IN {{statuses}}` is not a literal of the grammar, and Mustache's own way (a section over the list) cannot place the commas between items without a trailing one. Nothing says whether a list can be inserted at all.
 - **Interpretation:** a non-empty list of scalars is written as a parenthesized list of literals, `('paid', 'sent')`, so `IN {{statuses}}` works; an empty list or a list inside a list has no encoding (S82) (D159).
 - **Proposal:** say how a list is encoded for UnQuery SQL, or that lists have no encoding there.
+- **Status:** open.
+
+## S85 Client filters and sort keys on Fields the View hides
+
+- **Rule:** Views `VIEW_COMBO_QUERY`, `VIEW_COMBO_SORT`, `VIEW_COMBO_FIELDS`, `VIEW_COMBO_UNSUPPORTED`.
+- **Problem:** VIEW_COMBO_QUERY applies the Client's Search Query "to the items the View returns", and VIEW_COMBO_SORT orders "the items the View considers equal". A View with `fields` returns items without the Fields it leaves out, but the combination can be built over whole Resources (a filter and-ed with the View's, as the reference does for UnQuery Views) or over native rows before the projection. Then a Client filtering or sorting by a hidden Field (`secret >= x`) learns its values or their order, through a View whose purpose may be to hide them. Nothing says whether such a filter applies to the hidden values, sees them as missing, or fails.
+- **Interpretation:** a Client filter or sort path the View's `fields` do not keep (an include list that lists neither the path nor an ancestor of it; an exclude list that omits the path, an ancestor or a descendant of it) is `UNSUPPORTED`, rule VIEW_COMBO_UNSUPPORTED, before reading, with UnQuery and native Views alike; the View's own filter and sort may use any Field (D155). Rewriting the filter so hidden paths read as missing was not chosen: more code for no use to the Client, who cannot see those Fields anyway.
+- **Proposal:** say in VIEW_COMBO_QUERY and VIEW_COMBO_SORT that the Client's Search Query and Sorting Parameter see only the Fields of the View's items, and whether a path outside them is missing or a failure.
+- **Status:** open.
+
+## S86 Limits of template rendering
+
+- **Rule:** Views `VIEW_TEMPLATE`, `VIEW_DEFINITION_VALIDATE`; Base `SEC_LIMITS_FAIL` (Search Query limits); the Mustache specification (sections over lists).
+- **Problem:** Mustache sections repeat their content once per list item, and a section nested in a section over the same list finds that list again, so a short template and a short list multiply the rendered query without bound (`{{#l}}{{#l}}{{#l}}{{#l}}{{.}}{{/l}}{{/l}}{{/l}}{{/l}}` with 60 items gives 12,960,000 values); sections can also nest without bound. The Search Query limits apply to the parsed filter, after rendering, so they never stop it, and nothing in the specification bounds a template or its rendering. In the reference a 500-byte request crashed the process with an out-of-memory error.
+- **Interpretation:** sections nest at most 64 deep (deeper is `INVALID_INPUT`, rule VIEW_TEMPLATE, at write), and one rendering is bounded to 1 MiB of text and 1,048,576 visited template nodes (each bound value one); past them `listByView` fails with `INVALID_INPUT`, rule VIEW_TEMPLATE, `data.view`, before any query runs (D158, D159). The core has no error of its own for exceeded Search Query limits (UnQuery limit errors map to SUB_SEARCH_QUERY, which names the Client's Search Query), so VIEW_TEMPLATE is cited.
+- **Proposal:** say in VIEW_TEMPLATE that a Server MAY limit template nesting and the size of a rendered query, and which error it reports when a rendering exceeds them.
 - **Status:** open.
