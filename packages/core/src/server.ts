@@ -1,11 +1,12 @@
 // The engine: `createCrudServer` (design 4, 6.10, 7).
 import { createCodec, type Codec } from "@ecson/core";
 import type { Limits } from "@unquery/core";
-import { ExtensionRegistry, type Extension } from "./extensions.ts";
+import { CrudError } from "./errors.ts";
+import { ExtensionRegistry, type Extension, type ExecutionHook, type OperationLookupMeta, type OperationState } from "./extensions.ts";
 import { createUuidV7 } from "./ids.ts";
 import { negotiateRepresentation, negotiateSpecs } from "./negotiation.ts";
 import { executeOperation, type MetaDefaults, type OperationRequest, type OperationResult } from "./operation.ts";
-import type { ServerState } from "./operations/context.ts";
+import { toCrudError, type ServerState } from "./operations/context.ts";
 import type { Provider } from "./provider.ts";
 import { UNQUERY_JSON, UNQUERY_SQL } from "./query.ts";
 import type { Representation, ResourceId } from "./types.ts";
@@ -64,8 +65,28 @@ export interface ProtocolRegistration {
   readonly errorCodes?: readonly string[];
 }
 
+/**
+ * The states of the operations that run asynchronously (D167), through the execution hook of the extension that
+ * declares it. Design 6.10 keeps `@operations` out of the CRUD operations: lookups go through the host's `authorize`.
+ */
+export interface Operations {
+  /**
+   * The state of an operation, after `authorize({ operation: "get", collection: "@operations", id, meta })` (a refusal
+   * is ACCESS_DENIED). Never rejects: a failure is `{ ok: false }` (NOT_FOUND target `operation` for an unknown,
+   * foreign or expired Operation ID; INTERNAL for any other thrown value, whose original goes to `onError`).
+   */
+  get(id: string, meta?: OperationLookupMeta): Promise<{ ok: true; state: OperationState } | { ok: false; error: CrudError }>;
+  /** Listens to every change of the state of an operation (progress, completion); returns the unsubscribe function. */
+  watch(id: string, listener: (state: OperationState) => void): () => void;
+}
+
+/** The system Collection of operation states (design 6.10), the Collection `authorize` sees for lookups (D167). */
+const OPERATIONS_COLLECTION = "@operations";
+
 export interface CrudServer {
   readonly description: ServerDescription;
+  /** Lookups of asynchronous operations (D167); null when no enabled extension declares an execution hook. */
+  readonly operations: Operations | null;
   /** The system storage of design 6.10, or null when there is none. */
   readonly system: Provider | null;
   /** The ECSON codec of the Server (design 6.4). */
@@ -151,7 +172,8 @@ export function createCrudServer(options: CrudServerOptions): CrudServer {
   // enabled extensions by name.
   const names = Object.freeze(extensions.names);
   const extension = (name: string): Extension | undefined => extensions.list.find((e) => e.name === name);
-  for (const enabled of extensions.list) enabled.attach?.({ provider, system, codec, clock, extensions: names, extension });
+  // D167: `newUuid`, the Server's UUIDv7 generator, for Operation IDs.
+  for (const enabled of extensions.list) enabled.attach?.({ provider, system, codec, clock, newUuid, extensions: names, extension });
   const description: ServerDescription = Object.freeze({
     specs: Object.freeze(Object.fromEntries(Object.entries(specs).map(([name, versions]) => [name, Object.freeze([...versions])]))),
     extensions: names,
@@ -160,8 +182,10 @@ export function createCrudServer(options: CrudServerOptions): CrudServer {
     queryFormats: Object.freeze([UNQUERY_JSON, UNQUERY_SQL, ...provider.capabilities().queryFormats]),
     representations,
   });
+  const hook = extensions.execution;
   return Object.freeze({
     description,
+    operations: hook === undefined ? null : operationsOf(state, hook),
     system,
     codec,
     execute: (request: OperationRequest) => executeOperation(state, defaults, request),
@@ -170,5 +194,24 @@ export function createCrudServer(options: CrudServerOptions): CrudServer {
       // D85: owners are prefixed so that a Protocol never shares an owner with an extension of the same name.
       codes.registerCodes(`protocol ${protocol.name}`, protocol);
     },
+  });
+}
+
+/** `CrudServer.operations` over the execution hook (D167). */
+function operationsOf(state: ServerState, hook: ExecutionHook): Operations {
+  return Object.freeze({
+    async get(id: string, meta?: OperationLookupMeta) {
+      try {
+        const request = { operation: "get" as const, collection: OPERATIONS_COLLECTION, id, ...(meta !== undefined ? { meta } : {}) };
+        if (state.authorize !== undefined && !(await state.authorize(request))) {
+          throw new CrudError("ACCESS_DENIED", "the Client is not allowed to read the state of this operation");
+        }
+        return { ok: true as const, state: await hook.get(id, meta ?? {}) };
+      } catch (error) {
+        // As the pipeline: a known CrudError as is, anything else INTERNAL with its original to `onError` (design 6.9).
+        return { ok: false as const, error: toCrudError(state, error) };
+      }
+    },
+    watch: (id: string, listener: (state: OperationState) => void) => hook.watch(id, listener),
   });
 }

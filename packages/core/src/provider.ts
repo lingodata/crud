@@ -80,6 +80,12 @@ export interface ExecCtx extends Ctx {
   warn(warning: Warning): void;
   /** As `PrepareCtx.codec`. */
   readonly codec?: Codec;
+  /**
+   * Set only while the operation runs asynchronously (D167): the provider may report the items done and, when known,
+   * the total (ASYNC_PROGRESS). Non-negative integers, `total >= done` when given; other values are ignored, never
+   * thrown.
+   */
+  progress?(done: number, total?: number): void;
 }
 
 /**

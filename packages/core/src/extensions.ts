@@ -3,7 +3,8 @@ import type { Codec } from "@ecson/core";
 import type { Filter } from "@unquery/core";
 import type { FieldListItem } from "./field-list.ts";
 import { isSlug } from "./ids.ts";
-import type { OperationRequest } from "./operation.ts";
+import type { ExecutionSupport } from "./negotiation.ts";
+import type { OperationRequest, OperationResult } from "./operation.ts";
 import type { CollectionInfo, Provider, ProviderCapabilities, RenderedQuery } from "./provider.ts";
 import { OPERATIONS, type OperationName, type Projection, type Representation, type Resource, type ResourceId, type SortPath } from "./types.ts";
 import { CodeRegistry, type Warning } from "./warnings.ts";
@@ -61,6 +62,8 @@ export interface ExtensionEnv {
   readonly codec: Codec;
   /** The Server's injected clock, Unix time in milliseconds. */
   readonly clock: () => number;
+  /** A new UUIDv7 in `uuid-hex`: the Server's generator over its injected clock and random source (ID_UUID, D167). */
+  newUuid(): string;
   /** The names of the enabled extensions, in order. */
   readonly extensions: readonly string[];
   /** The enabled extension instance with that name, undefined when none (Views reads Schema's validator; D155). */
@@ -133,8 +136,8 @@ export interface ListPlan {
 /**
  * An extension of the Base Specification (design 7): a factory result passed to `createCrudServer`. Phase 2 offers
  * `beforeWrite` and `afterRead`, phase 7 (Metadata) Parameters and `precondition` (D116), phase 9 (Schema) reserved
- * providers, `attach` and owned values (D138), phase 10 (Views) extra list operations (D155); later phases add the
- * execution mode.
+ * providers, `attach` and owned values (D138), phase 10 (Views) extra list operations (D155), phase 11 (Async) the
+ * execution mode (D167).
  */
 export interface Extension {
   /** Unique name, such as `metadata`. */
@@ -200,6 +203,63 @@ export interface Extension {
    * not leave invalid names where it does not.
    */
   ownedValues?(input: OwnedValuesInput, ctx: HookCtx): Promise<OwnedValues | null>;
+  /**
+   * The execution mode (design 7 "execution mode", 7.3; D167): which operations may run asynchronously, how one is
+   * accepted and how its state is read. At most one enabled extension declares it: construction fails otherwise.
+   */
+  readonly execution?: ExecutionHook;
+}
+
+/**
+ * The execution hook (D167). The core negotiates the mode at step 1 (ASYNC_SERVER_MATRIX), runs steps 2 to 8 as for a
+ * synchronous call (their failures stay synchronous, S87), then hands the rest of the pipeline to `accept` as `run`.
+ */
+export interface ExecutionHook {
+  /** What the Server supports for this operation (ASYNC_SERVER_MATRIX); called with the request's operation and Collection. */
+  support(operation: OperationName, collection: string): ExecutionSupport;
+  /**
+   * Stores the pending state and schedules `run`; resolves with the pending state once it is retrievable
+   * (ASYNC_OPERATION_ID, ASYNC_POLL_PENDING). A failure here is INTERNAL for the Client (D19). `run` executes steps 9
+   * to 11 once (a later call resolves the same result) and resolves with exactly the result a synchronous execution
+   * gives, failures included; it never rejects. `progress` receives what the provider reports (ASYNC_PROGRESS).
+   */
+  accept(input: {
+    readonly request: OperationRequest;
+    readonly operation: OperationName;
+    readonly collection: string;
+    run(progress: (done: number, total?: number) => void): Promise<OperationResult>;
+  }): Promise<OperationState>;
+  /** The state of an operation; throws CrudError NOT_FOUND target `operation` when unknown, foreign or expired (ASYNC_RETENTION). */
+  get(id: string, meta: OperationLookupMeta): Promise<OperationState>;
+  /** In-process listener for every change of the state (progress, completion); returns the unsubscribe function (SSE, D172). */
+  watch(id: string, listener: (state: OperationState) => void): () => void;
+}
+
+/** Who looks an operation up (D167): the Client's identity and the Correlation ID of the lookup. */
+export interface OperationLookupMeta {
+  readonly principal?: unknown;
+  readonly correlationId?: string;
+}
+
+/** The state of an operation that runs asynchronously (design 7.3, D167). Dates are Unix ms from the injected clock. */
+export interface OperationState {
+  /** The Operation ID, a UUIDv7 in `uuid-hex` (ASYNC_OPERATION_ID). */
+  readonly id: string;
+  readonly status: "pending" | "succeeded" | "failed";
+  readonly operation: OperationName;
+  readonly collection: string;
+  /** Items done and, when known, the total (ASYNC_PROGRESS). */
+  readonly progress?: { readonly done: number; readonly total?: number };
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly completedAt?: number;
+  readonly expiresAt?: number;
+  /** Suggested polling interval in ms. */
+  readonly pollInterval?: number;
+  /** When completed: exactly what the synchronous execution returned (ASYNC_POLL_SUCCESS, ASYNC_POLL_FAILURE). */
+  readonly result?: OperationResult;
+  /** `meta.asyncContext` of the request: what a Protocol needs to render the state again. */
+  readonly context?: unknown;
 }
 
 /** What `ownedValues` receives (D138). */
@@ -275,6 +335,8 @@ export class ExtensionRegistry {
   readonly codes: CodeRegistry;
   /** Reserved Fields handled by an enabled extension: they are kept (FIELDS_RESERVED_UNSUPPORTED does not apply). */
   readonly handledFields: ReadonlySet<string>;
+  /** The execution hook of the one enabled extension that declares it (D167), undefined when none. */
+  readonly execution: ExecutionHook | undefined;
   readonly #operations = new Map<string, { readonly extension: Extension; readonly operation: ExtensionListOperation }>();
 
   constructor(extensions: readonly Extension[], codes: CodeRegistry = new CodeRegistry()) {
@@ -284,6 +346,10 @@ export class ExtensionRegistry {
       if (names.has(extension.name)) throw new Error(`extension ${extension.name} is enabled twice`);
       names.add(extension.name);
     }
+    // D167: one execution mode per Server.
+    const executing = extensions.filter((e) => e.execution !== undefined);
+    if (executing.length > 1) throw new Error(`extensions ${executing.map((e) => e.name).join(" and ")} both declare an execution hook`);
+    this.execution = executing[0]?.execution;
     const parameters = new Map<string, string>();
     for (const extension of extensions) {
       for (const parameter of extension.parameters ?? []) {

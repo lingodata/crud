@@ -108,6 +108,8 @@ export interface OpContext {
   owned?: OwnedValues | null;
   /** The plan of an extension list operation, from step 7 (D155); `list` combines it with the Client's. */
   plan?: ListPlan;
+  /** `ExecCtx.progress`, set only while the operation runs asynchronously (D167, ASYNC_PROGRESS). */
+  progress?: (done: number, total?: number) => void;
 }
 
 /** The state the hook contexts of one operation share (D137). */
@@ -236,8 +238,11 @@ export const searchQueryOptions = (ctx: OpContext): ParseOptions => {
 /** The codec option of the ID and sorting functions (D75). */
 export const withCodec = (ctx: OpContext): { readonly codec: Codec } => ({ codec: ctx.server.codec });
 
-/** The context of a provider primitive: the operation's Warning sink and the Server's codec. */
-export const execCtx = (ctx: OpContext): ExecCtx & PrepareCtx => ({ warn: warnOf(ctx), codec: ctx.server.codec });
+/** The context of a provider primitive: the operation's Warning sink, the Server's codec and, asynchronously, `progress` (D167). */
+export const execCtx = (ctx: OpContext): ExecCtx & PrepareCtx => {
+  const progress = ctx.progress;
+  return progress === undefined ? { warn: warnOf(ctx), codec: ctx.server.codec } : { warn: warnOf(ctx), codec: ctx.server.codec, progress };
+};
 const silent = (ctx: OpContext): PrepareCtx => ({ warn: () => {}, codec: ctx.server.codec });
 
 /** Prepares one primitive with the current I/O, collecting its Warnings. */

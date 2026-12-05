@@ -85,6 +85,41 @@ export function negotiateQueryFormat(declared: string | undefined, supported: re
   throw notAcceptable(`Search Query format ${declared} is not supported`, supported);
 }
 
+/** How a Server can run one operation (ASYNC_SERVER_MATRIX, D167): synchronously only, asynchronously only, or both. */
+export type ExecutionSupport = "sync" | "async" | "both";
+
+/** What the Client declares about asynchronous processing: a preference or a requirement (ASYNC_CLIENT_*, D167). */
+export type AsyncDeclaration = "prefer" | "require";
+
+/**
+ * Chooses how an operation runs (ASYNC_SERVER_MATRIX, D167). Nothing declared means the Client supports only
+ * synchronous processing (ASYNC_CLIENT_DEFAULT); a preference never fails (the Server runs synchronously when it
+ * cannot run asynchronously); a requirement the Server cannot meet, or an async-only operation without a declaration,
+ * fails with NEGOTIATION and `data.supported` listing what the Server supports. Any other declaration is
+ * INVALID_INPUT.
+ */
+export function negotiateExecution(support: ExecutionSupport, declared: AsyncDeclaration | undefined): "sync" | "async" {
+  if (declared !== undefined && declared !== "prefer" && declared !== "require") {
+    throw new CrudError("INVALID_INPUT", `the asynchronous processing declaration must be "prefer" or "require"`, { rule: "ASYNC_SERVER_MATRIX" });
+  }
+  switch (support) {
+    case "sync":
+      if (declared === "require") throw unsupportedMode("this operation can only run synchronously", "sync");
+      return "sync";
+    case "async":
+      if (declared === undefined) throw unsupportedMode("this operation can only run asynchronously, and the Client did not declare asynchronous processing", "async");
+      return "async";
+    case "both":
+      return declared === undefined ? "sync" : "async";
+    default:
+      throw new TypeError(`unknown execution support ${String(support)}`); // a programming error of the hook (INTERNAL)
+  }
+}
+
+function unsupportedMode(message: string, supported: "sync" | "async"): CrudError {
+  return new CrudError("NEGOTIATION", message, { rule: "ASYNC_SERVER_MATRIX", data: { supported: [supported] } });
+}
+
 const SPEC_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 
 /**

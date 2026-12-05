@@ -2,9 +2,10 @@
 import { and, type Filter } from "@unquery/core";
 import { DEPTH_LIMIT, exceedsDepth, RESOURCE_MAX_DEPTH } from "./depth.ts";
 import { CrudError } from "./errors.ts";
+import type { OperationState } from "./extensions.ts";
 import { parseFieldList } from "./field-list.ts";
 import { assertValidId, isSlug, idOf, setKey, stripKey } from "./ids.ts";
-import { negotiateQueryFormat, negotiateRepresentation, negotiateSpecs, type Accepted } from "./negotiation.ts";
+import { negotiateExecution, negotiateQueryFormat, negotiateRepresentation, negotiateSpecs, type Accepted, type AsyncDeclaration } from "./negotiation.ts";
 import { normalizePagination } from "./pagination.ts";
 import { isPlainObject, validateJsonPatch, validateMergePatch } from "./patch.ts";
 import { applyProjection, normalizeProjection } from "./projection.ts";
@@ -18,6 +19,7 @@ import {
   assertStrict,
   hookCtx,
   keepReserved,
+  reportError,
   searchQueryOptions,
   toCrudError,
   warnOf,
@@ -82,6 +84,18 @@ export interface OperationRequest {
      * HTTP_PLAIN_JSON); extensions read it in `HookCtx.input` (D138).
      */
     input?: Representation;
+    /**
+     * Asynchronous processing the Client declared (ASYNC_CLIENT_PREFER, ASYNC_CLIENT_REQUIRE; nothing: synchronous
+     * only, ASYNC_CLIENT_DEFAULT). Read only when an extension declares the execution hook; any other value is then
+     * INVALID_INPUT, rule ASYNC_SERVER_MATRIX (D167).
+     */
+    async?: AsyncDeclaration;
+    /** JSON a Protocol stores with the state of an asynchronous run to render it again (`OperationState.context`, D167). */
+    asyncContext?: unknown;
+    /** The host's `waitUntil`, which keeps the process alive for the asynchronous run (design 7.3, D167). */
+    waitUntil?: (promise: Promise<unknown>) => void;
+    /** Called once the final state of an asynchronous run is stored, inside the same task (D167). */
+    onSettled?: (state: OperationState) => void | Promise<void>;
   };
   /**
    * Warnings the Protocol adapter found while reading the request (HTTP_UNKNOWN_CONTROL, HTTP_CONDITIONS_BY_ID,
@@ -126,9 +140,14 @@ export interface ResultMeta {
   annotations?: Record<string, unknown>;
 }
 
-/** The Output: the Resources (get: one Resource; list and writes: a list; null when none is returned) or an error. */
+/**
+ * The Output: the Resources (get: one Resource; list and writes: a list; null when none is returned) or an error; or,
+ * for an operation accepted to run asynchronously, its pending state (D167): `meta` then holds `specs`,
+ * `representation`, `correlationId` and the Warnings found before acceptance.
+ */
 export type OperationResult =
-  | { ok: true; resources: Resource[] | Resource | null; meta: ResultMeta }
+  | { ok: true; resources: Resource[] | Resource | null; meta: ResultMeta; accepted?: undefined }
+  | { ok: true; resources: null; accepted: OperationState; meta: ResultMeta }
   | { ok: false; error: CrudError; meta: ResultMeta };
 
 const WRITES: ReadonlySet<OperationName> = new Set(["create", "clone", "patchById", "patchByQuery", "replaceById", "replaceByQuery", "deleteById", "deleteByQuery"]);
@@ -420,7 +439,36 @@ export interface MetaDefaults {
   readonly representation: Representation;
 }
 
-/** Runs one operation through the pipeline of design 6.3, then its composition (6.7) and the write policy (6.8). */
+/** What steps 1 to 8 leave to the execution (D167). */
+interface Validated {
+  readonly ctx: OpContext;
+  readonly subject: Subject;
+  readonly listVerb: boolean;
+  readonly collection: string;
+}
+
+/**
+ * D167, ASYNC_PROGRESS: the `progress` providers receive while an operation runs asynchronously. Values that are not
+ * non-negative integers with `total >= done` are ignored; a throwing listener never fails the operation.
+ */
+function guardProgress(listener: (done: number, total?: number) => void): (done: number, total?: number) => void {
+  return (done, total) => {
+    if (!Number.isSafeInteger(done) || done < 0) return;
+    if (total !== undefined && (!Number.isSafeInteger(total) || total < done)) return;
+    try {
+      if (total === undefined) listener(done);
+      else listener(done, total);
+    } catch {
+      // ignored: progress is informative (ASYNC_PROGRESS is a MAY), the operation goes on
+    }
+  };
+}
+
+/**
+ * Runs one operation through the pipeline of design 6.3, then its composition (6.7) and the write policy (6.8). With
+ * an execution hook (D167) the mode is negotiated at step 1 (ASYNC_SERVER_MATRIX); steps 2 to 8 always run here, so
+ * their failures are synchronous (S87); an asynchronous run hands steps 9 to 11 to the hook as `run`.
+ */
 export async function executeOperation(server: ServerState, defaults: MetaDefaults, request: OperationRequest): Promise<OperationResult> {
   const sink = new WarningSink(server.codes);
   const meta: ResultMeta = {
@@ -433,6 +481,63 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
   const counters: Counters = {};
   const operation = request.operation;
   const isWrite = WRITES.has(operation);
+
+  /** The failure of the operation, with its counters and Warnings (the same for both modes, D167). */
+  const failure = (error: unknown): OperationResult => {
+    const crud = toCrudError(server, error);
+    Object.assign(meta, counters);
+    delete meta.reserved; // D116: mirrors describe a Resource the operation returned
+    delete meta.annotations; // D138: annotations describe a successful Result
+    if (isWrite) meta.modifiedCount = counters.modifiedCount ?? 0; // META_MODIFIED_COUNT, WRITE_MODIFIED_COUNT
+    delete meta.upserted; // META_UPSERTED describes a Resource that was written
+    // The failing Warnings of STRICT_WARNINGS travel in `data.warnings`; the others stay in `meta.warnings`.
+    const failing = crud.code === "STRICT_WARNINGS" ? new Set((crud.data.warnings as Warning[] | undefined ?? []).map((w) => JSON.stringify(w))) : new Set<string>();
+    meta.warnings = sink.list.filter((w) => !failing.has(JSON.stringify(w)));
+    return { ok: false, error: crud, meta };
+  };
+
+  /** Steps 9 to 11, the execution, the Projection and the Output metadata (D167: the closure of an asynchronous run). */
+  const complete = async ({ ctx, subject, listVerb }: Validated): Promise<OperationResult> => {
+    // 9 to 11 and the execution: each composition runs the hooks, the write policy, `prepare` and the strict policy.
+    let resources: Resource[] | Resource;
+    switch (subject.kind) {
+      case "id":
+        resources = operation === "get" ? await get(ctx, subject.id) : await deleteById(ctx, subject.id);
+        break;
+      case "create":
+        resources = await create(ctx, subject.resources);
+        break;
+      case "clone":
+        resources = await clone(ctx, subject.id, subject.patch, subject.newId);
+        break;
+      case "patch":
+        resources = subject.id !== undefined ? await patchById(ctx, subject.id, subject.patch) : await patchByQuery(ctx, subject.patch);
+        break;
+      case "replace":
+        resources = subject.id !== undefined ? await replaceById(ctx, subject.id, subject.resource) : await replaceByQuery(ctx, subject.resource);
+        break;
+      default:
+        resources = listVerb ? await list(ctx) : await deleteByQuery(ctx);
+    }
+    // META_PROTOCOL_MIRROR (D116): the stored Resource of a single-Resource write, before Projection and `return=minimal`.
+    if (SINGLE_WRITES.has(operation) || (operation === "create" && !Array.isArray(request.resources))) keepReserved(ctx, (resources as Resource[])[0]);
+    Object.assign(meta, counters);
+    meta.warnings = [...sink.list];
+    if (WRITES_BY_ID.has(operation)) meta.ids = writtenIds(ctx, resources as Resource[]); // HTTP_LOCATION, HTTP_CLONE (D86)
+    if (!isWrite) return { ok: true, resources, meta };
+    // META_RES_DEFAULT, RES_EMPTY, META_PREFER_STATUS: deletes default to minimal, other writes to representation.
+    const preference = request.meta?.returnPreference ?? (DELETES.has(operation) ? "minimal" : "representation");
+    meta.returnApplied = preference;
+    if (preference === "minimal") return { ok: true, resources: null, meta };
+    const projection = ctx.params.projection;
+    const written = resources as Resource[];
+    // PARAM_PROJECTION_WRITE: the Projection applies to the returned Resources only (none for deletes, D59).
+    return { ok: true, resources: projection === null || DELETES.has(operation) ? written : written.map((r) => applyProjection(r, projection)), meta };
+  };
+
+  const hook = server.extensions.execution;
+  let mode: "sync" | "async" = "sync";
+  let validated: Validated;
   try {
     // D85: the Protocol adapter's Warnings come first; a malformed one is a programming error (INTERNAL, D19).
     for (const warning of request.warnings ?? []) sink.warn(warning);
@@ -440,6 +545,12 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     meta.specs = negotiateSpecs(server.specs, request.meta?.require);
     // 2. Output representation and Search Query format (META_RES_PREFERENCE, META_RES_FALLBACK, META_RES_TIE).
     meta.representation = negotiateRepresentation(request.meta?.accept, server.representations);
+    // D167: the execution mode (ASYNC_SERVER_MATRIX, ASYNC_CLIENT_DEFAULT). Without an execution hook `meta.async` is
+    // ignored: a Server without the extension follows no Async rule. A non-string operation or Collection is
+    // synchronous: the steps below report it.
+    if (hook !== undefined && typeof operation === "string" && typeof request.collection === "string") {
+      mode = negotiateExecution(hook.support(operation, request.collection), request.meta?.async);
+    }
     let provider: Provider = server.provider;
     let caps = provider.capabilities();
     // D155: an operation an enabled extension adds (`listByView`) is of the `list` verb.
@@ -515,51 +626,41 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     if (extra) ctx.plan = await server.extensions.resolveList({ operation, collection: slug, info, request, params: params.extension, caps }, hookCtx(ctx));
     // 8. Search Query.
     ctx.query = takesQuery ? parseQuery(ctx, format) : null;
-    // 9 to 11 and the execution: each composition runs the hooks, the write policy, `prepare` and the strict policy.
-    let resources: Resource[] | Resource;
-    switch (subject.kind) {
-      case "id":
-        resources = operation === "get" ? await get(ctx, subject.id) : await deleteById(ctx, subject.id);
-        break;
-      case "create":
-        resources = await create(ctx, subject.resources);
-        break;
-      case "clone":
-        resources = await clone(ctx, subject.id, subject.patch, subject.newId);
-        break;
-      case "patch":
-        resources = subject.id !== undefined ? await patchById(ctx, subject.id, subject.patch) : await patchByQuery(ctx, subject.patch);
-        break;
-      case "replace":
-        resources = subject.id !== undefined ? await replaceById(ctx, subject.id, subject.resource) : await replaceByQuery(ctx, subject.resource);
-        break;
-      default:
-        resources = listVerb ? await list(ctx) : await deleteByQuery(ctx);
-    }
-    // META_PROTOCOL_MIRROR (D116): the stored Resource of a single-Resource write, before Projection and `return=minimal`.
-    if (SINGLE_WRITES.has(operation) || (operation === "create" && !Array.isArray(request.resources))) keepReserved(ctx, (resources as Resource[])[0]);
-    Object.assign(meta, counters);
-    meta.warnings = [...sink.list];
-    if (WRITES_BY_ID.has(operation)) meta.ids = writtenIds(ctx, resources as Resource[]); // HTTP_LOCATION, HTTP_CLONE (D86)
-    if (!isWrite) return { ok: true, resources, meta };
-    // META_RES_DEFAULT, RES_EMPTY, META_PREFER_STATUS: deletes default to minimal, other writes to representation.
-    const preference = request.meta?.returnPreference ?? (DELETES.has(operation) ? "minimal" : "representation");
-    meta.returnApplied = preference;
-    if (preference === "minimal") return { ok: true, resources: null, meta };
-    const projection = params.projection;
-    const written = resources as Resource[];
-    // PARAM_PROJECTION_WRITE: the Projection applies to the returned Resources only (none for deletes, D59).
-    return { ok: true, resources: projection === null || DELETES.has(operation) ? written : written.map((r) => applyProjection(r, projection)), meta };
+    validated = { ctx, subject, listVerb, collection: slug };
   } catch (error) {
-    const failure = toCrudError(server, error);
-    Object.assign(meta, counters);
-    delete meta.reserved; // D116: mirrors describe a Resource the operation returned
-    delete meta.annotations; // D138: annotations describe a successful Result
-    if (isWrite) meta.modifiedCount = counters.modifiedCount ?? 0; // META_MODIFIED_COUNT, WRITE_MODIFIED_COUNT
-    delete meta.upserted; // META_UPSERTED describes a Resource that was written
-    // The failing Warnings of STRICT_WARNINGS travel in `data.warnings`; the others stay in `meta.warnings`.
-    const failing = failure.code === "STRICT_WARNINGS" ? new Set((failure.data.warnings as Warning[] | undefined ?? []).map((w) => JSON.stringify(w))) : new Set<string>();
-    meta.warnings = sink.list.filter((w) => !failing.has(JSON.stringify(w)));
-    return { ok: false, error: failure, meta };
+    return failure(error);
+  }
+  if (hook === undefined || mode === "sync") {
+    try {
+      return await complete(validated);
+    } catch (error) {
+      return failure(error);
+    }
+  }
+
+  // D167: an asynchronous run. The accepted result has the Warnings found so far; `run` resolves, once, exactly the
+  // result the synchronous path would (same sink, counters and meta), and never rejects.
+  const acceptedMeta: ResultMeta = { representation: meta.representation, specs: { ...meta.specs }, correlationId: meta.correlationId, warnings: [...sink.list] };
+  const internal = (message: string, error: unknown): OperationResult => {
+    reportError(server, error); // design 6.9: the original never reaches the Client (D19)
+    const failed: ResultMeta = { ...acceptedMeta, specs: { ...acceptedMeta.specs }, warnings: [...acceptedMeta.warnings] };
+    if (isWrite) failed.modifiedCount = counters.modifiedCount ?? 0;
+    return { ok: false, error: new CrudError("INTERNAL", message, { cause: error }), meta: failed };
+  };
+  let settled: Promise<OperationResult> | undefined;
+  const run = (progress: (done: number, total?: number) => void): Promise<OperationResult> =>
+    (settled ??= (async () => {
+      validated.ctx.progress = guardProgress(progress); // ASYNC_PROGRESS: only while running asynchronously
+      try {
+        return await complete(validated);
+      } catch (error) {
+        return failure(error);
+      }
+    })().catch((error: unknown) => internal("the Server or the Data source failed", error)));
+  try {
+    const accepted = await hook.accept({ request, operation, collection: validated.collection, run });
+    return { ok: true, resources: null, accepted, meta: acceptedMeta };
+  } catch (error) {
+    return internal("the Server could not accept the asynchronous operation", error);
   }
 }

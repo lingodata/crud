@@ -22,8 +22,8 @@ export type {
 } from "./provider.ts";
 export { assertOperators, mapUnQueryError, parseSearchQuery, UNQUERY_JSON, UNQUERY_SQL } from "./query.ts";
 export type { SearchQueryInput, SearchQueryOptions } from "./query.ts";
-export { negotiateQueryFormat, negotiateRepresentation, negotiateSpecs, formatSpecList, parseSpecList } from "./negotiation.ts";
-export type { Accepted } from "./negotiation.ts";
+export { negotiateExecution, negotiateQueryFormat, negotiateRepresentation, negotiateSpecs, formatSpecList, parseSpecList } from "./negotiation.ts";
+export type { Accepted, AsyncDeclaration, ExecutionSupport } from "./negotiation.ts";
 export { isPaginationRequested, normalizePagination } from "./pagination.ts";
 export type { PaginationCaps, PaginationInput } from "./pagination.ts";
 export { assertValidId, createUuidV7, formatCompositeId, idKindOf, idOf, isIdString, isSlug, isUuidBase64url, isUuidHex, matchesKind, parseCompositeId, setKey, stripKey, uuidBase64urlToHex, uuidHexToBase64url } from "./ids.ts";
@@ -39,12 +39,13 @@ export { downgrade, tagOf } from "./downgrade.ts";
 export type { Downgraded } from "./downgrade.ts";
 export { applyJsonPatch, applyMergePatch, assertKeyUnchanged, cloneValue, decodePatch, isPlainObject, validateJsonPatch, validateMergePatch } from "./patch.ts";
 export { createCrudServer, BASE_SPEC } from "./server.ts";
-export type { CrudServer, CrudServerOptions, ProtocolRegistration, ServerDescription } from "./server.ts";
+export type { CrudServer, CrudServerOptions, Operations, ProtocolRegistration, ServerDescription } from "./server.ts";
 export type { OperationRequest, OperationResult, ResultMeta } from "./operation.ts";
 export { ExtensionRegistry, KNOWN_RESERVED_FIELDS } from "./extensions.ts";
 export type {
   AfterReadInput,
   BeforeWriteInput,
+  ExecutionHook,
   Extension,
   ExtensionEnv,
   ExtensionListOperation,
@@ -53,6 +54,8 @@ export type {
   HookCtx,
   ListOperationInput,
   ListPlan,
+  OperationLookupMeta,
+  OperationState,
   OwnedValues,
   OwnedValuesInput,
   PreconditionInput,
