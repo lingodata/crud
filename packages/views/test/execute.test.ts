@@ -161,6 +161,23 @@ describe("rendering per format (D159)", () => {
     assert.deepEqual(ids(await byView(s, "boom", { viewParams: { l: ["paid"] } })), ["o1", "o2", "o4"]);
   });
 
+  test("S86: a large parameter repeated by many exact tags of an object query, or bound segments, fails fast with VIEW_TEMPLATE", async () => {
+    const errors: unknown[] = [];
+    const s = setup({ onError: (error) => errors.push(error) });
+    const list = { type: "object", properties: { l: { type: "array", items: { type: "string" } } } };
+    const tags = Array.from({ length: 4000 }, () => ({ status: { "@in": "{{l}}" } }));
+    assert.ok((await createView(s, [
+      { _id: "wide", queryFormat: UNQUERY_JSON, query: { "@or": tags }, params: list },
+      { _id: "wide-pipe", queryFormat: MEMORY_PIPELINE_FORMAT, query: `{"filter": {"@or": [${Array(4000).fill('{"status": {"@in": {{l}}}}').join(", ")}]}}`, params: list },
+    ])).ok);
+    const l = Array.from({ length: 50_000 }, (_, i) => `value-${i}`);
+    const started = performance.now();
+    for (const view of ["wide", "wide-pipe"]) failed(await byView(s, view, { viewParams: { l } }), "INVALID_INPUT", "VIEW_TEMPLATE");
+    assert.ok(performance.now() - started < 5000);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(ids(await byView(s, "wide", { viewParams: { l: ["paid"] } })), ["o1", "o2", "o4"]);
+  });
+
   test("S86: a query whose sections nest deeper than 64 is VIEW_TEMPLATE at write", async () => {
     const s = setup();
     const deep = (n: number) => "{{#a}}".repeat(n) + "status = 'paid'" + "{{/a}}".repeat(n);

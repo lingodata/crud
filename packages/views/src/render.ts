@@ -5,7 +5,7 @@ import { CrudError, isPlainObject, jsonTree, parseSearchQuery, UNQUERY_JSON, UNQ
 import type { Codec } from "@ecson/core";
 import type { Filter } from "@unquery/core";
 import { assertNoObject, encodeJson, encodeSqlLiteral, exactTag } from "./encode.ts";
-import { RenderLimitError, renderSegments, renderText, type Template } from "./template.ts";
+import { MAX_RENDER_TEXT, RenderLimitError, renderSegments, renderText, valueSize, type Template } from "./template.ts";
 import { formatOf, supportedFormats, templateOf } from "./writes.ts";
 
 /** What a View's query renders to: an UnQuery filter (null without `query`), or a native query in a declared format. */
@@ -26,21 +26,24 @@ function lookup(values: Readonly<Record<string, unknown>>, name: string): unknow
  * VIEW_TEMPLATE_OBJECT: each string of the object that is exactly one interpolation tag becomes the value with its type;
  * other strings and every key stay as they are. A tag without a value is INVALID_INPUT (S72); `null` is a value. A
  * plain-object value, also inside a list, is VIEW_TEMPLATE_ENCODING (S82), in UnQuery JSON and native object queries.
+ * The inserted values together count against the text budget of the templates by `valueSize` (S86).
  */
-function replaceTags(value: unknown, values: Readonly<Record<string, unknown>>): unknown {
+function replaceTags(value: unknown, values: Readonly<Record<string, unknown>>, budget: { left: number } = { left: MAX_RENDER_TEXT }): unknown {
   if (typeof value === "string") {
     const name = exactTag(value);
     if (name === null) return value;
     const found = lookup(values, name);
     if (found === undefined) throw new CrudError("INVALID_INPUT", `the parameter ${name} of the query has no value`, { rule: "VIEW_TEMPLATE_OBJECT", data: { parameter: name } });
+    budget.left -= valueSize(found, budget.left); // S86: each inserted value counts by size, so many tags of a large value stop early
+    if (budget.left < 0) throw new RenderLimitError(`the inserted values exceed ${MAX_RENDER_TEXT} characters`);
     assertNoObject(found); // S82: the provider cannot tell an inserted object from the query's own structure
     return found;
   }
-  if (Array.isArray(value)) return value.map((element) => replaceTags(element, values));
+  if (Array.isArray(value)) return value.map((element) => replaceTags(element, values, budget));
   if (!isPlainObject(value)) return value;
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value)) {
-    Object.defineProperty(out, key, { value: replaceTags(value[key], values), writable: true, enumerable: true, configurable: true });
+    Object.defineProperty(out, key, { value: replaceTags(value[key], values, budget), writable: true, enumerable: true, configurable: true });
   }
   return out;
 }

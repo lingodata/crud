@@ -45,6 +45,33 @@ export const MAX_RENDER_TEXT = 1024 * 1024;
 /** S86: the nodes one rendering visits (text, values, each item of a section, partials): bounds bound segments and empty loops. */
 export const MAX_RENDER_NODES = 1024 * 1024;
 
+/**
+ * S86: the size a value adds to a rendering, in text units: the characters of strings and keys, the length of byte
+ * arrays, one for every other scalar, array element or member. Counting stops as soon as it exceeds `limit`, so a huge
+ * value costs at most the budget it is checked against.
+ */
+export function valueSize(value: unknown, limit: number): number {
+  let size = 0;
+  const pending: unknown[] = [value];
+  while (pending.length > 0 && size <= limit) {
+    const item = pending.pop();
+    if (typeof item === "string") size += item.length;
+    else if (ArrayBuffer.isView(item)) size += item.byteLength;
+    else if (Array.isArray(item)) {
+      size += 1;
+      for (let i = item.length - 1; i >= 0 && size + pending.length <= limit; i--) pending.push(item[i]);
+    } else if (item !== null && typeof item === "object" && (Object.getPrototypeOf(item) === Object.prototype || Object.getPrototypeOf(item) === null)) {
+      size += 1;
+      for (const key of Object.keys(item)) {
+        if (size > limit) break;
+        size += key.length;
+        pending.push((item as Record<string, unknown>)[key]);
+      }
+    } else size += 1;
+  }
+  return size;
+}
+
 /** S86: a rendering exceeded its budget (`MAX_RENDER_TEXT` or `MAX_RENDER_NODES`). */
 export class RenderLimitError extends Error {
   constructor(message: string) {
@@ -342,14 +369,16 @@ export function renderText(
 
 /**
  * Renders a template to text segments and bound values (for the native formats): the value of an interpolation stays a
- * value. Adjacent text is merged. The same budget as `renderText` applies to the text and to the nodes visited, each
- * bound value one node (S86).
+ * value. Adjacent text is merged. The same budget as `renderText` applies to the text and to the nodes visited; a bound
+ * value is one node and counts its `valueSize` against the text budget (S86).
  */
 export function renderSegments(template: Template, data: unknown, partials?: Readonly<Record<string, string>>): (string | { value: unknown })[] {
   const segments: (string | { value: unknown })[] = [];
   let length = 0;
   run(template, data, partials, (item) => {
     if ("value" in item) {
+      length += valueSize(item.value, MAX_RENDER_TEXT - length);
+      if (length > MAX_RENDER_TEXT) throw tooLong();
       segments.push({ value: item.value });
       return;
     }

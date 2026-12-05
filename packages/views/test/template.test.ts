@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { assert, harness } from "../../../test-support/harness.ts";
 import { parseTemplate, renderSegments, renderText, TemplateError } from "../src/index.ts";
-import { MAX_DEPTH, MAX_RENDER_NODES, MAX_RENDER_TEXT, RenderLimitError } from "../src/template.ts";
+import { MAX_DEPTH, MAX_RENDER_NODES, MAX_RENDER_TEXT, RenderLimitError, valueSize } from "../src/template.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -197,6 +197,18 @@ describe("limits (S86, D158)", () => {
     assert.equal(renderText(parseTemplate("{{#l}}{{.}}{{/l}}"), { l: Array(1024).fill(big) }, String).length, MAX_RENDER_TEXT);
     assert.throws(() => renderText(parseTemplate("{{#l}}{{.}}{{/l}}"), { l: Array(1025).fill(big) }, String), RenderLimitError);
     assert.throws(() => renderSegments(parseTemplate(`${big}{{#l}}${big}{{/l}}`), { l: Array(1024).fill(1) }), RenderLimitError);
+  });
+
+  test("bound values count by size against the text budget: a large value repeated by many tags stops early", () => {
+    const list = Array.from({ length: 50_000 }, (_, i) => `value-${i}`);
+    assert.ok(valueSize(list, Infinity) > 400_000);
+    assert.equal(valueSize({ ab: "cd", n: [1, true, null] }, Infinity), 1 + 2 + 2 + 1 + 1 + 3);
+    const cut = valueSize(list, 10);
+    assert.ok(cut > 10 && cut < 30, `stops just past the limit (${cut})`);
+    const started = performance.now();
+    assert.throws(() => renderSegments(parseTemplate("{{l}}".repeat(4000)), { l: list }), RenderLimitError);
+    assert.ok(performance.now() - started < 2000);
+    assert.equal(renderSegments(parseTemplate("{{l}}{{l}}"), { l: list.slice(0, 20_000) }).length, 2);
   });
 
   test("nested sections over one list stop at the node budget, also when they emit nothing", () => {
