@@ -145,6 +145,10 @@
         "@estype/core": "^0.2.0",
         "@unquery/core": "^0.2.0",
       },
+      "devDependencies": {
+        "@crud-api/memory": "workspace:^",
+        "@crud-api/metadata": "workspace:^",
+      },
       "peerDependencies": {
         "@ecson/core": "^0.2.0",
       },

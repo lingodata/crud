@@ -1,0 +1,231 @@
+// Writes (D160): the checks and the stored form of a View Resource, the configuration Views that refuse writes
+// (VIEW_WRITE_UNSUPPORTED) and the data side of VIEW_ID_CONFLICT.
+import {
+  CrudError,
+  isPlainObject,
+  isSlug,
+  jsonTree,
+  parseFieldList,
+  parseSearchQuery,
+  UNQUERY_JSON,
+  UNQUERY_SQL,
+  type BeforeWriteInput,
+  type FieldListItem,
+  type HookCtx,
+  type OperationName,
+  type OwnedValues,
+  type PreconditionInput,
+  type Resource,
+  type SortPath,
+} from "@crud-api/core";
+import { checkSchemaDefinition, type SchemaValidator } from "@crud-api/schema";
+import type { Codec } from "@ecson/core";
+import { slugOf, viewNames, type ViewsEnv } from "./collection.ts";
+import { exactTag } from "./encode.ts";
+import { parseTemplate, renderText, TemplateError, type Template } from "./template.ts";
+
+/** VIEW_RESOURCE_FIELDS: the Fields of a View Resource (`_meta` is Metadata's). */
+const FIELDS: ReadonlySet<string> = new Set(["_id", "description", "query", "queryFormat", "sort", "fields", "params", "schema", "_meta"]);
+/** The writes whose Resource a patch produced: their failures are INVALID_PATCH (D160, as D141). */
+const PATCHES: ReadonlySet<OperationName> = new Set(["patchById", "patchByQuery"]);
+
+/** D160: on `<slug>/@views` the extension reads `params`, `schema` and `query` itself (`$schema`, `@gte` are not FIELDS_NO_PREFIXES). */
+export const ownsViewValues: OwnedValues = (path) => path[0] === "params" || path[0] === "schema" || path[0] === "query";
+
+type Code = "INVALID_INPUT" | "INVALID_PATCH";
+
+/** What checking a View needs besides the Resource. */
+export interface ViewCheck {
+  readonly codec: Codec;
+  readonly validator: SchemaValidator;
+  /** The native query formats the data provider declares (`queryFormats`). */
+  readonly formats: readonly string[];
+}
+
+/** VIEW_QUERY_FORMAT: the formats a View may have, UnQuery first. */
+export const supportedFormats = (formats: readonly string[]): string[] => [UNQUERY_JSON, UNQUERY_SQL, ...formats];
+
+/** VIEW_QUERY_FORMAT: the format of a View's query, UnQuery JSON by default (an object `query`). */
+export const formatOf = (view: Resource): string => (typeof view.queryFormat === "string" ? view.queryFormat : UNQUERY_JSON);
+
+/** VIEW_TEMPLATE: the parsed template of a string query; a template Mustache refuses is INVALID_INPUT with `data.offset`. */
+export function templateOf(query: string, code: Code = "INVALID_INPUT"): Template {
+  try {
+    return parseTemplate(query);
+  } catch (error) {
+    if (!(error instanceof TemplateError)) throw error;
+    throw new CrudError(code, `the query is not a valid Mustache template: ${error.message}`, { rule: "VIEW_TEMPLATE", data: { offset: error.offset }, cause: error });
+  }
+}
+
+/** VIEW_SORT_FIELDS: `sort` (with indexes, SORTING_ARRAY_PATH) or `fields` of a View as a field list (Base 3.3.1). */
+export function fieldListOf(value: unknown, name: "sort" | "fields", code: Code = "INVALID_INPUT"): FieldListItem<SortPath>[] {
+  try {
+    return parseFieldList(value as string | string[], { target: name, indexes: name === "sort" });
+  } catch (error) {
+    if (!(error instanceof CrudError)) throw error;
+    throw new CrudError(code, `${name} of a View must be a field list: ${error.message}`, { rule: "VIEW_SORT_FIELDS", cause: error });
+  }
+}
+
+/** True when some string value (not a key) of the JSON tree is exactly one interpolation tag (VIEW_TEMPLATE_OBJECT). */
+function hasExactTag(value: unknown): boolean {
+  if (typeof value === "string") return exactTag(value) !== null;
+  if (Array.isArray(value)) return value.some(hasExactTag);
+  return isPlainObject(value) && Object.values(value).some(hasExactTag);
+}
+
+/** VIEW_DEFINITION_VALIDATE, VIEW_PARAMS: a failure about `params` or `schema` names the Field in `data.field`. */
+function withField<T>(field: "params" | "schema", code: Code, fn: () => T): T {
+  try {
+    return fn();
+  } catch (error) {
+    if (!(error instanceof CrudError)) throw error;
+    throw new CrudError(error.code === "INVALID_INPUT" ? code : error.code, error.message, {
+      ...(error.rule !== undefined ? { rule: error.rule } : {}),
+      ...(error.target !== undefined ? { target: error.target } : {}),
+      data: { ...error.data, field },
+      cause: error,
+    });
+  }
+}
+
+/** VIEW_PARAMS: `params` is a schema of type `object` whose parameter names are Slugs, `required` naming declared ones. */
+function checkParams(params: unknown, code: Code): void {
+  const fail = (message: string): never => {
+    throw new CrudError(code, message, { rule: "VIEW_PARAMS" });
+  };
+  if (!isPlainObject(params) || params.type !== "object") fail("params must be a JSON Schema of type object");
+  const schema = params as Record<string, unknown>;
+  const properties = isPlainObject(schema.properties) ? schema.properties : {};
+  for (const name of Object.keys(properties)) if (!isSlug(name)) fail(`the parameter name ${JSON.stringify(name)} is not a Slug`);
+  for (const name of Array.isArray(schema.required) ? schema.required : []) {
+    if (typeof name !== "string" || !Object.hasOwn(properties, name)) fail(`required names the undeclared parameter ${JSON.stringify(name)}`);
+  }
+}
+
+/** UnQuery without tags (VIEW_QUERY): the query is parsed now, since rendering cannot change it. */
+function parseUntagged(format: string, text: string, codec: Codec, code: Code): void {
+  try {
+    parseSearchQuery({ format, text }, { ecson: codec });
+  } catch (error) {
+    if (!(error instanceof CrudError)) throw error;
+    throw new CrudError(code, `the query is not a valid Search Query: ${error.message}`, { rule: "VIEW_QUERY", cause: error });
+  }
+}
+
+/** Sets an own enumerable member (as an assignment would, but never through a setter). */
+function define(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
+}
+
+/**
+ * D160, in this order: `_id` given (VIEW_RESOURCE_FIELDS) and a Slug (VIEW_SLUG), no other Field and a string
+ * `description` (VIEW_RESOURCE_FIELDS), `query` (VIEW_QUERY), `queryFormat` and its support (VIEW_QUERY_FORMAT, S76),
+ * the template (VIEW_TEMPLATE), an UnQuery query without tags (VIEW_QUERY), `sort` and `fields` (VIEW_SORT_FIELDS),
+ * `params` (VIEW_DEFINITION_VALIDATE, VIEW_PARAMS) and `schema` (VIEW_DEFINITION_VALIDATE). Returns the View as stored:
+ * `params`, `schema` and an object `query` as JSON trees. Synchronous, so that configuration Views are checked in
+ * `attach` exactly as written ones (D156).
+ */
+export function normalizeView(next: Resource, check: ViewCheck, code: Code): Resource {
+  const { codec, validator } = check;
+  // VIEW_RESOURCE_FIELDS: the name is always the Client's (the core never generates it), so a missing one is INVALID_INPUT.
+  if (!Object.hasOwn(next, "_id") || next._id === undefined) throw new CrudError("INVALID_INPUT", "a View needs its _id, the View name", { rule: "VIEW_RESOURCE_FIELDS" });
+  const id = next._id;
+  if (typeof id !== "string" || !isSlug(id)) throw new CrudError(code, `the name of a View must be a Slug, not ${JSON.stringify(id)}`, { rule: "VIEW_SLUG" });
+  for (const field of Object.keys(next)) {
+    if (!FIELDS.has(field)) {
+      throw new CrudError(code, `a View has no Field ${field} (only _id, description, query, queryFormat, sort, fields, params, schema and _meta)`, { rule: "VIEW_RESOURCE_FIELDS" });
+    }
+  }
+  if (Object.hasOwn(next, "description") && typeof next.description !== "string") throw new CrudError(code, "description must be a string", { rule: "VIEW_RESOURCE_FIELDS" });
+
+  const hasQuery = Object.hasOwn(next, "query");
+  const query = next.query;
+  if (hasQuery && typeof query !== "string" && !isPlainObject(query)) throw new CrudError(code, "query must be a string template or an object", { rule: "VIEW_QUERY" });
+  if (Object.hasOwn(next, "queryFormat")) {
+    if (typeof next.queryFormat !== "string") throw new CrudError(code, "queryFormat must be a media type", { rule: "VIEW_QUERY_FORMAT" });
+    if (!hasQuery) throw new CrudError(code, "queryFormat needs a query", { rule: "VIEW_QUERY_FORMAT" }); // S76
+  } else if (typeof query === "string") {
+    throw new CrudError(code, "a string query needs its queryFormat", { rule: "VIEW_QUERY_FORMAT" });
+  }
+
+  const out: Record<string, unknown> = { ...next };
+  if (hasQuery) {
+    const format = formatOf(next);
+    const supported = supportedFormats(check.formats);
+    if (!supported.includes(format)) throw new CrudError("NEGOTIATION", `the query format ${format} is not supported`, { rule: "VIEW_QUERY_FORMAT", data: { supported } });
+    if (format === UNQUERY_SQL && typeof query !== "string") throw new CrudError(code, "an UnQuery SQL query must be a string", { rule: "VIEW_QUERY_FORMAT" });
+    if (typeof query === "string") {
+      const template = templateOf(query, code);
+      const untagged = template.nodes.every((node) => node.type === "text");
+      if (untagged && (format === UNQUERY_JSON || format === UNQUERY_SQL)) parseUntagged(format, renderText(template, {}, () => ""), codec, code);
+    } else {
+      const tree = jsonTree(query, codec);
+      if (format === UNQUERY_JSON && !hasExactTag(tree)) parseUntagged(format, JSON.stringify(tree), codec, code);
+      define(out, "query", tree);
+    }
+  }
+
+  if (Object.hasOwn(next, "sort")) fieldListOf(next.sort, "sort", code);
+  if (Object.hasOwn(next, "fields")) fieldListOf(next.fields, "fields", code);
+
+  if (Object.hasOwn(next, "params")) {
+    const params = jsonTree(next.params, codec);
+    withField("params", code, () => {
+      checkSchemaDefinition(params, validator, "VIEW_DEFINITION_VALIDATE");
+      checkParams(params, code);
+    });
+    define(out, "params", params);
+  }
+  if (Object.hasOwn(next, "schema")) {
+    const schema = jsonTree(next.schema, codec);
+    withField("schema", code, () => checkSchemaDefinition(schema, validator, "VIEW_DEFINITION_VALIDATE"));
+    define(out, "schema", schema);
+  }
+  return out;
+}
+
+/** `beforeWrite` on `<slug>/@views` (D160): the View as stored, with the native formats the data provider declares now. */
+export function writeView(env: ViewsEnv, input: BeforeWriteInput, ctx: HookCtx): Resource {
+  const patched = PATCHES.has(input.operation) || (input.operation === "clone" && input.patch !== undefined);
+  const check: ViewCheck = { codec: ctx.codec, validator: env.validator, formats: env.provider.capabilities().queryFormats };
+  return normalizeView(input.next, check, patched ? "INVALID_PATCH" : "INVALID_INPUT");
+}
+
+/** The key of `HookCtx.local` that caches the View names of the data Collections the operation writes (D160). */
+const NAMES = "@crud-api/views names";
+
+/**
+ * D160, data side of VIEW_ID_CONFLICT: a Resource created (create, clone, upsert, a write over a placeholder) with a
+ * Slug `_id` that names a View of its Collection, stored or configuration, is CONFLICT. The names are read once per
+ * operation. This runs before the write scope, so a View created meanwhile with a separate system storage can slip
+ * through (design 6.10: the system storage is not the data provider's transaction).
+ */
+export async function checkResourceId(env: ViewsEnv, input: BeforeWriteInput, ctx: HookCtx): Promise<Resource> {
+  const { next, collection } = input;
+  const id = next._id;
+  if (input.previous !== null || typeof id !== "string" || !isSlug(id)) return next;
+  let cache = ctx.local.get(NAMES) as Map<string, Set<string>> | undefined;
+  if (cache === undefined) {
+    cache = new Map();
+    ctx.local.set(NAMES, cache);
+  }
+  let names = cache.get(collection);
+  if (names === undefined) {
+    names = await viewNames(env, collection);
+    cache.set(collection, names);
+  }
+  if (names.has(id)) throw new CrudError("CONFLICT", `the Collection ${collection} has a View named ${id}, so no Resource can have that ID`, { rule: "VIEW_ID_CONFLICT" });
+  return next;
+}
+
+/** VIEW_WRITE_UNSUPPORTED (D160): any write by ID or by query on a configuration View, before anything is written. */
+export function refuseConfigWrite(env: ViewsEnv, input: PreconditionInput): void {
+  const slug = slugOf(input.collection);
+  if (slug === undefined || input.current === null) return;
+  const name = input.current._id;
+  if (typeof name === "string" && env.config.get(slug)?.has(name) === true) {
+    throw new CrudError("UNSUPPORTED", `the View ${name} of ${slug} is defined in the configuration of the Server and cannot be written`, { rule: "VIEW_WRITE_UNSUPPORTED" });
+  }
+}
