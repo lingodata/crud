@@ -49,6 +49,16 @@ describe("beforeWrite on <slug>/@views: one failure per check, in the order of D
     failed(await s.exec({ operation: "patchById", collection: "orders/@views", id: "v", patch: merge({ params: { type: "string" } }) }), "INVALID_PATCH", "VIEW_PARAMS");
   });
 
+  test("a patch that leaves params or schema invalid for the meta-schema is INVALID_INPUT, not INVALID_PATCH (VIEW_DEFINITION_VALIDATE)", async () => {
+    const s = setup();
+    ok(await createView(s, { _id: "v" }));
+    const params = failed(await s.exec({ operation: "patchById", collection: "orders/@views", id: "v", patch: merge({ params: { type: "object", properties: { a: { type: 3 } } } }) }), "INVALID_INPUT", "VIEW_DEFINITION_VALIDATE");
+    assert.equal(params.data.field, "params");
+    const schema = failed(await s.exec({ operation: "patchById", collection: "orders/@views", id: "v", patch: merge({ schema: { type: "object", minProperties: -1 } }) }), "INVALID_INPUT", "VIEW_DEFINITION_VALIDATE");
+    assert.equal(schema.data.field, "schema");
+    failed(await s.exec({ operation: "patchById", collection: "orders/@views", id: "v", patch: merge({ params: { $schema: "http://json-schema.org/draft-07/schema#", type: "object" } }) }), "NEGOTIATION", "SCHEMA_DIALECT");
+  });
+
   test("a native format the data provider declares is accepted; without it, NEGOTIATION with data.supported", async () => {
     ok(await createView(setup(), { _id: "v", query: '{"filter":{"status":{{status}}}}', queryFormat: MEMORY_PIPELINE_FORMAT }));
     const error = failed(await createView(setup({ memory: { pipeline: false } }), { _id: "v", query: "{}", queryFormat: MEMORY_PIPELINE_FORMAT }), "NEGOTIATION", "VIEW_QUERY_FORMAT");

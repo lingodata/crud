@@ -172,15 +172,14 @@ export function normalizeView(next: Resource, check: ViewCheck, code: Code): Res
 
   if (Object.hasOwn(next, "params")) {
     const params = jsonTree(next.params, codec);
-    withField("params", code, () => {
-      checkSchemaDefinition(params, validator, "VIEW_DEFINITION_VALIDATE");
-      checkParams(params, code);
-    });
+    // VIEW_DEFINITION_VALIDATE is INVALID_INPUT also after a patch (the rule says so, as SCHEMA_META_SCHEMA does); the shape checks of VIEW_PARAMS follow `code`.
+    withField("params", "INVALID_INPUT", () => checkSchemaDefinition(params, validator, "VIEW_DEFINITION_VALIDATE"));
+    withField("params", code, () => checkParams(params, code));
     define(out, "params", params);
   }
   if (Object.hasOwn(next, "schema")) {
     const schema = jsonTree(next.schema, codec);
-    withField("schema", code, () => checkSchemaDefinition(schema, validator, "VIEW_DEFINITION_VALIDATE"));
+    withField("schema", "INVALID_INPUT", () => checkSchemaDefinition(schema, validator, "VIEW_DEFINITION_VALIDATE"));
     define(out, "schema", schema);
   }
   return out;
