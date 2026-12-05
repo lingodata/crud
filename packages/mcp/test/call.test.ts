@@ -469,10 +469,15 @@ describe("unknown arguments and Custom Parameters (MCP_ARGS_CUSTOM)", () => {
     assert.deepEqual(warningsOf(odd), [["PARAM_IGNORED", "ifMatch"]]);
   });
 
-  test("crud.listByView, listed by a Server with Views, fails with UNSUPPORTED", async () => {
-    const { call } = setup({ extensions: [extension("views")] });
-    const problem = failed(await call("crud.listByView", { collection: "orders", view: "v" }), "UNSUPPORTED");
+  test("crud.listByView, listed by a Server with Views, maps view and viewParams to the operation (D164); a Server whose extension does not implement it answers UNSUPPORTED", async () => {
+    const { call, seen } = setup({ extensions: [extension("views")] });
+    const problem = failed(await call("crud.listByView", { collection: "orders", view: "v", viewParams: { year: 2026, from: { $date: AT } }, limit: 5 }), "UNSUPPORTED");
     assert.ok(!("status" in problem));
+    const request = seen() as OperationRequest;
+    assert.equal(request.operation, "listByView");
+    assert.equal(request.view, "v");
+    assert.deepEqual(request.viewParams, { year: 2026, from: new Date(AT) });
+    assert.equal(request.params?.limit, 5);
   });
 });
 

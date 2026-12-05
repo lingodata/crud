@@ -10,6 +10,9 @@ import { correlationIdOf, isObject, ownTraceparent, readRequestMeta, resultMeta 
 /** The Collection of schemas (Schema `SCHEMA_COLLECTION`, MCP_SCHEMA_COLLECTION). */
 export const SCHEMA_COLLECTION = "@schema";
 
+/** The suffix of the Collection of the Views of a Collection, `<collection>/@views` (Views `VIEW_COLLECTION`, MCP_VIEWS_COLLECTION). */
+export const VIEWS_SUFFIX = "/@views";
+
 /** JSON-RPC `Invalid params`: the code MCP uses for an unknown tool and a malformed request. */
 export const INVALID_PARAMS = -32602;
 
@@ -41,12 +44,17 @@ export interface ToolTarget {
   readonly collection: string | null;
   /** Every argument the tool declares in its `inputSchema`, extension arguments included. */
   readonly declared: ReadonlySet<string>;
+  /** The `crud.views.*` tools (MCP_VIEWS_TOOLS): `collection` names the Collection of the Views, and the tool runs on `<collection>/@views`. */
+  readonly views?: true;
+  /** The tool of one View (MCP_VIEW_TOOLS): its name and the names of its parameters, which are arguments of the tool. */
+  readonly view?: { readonly name: string; readonly params: readonly string[] };
 }
 
 /** Arguments of the Base tools this adapter maps (MCP_TOOLS table), besides `collection`. */
 const BASE_ARGUMENTS: Readonly<Record<string, readonly string[]>> = {
   get: ["id", "fields"],
   list: ["query", "fields", "sort", "page", "limit", "offset", "cursor"],
+  listByView: ["view", "viewParams", "query", "fields", "sort", "page", "limit", "offset", "cursor"],
   create: ["resources", "fields"],
   clone: ["id", "patch", "patchFormat", "newId"],
   patch: ["id", "query", "patch", "patchFormat", "expectMatch", "fields"],
@@ -147,7 +155,9 @@ function operationOf(name: string, suffix: string, hasId: boolean, hasQuery: boo
  * MCP_ARGS_PRECONDITIONS). Unknown arguments are scanned first, so `warnings` is complete when a later check fails.
  */
 function toOperation(server: CrudServer, name: string, target: ToolTarget, args: Record<string, unknown>, warnings: Warning[]): OperationRequest {
-  const base = BASE_ARGUMENTS[target.suffix] as readonly string[];
+  // MCP_VIEW_TOOLS: the tool of a View takes the arguments of `crud.list` and the parameters of the View.
+  const viewParams = target.view?.params ?? [];
+  const base = target.view !== undefined ? [...(BASE_ARGUMENTS.list as readonly string[]), ...viewParams] : (BASE_ARGUMENTS[target.suffix] as readonly string[]);
   // D126: with Metadata the tool declares `ifMatch` (write tools only), and it is the extension Parameter of that name.
   // Without Metadata it stays an unknown argument, ignored with PARAM_IGNORED (D103).
   const ifMatch = target.declared.has("ifMatch") && Object.hasOwn(server.description.specs, "metadata");
@@ -177,11 +187,14 @@ function toOperation(server: CrudServer, name: string, target: ToolTarget, args:
   }
 
   // D103: an argument is sent when it is present and not undefined; `null` is a value of the wrong type.
-  const has = (key: string): boolean => known.includes(key) && Object.hasOwn(args, key) && args[key] !== undefined;
+  // A parameter of a View is never the Base argument of the same name (`id`, `resources`...), also where the tool declares none.
+  const has = (key: string): boolean => !viewParams.includes(key) && known.includes(key) && Object.hasOwn(args, key) && args[key] !== undefined;
   let collection: string;
   if (target.collection !== null) collection = target.collection;
   else if (!has("collection")) throw invalid(`${name} needs the argument collection`, "MCP_TOOLS");
   else collection = text("collection", args.collection);
+  // MCP_VIEWS_TOOLS: `crud.views.*` run on the `@views` Collection of the Collection they were given.
+  if (target.views === true) collection = `${collection}${VIEWS_SUFFIX}`;
 
   const operation = operationOf(name, target.suffix, has("id"), has("query"));
   const request: OperationRequest = { operation, collection };
@@ -233,6 +246,25 @@ function toOperation(server: CrudServer, name: string, target: ToolTarget, args:
     const format = has("patchFormat") ? args.patchFormat : "json-patch";
     if (format !== "json-patch" && format !== "merge-patch") throw invalid('the argument patchFormat must be "json-patch" or "merge-patch"', "MCP_ARGS_FORMATS");
     if (has("patch")) request.patch = patchOf(server, args.patch, format);
+  }
+  if (target.suffix === "listByView") {
+    if (target.view !== undefined) {
+      // MCP_VIEW_TOOLS: the View is the tool's; its parameters are the arguments named after them, ECSON as `viewParams` is.
+      request.view = target.view.name;
+      const given: Record<string, unknown> = {};
+      for (const key of viewParams) if (Object.hasOwn(args, key) && args[key] !== undefined) define(given, key, args[key]);
+      if (Object.keys(given).length > 0) request.viewParams = decoded(server, given, "INVALID_INPUT", "the View parameters") as OperationRequest["viewParams"];
+    } else {
+      // D164 (1): `view` is a string (MCP_ARGS_FORMATS), `viewParams` an object read as ECSON (MCP_ARGS_ECSON); the engine
+      // validates and converts the values (VIEW_PARAMS_VALIDATE, VIEW_PARAMS_CONVERT).
+      if (!has("view")) throw invalid(`${name} needs the argument view`, "MCP_TOOLS");
+      if (typeof args.view !== "string") throw invalid("the argument view must be a string", "MCP_ARGS_FORMATS");
+      request.view = args.view;
+      if (has("viewParams")) {
+        if (!isObject(args.viewParams)) throw invalid("the argument viewParams must be an object", "MCP_ARGS_FORMATS");
+        request.viewParams = decoded(server, args.viewParams, "INVALID_INPUT", "the argument viewParams") as OperationRequest["viewParams"];
+      }
+    }
   }
   if (has("newId")) request.newId = text("newId", args.newId);
   // MCP_SCHEMA_CLONE (Schema SCHEMA_CLONE_ID): the schema of a Collection is identified by it, so a clone needs `newId`.
@@ -286,10 +318,18 @@ function toResult(server: CrudServer, result: OperationResult, traceparent: stri
   return { content: [{ type: "text", text }], structuredContent: tree, isError: false, _meta: meta };
 }
 
-/** Creates `callTool` for the tools `targets` names (the tools `listTools()` returns). */
-export function createCallTool(server: CrudServer, targets: ReadonlyMap<string, ToolTarget>): (name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>) => Promise<CallToolResult> {
+/**
+ * Creates `callTool` for the tools `targets` names (the tools `listTools()` returns). `resolve` finds the tools that are
+ * not static, those of the Views (MCP_VIEW_TOOLS): it is asked for a name no target has, and answers `undefined` for
+ * a tool that does not exist; it never throws.
+ */
+export function createCallTool(
+  server: CrudServer,
+  targets: ReadonlyMap<string, ToolTarget>,
+  resolve?: (name: string) => Promise<ToolTarget | undefined>,
+): (name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>) => Promise<CallToolResult> {
   return async (name, args, meta) => {
-    const target = typeof name === "string" ? targets.get(name) : undefined;
+    const target = typeof name === "string" ? (targets.get(name) ?? (await resolve?.(name))) : undefined;
     // MCP_ERROR_PROTOCOL: an unknown tool and a malformed request are the errors MCP defines (JSON-RPC -32602).
     if (target === undefined) throw new McpProtocolError(INVALID_PARAMS, `Unknown tool: ${String(name)}`);
     if (args !== undefined && !isObject(args)) throw new McpProtocolError(INVALID_PARAMS, "the arguments of tools/call must be an object");
@@ -302,13 +342,10 @@ export function createCallTool(server: CrudServer, targets: ReadonlyMap<string, 
     let result: OperationResult | undefined;
     try {
       const operationMeta = readRequestMeta(requestMeta);
-      if (target.suffix === "listByView") {
-        // D103: the Views extension is not implemented by this adapter, even when the Server declares its specification.
-        throw new CrudError("UNSUPPORTED", "the listByView operation of the Views extension is not supported by this Server", { rule: "MCP_TOOLS" });
-      }
       const request = toOperation(server, name, target, args ?? {}, warnings);
-      // MCP_ARGS_ECSON (D152): the Resources and patches were read as ECSON; the Schema extension reads it in `HookCtx.input`.
-      if (Object.hasOwn(server.description.specs, "schema")) operationMeta.input = "ecson";
+      // MCP_ARGS_ECSON (D152, D164): the Resources, patches and View parameters were read as ECSON; the Schema extension
+      // (Views needs it) reads it in `HookCtx.input`.
+      if (Object.hasOwn(server.description.specs, "schema") || Object.hasOwn(server.description.specs, "views")) operationMeta.input = "ecson";
       if (Object.keys(operationMeta).length > 0) request.meta = operationMeta;
       result = await server.execute(request);
       return toResult(server, result, traceparent);

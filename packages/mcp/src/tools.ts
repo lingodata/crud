@@ -2,13 +2,13 @@
 // capability it advertises, with `callTool` (call.ts), the JSON-RPC dispatcher `handle` (jsonrpc.ts) and, with the
 // Schema extension, the MCP resources (resources.ts). No SDK.
 import { isSlug, negotiateSpecs } from "@crud-api/core";
-import type { CrudServer } from "@crud-api/core";
-import { createCallTool, INVALID_PARAMS, McpProtocolError, SCHEMA_COLLECTION } from "./call.ts";
+import type { CrudServer, OperationRequest, Resource } from "@crud-api/core";
+import { createCallTool, INVALID_PARAMS, McpProtocolError, SCHEMA_COLLECTION, VIEWS_SUFFIX } from "./call.ts";
 import type { CallToolResult, ToolTarget } from "./call.ts";
 import { createJsonRpcHandler } from "./jsonrpc.ts";
 import type { Implementation, JsonRpcResponse } from "./jsonrpc.ts";
 import { isObject } from "./meta.ts";
-import { createResources, listSchemaPages, URI_PREFIX } from "./resources.ts";
+import { createResources, listPages, listSchemaPages, URI_PREFIX } from "./resources.ts";
 import type { McpResource, ReadResourceResult, ResourceTemplate } from "./resources.ts";
 
 /** MCP revision this adapter targets (MCP_VERSION). */
@@ -20,6 +20,12 @@ export const MCP_EXTENSION_ID = "dev.lingodata/crud";
 export interface McpToolsOptions {
   /** Collections that also get tools of their own, `orders.get` to `orders.delete` (MCP_COLLECTION_TOOLS). */
   collectionTools?: readonly string[];
+  /**
+   * Collections whose Views also get a tool each, `orders.by-year` for the View `by-year` of `orders` (MCP_VIEW_TOOLS, D164):
+   * Slugs that are not `crud`; ignored by a Server without the Views extension. The View tools are read from the engine on
+   * every `listTools()`.
+   */
+  viewTools?: readonly string[];
   /**
    * Name and version of the server software, sent as `io.modelcontextprotocol/serverInfo` in the `_meta` of every
    * result of `handle` (MCP `2026-07-28` per-response protocol fields, SHOULD). Omitted when not configured (D105).
@@ -50,7 +56,8 @@ export interface Tool {
   title: string;
   description: string;
   /** Never carries `additionalProperties: false` (MCP_ARGS_CUSTOM). */
-  inputSchema: { type: "object"; properties: Record<string, JsonSchema>; required: string[] };
+  /** `$defs` only on the tool of a View whose `params` declare them (MCP_VIEW_TOOLS): the `#/$defs/...` references of its parameters keep resolving. */
+  inputSchema: { type: "object"; properties: Record<string, JsonSchema>; required: string[]; $defs?: Record<string, JsonSchema> };
   annotations?: ToolAnnotations;
 }
 
@@ -98,6 +105,10 @@ const resourceOrList = (description: string): JsonSchema => ({ description, anyO
 type Properties = Record<string, JsonSchema>;
 
 const COLLECTION: JsonSchema = { type: "string", description: "Name of the Collection." };
+/** MCP_VIEWS_COLLECTION: with Views, `<collection>/@views` is also a Collection name, that of the Views of `<collection>`. */
+const COLLECTION_WITH_VIEWS: JsonSchema = { type: "string", description: "Name of the Collection; `<collection>/@views` names the Views of a Collection." };
+/** MCP_VIEWS_TOOLS: the `collection` of `crud.views.*` is the Collection the Views belong to. */
+const VIEWS_COLLECTION: JsonSchema = { type: "string", description: `Name of the Collection whose Views the tool reads or writes (it runs on \`<collection>${VIEWS_SUFFIX}\`).` };
 const ID: JsonSchema = { type: "string", description: "ID of the Resource." };
 const query = (): JsonSchema => ({ description: "Search Query: an UnQuery filter as a JSON object, or a string in UnQuery SQL syntax.", anyOf: [{ type: "object" }, { type: "string" }] });
 const patch = (description: string): JsonSchema => ({ description, anyOf: [{ type: "array", items: { type: "object" } }, { type: "object" }] });
@@ -265,16 +276,25 @@ function declareResources(properties: Properties, collection: string, compiled: 
   if ("resources" in properties) properties.resources = { ...(resources === undefined ? {} : { description: resources }), anyOf: [structuredClone(embedded), { type: "array", items: { $ref: embedded.$id } }] };
 }
 
-function build(blueprint: Blueprint, name: string, scope: string, collection: string | null, features: Features, compiled?: JsonSchema): Tool {
+interface BuildOptions {
+  /** MCP_SCHEMA_INPUT: the compiled schema of the Collection of a Collection tool. */
+  compiled?: JsonSchema;
+  /** The `collection` argument of a generic tool (default: `COLLECTION`). */
+  collectionArgument?: JsonSchema;
+  /** Replaces the title of the tool (`crud.views.*`). */
+  title?: string;
+}
+
+function build(blueprint: Blueprint, name: string, scope: string, collection: string | null, features: Features, options: BuildOptions = {}): Tool {
   const properties = blueprint.properties(features);
-  if (compiled !== undefined && collection !== null) declareResources(properties, collection, compiled);
+  if (options.compiled !== undefined && collection !== null) declareResources(properties, collection, options.compiled);
   const tool: Tool = {
     name,
-    title: collection === null ? blueprint.title : `${blueprint.title} of ${collection}`,
+    title: options.title ?? (collection === null ? blueprint.title : `${blueprint.title} of ${collection}`),
     description: blueprint.description(scope),
     inputSchema: {
       type: "object",
-      properties: collection === null ? { collection: { ...COLLECTION }, ...properties } : properties,
+      properties: collection === null ? { collection: { ...(options.collectionArgument ?? COLLECTION) }, ...properties } : properties,
       required: collection === null ? ["collection", ...blueprint.required] : [...blueprint.required],
     },
   };
@@ -313,6 +333,137 @@ function checkServerInfo(info: unknown): Implementation | undefined {
   return { name: (info as Implementation).name, version: (info as Implementation).version };
 }
 
+/** `viewTools` must be an array of Slugs that are not `crud` and leave room for a View name (D164, MCP_VIEW_TOOLS). */
+function checkViewTools(collections: unknown): string[] {
+  if (collections === undefined) return [];
+  if (!Array.isArray(collections)) throw new TypeError("viewTools must be an array of Collection names");
+  const unique: string[] = [];
+  for (const collection of collections as unknown[]) {
+    if (typeof collection !== "string" || !isSlug(collection) || collection === "crud") {
+      throw new TypeError(`viewTools: "${String(collection)}" cannot name tools (a Slug that is not "crud" is needed)`);
+    }
+    // A View name is a Slug of at least one character.
+    if (collection.length + 2 > TOOL_NAME_MAX) throw new TypeError(`viewTools: "${collection}" is too long: its tool names would exceed ${TOOL_NAME_MAX} characters`);
+    if (!unique.includes(collection)) unique.push(collection);
+  }
+  return unique;
+}
+
+/**
+ * MCP_VIEW_TOOLS (S77): the names an argument of a View tool cannot take, those `callTool` maps itself: the arguments of
+ * `crud.list` and the extension arguments `ifMatch` and `derive`, whether or not this Server declares them, so the tool
+ * of a View never depends on which extensions are present.
+ */
+const RESERVED_ARGUMENTS: ReadonlySet<string> = new Set([...Object.keys(listProperties(true)), "ifMatch", "derive"]);
+
+/** A tool of a View (MCP_VIEW_TOOLS) with the target `callTool` runs it as. */
+interface ViewTool {
+  tool: Tool;
+  target: ToolTarget;
+}
+
+/**
+ * MCP_VIEW_TOOLS (D164): the tool of the View `name` of `collection`, from its Resource and its compiled `params`
+ * (`meta.annotations.compiledViews[name]`, D156), or null when the View gets none: a name that is also the suffix of a
+ * tool of section 2 (`orders.list` stays the Collection's own), a tool name beyond the MCP limit, a parameter named like
+ * an argument `callTool` maps itself, or a compiled schema that is not an object that can be copied (S77).
+ */
+function viewToolOf(collection: string, name: string, view: Resource, entry: unknown, features: Features, suffixes: readonly string[]): ViewTool | null {
+  const toolName = `${collection}.${name}`;
+  if (!isSlug(name) || suffixes.includes(name) || toolName.length > TOOL_NAME_MAX || !isObject(entry)) return null;
+  let properties: Record<string, JsonSchema> = {};
+  let required: string[] = [];
+  let defs: Record<string, JsonSchema> | undefined;
+  if (Object.hasOwn(entry, "params") && entry.params !== undefined) {
+    if (!isObject(entry.params)) return null;
+    let params: Record<string, unknown>;
+    try {
+      params = structuredClone(entry.params);
+    } catch {
+      return null;
+    }
+    if (params.properties !== undefined) {
+      if (!isObject(params.properties)) return null;
+      for (const [parameter, schema] of Object.entries(params.properties)) {
+        if (RESERVED_ARGUMENTS.has(parameter) || !isObject(schema)) return null;
+        properties[parameter] = schema as JsonSchema;
+      }
+    }
+    if (Array.isArray(params.required)) required = params.required.filter((parameter): parameter is string => typeof parameter === "string" && Object.hasOwn(properties, parameter));
+    // The `#/$defs/...` references of the parameters were relative to `params`; at the root of the tool's schema they resolve alike.
+    if (isObject(params.$defs)) defs = params.$defs as Record<string, JsonSchema>;
+  }
+  const names = Object.keys(properties);
+  properties = { ...properties, ...listProperties(features.expand) };
+  const description = `Lists the Resources of the ${collection} Collection through the View ${name}.${typeof view.description === "string" && view.description !== "" ? ` ${view.description}` : ""}`;
+  const tool: Tool = {
+    name: toolName,
+    title: `View ${name} of ${collection}`,
+    description,
+    // Never an `outputSchema`: the `schema` of a View is a hint the Server does not validate (Views VIEW_SCHEMA), and MCP
+    // requires the result to conform to the `outputSchema` of a tool.
+    inputSchema: { type: "object", properties, required, ...(defs === undefined ? {} : { $defs: defs }) },
+    annotations: { readOnlyHint: true },
+  };
+  return { tool, target: { suffix: "listByView", collection, declared: new Set(Object.keys(properties)), view: { name, params: names } } };
+}
+
+/** The entry of a View in the `compiledViews` annotation of a result, or undefined when it has none. */
+function compiledViewOf(annotations: unknown, name: string): unknown {
+  if (!isObject(annotations) || !Object.hasOwn(annotations, "compiledViews")) return undefined;
+  const compiled = annotations.compiledViews;
+  return isObject(compiled) && Object.hasOwn(compiled, name) ? compiled[name] : undefined;
+}
+
+/**
+ * MCP_VIEW_TOOLS (D164): the tools of the Views of `collections`, from `list` on `<collection>/@views` with
+ * `compiledViews: true`, every page, on each call (the Server never caches them, as D150). A Collection whose Views cannot
+ * be read (an engine failure on any page) gives no tool: `tools/list` must not fail because of the Views, and the other
+ * tools stay.
+ */
+async function viewToolsOf(server: CrudServer, collections: readonly string[], features: Features, suffixes: readonly string[]): Promise<Tool[]> {
+  const tools: Tool[] = [];
+  for (const collection of collections) {
+    const found: Tool[] = [];
+    try {
+      for (const page of await listPages(server, `${collection}${VIEWS_SUFFIX}`, { compiledViews: true })) {
+        for (const view of Array.isArray(page.resources) ? page.resources : []) {
+          if (typeof view._id !== "string" || found.some((tool) => tool.name === `${collection}.${view._id}`)) continue;
+          const built = viewToolOf(collection, view._id, view, compiledViewOf(page.meta.annotations, view._id), features, suffixes);
+          if (built !== null) found.push(built.tool);
+        }
+      }
+    } catch {
+      continue;
+    }
+    tools.push(...found);
+  }
+  return tools;
+}
+
+/**
+ * MCP_VIEW_TOOLS (D164): the target of a call to `<collection>.<view>`, read with one `get` of the View with
+ * `compiledViews: true`; `undefined` (so an unknown tool, -32602) for a name that is no tool of a View, a View that does not
+ * exist or has no tool, and a View that cannot be read.
+ */
+async function resolveViewTool(server: CrudServer, collections: readonly string[], name: string, features: Features, suffixes: readonly string[]): Promise<ToolTarget | undefined> {
+  const dot = name.indexOf(".");
+  if (dot <= 0) return undefined;
+  const collection = name.slice(0, dot);
+  const view = name.slice(dot + 1);
+  if (!collections.includes(collection) || !isSlug(view) || suffixes.includes(view)) return undefined;
+  try {
+    const request: OperationRequest = { operation: "get", collection: `${collection}${VIEWS_SUFFIX}`, id: view, params: { compiledViews: true } };
+    const result = await server.execute(request);
+    if (!result.ok) return undefined;
+    const resource = Array.isArray(result.resources) ? result.resources[0] : result.resources;
+    if (!isObject(resource) || resource._id !== view) return undefined;
+    return viewToolOf(collection, view, resource as Resource, compiledViewOf(result.meta.annotations, view), features, suffixes)?.target;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * MCP_SCHEMA_INPUT (D152): the compiled schemas of the Collections `names` have, from `list` on `@schema` with
  * `compiled: true` (`meta.annotations.compiled`, a schema per Collection with a registered one), read on every call:
@@ -347,8 +498,9 @@ async function compiledSchemas(server: CrudServer, names: readonly string[]): Pr
  * `view`, `viewParams`, `crud.listByView`, `crud.schema.*`) are declared only when the Server supports that extension's specification:
  * a Base Server declares none (MCP_TOOLS, D102).
  *
- * `callTool` maps the Base, Metadata (`ifMatch`), Relationships (`expand`) and Schema (`derive`, `crud.schema.*`, D152):
- * other declared extension arguments are ignored with PARAM_IGNORED and `crud.listByView` fails with UNSUPPORTED (D103).
+ * `callTool` maps the Base, Metadata (`ifMatch`), Relationships (`expand`), Schema (`derive`, `crud.schema.*`, D152) and
+ * Views (`crud.listByView`, `crud.views.*`, the tool of each View, D164): other declared extension arguments are ignored
+ * with PARAM_IGNORED (D103).
  * `handle` is the JSON-RPC dispatcher over the same tools (jsonrpc.ts, D105).
  */
 export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}): McpTools {
@@ -357,7 +509,11 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
   const features: Features = { expand: Object.hasOwn(specs, "relationships"), ifMatch: Object.hasOwn(specs, "metadata"), schema };
   const views = Object.hasOwn(specs, "views");
   const all = blueprints(features, views);
-  const collections = checkCollectionTools(options.collectionTools ?? [], all.map((blueprint) => blueprint.suffix));
+  const suffixes = all.map((blueprint) => blueprint.suffix);
+  const collections = checkCollectionTools(options.collectionTools ?? [], suffixes);
+  // D164: validated by every Server; without the Views extension there is nothing to list, so no Collection is used.
+  const viewCollections = checkViewTools(options.viewTools);
+  const viewToolCollections = views ? viewCollections : [];
   const serverInfo = checkServerInfo(options.serverInfo);
   // The tools `callTool` knows: exactly those `listTools()` returns (MCP_ERROR_PROTOCOL: any other is unknown).
   const targets = new Map<string, ToolTarget>();
@@ -368,8 +524,18 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
     // MCP_SCHEMA_TOOLS: `crud.schema.*` are the tools of section 2 with the Collection fixed to `@schema` (not `listByView`).
     if (schema && blueprint.suffix !== "listByView") targets.set(`crud.schema.${blueprint.suffix}`, { suffix: blueprint.suffix, collection: SCHEMA_COLLECTION, declared });
   }
+  // MCP_VIEWS_TOOLS: `crud.views.*` are the tools of section 2 with the Collection of the Views as their `collection`
+  // argument, executed on `<collection>/@views`; `derive` belongs to `@schema` only, so they do not declare it.
+  const viewsFeatures: Features = { ...features, schema: false };
+  if (views) {
+    for (const blueprint of all) {
+      if (blueprint.suffix === "listByView") continue;
+      const declared = new Set(["collection", ...Object.keys(blueprint.properties(viewsFeatures))]);
+      targets.set(`crud.views.${blueprint.suffix}`, { suffix: blueprint.suffix, collection: null, declared, views: true });
+    }
+  }
 
-  const callTool = createCallTool(server, targets);
+  const callTool = createCallTool(server, targets, viewToolCollections.length === 0 ? undefined : (name) => resolveViewTool(server, viewToolCollections, name, features, suffixes));
   const resources = schema ? createResources(server) : undefined;
   const tools = {
     capabilities() {
@@ -379,10 +545,16 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
     },
     async listTools() {
       const all = blueprints(features, views);
-      const tools = all.map((blueprint) => build(blueprint, `crud.${blueprint.suffix}`, "a Collection", null, features));
+      const tools = all.map((blueprint) => build(blueprint, `crud.${blueprint.suffix}`, "a Collection", null, features, views ? { collectionArgument: COLLECTION_WITH_VIEWS } : {}));
       if (schema) {
         for (const blueprint of all) {
           if (blueprint.suffix !== "listByView") tools.push(build(blueprint, `crud.schema.${blueprint.suffix}`, `the ${SCHEMA_COLLECTION} Collection`, SCHEMA_COLLECTION, features));
+        }
+      }
+      if (views) {
+        for (const blueprint of all) {
+          if (blueprint.suffix === "listByView") continue;
+          tools.push(build(blueprint, `crud.views.${blueprint.suffix}`, "the Views of a Collection", null, viewsFeatures, { collectionArgument: VIEWS_COLLECTION, title: `${blueprint.title} of Views` }));
         }
       }
       const compiled = schema && collections.length > 0 ? await compiledSchemas(server, collections) : new Map<string, JsonSchema>();
@@ -390,8 +562,10 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
       // `@schema`, not a Slug); `callTool` still refuses a `derive` sent to it with INVALID_INPUT.
       const collectionFeatures: Features = { ...features, schema: false };
       for (const collection of collections) {
-        for (const blueprint of all) tools.push(build(blueprint, `${collection}.${blueprint.suffix}`, `the ${collection} Collection`, collection, collectionFeatures, compiled.get(collection)));
+        for (const blueprint of all) tools.push(build(blueprint, `${collection}.${blueprint.suffix}`, `the ${collection} Collection`, collection, collectionFeatures, { compiled: compiled.get(collection) }));
       }
+      // MCP_VIEW_TOOLS: after every other tool, so the static order does not depend on the Views.
+      tools.push(...(await viewToolsOf(server, viewToolCollections, features, suffixes)));
       return tools;
     },
     listResourceTemplates: () => resources?.listTemplates() ?? [],

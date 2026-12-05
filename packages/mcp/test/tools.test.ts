@@ -186,9 +186,12 @@ describe("listTools: extension arguments (appear only with the extension)", () =
     assert.ok(!("expand" in (tools["crud.get"] as Tool).inputSchema.properties));
   });
 
-  test("Views adds crud.listByView with view and viewParams, after crud.list", async () => {
+  test("Views adds crud.listByView with view and viewParams, after crud.list, and crud.views.* (MCP_VIEWS_TOOLS) at the end", async () => {
     const tools = await createMcpTools(serverWith([extension("views")])).listTools();
-    assert.deepEqual(tools.map((tool) => tool.name), ["crud.get", "crud.list", "crud.listByView", "crud.create", "crud.clone", "crud.patch", "crud.replace", "crud.delete"]);
+    assert.deepEqual(tools.map((tool) => tool.name), [
+      "crud.get", "crud.list", "crud.listByView", "crud.create", "crud.clone", "crud.patch", "crud.replace", "crud.delete",
+      "crud.views.get", "crud.views.list", "crud.views.create", "crud.views.clone", "crud.views.patch", "crud.views.replace", "crud.views.delete",
+    ]);
     const view = byName(tools)["crud.listByView"] as Tool;
     assert.deepEqual(argumentsOf(view), ["collection", "cursor", "fields", "limit", "offset", "page", "query", "sort", "view", "viewParams"]);
     assert.deepEqual([...view.inputSchema.required].sort(), ["collection", "view"]);
@@ -243,7 +246,7 @@ describe("listTools: Collection tools (MCP_COLLECTION_TOOLS)", () => {
     assert.throws(() => createMcpTools(serverWith(), { collectionTools: ["a".repeat(121)] }), /collectionTools.*128/);
     // With Views, `.listByView` (10 characters) is the longest.
     assert.throws(() => createMcpTools(serverWith([extension("views")]), { collectionTools: ["a".repeat(118)] }), /collectionTools.*128/);
-    assert.equal((await createMcpTools(serverWith([extension("views")]), { collectionTools: ["a".repeat(117)] }).listTools()).length, 16);
+    assert.equal((await createMcpTools(serverWith([extension("views")]), { collectionTools: ["a".repeat(117)] }).listTools()).length, 23);
   });
 
   test("a Collection called crud would shadow the generic tools: configuration error", () => {

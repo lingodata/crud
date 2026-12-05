@@ -55,16 +55,16 @@ function collectionOf(uri: unknown): string | null {
 }
 
 /**
- * `list` on `@schema`, every page (D152: the Server never caches the enumeration, D150). Resolves the OK results,
- * one per page, in order; rejects with the CrudError of a failed page. The loop stops when a page has no cursor or
- * repeats one it already followed, so an engine that misreports a cursor cannot hold it.
+ * `list` on `collection`, every page. Resolves the OK results, one per page, in order; rejects with the CrudError of a
+ * failed page. The loop stops when a page has no cursor or repeats one it already followed, so an engine that
+ * misreports a cursor cannot hold it.
  */
-export async function listSchemaPages(server: CrudServer, params: NonNullable<OperationRequest["params"]> = {}): Promise<Extract<OperationResult, { ok: true }>[]> {
+export async function listPages(server: CrudServer, collection: string, params: NonNullable<OperationRequest["params"]> = {}): Promise<Extract<OperationResult, { ok: true }>[]> {
   const pages: Extract<OperationResult, { ok: true }>[] = [];
   const followed = new Set<string>();
   let cursor: string | undefined;
   for (;;) {
-    const result = await server.execute({ operation: "list", collection: SCHEMA_COLLECTION, params: cursor === undefined ? params : { ...params, cursor } });
+    const result = await server.execute({ operation: "list", collection, params: cursor === undefined ? params : { ...params, cursor } });
     if (!result.ok) throw result.error;
     pages.push(result);
     const next = result.meta.nextCursor;
@@ -73,6 +73,9 @@ export async function listSchemaPages(server: CrudServer, params: NonNullable<Op
     cursor = next;
   }
 }
+
+/** `list` on `@schema`, every page (D152: the Server never caches the enumeration, D150). */
+export const listSchemaPages = (server: CrudServer, params: NonNullable<OperationRequest["params"]> = {}): ReturnType<typeof listPages> => listPages(server, SCHEMA_COLLECTION, params);
 
 /** Creates the `resources/*` methods over `server` (MCP_SCHEMA_RESOURCES). */
 export function createResources(server: CrudServer): ResourceLayer {
