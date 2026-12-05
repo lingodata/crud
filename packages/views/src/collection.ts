@@ -136,6 +136,15 @@ export async function viewNames(env: ViewsEnv, slug: string): Promise<Set<string
 }
 
 /**
+ * VIEW_ID_CONFLICT on the View side, before anything is written: CONFLICT when `name` is the Resource ID of a Resource
+ * of the Collection `slug`, read with the data provider (the `beforeWrite` of a View write, D160).
+ */
+export async function assertNameFree(env: ViewsEnv, slug: string, name: unknown, codec: Codec | undefined): Promise<void> {
+  const taken = await resourceNamed(env.provider, env.provider, slug, [name], codec);
+  if (taken !== undefined) throw new CrudError("CONFLICT", `the Collection ${slug} has a Resource with the ID ${taken}, so no View can have that name`, { rule: "VIEW_ID_CONFLICT" });
+}
+
+/**
  * VIEW_ID_CONFLICT: the first of `names` that is the Resource ID of a Resource of the Collection `slug`, read with `io`
  * (the data provider, or its transaction); undefined when none is, or when the Collection does not exist.
  */

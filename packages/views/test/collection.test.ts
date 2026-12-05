@@ -2,7 +2,7 @@
 // configuration Views and the `compiledViews` annotation (D156).
 import { UNQUERY_JSON } from "@crud-api/core";
 import { assert, harness } from "../../../test-support/harness.ts";
-import { createView, failed, many, merge, ok, one, setup, type Setup } from "./helpers.ts";
+import { createView, failed, many, merge, ok, one, setup, type Setup, type SetupOptions } from "./helpers.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -112,6 +112,19 @@ describe("VIEW_ID_CONFLICT", () => {
       failed(await createView(s, [{ _id: "fine" }, { _id: "o2" }]), "CONFLICT", "VIEW_ID_CONFLICT");
       failed(await s.exec({ operation: "replaceById", collection: "orders/@views", id: "o3", resource: { _id: "o3" } }), "CONFLICT", "VIEW_ID_CONFLICT");
       assert.deepEqual(s.stored(), []);
+    }
+  });
+
+  test("without system transactions a batch create with one View named like a Resource writes none (beforeWrite check)", async () => {
+    const cases: SetupOptions[] = [{ memory: { transactions: false } }, { system: { transactions: false } }, { memory: { transactions: false }, system: { transactions: false } }];
+    for (const options of cases) {
+      const s = setup(options);
+      const error = failed(await createView(s, [{ _id: "new2" }, { _id: "o2" }]), "CONFLICT", "VIEW_ID_CONFLICT");
+      assert.match(error.message, /o2/);
+      failed(await s.exec({ operation: "replaceById", collection: "orders/@views", id: "o3", resource: { _id: "o3" } }), "CONFLICT", "VIEW_ID_CONFLICT");
+      ok(await createView(s, PAID));
+      failed(await s.exec({ operation: "clone", collection: "orders/@views", id: "paid", newId: "o4" }), "CONFLICT", "VIEW_ID_CONFLICT");
+      assert.deepEqual(s.stored().map((view) => view._id), ["paid"]);
     }
   });
 

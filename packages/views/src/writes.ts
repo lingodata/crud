@@ -20,7 +20,7 @@ import {
 } from "@crud-api/core";
 import { checkSchemaDefinition, type SchemaValidator } from "@crud-api/schema";
 import type { Codec } from "@ecson/core";
-import { slugOf, viewNames, type ViewsEnv } from "./collection.ts";
+import { assertNameFree, slugOf, viewNames, type ViewsEnv } from "./collection.ts";
 import { exactTag } from "./encode.ts";
 import { parseTemplate, renderText, TemplateError, type Template } from "./template.ts";
 
@@ -185,11 +185,19 @@ export function normalizeView(next: Resource, check: ViewCheck, code: Code): Res
   return out;
 }
 
-/** `beforeWrite` on `<slug>/@views` (D160): the View as stored, with the native formats the data provider declares now. */
-export function writeView(env: ViewsEnv, input: BeforeWriteInput, ctx: HookCtx): Resource {
+/**
+ * `beforeWrite` on `<slug>/@views` (D160): the View as stored, with the native formats the data provider declares now.
+ * A View that does not exist yet (create, clone, upserting replace) whose name is a Resource ID is CONFLICT, rule
+ * VIEW_ID_CONFLICT, here: the core runs every `beforeWrite` before the first write, so a batch writes nothing in every
+ * write mode. The check at execution stays, as the guard inside the write scope.
+ */
+export async function writeView(env: ViewsEnv, input: BeforeWriteInput, ctx: HookCtx): Promise<Resource> {
   const patched = PATCHES.has(input.operation) || (input.operation === "clone" && input.patch !== undefined);
   const check: ViewCheck = { codec: ctx.codec, validator: env.validator, formats: env.provider.capabilities().queryFormats };
-  return normalizeView(input.next, check, patched ? "INVALID_PATCH" : "INVALID_INPUT");
+  const view = normalizeView(input.next, check, patched ? "INVALID_PATCH" : "INVALID_INPUT");
+  const slug = slugOf(input.collection);
+  if (input.previous === null && slug !== undefined) await assertNameFree(env, slug, view._id, ctx.codec);
+  return view;
 }
 
 /** The key of `HookCtx.local` that caches the View names of the data Collections the operation writes (D160). */
@@ -198,10 +206,14 @@ const NAMES = "@crud-api/views names";
 /**
  * D160, data side of VIEW_ID_CONFLICT: a Resource created (create, clone, upsert, a write over a placeholder) with a
  * Slug `_id` that names a View of its Collection, stored or configuration, is CONFLICT. The names are read once per
- * operation. This runs before the write scope, so a View created meanwhile with a separate system storage can slip
- * through (design 6.10: the system storage is not the data provider's transaction). Limitation (D160, VIEW_ID_CONFLICT):
- * a configuration View named like a Resource that already exists when the Server starts is not detected, since
- * configuration Views are checked without I/O (D156); this check still refuses every new Resource with that name.
+ * operation, with the bare system storage, outside any write transaction, in every configuration: for `create` this
+ * hook runs before the core opens the write scope, and even where it runs inside it (clone, replace) the hook has no
+ * access to the scope's transaction. So a View created concurrently, between this read and the Resource insert, can
+ * slip through, also when the system storage is the transactional data provider (a deviation from design 6.10, which
+ * expects one transaction; the follow-up is a core change that runs these hooks inside the write transaction with its
+ * I/O). Limitations (D160, VIEW_ID_CONFLICT): a Resource ID the data provider generates is absent here, so it is not
+ * checked; a configuration View named like a Resource that already exists when the Server starts is not detected,
+ * since configuration Views are checked without I/O (D156); this check still refuses every new Resource with that name.
  */
 export async function checkResourceId(env: ViewsEnv, input: BeforeWriteInput, ctx: HookCtx): Promise<Resource> {
   const { next, collection } = input;
