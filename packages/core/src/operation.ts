@@ -512,7 +512,7 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     if (OWNING_WRITES.has(operation)) ctx.owned = await server.extensions.ownedValues({ operation, collection: slug }, hookCtx(ctx));
     // 7. Subject; for an extension list operation, its plan (D155).
     const subject = checkSubject(ctx);
-    if (extra) ctx.plan = await server.extensions.resolveList({ operation, collection: slug, info, request, params: request.params ?? {}, caps }, hookCtx(ctx));
+    if (extra) ctx.plan = await server.extensions.resolveList({ operation, collection: slug, info, request, params: params.extension, caps }, hookCtx(ctx));
     // 8. Search Query.
     ctx.query = takesQuery ? parseQuery(ctx, format) : null;
     // 9 to 11 and the execution: each composition runs the hooks, the write policy, `prepare` and the strict policy.

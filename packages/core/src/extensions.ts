@@ -335,15 +335,14 @@ export class ExtensionRegistry {
     return this.list.flatMap((e) => (e.parameters ?? []).filter((p) => listed(p) && (p.appliesTo === undefined || p.appliesTo(collection))));
   }
 
-  /** Step 7 of an extension list operation: its owner's `resolve`, with the owner's own Parameters (D155). */
-  async resolveList(
-    input: Omit<ListOperationInput, "params"> & { readonly params?: Readonly<Record<string, unknown>> },
-    ctx: HookCtx,
-  ): Promise<ListPlan> {
+  /**
+   * Step 7 of an extension list operation: its owner's `resolve`, with the owner's own Parameters among those step 6
+   * recognized and checked for the operation and Collection (D116, D138, D155).
+   */
+  async resolveList(input: ListOperationInput, ctx: HookCtx): Promise<ListPlan> {
     const entry = this.#operations.get(input.operation);
     if (entry === undefined) throw new Error(`no extension declares the operation ${input.operation}`);
-    const { params = {}, ...rest } = input;
-    return entry.operation.resolve({ ...rest, params: paramsOf(entry.extension, params) }, ctx);
+    return entry.operation.resolve({ ...input, params: paramsOf(entry.extension, input.params) }, ctx);
   }
 
   /** The `ownedValues` predicates of every extension, OR-ed; null when none owns anything (D138). */

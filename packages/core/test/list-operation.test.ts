@@ -184,6 +184,22 @@ describe("listByView pipeline (D155)", () => {
     assert.deepEqual(r.resources, [{ _id: "o4", name: "Ana" }]);
   });
 
+  test("step 7: resolve receives only the Parameters step 6 recognized and checked (D116, D138)", async () => {
+    let checked = 0;
+    const { extension, seen } = views(plan(), {
+      parameters: [
+        { name: "vp", operations: ["listByView"] },
+        { name: "off", operations: ["listByView"], appliesTo: () => false, check: () => void checked++ },
+        { name: "wp", operations: ["create"] },
+      ],
+    });
+    const s = setup({ seed: { orders: ORDERS }, server: { extensions: [extension] } });
+    const r = okList(await s.exec(byView({ params: { vp: 1, off: "raw", wp: 1 } })));
+    assert.deepEqual(codes(r.meta.warnings), ["PARAM_IGNORED:off", "PARAM_IGNORED:wp"]);
+    assert.equal(checked, 0);
+    assert.deepEqual(seen.inputs[0]?.params, { vp: 1 });
+  });
+
   test("ExtensionEnv.extension returns the enabled instance with that name", () => {
     const other: Extension = { name: "other", spec: "other", versions: ["0.1.0"] };
     const { extension, seen } = views(plan());
