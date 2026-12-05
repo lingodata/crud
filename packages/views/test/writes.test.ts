@@ -42,14 +42,21 @@ describe("beforeWrite on <slug>/@views: one failure per check, in the order of D
     });
   }
 
-  test("a patch that produces an invalid View is INVALID_PATCH", async () => {
+  test("a patch or patched clone that produces an invalid View is INVALID_INPUT (Views section 1.6, D160)", async () => {
     const s = setup();
     ok(await createView(s, { _id: "v" }));
-    failed(await s.exec({ operation: "patchById", collection: "orders/@views", id: "v", patch: merge({ sort: 3 }) }), "INVALID_PATCH", "VIEW_SORT_FIELDS");
-    failed(await s.exec({ operation: "patchById", collection: "orders/@views", id: "v", patch: merge({ params: { type: "string" } }) }), "INVALID_PATCH", "VIEW_PARAMS");
+    const patch = (doc: unknown) => s.exec({ operation: "patchById", collection: "orders/@views", id: "v", patch: merge(doc) });
+    failed(await patch({ sort: 3 }), "INVALID_INPUT", "VIEW_SORT_FIELDS");
+    failed(await patch({ params: { type: "string" } }), "INVALID_INPUT", "VIEW_PARAMS");
+    failed(await patch({ query: 5 }), "INVALID_INPUT", "VIEW_QUERY");
+    failed(await patch({ color: "red" }), "INVALID_INPUT", "VIEW_RESOURCE_FIELDS");
+    failed(await patch({ queryFormat: UNQUERY_SQL, query: "{{#a}}" }), "INVALID_INPUT", "VIEW_TEMPLATE");
+    failed(await s.exec({ operation: "patchByQuery", collection: "orders/@views", query: { format: UNQUERY_JSON, text: '{"_id": "v"}' }, patch: merge({ fields: 3 }) }), "INVALID_INPUT", "VIEW_SORT_FIELDS");
+    failed(await s.exec({ operation: "clone", collection: "orders/@views", id: "v", newId: "w", patch: merge({ description: 3 }) }), "INVALID_INPUT", "VIEW_RESOURCE_FIELDS");
+    assert.deepEqual(s.stored().map((view) => view._id), ["v"]);
   });
 
-  test("a patch that leaves params or schema invalid for the meta-schema is INVALID_INPUT, not INVALID_PATCH (VIEW_DEFINITION_VALIDATE)", async () => {
+  test("a patch that leaves params or schema invalid for the meta-schema is INVALID_INPUT (VIEW_DEFINITION_VALIDATE)", async () => {
     const s = setup();
     ok(await createView(s, { _id: "v" }));
     const params = failed(await s.exec({ operation: "patchById", collection: "orders/@views", id: "v", patch: merge({ params: { type: "object", properties: { a: { type: 3 } } } }) }), "INVALID_INPUT", "VIEW_DEFINITION_VALIDATE");

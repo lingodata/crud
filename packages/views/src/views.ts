@@ -61,7 +61,7 @@ function configure(options: ViewsOptions, server: ExtensionEnv, validator: Schem
       const name = String(resource._id);
       let view: Resource;
       try {
-        view = normalizeView(resource, check, "INVALID_INPUT");
+        view = normalizeView(resource, check);
       } catch (error) {
         const reason = error instanceof CrudError ? `${error.message} (${error.rule ?? error.code})` : String(error);
         throw new Error(`views(): the configuration View ${name} of the Collection ${slug} is invalid: ${reason}`, { cause: error });
