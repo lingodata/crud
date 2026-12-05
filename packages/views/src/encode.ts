@@ -1,0 +1,81 @@
+// D159: the encoders of the query formats. A value of a Parameter is inserted into a query template only through one of
+// these, so it stays one value of the query and cannot become syntax (VIEW_TEMPLATE_ENCODING).
+import { CrudError, jsonTree } from "@crud-api/core";
+import type { Codec } from "@ecson/core";
+import { OpaqueTemporal } from "@ecson/core";
+
+const RULE = "VIEW_TEMPLATE_ENCODING";
+
+function refuse(message: string): never {
+  throw new CrudError("INVALID_INPUT", `the value cannot be inserted into an UnQuery SQL query: ${message}`, { rule: RULE });
+}
+
+/** The JSON text of a value for a UnQuery JSON query template: `JSON.stringify` of its JSON tree (D141, ECSON form for host values). */
+export function encodeJson(value: unknown, codec: Codec): string {
+  return JSON.stringify(jsonTree(value, codec));
+}
+
+const PLAIN_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** The ISO text of a plain date value: an `OpaqueTemporal` of kind PlainDate or a native `Temporal.PlainDate`; `undefined` for anything else. */
+function plainDateText(value: unknown): string | undefined {
+  if (value instanceof OpaqueTemporal) return value.kind === "PlainDate" ? value.value : undefined;
+  const native = (globalThis as { Temporal?: { PlainDate?: new (...args: never[]) => unknown } }).Temporal?.PlainDate;
+  if (native !== undefined && value instanceof native) return String(value);
+  return undefined;
+}
+
+function scalar(value: unknown): string {
+  if (typeof value === "string") {
+    for (let i = 0; i < value.length; i++) {
+      const code = value.charCodeAt(i);
+      if (code < 0x20 || code === 0x7f) refuse(`a string with a control character (U+${code.toString(16).toUpperCase().padStart(4, "0")}) has no SQL literal`);
+    }
+    return `'${value.replaceAll("'", "''")}'`;
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) refuse("a number that is not finite has no SQL literal");
+    return String(value); // [-]digits[.digits][e[+-]digits]: the grammar of the UnQuery SQL number
+  }
+  if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
+  if (value instanceof Date) {
+    const time = value.getTime();
+    if (Number.isNaN(time)) refuse("an invalid Date has no SQL literal");
+    const year = value.getUTCFullYear();
+    if (year < 0 || year > 9999) refuse("a Date outside the years 0000 to 9999 has no SQL literal");
+    return `TIMESTAMP '${value.toISOString()}'`;
+  }
+  const date = plainDateText(value);
+  if (date !== undefined) {
+    if (!PLAIN_DATE.test(date)) refuse("a plain date must be an ISO date (YYYY-MM-DD) without a calendar annotation");
+    return `DATE '${date}'`;
+  }
+  if (value === null || value === undefined) refuse("a missing or null value has no SQL literal");
+  if (Array.isArray(value)) refuse("a list inside a list has no SQL literal");
+  refuse(`a value of type ${typeof value === "object" ? "object" : typeof value} has no SQL literal`);
+}
+
+/**
+ * The UnQuery SQL literal of a value (the `literal` rule of the SQL grammar): a string as `'...'` with `''` for a quote
+ * (control characters U+0000 to U+001F and U+007F are refused), a number, the keywords `TRUE` and `FALSE`, a `Date` as
+ * `TIMESTAMP '<ISO instant>'`, a plain date as `DATE '<ISO date>'`, and a non-empty list of those as `('a', 'b')` (for
+ * `IN`). Anything else (an object, an empty list, a bigint, NaN, null) is INVALID_INPUT, rule VIEW_TEMPLATE_ENCODING.
+ * The renderer never calls it with `null` or a missing value (S73).
+ */
+export function encodeSqlLiteral(value: unknown): string {
+  if (Array.isArray(value)) {
+    if (value.length === 0) refuse("an empty list has no SQL literal");
+    return `(${value.map((element) => scalar(element)).join(", ")})`;
+  }
+  return scalar(value);
+}
+
+const NAME = String.raw`([^\s{}!#^/>=&<][^\s{}]*)`;
+const TRIPLE = new RegExp(String.raw`^\{\{\{\s*${NAME}\s*\}\}\}$`);
+const SINGLE = new RegExp(String.raw`^\{\{&?\s*${NAME}\s*\}\}$`);
+
+/** The name when the whole string is exactly one interpolation tag (`{{ name }}`, `{{{name}}}`, `{{&name}}`, dotted names), otherwise `null` (VIEW_TEMPLATE_OBJECT). */
+export function exactTag(text: string): string | null {
+  const match = TRIPLE.exec(text) ?? SINGLE.exec(text);
+  return match === null ? null : (match[1] as string);
+}
