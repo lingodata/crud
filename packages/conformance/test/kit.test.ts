@@ -309,6 +309,24 @@ describe("what enabled extensions need from the providers (D153 amended)", () =>
     assert.ok(report.passed > 200);
   });
 
+  test("the bundled Views cases pass with the memory provider; without systemCollections or the pipeline format they are skipped with the reason (D165)", async () => {
+    const viewsFiles = vectorFiles.filter((f) => f.file.startsWith("views/"));
+    assert.ok(viewsFiles.length > 0);
+    const report = await runVectorFiles(viewsFiles, { createProvider: memoryProviderFor });
+    assert.deepEqual(outcomesOf(report), []);
+    assert.ok(report.passed > 100);
+    const noSystem = await runVectorFiles(viewsFiles, { createProvider: (config) => memoryProviderFor({ ...config, systemCollections: false }) });
+    assert.equal(noSystem.failed, 0);
+    assert.equal(noSystem.passed, 0);
+    assert.ok(noSystem.outcomes.every((o) => String(o.reason).includes("extensions.views: the system storage does not declare systemCollections")), String(noSystem.outcomes[0]?.reason));
+    // A provider that does not run the pipeline format skips only the cases that ask for it.
+    const noPipeline = await runVectorFiles(viewsFiles, { createProvider: (config) => memoryProviderFor({ ...config, pipeline: false }) });
+    assert.equal(noPipeline.failed, 0);
+    const skipped = noPipeline.outcomes.filter((o) => o.status !== "passed");
+    assert.ok(skipped.length > 0 && skipped.every((o) => String(o.reason).startsWith("unmet requirements: pipeline: requested the format")), String(skipped[0]?.reason));
+    assert.equal(noPipeline.passed + skipped.length, report.passed);
+  });
+
   test("without systemCollections the Schema cases are skipped, not failed, with the reason", async () => {
     const report = await runVectorFiles(schemaFiles, { createProvider: (config) => memoryProviderFor({ ...config, systemCollections: false }) });
     assert.equal(report.failed, 0);
