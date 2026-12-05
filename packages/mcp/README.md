@@ -28,6 +28,7 @@ await mcp.callTool("crud.list", { collection: "orders", query: { status: "paid" 
 - Extension arguments appear only when the Server supports the extension: `expand` with Relationships, `ifMatch` with Metadata, `crud.listByView` with `view` and `viewParams` with Views.
 - With Metadata, `ifMatch` on `crud.patch`, `crud.replace` and `crud.delete` (and their Collection tool variants) is the expected `_meta.hash`, one string (MCP_ARGS_PRECONDITIONS). The write fails with `PRECONDITION_FAILED`, as a tool result with `isError: true`, and writes nothing when the hash differs or the Resource does not exist; with `query`, every matched Resource must match. A value that is not a string is `INVALID_INPUT` (MCP_ARGS_FORMATS). Without Metadata, `ifMatch` is ignored with `PARAM_IGNORED`. Results carry `_meta` with `version`, `hash` and `events` in `structuredContent`, and `META_IGNORED` Warnings in `dev.lingodata/crud.warnings`.
 - With Schema (D152), see the Schema section below: `derive`, the `crud.schema.*` tools, schema-typed Collection tools and the MCP resources.
+- With Views (D164), see the Views section below: `crud.listByView`, the `crud.views.*` tools and a tool per View.
 - With Relationships, `expand` on `crud.get`, `crud.list` and their Collection tool variants is a field list of relationship Fields, a string or an array of strings, read like `fields` (MCP_ARGS_FORMATS): another type is `INVALID_INPUT`, and the engine checks the paths (`-author` is `INVALID_INPUT`, REL_EXPAND). The referenced Resources come back in the `data` member of each `$rel` inside `structuredContent`, and `REFERENCE_NOT_FOUND` and `EXPAND_IGNORED` Warnings in `dev.lingodata/crud.warnings`. `crud.create` and the other writes keep only the reference: `data` is dropped (REL_WRITE_REFERENCE), and `expand` there is ignored with `PARAM_IGNORED`. Without Relationships, `expand` is ignored with `PARAM_IGNORED` whatever its type (D135).
 
 ## Schema
@@ -43,6 +44,15 @@ With `schema` among the Server's specifications (Schema extension, MCP section 6
 - Resources (MCP_SCHEMA_RESOURCES): the capability `resources: {}`, `resources/templates/list` (the template `lingodata-crud://schema/{collection}`, `application/json`), `resources/list` (one resource per schema Resource, Collections without a schema included, in one page) and `resources/read` (the schema Resource as plain JSON text). The same methods are `listResourceTemplates()`, `listResources()` and `readResource(uri)`, and the SDK binding registers the three handlers. A malformed or unknown URI is `-32602`; a Collection that does not exist is `-32602` "Resource not found" with `{ uri }` in `data`, which is what MCP `2026-07-28` requires (the `-32002` of earlier revisions is only accepted by clients).
 - Errors and Warnings (MCP_SCHEMA_ERRORS): the `errors` member of the Problem Details and the `instance` and `keyword` members of `SCHEMA_VIOLATION` Warnings pass as the engine produced them.
 - Every call carries `meta.input: "ecson"` to the engine (MCP_ARGS_ECSON): arguments are always read as ECSON.
+
+## Views
+
+With the Views extension among the Server's specifications (MCP section 2.3, D164):
+
+- `crud.listByView` (and `<collection>.listByView`) takes `collection`, `view` (a string: missing is `INVALID_INPUT`, rule MCP_TOOLS; another type, rule MCP_ARGS_FORMATS), `viewParams` (an object read as ECSON, so `{ "$date": ... }` is a `Date`) and the arguments of `crud.list`, which combine with the View (the `query` narrows it, `fields` intersect, `sort` orders its ties).
+- The tools of section 2 accept `<collection>/@views` as `collection`, with a View name as `id` (MCP_VIEWS_COLLECTION).
+- `crud.views.get`, `.list`, `.create`, `.clone`, `.patch`, `.replace` and `.delete` (MCP_VIEWS_TOOLS) are those tools on `<collection>/@views`, with `collection` (required) the Collection whose Views they manage; they are listed after `crud.schema.*`.
+- `viewTools: ["orders"]` (MCP_VIEW_TOOLS) adds one tool per View of each listed Collection, `orders.<view>`, listed after every other tool: title `View <view> of orders`, the View's `description`, `readOnlyHint`, no `outputSchema`, and an `inputSchema` with the View parameters (from its compiled `params`, `required` included, `$defs` hoisted) besides the optional arguments of `crud.list`. `listTools()` reads the Views on every call (`list` on `orders/@views`, every page); when that fails, the other tools are still listed. A call resolves the View with one `get`; a View that no longer exists is JSON-RPC `-32602` unknown tool. Parameter arguments become `viewParams`; unknown arguments are Custom Parameters (`PARAM_IGNORED`). A View gets no tool (S77) when its name is a Collection tool suffix (`list`, `get`, ...), a parameter is named like an argument of `crud.list` (or `expand`, `ifMatch`, `derive`), or the tool name would exceed 128 characters; `crud.listByView` still runs it. `viewTools` entries must be Slugs other than `crud` (`TypeError`), and are ignored without Views.
 
 ## Capabilities
 
@@ -104,7 +114,7 @@ const sdkServer = createSdkServer(mcp, { name: "orders-api", version: "1.0.0" })
 import { conformance } from "@crud-api/mcp";
 ```
 
-The package implements all the Base rules of the MCP specification; 138 Base vectors, 25 Metadata vectors, 23 Relationships vectors and 64 Schema vectors (`conformance/vectors/mcp/`, op `mcp`, run by the repository runner against `handle` over `@crud-api/memory`) cover them, and `conformance/COVERAGE.md` lists each rule.
+The package implements all the Base rules of the MCP specification; 138 Base vectors, 25 Metadata vectors, 23 Relationships vectors, 64 Schema vectors and 48 Views vectors (`conformance/vectors/mcp/`, op `mcp`, run by the repository runner against `handle` over `@crud-api/memory`) cover them, and `conformance/COVERAGE.md` lists each rule.
 
 ## Limits
 

@@ -54,6 +54,7 @@ Every capability can be toggled, so tests can reach each branch of the core:
 - `operators`: UnQuery operators declared, default every operator of the evaluator (`evaluatorOperators`).
 - `queryFormats` and `nativeQuery`: native Search Query formats declared, with the function that translates their text into an UnQuery filter (inside `prepare`), default none.
 - `collections`: Collections that exist from the start, empty, each with an optional `key`, `atomic` and `idKinds`.
+- `pipeline`: the native pipeline format below (`true`, or `{ filter?, sort? }` to choose `nativeCombination`), default off.
 - `failWrites(request, resource)`: returns a `CrudError` to make that Resource's write fail, to simulate partial writes. An `insert` checks every Resource before writing any.
 
 ## Schema simulation
@@ -72,6 +73,23 @@ const provider = createMemoryProvider({
 - `convertValue` (SCHEMA_VALUE_NO_ESTYPE): `null` stays `null`; `timestamp` converts an ISO 8601 date-time with seconds and an offset, of a date that exists, or an integer of epoch milliseconds; `bigint` converts a digit string or a safe integer number; the other types keep a value of their own type. A value that cannot be converted is `INVALID_INPUT`.
 - `deriveSchema` (SCHEMA_DERIVE) returns `{ type: "object", properties }` with `_id` (`text`) and one property per column, each with its `dbType` (`timestamp` is described as `{ type: "string", format: "date-time" }`, `bigint` as `{ estype: "bigint" }`, `json` as `{}`), read from the committed state (not from a transaction in progress); `null` for a Collection without an own schema.
 - `applySchema` replaces the columns with the top-level properties that have a `dbType` (but `_id`). `prepare` is the dry run: an unknown `dbType` is `SCHEMA_INCOMPATIBLE`. `execute` checks, for each changed or new column, that every stored value is missing, `null` or of the new type; otherwise it fails with `SCHEMA_INCOMPATIBLE` and changes nothing (SCHEMA_SOURCE_INCOMPATIBLE). The columns live in the Collection's store, so a transaction rolls them back with its writes. The writes themselves are not checked against the columns: the Server converts values with `convertValue` first.
+
+## Pipeline format
+
+`pipeline` makes the provider run a native query language of its own (D162), a stand-in for SQL or an aggregation pipeline, so the Views extension (`@crud-api/views`) can be tested with native, bound and aggregated queries. Without the option nothing changes.
+
+```ts
+import { createMemoryProvider, MEMORY_PIPELINE_FORMAT } from "@crud-api/memory";
+
+const provider = createMemoryProvider({ pipeline: true }); // or { filter: false } or { sort: false }
+// a pipeline in the Search Query of list, or as the query of a View
+const text = '{ "filter": { "status": "paid" }, "group": { "by": { "month": "month" }, "count": "orders", "sum": { "total": "total" } } }';
+```
+
+- `MEMORY_PIPELINE_FORMAT` (`application/vnd.crud-api.memory-pipeline+json`) is appended to `queryFormats`, and `nativeCombination` is `{ filter, sort }` (each default true): whether the Client's filter and sort keys apply to the items of a View's native query (D155).
+- A pipeline is a JSON object `{ filter?, group? }`. `filter` is an UnQuery JSON filter over the Collection's Resources, read in `_id` order. `group` is `{ by?, count?, sum?, min?, max?, avg? }`, where `count` names the column of the row count and the others map output names to Field paths in dot notation: one row per distinct tuple of `by` values (first-appearance order, missing as `null`), with the number of Resources in `count`, `sum` and `avg` over finite numbers (`sum` 0 and `avg` `null` without any) and `min` and `max` in the core's sort order (missing and `null` ignored). Rows have no `_id` (VIEW_AGGREGATED). Any other member, or a malformed one, is `INVALID_INPUT`.
+- It is accepted as the text of a `list` Search Query (`find.native`) and as a rendered View query (`find.view`). In the text form of a View query, each bound value takes the place of a JSON value with its type; a value inside a string literal or used as a key is `INVALID_INPUT`, rule VIEW_TEMPLATE_ENCODING, so a value can never change the pipeline.
+- The Client's filter, sort, Matched Count, offset and cursor pages and projection push-down then apply to the items, as for any `find`.
 
 ## Conformance
 

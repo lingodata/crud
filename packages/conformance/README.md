@@ -1,6 +1,6 @@
 # @crud-api/conformance
 
-The conformance kit of the CRUD API reference implementation: the host value description language of the family's common vector format, the comparisons of actual outputs with what a vector case expects, and the runner of engine cases (`execute`) against any provider with a testing harness. Provider packages use it to check themselves against the CRUD Base vectors; the vectors of the Protocol adapters (`@crud-api/http`, `@crud-api/mcp`) reuse it to seed providers and compare results.
+The conformance kit of the CRUD API reference implementation: the host value description language of the family's common vector format, the comparisons of actual outputs with what a vector case expects, and the runner of engine cases (`execute`) against any provider with a testing harness. Provider packages use it to check themselves against the CRUD Base vectors and those of the extensions (Metadata, Relationships, Schema, Views); the vectors of the Protocol adapters (`@crud-api/http`, `@crud-api/mcp`) reuse it to seed providers and compare results.
 
 ESM only, requires Node 24 or later (also runs on Bun and Deno): the library uses only standard APIs, no `node:*` module and no file system access, so it runs under any test runner. Apache-2.0.
 
