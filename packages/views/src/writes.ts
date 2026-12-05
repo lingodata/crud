@@ -18,7 +18,7 @@ import {
   type SortPath,
 } from "@crud-api/core";
 import { checkSchemaDefinition, type SchemaValidator } from "@crud-api/schema";
-import type { Codec } from "@ecson/core";
+import type { Codec, JsonValue } from "@ecson/core";
 import { assertNameFree, slugOf, viewNames, type ViewsEnv } from "./collection.ts";
 import { exactTag } from "./encode.ts";
 import { parseTemplate, renderText, TemplateError, type Template } from "./template.ts";
@@ -85,8 +85,8 @@ function withField<T>(field: "params" | "schema", fn: () => T): T {
   }
 }
 
-/** VIEW_PARAMS: `params` is a schema of type `object` whose parameter names are Slugs, `required` naming declared ones. */
-function checkParams(params: unknown): void {
+/** VIEW_PARAMS: `params` is a schema of type `object` whose parameter names are Slugs, `required` naming declared ones, each `default` valid ECSON. */
+function checkParams(params: unknown, codec: Codec): void {
   const fail = (message: string): never => {
     throw new CrudError("INVALID_INPUT", message, { rule: "VIEW_PARAMS" });
   };
@@ -96,6 +96,15 @@ function checkParams(params: unknown): void {
   for (const name of Object.keys(properties)) if (!isSlug(name)) fail(`the parameter name ${JSON.stringify(name)} is not a Slug`);
   for (const name of Array.isArray(schema.required) ? schema.required : []) {
     if (typeof name !== "string" || !Object.hasOwn(properties, name)) fail(`required names the undeclared parameter ${JSON.stringify(name)}`);
+  }
+  // A `default` is decoded at execution (D161): one that is not a valid ECSON value is refused now, not INTERNAL then.
+  for (const [name, property] of Object.entries(properties)) {
+    if (!isPlainObject(property) || !Object.hasOwn(property, "default")) continue;
+    try {
+      codec.decode(property.default as JsonValue);
+    } catch (error) {
+      fail(`the default of the parameter ${name} is not a valid ECSON value: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 }
 
@@ -169,7 +178,7 @@ export function normalizeView(next: Resource, check: ViewCheck): Resource {
   if (Object.hasOwn(next, "params")) {
     const params = jsonTree(next.params, codec);
     withField("params", () => checkSchemaDefinition(params, validator, "VIEW_DEFINITION_VALIDATE"));
-    withField("params", () => checkParams(params));
+    withField("params", () => checkParams(params, codec));
     define(out, "params", params);
   }
   if (Object.hasOwn(next, "schema")) {

@@ -56,6 +56,16 @@ describe("beforeWrite on <slug>/@views: one failure per check, in the order of D
     assert.deepEqual(s.stored().map((view) => view._id), ["v"]);
   });
 
+  test("a default that is not a valid ECSON value is INVALID_INPUT rule VIEW_PARAMS at write, not INTERNAL at run", async () => {
+    const s = setup();
+    for (const bad of [{ $date: "garbage" }, { $bigint: "x" }]) {
+      const error = failed(await createView(s, { _id: "d", params: { type: "object", properties: { p: { default: bad } } } }), "INVALID_INPUT", "VIEW_PARAMS");
+      assert.equal(error.data.field, "params");
+    }
+    ok(await createView(s, { _id: "d", params: { type: "object", properties: { p: { default: { $date: "2026-01-01T00:00:00.000Z" } } } } }));
+    assert.deepEqual(s.stored().map((view) => view._id), ["d"]);
+  });
+
   test("a patch that leaves params or schema invalid for the meta-schema is INVALID_INPUT (VIEW_DEFINITION_VALIDATE)", async () => {
     const s = setup();
     ok(await createView(s, { _id: "v" }));

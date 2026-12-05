@@ -51,8 +51,20 @@ function stringTemplate(query: unknown, format: string): Template {
   return templateOf(query);
 }
 
-/** Parse failures keep the core's mapping (INVALID_INPUT, invalid Search Query, D159). */
-const parse = (format: string, text: string, codec: Codec): Filter => parseSearchQuery({ format, text }, { ecson: codec });
+/**
+ * Parses the rendered query. An invalid one is the View's query, never the Client's Search Query: the core's
+ * INVALID_INPUT (SUB_SEARCH_QUERY) becomes rule VIEW_QUERY with `data.view`, keeping `data.unqueryCode` (D159). Other
+ * failures (UNSUPPORTED operators, SEARCH_QUERY_UNQUERY) keep the core's mapping.
+ */
+function parse(view: Resource, format: string, text: string, codec: Codec): Filter {
+  try {
+    return parseSearchQuery({ format, text }, { ecson: codec });
+  } catch (error) {
+    if (!(error instanceof CrudError) || error.code !== "INVALID_INPUT" || error.rule !== "SUB_SEARCH_QUERY") throw error;
+    const detail = error.message.replace(/^invalid Search Query: /, "");
+    throw new CrudError("INVALID_INPUT", `the rendered query of the View ${String(view._id)} is not valid: ${detail}`, { rule: "VIEW_QUERY", data: { ...error.data, view: view._id }, cause: error });
+  }
+}
 
 /**
  * D159: renders the query of `view` with the converted parameter values. No `query`: no filter (VIEW_QUERY). UnQuery
@@ -77,10 +89,10 @@ function renderUnbounded(view: Resource, values: Readonly<Record<string, unknown
   const query = view.query;
   const format = formatOf(view);
   if (format === UNQUERY_JSON) {
-    if (isPlainObject(query)) return { filter: parse(format, JSON.stringify(jsonTree(replaceTags(query, values), codec)), codec) };
-    return { filter: parse(format, renderText(stringTemplate(query, format), values, (value) => encodeJson(value, codec)), codec) };
+    if (isPlainObject(query)) return { filter: parse(view, format, JSON.stringify(jsonTree(replaceTags(query, values), codec)), codec) };
+    return { filter: parse(view, format, renderText(stringTemplate(query, format), values, (value) => encodeJson(value, codec)), codec) };
   }
-  if (format === UNQUERY_SQL) return { filter: parse(format, renderText(stringTemplate(query, format), values, (value) => encodeSqlLiteral(value)), codec) };
+  if (format === UNQUERY_SQL) return { filter: parse(view, format, renderText(stringTemplate(query, format), values, (value) => encodeSqlLiteral(value)), codec) };
   if (!nativeFormats.includes(format)) {
     throw new CrudError("NEGOTIATION", `the query format ${format} is not supported`, { rule: "VIEW_QUERY_FORMAT", data: { supported: supportedFormats(nativeFormats) } });
   }

@@ -170,6 +170,18 @@ describe("rendering per format (D159)", () => {
     assert.deepEqual(ids(await byView(s, "deep", { viewParams: { a: true } })), ["o1", "o2", "o4"]);
   });
 
+  test("a rendered query that does not parse cites VIEW_QUERY with data.view and the UnQuery code, not SUB_SEARCH_QUERY", async () => {
+    const s = await withViews(
+      { _id: "gap", queryFormat: UNQUERY_SQL, query: "year = {{y}}", params: { type: "object", properties: { y: { type: "integer" } } } },
+      { _id: "null-text", queryFormat: UNQUERY_JSON, query: '{"status": {{s}}}', params: { type: "object", properties: { s: { type: ["string", "null"] } } } },
+    );
+    for (const [view, viewParams] of [["gap", {}], ["null-text", { s: null }]] as const) {
+      const error = failed(await byView(s, view, { viewParams }), "INVALID_INPUT", "VIEW_QUERY");
+      assert.equal(error.data.view, view);
+      assert.equal(typeof error.data.unqueryCode, "string");
+    }
+  });
+
   test("a format the data provider no longer declares is NEGOTIATION", async () => {
     const s = setup({ memory: { pipeline: false } });
     s.system.testing.seed("orders/@views", [{ _id: "pipe", queryFormat: MEMORY_PIPELINE_FORMAT, query: "{}" }]);
