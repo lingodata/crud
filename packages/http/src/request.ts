@@ -27,6 +27,14 @@ export interface HttpOptions {
    * has no ECSON Representation.
    */
   ecsonPatch?: boolean;
+  /**
+   * Operation meta the host derives from the request, such as `principal` (D163). Called once per mapped request; the
+   * result is merged into the meta of every mapped operation, under what the adapter reads from the request itself
+   * (its `Correlation-ID`, `Accept`, `Prefer`, ... win), and the View lookup of HTTP_PATH_VIEW_PRECEDENCE runs with it
+   * and with the request's Correlation ID, so `authorize` sees the same principal for the lookup as for the operation.
+   * A throw rejects `toOperationRequest` (the fetch handler answers 500).
+   */
+  meta?: (request: Request) => Partial<Meta> | Promise<Partial<Meta>>;
 }
 
 /**
@@ -500,14 +508,17 @@ interface ViewMatch {
  * HTTP_PATH_VIEW_PRECEDENCE (D163): with the Views extension, `GET`, `HEAD` and `QUERY` on `/:collection/:segment` first
  * ask the engine for the View of that name, a `get` of `<collection>/@views` limited to `_id` and `params`. Only a
  * success makes the request `listByView`; any failure (NOT_FOUND, ACCESS_DENIED from `authorize`, ...) keeps the
- * Resource ID reading. Nothing of the lookup (its Warnings, its Operation Metadata) reaches the response.
+ * Resource ID reading. The lookup carries the host's meta (`HttpOptions.meta`, its principal) and the request's
+ * Correlation ID. Nothing of the lookup (its Warnings, its Operation Metadata) reaches the response.
  */
-async function viewOf(server: CrudServer, method: string, pathname: string, options: HttpOptions, schema: boolean): Promise<ViewMatch | undefined> {
+async function viewOf(server: CrudServer, method: string, pathname: string, options: HttpOptions, schema: boolean, meta: Meta): Promise<ViewMatch | undefined> {
   if (!server.description.extensions.includes("views")) return undefined;
   const candidate = viewCandidate(method, pathname, { ...options, schema });
   if (candidate === undefined) return undefined;
   const { collection, view } = candidate;
-  const found = await server.execute({ operation: "get", collection: `${collection}/@views`, id: view, params: { fields: ["_id", "params"] } });
+  const lookup: OperationRequest = { operation: "get", collection: `${collection}/@views`, id: view, params: { fields: ["_id", "params"] } };
+  if (Object.keys(meta).length > 0) lookup.meta = meta;
+  const found = await server.execute(lookup);
   if (!found.ok || !isPlainObject(found.resources)) return undefined;
   const declared = found.resources.params;
   // VIEW_PARAMS: `params.properties` names the parameters; a View without `params` declares none.
@@ -539,7 +550,9 @@ export async function toOperationRequest(server: CrudServer, request: Request, o
     // HTTP_SCHEMA_ALIAS (D151): `/:collection/@schema` is an endpoint only when the Server supports Schema.
     const schema = server.description.extensions.includes("schema");
     const routed = routeOf(request.method, url.pathname, { ...options, schema });
-    const view = await viewOf(server, request.method, url.pathname, options, schema);
+    const host: Partial<Meta> = options.meta === undefined ? {} : await options.meta(request); // D163
+    const correlationId = correlationIdOf(request.headers);
+    const view = await viewOf(server, request.method, url.pathname, options, schema, { ...host, ...(correlationId !== undefined ? { correlationId } : {}) });
     if (!routed.ok && view === undefined) throw new Failure(routed.error, routed.status, routed.allow === undefined ? {} : { Allow: routed.allow.join(", ") });
     let name: OperationName;
     let route: Route;
@@ -575,7 +588,8 @@ export async function toOperationRequest(server: CrudServer, request: Request, o
     if (input !== undefined) meta.input = input;
 
     if (Object.keys(params).length > 0) op.params = params;
-    if (Object.keys(meta).length > 0) op.meta = meta;
+    const merged: Meta = { ...host, ...meta }; // the request's own readings win over the host's
+    if (Object.keys(merged).length > 0) op.meta = merged;
     if (warnings.length > 0) op.warnings = warnings;
     return { kind: "operation", operation: op, route, url, ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }) };
   } catch (error) {

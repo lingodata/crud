@@ -64,6 +64,8 @@ interface RigOptions {
   plain?: boolean;
   /** Refuses requests on `<slug>/@views` (the precedence lookup included). */
   refuseViews?: boolean;
+  /** Replaces the default `authorize` (after recording the request). */
+  authorize?: (request: OperationRequest) => boolean;
   http?: HttpOptions;
 }
 
@@ -79,6 +81,7 @@ function rig(options: RigOptions = {}): Rig {
     extensions,
     authorize: (request) => {
       authorized.push(request);
+      if (options.authorize !== undefined) return options.authorize(request);
       return !(options.refuseViews === true && request.collection.endsWith("/@views"));
     },
   });
@@ -232,11 +235,41 @@ describe("a View name takes precedence over a Resource ID (HTTP_PATH_VIEW_PRECED
     const r = rig();
     const response = await send(r, "GET", "/orders/by-year?year=2026&@limit=1", ACCEPT_JSON);
     assert.equal(response.status, 200);
-    assert.deepEqual(r.authorized[0], { operation: "get", collection: "orders/@views", id: "by-year", params: { fields: ["_id", "params"] } });
+    assert.deepEqual(r.authorized[0], { operation: "get", collection: "orders/@views", id: "by-year", params: { fields: ["_id", "params"] }, meta: { correlationId: CORRELATION } });
     assert.equal(r.authorized[1]?.operation, "listByView");
     assert.equal(r.authorized.length, 2);
     assert.equal(response.headers.get("warning"), null);
     assert.equal(response.headers.get("correlation-id"), CORRELATION);
+  });
+
+  test("HttpOptions.meta: the lookup and the mapped operation carry the host's meta, so a principal-gated authorize reaches the View", async () => {
+    const authorize = (request: OperationRequest) => request.meta?.principal !== undefined;
+    const gated = rig({ authorize });
+    // Without the option nothing carries a principal: the lookup is refused, then the Resource read too.
+    assert.equal((await send(gated, "GET", "/orders/by-year?year=2026")).status, 403);
+    assert.deepEqual(gated.authorized.map((request) => request.operation), ["get", "get"]);
+    const r = rig({ authorize, http: { meta: async (request) => ({ principal: request.headers.get("x-user") ?? undefined, correlationId: "from-host" }) } });
+    assert.deepEqual(await idsOf(await send(r, "GET", "/orders/by-year?year=2026", { ...ACCEPT_JSON, "x-user": "ana" })), ["o1", "o2", "o3", "o5"]);
+    assert.deepEqual(r.authorized[0]?.meta, { principal: "ana", correlationId: CORRELATION }); // the request's Correlation ID wins
+    assert.equal(r.authorized[1]?.operation, "listByView");
+    assert.equal(r.authorized[1]?.meta?.principal, "ana");
+    assert.equal(r.authorized[1]?.meta?.correlationId, CORRELATION);
+    // Every mapped operation gets it, also without a lookup; the host's Correlation ID applies when the request has none.
+    const op = (await toOperationRequest(r.server, new Request(`${ORIGIN}/orders`, { headers: { "x-user": "bia" } }), { meta: (request) => ({ principal: request.headers.get("x-user"), correlationId: "from-host" }) })) as Extract<HttpRequestMapping, { kind: "operation" }>;
+    assert.deepEqual(op.operation.meta, { principal: "bia", correlationId: "from-host" });
+  });
+
+  test("HttpOptions.meta: a principal that may not run the View gets the Resource's 404, as for any missing ID", async () => {
+    // `bob` may read Resources but neither the Views of `orders` nor run them.
+    const authorize = (request: OperationRequest) => request.meta?.principal === "ana" || !(request.collection.endsWith("/@views") || request.operation === "listByView");
+    const r = rig({ authorize, http: { meta: (request) => ({ principal: request.headers.get("x-user") ?? undefined }) } });
+    const asBob = (target: string) => send(r, "GET", target, { ...ACCEPT_JSON, "x-user": "bob" });
+    const view = await asBob("/orders/by-year?year=2026");
+    const missing = await asBob("/orders/nothing?year=2026");
+    assert.equal(view.status, 404);
+    assert.equal(missing.status, 404);
+    assert.equal(((await json(view)) as { target?: string }).target, "resource");
+    assert.deepEqual(await idsOf(await send(r, "GET", "/orders/by-year?year=2026", { ...ACCEPT_JSON, "x-user": "ana" })), ["o1", "o2", "o3", "o5"]);
   });
 
   test("without a View of that name the segment is a Resource ID", async () => {
