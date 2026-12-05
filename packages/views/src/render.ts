@@ -5,7 +5,7 @@ import { CrudError, isPlainObject, jsonTree, parseSearchQuery, UNQUERY_JSON, UNQ
 import type { Codec } from "@ecson/core";
 import type { Filter } from "@unquery/core";
 import { assertNoObject, encodeJson, encodeSqlLiteral, exactTag } from "./encode.ts";
-import { renderSegments, renderText, type Template } from "./template.ts";
+import { RenderLimitError, renderSegments, renderText, type Template } from "./template.ts";
 import { formatOf, supportedFormats, templateOf } from "./writes.ts";
 
 /** What a View's query renders to: an UnQuery filter (null without `query`), or a native query in a declared format. */
@@ -59,9 +59,20 @@ const parse = (format: string, text: string, codec: Codec): Filter => parseSearc
  * JSON: an object by exact-tag replacement, a string with every value JSON-encoded; UnQuery SQL: every value as a
  * literal; both then parsed with the Server's codec. A native format the data provider declares (`nativeFormats`): a
  * string to text segments and bound values, an object by exact-tag replacement with host values (S74); any other
- * format, also one the provider no longer declares, is NEGOTIATION (VIEW_QUERY_FORMAT).
+ * format, also one the provider no longer declares, is NEGOTIATION (VIEW_QUERY_FORMAT). A rendering past the template
+ * budget is INVALID_INPUT, rule VIEW_TEMPLATE, with `data.view` (S86).
  */
 export function renderQuery(view: Resource, values: Readonly<Record<string, unknown>>, codec: Codec, nativeFormats: readonly string[]): Rendered {
+  try {
+    return renderUnbounded(view, values, codec, nativeFormats);
+  } catch (error) {
+    if (!(error instanceof RenderLimitError)) throw error;
+    // S86: a rendering past its budget (sections over lists multiply the output) fails fast instead of exhausting memory.
+    throw new CrudError("INVALID_INPUT", `the query of the View ${String(view._id)} cannot be rendered with these values: ${error.message}`, { rule: "VIEW_TEMPLATE", data: { view: view._id }, cause: error });
+  }
+}
+
+function renderUnbounded(view: Resource, values: Readonly<Record<string, unknown>>, codec: Codec, nativeFormats: readonly string[]): Rendered {
   if (!Object.hasOwn(view, "query") || view.query === undefined) return { filter: null };
   const query = view.query;
   const format = formatOf(view);

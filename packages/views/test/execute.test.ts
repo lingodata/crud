@@ -144,6 +144,32 @@ describe("rendering per format (D159)", () => {
     assert.deepEqual(ids(await byView(s, "ctx", { viewParams: { s: { name: "open" } } })), ["o3", "o5"]);
   });
 
+  test("S86: a template whose rendering exceeds the budget fails fast with INVALID_INPUT rule VIEW_TEMPLATE, not a crash", async () => {
+    const errors: unknown[] = [];
+    const s = setup({ onError: (error) => errors.push(error) });
+    const list = { type: "object", properties: { l: { type: "array", items: { type: "string" } } } };
+    assert.ok((await createView(s, [
+      { _id: "boom", queryFormat: UNQUERY_SQL, query: "status IN ('x'{{#l}}{{#l}}{{#l}}{{#l}}, {{.}}{{/l}}{{/l}}{{/l}}{{/l}})", params: list },
+      { _id: "boom-pipe", queryFormat: MEMORY_PIPELINE_FORMAT, query: '{"filter": {"status": {"@in": [{{#l}}{{#l}}{{#l}}{{#l}}{{.}}, {{/l}}{{/l}}{{/l}}{{/l}}"x"]}}}', params: list },
+    ])).ok);
+    const l = Array.from({ length: 60 }, (_, i) => `v${i}`);
+    for (const view of ["boom", "boom-pipe"]) {
+      const error = failed(await byView(s, view, { viewParams: { l } }), "INVALID_INPUT", "VIEW_TEMPLATE");
+      assert.equal(error.data.view, view);
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(ids(await byView(s, "boom", { viewParams: { l: ["paid"] } })), ["o1", "o2", "o4"]);
+  });
+
+  test("S86: a query whose sections nest deeper than 64 is VIEW_TEMPLATE at write", async () => {
+    const s = setup();
+    const deep = (n: number) => "{{#a}}".repeat(n) + "status = 'paid'" + "{{/a}}".repeat(n);
+    failed(await createView(s, { _id: "deep", queryFormat: UNQUERY_SQL, query: deep(20_000), params: { type: "object", properties: { a: { type: "boolean" } } } }), "INVALID_INPUT", "VIEW_TEMPLATE");
+    failed(await createView(s, { _id: "deep", queryFormat: UNQUERY_SQL, query: deep(65) }), "INVALID_INPUT", "VIEW_TEMPLATE");
+    assert.ok((await createView(s, { _id: "deep", queryFormat: UNQUERY_SQL, query: deep(64), params: { type: "object", properties: { a: { type: "boolean" } } } })).ok);
+    assert.deepEqual(ids(await byView(s, "deep", { viewParams: { a: true } })), ["o1", "o2", "o4"]);
+  });
+
   test("a format the data provider no longer declares is NEGOTIATION", async () => {
     const s = setup({ memory: { pipeline: false } });
     s.system.testing.seed("orders/@views", [{ _id: "pipe", queryFormat: MEMORY_PIPELINE_FORMAT, query: "{}" }]);

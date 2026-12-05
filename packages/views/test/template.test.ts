@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { assert, harness } from "../../../test-support/harness.ts";
 import { parseTemplate, renderSegments, renderText, TemplateError } from "../src/index.ts";
+import { MAX_DEPTH, MAX_RENDER_NODES, MAX_RENDER_TEXT, RenderLimitError } from "../src/template.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -174,5 +175,39 @@ describe("parse errors (D158)", () => {
     assert.equal(error.name, "TemplateError");
     assert.equal(typeof error.message, "string");
     assert.equal(error.offset, 0);
+  });
+});
+
+describe("limits (S86, D158)", () => {
+  const nested = (n: number) => "{{#a}}".repeat(n) + "x" + "{{/a}}".repeat(n);
+
+  test("sections nest at most 64 deep: one more is a TemplateError at parse, also a hostile 20,000", () => {
+    assert.equal(MAX_DEPTH, 64);
+    assert.equal(renderText(parseTemplate(nested(64)), { a: true }, String), "x");
+    for (const n of [65, 20_000]) assert.throws(() => parseTemplate(nested(n)), (error: unknown) => error instanceof TemplateError && /nested deeper than 64/.test(error.message));
+  });
+
+  test("partials nest at most 64 deep at render", () => {
+    assert.throws(() => renderText(parseTemplate("{{>p}}"), {}, String, { p: "{{>p}}" }), TemplateError);
+  });
+
+  test("rendered text past 1 MiB is a RenderLimitError, before the output grows further", () => {
+    assert.equal(MAX_RENDER_TEXT, 1024 * 1024);
+    const big = "y".repeat(1024);
+    assert.equal(renderText(parseTemplate("{{#l}}{{.}}{{/l}}"), { l: Array(1024).fill(big) }, String).length, MAX_RENDER_TEXT);
+    assert.throws(() => renderText(parseTemplate("{{#l}}{{.}}{{/l}}"), { l: Array(1025).fill(big) }, String), RenderLimitError);
+    assert.throws(() => renderSegments(parseTemplate(`${big}{{#l}}${big}{{/l}}`), { l: Array(1024).fill(1) }), RenderLimitError);
+  });
+
+  test("nested sections over one list stop at the node budget, also when they emit nothing", () => {
+    const list = Array.from({ length: 60 }, (_, i) => `v${i}`);
+    const started = performance.now();
+    assert.throws(() => renderText(parseTemplate("{{#l}}{{#l}}{{#l}}{{#l}}, {{.}}{{/l}}{{/l}}{{/l}}{{/l}}"), { l: list }, String), RenderLimitError);
+    assert.throws(() => renderSegments(parseTemplate("{{#l}}{{#l}}{{#l}}{{#l}}{{.}}{{/l}}{{/l}}{{/l}}{{/l}}"), { l: list }), RenderLimitError);
+    assert.throws(() => renderText(parseTemplate("{{#l}}{{#l}}{{#l}}{{#l}}{{#l}}{{/l}}{{/l}}{{/l}}{{/l}}{{/l}}"), { l: list }, String), RenderLimitError);
+    assert.throws(() => renderText(parseTemplate("{{>p}}{{>p}}"), {}, String, { p: "{{>p}}{{>p}}" }), (error: unknown) => error instanceof RenderLimitError || error instanceof TemplateError);
+    assert.ok(performance.now() - started < 5000);
+    assert.ok(MAX_RENDER_NODES >= 100_000);
+    assert.equal(renderSegments(parseTemplate("{{#l}}{{.}}{{/l}}"), { l: Array(10_000).fill(1) }).length, 10_000);
   });
 });

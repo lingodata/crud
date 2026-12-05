@@ -38,7 +38,20 @@ type Token =
   | { type: "partial"; name: string; offset: number; indent: string };
 
 const SPACES = /^[ \t]*$/;
-const MAX_PARTIAL_DEPTH = 100;
+/** S86: sections nest at most this deep in one template (checked at parse), partials at most this deep (at render). */
+export const MAX_DEPTH = 64;
+/** S86: the rendered text of one template, in UTF-16 code units (1 MiB), encoded values included. */
+export const MAX_RENDER_TEXT = 1024 * 1024;
+/** S86: the nodes one rendering visits (text, values, each item of a section, partials): bounds bound segments and empty loops. */
+export const MAX_RENDER_NODES = 1024 * 1024;
+
+/** S86: a rendering exceeded its budget (`MAX_RENDER_TEXT` or `MAX_RENDER_NODES`). */
+export class RenderLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RenderLimitError";
+  }
+}
 
 function parsePath(name: string, offset: number): Path {
   if (name === "") throw new TemplateError("empty tag name", offset);
@@ -140,7 +153,10 @@ function stripStandalone(tokens: Token[]): Token[] {
   return result;
 }
 
-/** Parses a template. Throws `TemplateError` for an unclosed or mismatched section, a bad delimiter change or an unclosed tag. */
+/**
+ * Parses a template. Throws `TemplateError` for an unclosed or mismatched section, a bad delimiter change, an unclosed
+ * tag, or sections nested deeper than `MAX_DEPTH` (S86).
+ */
 export function parseTemplate(text: string): Template {
   const root: Node[] = [];
   const stack: { path: Path; inverted: boolean; offset: number; children: Node[] }[] = [];
@@ -160,6 +176,7 @@ export function parseTemplate(text: string): Template {
         current.push({ type: "partial", name: token.name, indent: token.indent, offset: token.offset });
         break;
       case "open": {
+        if (stack.length >= MAX_DEPTH) throw new TemplateError(`sections nested deeper than ${MAX_DEPTH}`, token.offset);
         const frame = { path: token.path, inverted: token.inverted, offset: token.offset, children: [] as Node[] };
         stack.push(frame);
         current = frame.children;
@@ -236,6 +253,15 @@ function indented(text: string, indent: string): string {
 
 type Emit = (item: { text: string } | { value: unknown; raw: boolean }) => void;
 
+/** S86: what one rendering may still spend. */
+interface Budget {
+  nodes: number;
+}
+
+function spend(budget: Budget): void {
+  if (--budget.nodes < 0) throw new RenderLimitError(`the template renders more than ${MAX_RENDER_NODES} nodes`);
+}
+
 function renderNodes(
   nodes: readonly Node[],
   stack: unknown[],
@@ -243,8 +269,10 @@ function renderNodes(
   cache: Map<string, Template>,
   depth: number,
   emit: Emit,
+  budget: Budget,
 ): void {
   for (const node of nodes) {
+    spend(budget);
     switch (node.type) {
       case "text":
         emit({ text: node.value });
@@ -257,11 +285,12 @@ function renderNodes(
       case "section": {
         const value = lookup(stack, node.path);
         if (node.inverted) {
-          if (!isSet(value)) renderNodes(node.children, stack, partials, cache, depth, emit);
+          if (!isSet(value)) renderNodes(node.children, stack, partials, cache, depth, emit, budget);
         } else if (isSet(value)) {
           for (const item of Array.isArray(value) ? value : [value]) {
+            spend(budget);
             stack.push(item);
-            renderNodes(node.children, stack, partials, cache, depth, emit);
+            renderNodes(node.children, stack, partials, cache, depth, emit, budget);
             stack.pop();
           }
         }
@@ -269,14 +298,14 @@ function renderNodes(
       }
       case "partial": {
         if (partials === undefined || !Object.hasOwn(partials, node.name)) break;
-        if (depth >= MAX_PARTIAL_DEPTH) throw new TemplateError("partials nested too deep", node.offset);
+        if (depth >= MAX_DEPTH) throw new TemplateError("partials nested too deep", node.offset);
         const key = `${node.indent}\u0000${node.name}`;
         let template = cache.get(key);
         if (template === undefined) {
           template = parseTemplate(indented(partials[node.name] as string, node.indent));
           cache.set(key, template);
         }
-        renderNodes(template.nodes, stack, partials, cache, depth + 1, emit);
+        renderNodes(template.nodes, stack, partials, cache, depth + 1, emit, budget);
         break;
       }
     }
@@ -284,14 +313,17 @@ function renderNodes(
 }
 
 function run(template: Template, data: unknown, partials: Readonly<Record<string, string>> | undefined, emit: Emit): void {
-  renderNodes(template.nodes, [data], partials, new Map(), 0, emit);
+  renderNodes(template.nodes, [data], partials, new Map(), 0, emit, { nodes: MAX_RENDER_NODES });
 }
+
+const tooLong = (): RenderLimitError => new RenderLimitError(`the template renders more than ${MAX_RENDER_TEXT} characters`);
 
 /**
  * Renders a template to text. Every interpolation that has a value (not missing, not `null`, S73) goes through `encode`,
  * with the tag kind (`escaped` for `{{x}}`, `raw` for `{{{x}}}` and `{{&x}}`); the result is inserted as is. The caller
  * decides the encoding, so no value is ever inserted as raw text (VIEW_TEMPLATE_ENCODING). `partials` maps a partial name
- * to its template text; a missing partial renders empty.
+ * to its template text; a missing partial renders empty. Past `MAX_RENDER_TEXT` characters or `MAX_RENDER_NODES` nodes
+ * visited it throws `RenderLimitError` (S86).
  */
 export function renderText(
   template: Template,
@@ -301,20 +333,29 @@ export function renderText(
 ): string {
   let output = "";
   run(template, data, partials, (item) => {
-    output += "text" in item ? item.text : encode(item.value, item.raw ? "raw" : "escaped");
+    const text = "text" in item ? item.text : encode(item.value, item.raw ? "raw" : "escaped");
+    if (output.length + text.length > MAX_RENDER_TEXT) throw tooLong();
+    output += text;
   });
   return output;
 }
 
-/** Renders a template to text segments and bound values (for the native formats): the value of an interpolation stays a value. Adjacent text is merged. */
+/**
+ * Renders a template to text segments and bound values (for the native formats): the value of an interpolation stays a
+ * value. Adjacent text is merged. The same budget as `renderText` applies to the text and to the nodes visited, each
+ * bound value one node (S86).
+ */
 export function renderSegments(template: Template, data: unknown, partials?: Readonly<Record<string, string>>): (string | { value: unknown })[] {
   const segments: (string | { value: unknown })[] = [];
+  let length = 0;
   run(template, data, partials, (item) => {
     if ("value" in item) {
       segments.push({ value: item.value });
       return;
     }
     if (item.text === "") return;
+    length += item.text.length;
+    if (length > MAX_RENDER_TEXT) throw tooLong();
     const last = segments[segments.length - 1];
     if (typeof last === "string") segments[segments.length - 1] = last + item.text;
     else segments.push(item.text);
