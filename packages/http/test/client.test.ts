@@ -70,11 +70,11 @@ describe("package", () => {
     for (const file of readdirSync(dir)) {
       for (const spec of importsOf(new URL(file, dir))) {
         if (spec.startsWith("./")) continue;
-        assert.ok(["../headers.ts", "../conformance.ts", "@crud-api/core", "@ecson/core"].includes(spec), `client/${file} imports ${spec}`);
+        assert.ok(["../headers.ts", "../conformance.ts", "../webhooks.ts", "@crud-api/core", "@ecson/core"].includes(spec), `client/${file} imports ${spec}`);
       }
     }
     // the shared modules import nothing else of the package
-    for (const file of ["headers.ts", "conformance.ts"]) {
+    for (const file of ["headers.ts", "conformance.ts", "webhooks.ts"]) {
       for (const spec of importsOf(new URL(`../src/${file}`, import.meta.url))) assert.ok(!spec.startsWith("."), `${file} imports ${spec}`);
     }
   });
