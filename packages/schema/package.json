@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/schema",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Schema extension of the CRUD API reference implementation: a JSON Schema per Collection, validation of written Resources, the CRUD Schema vocabulary and the ESType vocabulary",
   "keywords": [
     "crud",

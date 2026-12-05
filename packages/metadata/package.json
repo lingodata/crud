@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/metadata",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Metadata extension of the CRUD API reference implementation: _meta with version, content hash, events, status and provenance, and conditional writes",
   "keywords": [
     "crud",
