@@ -32,7 +32,8 @@ export interface HttpOptions {
    * result is merged into the meta of every mapped operation, under what the adapter reads from the request itself
    * (its `Correlation-ID`, `Accept`, `Prefer`, ... win), and the View lookup of HTTP_PATH_VIEW_PRECEDENCE runs with it
    * and with the request's Correlation ID, so `authorize` sees the same principal for the lookup as for the operation.
-   * A throw rejects `toOperationRequest` (the fetch handler answers 500).
+   * A throw rejects `toOperationRequest` (the fetch handler answers 500). It runs before the adapter reads the body:
+   * read header fields only, or a `request.clone()`.
    */
   meta?: (request: Request) => Partial<Meta> | Promise<Partial<Meta>>;
 }
