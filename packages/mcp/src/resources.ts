@@ -1,7 +1,7 @@
 // MCP resources of the Schema extension (MCP section 6.2, MCP_SCHEMA_RESOURCES, D152): the schema Resource of every
 // Collection, listed and read through `resources/templates/list`, `resources/list` and `resources/read`. The
 // engine's `list` and `get` on `@schema` are the source, so resources and tools describe the same schemas.
-import { isSlug } from "@crud-api/core";
+import { CrudError, isSlug } from "@crud-api/core";
 import type { CrudServer, OperationRequest, OperationResult } from "@crud-api/core";
 import { INVALID_PARAMS, McpProtocolError, SCHEMA_COLLECTION } from "./call.ts";
 
@@ -54,12 +54,16 @@ function collectionOf(uri: unknown): string | null {
   return isSlug(collection) ? collection : null;
 }
 
+/** Pages `listPages` follows at most. */
+const MAX_PAGES = 1000;
+
 /**
  * `list` on `collection`, every page. Resolves the OK results, one per page, in order; rejects with the CrudError of a
  * failed page. A page with a cursor is followed by its cursor (PAGINATION_CURSOR); a page without one that reports
  * `hasNext` and the `limit` it used is followed by the next offset (offset pages, as the memory engine gives under
  * `maxLimit` or `defaultLimit`, D164). The loop stops when a page has neither, repeats a cursor it already followed,
- * or is an empty offset page, so an engine that misreports its pages cannot hold it.
+ * or is an empty offset page; an engine that keeps reporting another page (one that ignores `offset`, or issues a
+ * fresh cursor every time) is cut at `MAX_PAGES` pages with an `INTERNAL` CrudError, so it cannot hold the caller.
  */
 export async function listPages(server: CrudServer, collection: string, params: NonNullable<OperationRequest["params"]> = {}): Promise<Extract<OperationResult, { ok: true }>[]> {
   const pages: Extract<OperationResult, { ok: true }>[] = [];
@@ -67,6 +71,7 @@ export async function listPages(server: CrudServer, collection: string, params: 
   let page: { cursor: string } | { offset: number } | undefined;
   let offset = 0;
   for (;;) {
+    if (pages.length === MAX_PAGES) throw new CrudError("INTERNAL", `listing ${collection} did not end after ${MAX_PAGES} pages`);
     const result = await server.execute({ operation: "list", collection, params: page === undefined ? params : { ...params, ...page } });
     if (!result.ok) throw result.error;
     pages.push(result);

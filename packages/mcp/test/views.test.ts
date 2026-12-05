@@ -485,6 +485,27 @@ describe("a tool per View (MCP_VIEW_TOOLS)", () => {
     }
   });
 
+  test("an engine that always reports another page (offset ignored, or a fresh cursor each time) stops at the page cap: no View tool, the other tools stay", async () => {
+    for (const kind of ["offset", "cursor"] as const) {
+      let calls = 0;
+      const r = rig({
+        mcp: { viewTools: ["orders"], collectionTools: ["orders"] },
+        engine: async (request, real) => {
+          if (request.collection !== "orders/@views" || request.operation !== "list") return real.execute(request);
+          calls++;
+          const page = await real.execute({ ...request, params: { ...request.params, offset: undefined, cursor: undefined } });
+          if (!page.ok) return page;
+          return kind === "offset" ? { ...page, meta: { ...page.meta, hasNext: true, limit: 1 } } : { ...page, meta: { ...page.meta, nextCursor: `c${calls}` } };
+        },
+      });
+      await create(r, PAID);
+      const names = (await r.mcp.listTools()).map((tool) => tool.name);
+      assert.ok(names.includes("orders.get"), kind);
+      assert.ok(!names.includes("orders.paid"), kind);
+      assert.equal(calls, 1000, kind);
+    }
+  });
+
   test("when listing the Views fails, tools/list still answers with the other tools and no View tool", async () => {
     const fail = (kind: "result" | "throw" | "page"): Rig =>
       rig({
