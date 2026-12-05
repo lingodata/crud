@@ -332,6 +332,8 @@ describe("View parameters in the query string (HTTP_VIEW_PARAMS, HTTP_VIEW_PARAM
     await refused(r, "GET", "/orders/by-year?year=!%3D3", "HTTP_VIEW_PARAM_VALUES");
     await refused(r, "GET", "/orders/by-year?year=1&year=2", "HTTP_VIEW_PARAM_VALUES");
     await refused(r, "GET", "/orders/by-year?year=2026&status=paid&year=2026", "HTTP_VIEW_PARAM_VALUES");
+    // Text UnQuery refuses as a value (a JSON number that overflows) is 400 under the same rule.
+    await refused(r, "GET", "/orders/by-year?year=1e400", "HTTP_VIEW_PARAM_VALUES");
     const response = await send(r, "GET", "/orders/by-year?year=1&year=2");
     assert.equal(response.status, 400);
     assert.equal(response.headers.get("correlation-id"), CORRELATION);
@@ -408,6 +410,8 @@ describe("the raw schema of a View (HTTP_VIEW_SCHEMA_RAW)", () => {
     const body = await json(response);
     assert.deepEqual(body, JSON.parse(r.server.codec.stringifyPlain(compiled)));
     assert.deepEqual((body as { properties: object }).properties, BY_YEAR.schema.properties);
+    // The Projection of the View does not change the schema sent.
+    assert.deepEqual(await json(await send(r, "GET", "/orders/@views/by-year?@fields=_id", { accept: SCHEMA_JSON })), body);
   });
 
   test("a View without schema is 404, target schema; a missing View is the engine's 404", async () => {
