@@ -610,7 +610,11 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
           rows.push([id, resource]);
         }
         for (const [, resource] of rows) fail(request, resource);
-        for (const [id, resource] of rows) store.docs.set(id, cloneValue(resource));
+        rows.forEach(([id, resource], i) => {
+          store.docs.set(id, cloneValue(resource));
+          // ASYNC_PROGRESS (D167): after each Resource of a write on several, when the operation runs asynchronously.
+          if (rows.length > 1) ctx.progress?.(i + 1, rows.length);
+        });
         if (lateWarnings) for (const warning of p.warnings) ctx.warn(warning);
         return { result: { kind: "insert", resources: rows.map(([, resource]) => cloneValue(resource)) }, wrote: rows.length > 0 };
       }
@@ -630,7 +634,10 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         const store = storeOf(target, request.collection, request.key, false);
         const ids = [...new Set(request.ids)].filter((id) => store.docs.has(id));
         for (const id of ids) fail(request, store.docs.get(id) as Resource);
-        for (const id of ids) store.docs.delete(id);
+        ids.forEach((id, i) => {
+          store.docs.delete(id);
+          if (ids.length > 1) ctx.progress?.(i + 1, ids.length); // ASYNC_PROGRESS (D167)
+        });
         return { result: { kind: "remove", removed: ids.length }, wrote: ids.length > 0 };
       }
       case "applySchema": {

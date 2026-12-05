@@ -438,6 +438,55 @@ describe("remove", () => {
   });
 });
 
+describe("progress (ASYNC_PROGRESS, D167)", () => {
+  /** Executes `request` with an `ExecCtx.progress` that records every report. */
+  async function withProgress(p: MemoryProvider, request: PrimitiveRequest): Promise<[number, number | undefined][]> {
+    const reports: [number, number | undefined][] = [];
+    const ctx = { ...sink(), progress: (done: number, total?: number) => void reports.push([done, total]) };
+    await p.execute(p.prepare(request, ctx), ctx);
+    return reports;
+  }
+
+  test("remove of 3 Resources reports after each one", async () => {
+    assert.deepEqual(await withProgress(seeded(), remove("items", ["a", "b", "c"])), [
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ]);
+  });
+
+  test("insert of several Resources reports after each one, also inside a transaction", async () => {
+    assert.deepEqual(await withProgress(seeded(), insert("items", [{ _id: "x" }, { _id: "y" }])), [
+      [1, 2],
+      [2, 2],
+    ]);
+    const p = seeded();
+    const reports: [number, number | undefined][] = [];
+    const ctx = { ...sink(), progress: (done: number, total?: number) => void reports.push([done, total]) };
+    await p.transaction?.(async (tx) => {
+      await tx.execute(tx.prepare(remove("items", ["a", "b"]), ctx), ctx);
+    }, {});
+    assert.deepEqual(reports, [
+      [1, 2],
+      [2, 2],
+    ]);
+  });
+
+  test("one Resource, a replace, reads and a failed write report nothing", async () => {
+    assert.deepEqual(await withProgress(seeded(), remove("items", ["a"])), []);
+    assert.deepEqual(await withProgress(seeded(), remove("items", ["a", "x"])), []);
+    assert.deepEqual(await withProgress(seeded(), insert("items", [{ _id: "x" }])), []);
+    assert.deepEqual(await withProgress(seeded(), replace("items", "a", { n: 9 })), []);
+    assert.deepEqual(await withProgress(seeded(), find("items")), []);
+    assert.deepEqual(await withProgress(seeded(), findByIds("items", ["a", "b"])), []);
+    const p = seeded();
+    const reports: [number, number | undefined][] = [];
+    const ctx = { ...sink(), progress: (done: number, total?: number) => void reports.push([done, total]) };
+    await crudFails(() => p.execute(p.prepare(insert("items", [{ _id: "x" }, { _id: "a" }]), ctx), ctx), "CONFLICT");
+    assert.deepEqual(reports, []);
+  });
+});
+
 describe("failWrites (WRITE_PARTIAL simulation)", () => {
   const failOn = (id: string): MemoryOptions["failWrites"] => (_request, resource) =>
     resource._id === id ? new CrudError("INTERNAL", `simulated failure of ${id}`) : undefined;

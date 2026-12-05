@@ -326,6 +326,18 @@ describe("ExecCtx.progress (ASYNC_PROGRESS)", () => {
     assert.deepEqual(progress, []);
   });
 
+  test("the memory provider's reports reach the hook (one `remove` of every matched Resource in a transaction)", async () => {
+    const a = fakeAsync();
+    const s = setup({ seed: SEED, server: { extensions: [a.extension] } });
+    await s.exec({ operation: "deleteByQuery", collection: "items", query: sql("n >= 2"), meta: { async: "require" } });
+    const { result, progress } = await a.run();
+    assert.equal(ok(result).meta.modifiedCount, 2);
+    assert.deepEqual(progress, [
+      [1, 2],
+      [2, 2],
+    ]);
+  });
+
   test("invalid values are ignored, never thrown", async () => {
     const a = fakeAsync();
     const s = setup({ seed: SEED, server: { extensions: [a.extension] } });
