@@ -243,6 +243,9 @@ describe("listByView pipeline (D155)", () => {
     assert.throws(() => setup({ server: { extensions: [{ ...base, operations: [{ name: "list", resolve: async () => plan() }] }] } }), /Base operation list/);
     const twice: Extension = { name: "twice", spec: "twice", versions: ["0.1.0"], operations: base.operations };
     assert.throws(() => setup({ server: { extensions: [base, twice] } }), /both declare the operation listByView/);
+    // OperationName has one extra member: another name (reachable only through a cast) fails here, not as INTERNAL at run.
+    const other = { ...base, operations: [{ name: "search", resolve: async () => plan() }] } as unknown as Extension;
+    assert.throws(() => setup({ server: { extensions: [other] } }), /declares the operation search; the only extra list operation is listByView/);
   });
 });
 

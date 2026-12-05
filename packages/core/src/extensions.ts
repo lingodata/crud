@@ -8,6 +8,9 @@ import type { CollectionInfo, Provider, ProviderCapabilities, RenderedQuery } fr
 import { OPERATIONS, type OperationName, type Projection, type Representation, type Resource, type ResourceId, type SortPath } from "./types.ts";
 import { CodeRegistry, type Warning } from "./warnings.ts";
 
+/** D155: the extra list operations the hook points know (the members of OperationName that are not Base ones). */
+const EXTRA_OPERATIONS: readonly string[] = Object.freeze(["listByView"]);
+
 /**
  * The context of an extension hook: Warnings go to the sink of the operation (WARN_EXTENSION_CODES); the clock and the
  * codec are the Server's, and `principal` is the Client's identity as the Protocol adapter or host gave it (D116).
@@ -291,6 +294,8 @@ export class ExtensionRegistry {
       // D155: an extra operation never replaces a Base operation, and one name has one owner.
       for (const operation of extension.operations ?? []) {
         if (OPERATIONS.includes(operation.name)) throw new Error(`extension ${extension.name} declares the Base operation ${operation.name}`);
+        // The hook points know one extra name (OperationName): the Parameters and Subject of another are not defined.
+        if (!EXTRA_OPERATIONS.includes(operation.name)) throw new Error(`extension ${extension.name} declares the operation ${operation.name}; the only extra list operation is ${EXTRA_OPERATIONS.join(", ")}`);
         const owner = this.#operations.get(operation.name);
         if (owner !== undefined) throw new Error(`extensions ${owner.extension.name} and ${extension.name} both declare the operation ${operation.name}`);
         this.#operations.set(operation.name, { extension, operation });
