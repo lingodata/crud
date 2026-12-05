@@ -123,7 +123,7 @@ function resourceUrl(mapped: Mapped, id: string, options: HttpOptions): string {
 
 /** The success status (HTTP_SUCCESS_STATUS, HTTP_UPSERTED). */
 function successStatus(operation: OperationName, resources: unknown, meta: ResultMeta): number {
-  if (operation === "get" || operation === "list") return 200;
+  if (operation === "get" || operation === "list" || operation === "listByView") return 200; // D163: listByView is a list
   if (operation === "create" || operation === "clone") return 201;
   if (operation === "replaceById" && meta.upserted === true) return 201; // HTTP_UPSERTED
   return resources === null ? 204 : 200;
@@ -215,6 +215,42 @@ function describedBy(mapped: Mapped, meta: ResultMeta, options: HttpOptions): st
 }
 
 /**
+ * HTTP_VIEW_DESCRIBEDBY (D163): the `describedby` link of a `listByView` whose View has a `schema`, to
+ * `/:collection/@views/:view`, absolute on the request's origin under the base path, as HTTP_SCHEMA_DESCRIBEDBY. The
+ * engine says so with `meta.annotations.view` (`{ collection, name }`).
+ */
+function viewDescribedBy(mapped: Mapped, meta: ResultMeta, options: HttpOptions): string | null {
+  const view = meta.annotations?.view;
+  if (!isObject(view) || typeof view.collection !== "string" || typeof view.name !== "string") return null;
+  const url = `${mapped.url.origin}${basePathOf(options)}/${collectionPath(`${view.collection}/@views`)}/${encodeURIComponent(view.name)}`;
+  return formatLinks([{ rel: "describedby", url }]);
+}
+
+/**
+ * HTTP_VIEW_SCHEMA_RAW (D163): for a `get` of a View that asked for its compiled schema (`params.compiledViews`), the
+ * compiled `schema` from `meta.annotations.compiledViews` as plain JSON (the Server codec's `stringifyPlain`), `null`
+ * when the View has no `schema` (the adapter's 404), undefined when the engine gave no annotation for it (the
+ * ordinary response then).
+ */
+function rawViewSchema(server: CrudServer, mapped: Mapped, meta: ResultMeta): string | null | undefined {
+  const { operation, id, params } = mapped.operation;
+  if (operation !== "get" || params?.compiledViews !== true || id === undefined) return undefined;
+  const compiled = meta.annotations?.compiledViews;
+  if (!isObject(compiled) || !Object.hasOwn(compiled, id)) return undefined;
+  const entry = compiled[id];
+  if (!isObject(entry) || !Object.hasOwn(entry, "schema")) return null;
+  return server.codec.stringifyPlain(entry.schema);
+}
+
+/** HTTP_VIEW_SCHEMA_RAW: a View without `schema` has no schema to send, NOT_FOUND with target `schema`. */
+function noViewSchema(server: CrudServer, mapping: Mapped, meta: ResultMeta, options: HttpOptions): Response {
+  const error = new CrudError("NOT_FOUND", `the View ${String(mapping.operation.id)} has no schema`, { target: "schema", rule: "HTTP_VIEW_SCHEMA_RAW" });
+  const headers = commonHeaders(server, mapping, meta, options, meta.warnings);
+  headers.set("Vary", "Accept"); // HTTP_VARY_ACCEPT: another Accept would have read the View
+  return problemResponse(error, 404, headers);
+}
+
+/**
  * HTTP_SCHEMA_RAW: the body of a `get` that asked for the compiled schema (`params.compiled`): the schema of the Resource
  * ID as plain JSON (the Server codec's `stringifyPlain`), from `meta.annotations.compiled`; undefined when the engine gave none (the ordinary response then).
  */
@@ -287,6 +323,9 @@ export function toResponse(server: CrudServer, mapping: HttpRequestMapping, resu
 
   const name = mapping.operation.operation;
   const { resources, meta } = result;
+  // HTTP_VIEW_SCHEMA_RAW: asked for the schema of a View that has none, before any header field of the View.
+  const rawView = rawViewSchema(server, mapping, meta);
+  if (rawView === null) return noViewSchema(server, mapping, meta, options);
   const headers = commonHeaders(server, mapping, meta, options, meta.warnings);
   const status = successStatus(name, resources, meta);
   const single = SINGLE_WRITES.has(name) || (name === "create" && !Array.isArray(mapping.operation.resources));
@@ -320,13 +359,18 @@ export function toResponse(server: CrudServer, mapping: HttpRequestMapping, resu
     if (resources === null || status === 201) headers.set("Location", location);
   }
 
-  // HTTP_PAGINATION_LINKS, then HTTP_SCHEMA_DESCRIBEDBY: one `Link` field, the pagination links first.
-  const links = [name === "list" ? paginationLinks(mapping, meta) : null, name === "get" || name === "list" ? describedBy(mapping, meta, options) : null].filter((link) => link !== null);
+  // HTTP_PAGINATION_LINKS, then HTTP_SCHEMA_DESCRIBEDBY or HTTP_VIEW_DESCRIBEDBY: one `Link` field, the pagination links
+  // first. `listByView` pages as `list` does (D163); its describedby link is the View's, not the Collection schema's.
+  const links = [
+    name === "list" || name === "listByView" ? paginationLinks(mapping, meta) : null,
+    name === "get" || name === "list" ? describedBy(mapping, meta, options) : null,
+    name === "listByView" ? viewDescribedBy(mapping, meta, options) : null,
+  ].filter((link) => link !== null);
   if (links.length > 0) headers.set("Link", links.join(", "));
 
   if (resources === null) return new Response(null, { status, headers });
-  // HTTP_SCHEMA_RAW: only the compiled schema, plain JSON labeled `application/schema+json`.
-  const raw = rawSchema(server, mapping, meta);
+  // HTTP_SCHEMA_RAW, HTTP_VIEW_SCHEMA_RAW: only the compiled schema, plain JSON labeled `application/schema+json`.
+  const raw = rawSchema(server, mapping, meta) ?? rawView;
   if (raw !== undefined) {
     headers.set("Content-Type", SCHEMA_JSON_TYPE);
     headers.set("Vary", "Accept"); // HTTP_VARY_ACCEPT

@@ -1,7 +1,7 @@
 // Routing (HTTP section 2): request method and path to the operation and its Route, or to a protocol failure.
 // Pure: no server, no headers, no body (request.ts reads those).
 
-import { CrudError } from "@crud-api/core";
+import { CrudError, isSlug } from "@crud-api/core";
 import type { OperationName } from "@crud-api/core";
 
 /** Where an operation applies: the Collection (`orders`, or `orders/@views` for a reserved segment) and the Resource ID. */
@@ -11,6 +11,11 @@ export interface Route {
   id?: string;
   /** True for `POST /:collection/:id/clone` (HTTP_CLONE). */
   clone?: boolean;
+  /**
+   * The View `listByView` runs, for `GET`, `HEAD` and `QUERY` on `/:collection/:view` when the View exists
+   * (HTTP_PATH_VIEW_PRECEDENCE, D163); `id` is then absent. Set by request.ts after its lookup, never by `routeOf`.
+   */
+  view?: string;
 }
 
 export interface RouteMatch {
@@ -147,4 +152,26 @@ export function routeOf(method: string, pathname: string, options: RouteOptions 
   }
   if (tail.length === 2) route.clone = true;
   return { ok: true, operation: entry[1], route };
+}
+
+/** The Collection and segment of a path a View name may take (HTTP_PATH_VIEW_PRECEDENCE). */
+export interface ViewCandidate {
+  collection: string;
+  view: string;
+}
+
+/**
+ * HTTP_PATH_VIEW_PRECEDENCE (D163): the `/:collection/:segment` of a `GET`, `HEAD` or `QUERY` that names a View when one
+ * of that name exists, before any lookup: the Collection a Slug (no reserved segment), the segment without a literal
+ * `@` and, decoded, a Slug, since a View name always is one (Views VIEW_SLUG), so `%40home` stays a Resource ID without
+ * asking. `QUERY` qualifies only where `routeOf` answers 405 for a Resource endpoint and the method is on
+ * (`queryMethod`, HTTP_QUERY_METHOD). Undefined for any other request, which keeps the routing of `routeOf`.
+ */
+export function viewCandidate(method: string, pathname: string, options: RouteOptions = {}): ViewCandidate | undefined {
+  if (method !== "GET" && method !== "HEAD" && (method !== "QUERY" || options.queryMethod === false)) return undefined;
+  const routed = routeOf(method === "QUERY" ? "GET" : method, pathname, options);
+  if (!routed.ok || routed.operation !== "get") return undefined;
+  const { collection, id, clone } = routed.route;
+  if (id === undefined || clone === true || !isSlug(collection) || !isSlug(id)) return undefined;
+  return { collection, view: id };
 }

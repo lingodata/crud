@@ -2,7 +2,7 @@
 // `OperationRequest`, or to an early protocol failure (404 and 405 from routing, 400 for malformed protocol input,
 // 415 for request formats) answered with Problem Details before the engine runs.
 
-import { CrudError, decodePatch, DEPTH_LIMIT, exceedsDepth, mapUnQueryError, negotiateSpecs, validateJsonPatch, validateMergePatch } from "@crud-api/core";
+import { CrudError, decodePatch, DEPTH_LIMIT, exceedsDepth, isPlainObject, isSlug, mapUnQueryError, negotiateSpecs, validateJsonPatch, validateMergePatch } from "@crud-api/core";
 import type { CrudServer, OperationName, OperationRequest, Representation, Warning } from "@crud-api/core";
 import { EcsonError, parsePlain } from "@ecson/core";
 import type { JsonValue } from "@ecson/core";
@@ -10,7 +10,7 @@ import { parseQueryString, UnQueryError } from "@unquery/core";
 import type { Filter } from "@unquery/core";
 import { correlationIdOf, decodeSpecs, ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, encodeSpecs, JSON_PATCH_TYPE, MERGE_PATCH_TYPE, parseAccept, parseEntityTags, parsePrefer, prefersSchemaJson } from "./headers.ts";
 import { problemResponse } from "./problem.ts";
-import { routeOf } from "./route.ts";
+import { routeOf, viewCandidate } from "./route.ts";
 import type { Route } from "./route.ts";
 import { errorStatus } from "./status.ts";
 
@@ -82,8 +82,8 @@ function define(target: Record<string, unknown>, key: string, value: unknown): v
 // ---------------------------------------------------------------------------------------------------------------------
 // Query string (HTTP section 3)
 
-/** Operations with a Search Query (SUB_SEARCH_QUERY, SUB_SEARCH_QUERY_WRITE). */
-const SEARCHES: ReadonlySet<OperationName> = new Set(["list", "patchByQuery", "replaceByQuery", "deleteByQuery"]);
+/** Operations with a Search Query (SUB_SEARCH_QUERY, SUB_SEARCH_QUERY_WRITE, SUB_SEARCH_QUERY_COMBO). */
+const SEARCHES: ReadonlySet<OperationName> = new Set(["list", "listByView", "patchByQuery", "replaceByQuery", "deleteByQuery"]);
 const WRITES_BY_QUERY: ReadonlySet<OperationName> = new Set(["patchByQuery", "replaceByQuery", "deleteByQuery"]);
 
 // HTTP_CONTROL_PARAMS: the Base control parameters besides `@q`. `@expand` and `@derive` belong to the Relationships and
@@ -108,9 +108,37 @@ interface QueryString {
   /** The Search Query model of the conditions and `@q`; null when there are none (or the operation has no Search Query). */
   filter: Filter | null;
   params: Params;
+  /** The values of the View parameters of `listByView` (HTTP_VIEW_PARAMS); empty for other operations. */
+  viewParams: Record<string, unknown>;
 }
 
-function readQueryString(server: CrudServer, search: URLSearchParams, operation: OperationName, warnings: Warning[]): QueryString {
+/**
+ * HTTP_VIEW_PARAM_VALUES (D163): the value of the View parameter `key`, read by UnQuery as the query string of that key
+ * alone (JSON first, then an SQL tail, then plain text; ECSON with the Server's codec), so `2026` is a number and
+ * `2026-01-01T00:00:00Z` a string the engine converts (VIEW_PARAMS_CONVERT). Only an equality is a value: `>3` or `!=3`
+ * would be a condition, which a parameter cannot take, and is 400, as is text UnQuery refuses.
+ */
+function viewParamValue(server: CrudServer, key: string, text: string): unknown {
+  let filter: Filter;
+  try {
+    filter = parseQueryString(new URLSearchParams([[key, text]]), { ecson: server.codec }).filter;
+  } catch (error) {
+    if (error instanceof UnQueryError) {
+      throw new Failure(new CrudError("INVALID_INPUT", `the View parameter ${key} cannot be read: ${error.message}`, { rule: "HTTP_VIEW_PARAM_VALUES", cause: error }), 400);
+    }
+    throw error;
+  }
+  if (filter.type !== "condition" || filter.op !== "eq") {
+    throw failure(400, "INVALID_INPUT", `the View parameter ${key} must be a value, not a condition`, "HTTP_VIEW_PARAM_VALUES");
+  }
+  return filter.operand;
+}
+
+/**
+ * Reads the query string (HTTP section 3). `viewParams` are the parameters the View of `listByView` declares
+ * (HTTP_VIEW_PARAMS): their keys are View parameters, never conditions (UnQuery `ignore`, QS_IGNORE_LIST).
+ */
+function readQueryString(server: CrudServer, search: URLSearchParams, operation: OperationName, warnings: Warning[], viewParamNames: readonly string[] = []): QueryString {
   const custom = server.description.customParams.map((name) => `@${name}`);
   // D134: `@expand` is read only when the Server supports the Relationships extension.
   const textControls = server.description.extensions.includes("relationships") ? RELATIONSHIPS_CONTROLS : TEXT_CONTROLS;
@@ -121,6 +149,7 @@ function readQueryString(server: CrudServer, search: URLSearchParams, operation:
   const controls = [...base, ...custom.filter((key) => !base.includes(key))];
   const searches = SEARCHES.has(operation);
   const params: Params = {};
+  const viewParams: Record<string, unknown> = {};
   const given = new Set<string>();
   const reported = new Set<string>();
   const report = (code: string, key: string, message: string): void => {
@@ -133,6 +162,12 @@ function readQueryString(server: CrudServer, search: URLSearchParams, operation:
   // One pass in query string order, so the Warnings keep it.
   for (const [key, value] of search) {
     if (!key.startsWith("@")) {
+      if (viewParamNames.includes(key)) {
+        // S80: a View parameter given twice has no single value.
+        if (Object.hasOwn(viewParams, key)) throw failure(400, "INVALID_INPUT", `the View parameter ${key} is given more than once`, "HTTP_VIEW_PARAM_VALUES");
+        define(viewParams, key, viewParamValue(server, key, value));
+        continue;
+      }
       if (searches) conditions = true;
       // HTTP_CONDITIONS_BY_ID; also on create and clone, which have no Search Query either (S28).
       else report("CONDITION_IGNORED", key, `the condition ${key} was ignored: the operation has no Search Query`);
@@ -169,11 +204,12 @@ function readQueryString(server: CrudServer, search: URLSearchParams, operation:
     }
   }
 
-  if (!searches) return { filter: null, params };
+  if (!searches) return { filter: null, params, viewParams };
   let filter: Filter;
   try {
-    // UnQuery section 4: conditions and `@q` combined with `and`; `controls` keeps the known `@` keys apart.
-    filter = parseQueryString(search, { controls, ecson: server.codec }).filter;
+    // UnQuery section 4: conditions and `@q` combined with `and`; `controls` keeps the known `@` keys apart, `ignore`
+    // the View parameters (HTTP_VIEW_PARAMS).
+    filter = parseQueryString(search, { controls, ignore: viewParamNames, ecson: server.codec }).filter;
   } catch (error) {
     if (error instanceof UnQueryError) {
       const mapped = mapUnQueryError(error);
@@ -181,7 +217,7 @@ function readQueryString(server: CrudServer, search: URLSearchParams, operation:
     }
     throw error;
   }
-  return { filter: conditions ? filter : null, params };
+  return { filter: conditions ? filter : null, params, viewParams };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -436,6 +472,49 @@ function readRawSchema(server: CrudServer, request: Request, route: Route, opera
   meta.accept = [{ value: "json", q: 1 }];
 }
 
+/**
+ * HTTP_VIEW_SCHEMA_RAW (D163): a `get` of a View (`/:collection/@views/:view`) whose `Accept` asks for
+ * `application/schema+json` reads the compiled `params` and `schema` of the View (`params.compiledViews`), and plain JSON
+ * as the Output Representation; the response is built from the annotation (response.ts).
+ */
+function readRawViewSchema(server: CrudServer, request: Request, route: Route, operation: OperationName, params: Params, meta: Meta): void {
+  if (operation !== "get" || !server.description.extensions.includes("views")) return;
+  const [slug, reserved, ...rest] = route.collection.split("/");
+  if (reserved !== "@views" || rest.length > 0 || !isSlug(slug as string)) return;
+  if (!prefersSchemaJson(request.headers.get("accept"))) return;
+  params.compiledViews = true;
+  meta.accept = [{ value: "json", q: 1 }];
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Views (HTTP_PATH_VIEW_PRECEDENCE, D163)
+
+/** The View a request runs, and the names of its parameters (HTTP_VIEW_PARAMS). */
+interface ViewMatch {
+  collection: string;
+  view: string;
+  paramNames: string[];
+}
+
+/**
+ * HTTP_PATH_VIEW_PRECEDENCE (D163): with the Views extension, `GET`, `HEAD` and `QUERY` on `/:collection/:segment` first
+ * ask the engine for the View of that name, a `get` of `<collection>/@views` limited to `_id` and `params`. Only a
+ * success makes the request `listByView`; any failure (NOT_FOUND, ACCESS_DENIED from `authorize`, ...) keeps the
+ * Resource ID reading. Nothing of the lookup (its Warnings, its Operation Metadata) reaches the response.
+ */
+async function viewOf(server: CrudServer, method: string, pathname: string, options: HttpOptions, schema: boolean): Promise<ViewMatch | undefined> {
+  if (!server.description.extensions.includes("views")) return undefined;
+  const candidate = viewCandidate(method, pathname, { ...options, schema });
+  if (candidate === undefined) return undefined;
+  const { collection, view } = candidate;
+  const found = await server.execute({ operation: "get", collection: `${collection}/@views`, id: view, params: { fields: ["_id", "params"] } });
+  if (!found.ok || !isPlainObject(found.resources)) return undefined;
+  const declared = found.resources.params;
+  // VIEW_PARAMS: `params.properties` names the parameters; a View without `params` declares none.
+  const properties = isPlainObject(declared) ? declared.properties : undefined;
+  return { collection, view, paramNames: isPlainObject(properties) ? Object.keys(properties) : [] };
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** The response of an early failure: Problem Details, plus `CRUD-Specs` and the request's Correlation ID if any. */
@@ -460,13 +539,23 @@ export async function toOperationRequest(server: CrudServer, request: Request, o
     // HTTP_SCHEMA_ALIAS (D151): `/:collection/@schema` is an endpoint only when the Server supports Schema.
     const schema = server.description.extensions.includes("schema");
     const routed = routeOf(request.method, url.pathname, { ...options, schema });
-    if (!routed.ok) throw new Failure(routed.error, routed.status, routed.allow === undefined ? {} : { Allow: routed.allow.join(", ") });
-    const { operation: name, route } = routed;
+    const view = await viewOf(server, request.method, url.pathname, options, schema);
+    if (!routed.ok && view === undefined) throw new Failure(routed.error, routed.status, routed.allow === undefined ? {} : { Allow: routed.allow.join(", ") });
+    let name: OperationName;
+    let route: Route;
+    if (view !== undefined) {
+      name = "listByView";
+      route = { collection: view.collection, view: view.view };
+    } else {
+      ({ operation: name, route } = routed as Extract<typeof routed, { ok: true }>);
+    }
 
     const op: OperationRequest = { operation: name, collection: route.collection };
     if (route.id !== undefined) op.id = route.id;
+    if (route.view !== undefined) op.view = route.view; // SUB_VIEW
     const warnings: Warning[] = [];
-    const { filter, params } = readQueryString(server, url.searchParams, name, warnings);
+    const { filter, params, viewParams } = readQueryString(server, url.searchParams, name, warnings, view?.paramNames);
+    if (Object.keys(viewParams).length > 0) op.viewParams = viewParams; // HTTP_VIEW_PARAMS
     // D125: the header fields of HTTP section 4.6 are read only when the Server supports the Metadata extension.
     const metadata = server.description.extensions.includes("metadata");
     const meta = readHeaders(request.headers, name, params, metadata);
@@ -480,6 +569,7 @@ export async function toOperationRequest(server: CrudServer, request: Request, o
       op.query = filter === null ? null : { filter }; // D87: the adapter's model
     }
     readRawSchema(server, request, route, name, params, meta);
+    readRawViewSchema(server, request, route, name, params, meta);
     const input = await readBody(server, request, op, filter, options);
     // D151: how the Subject was read, for the extensions (`HookCtx.input`); the engine ignores it where none uses it.
     if (input !== undefined) meta.input = input;
