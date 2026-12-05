@@ -1,4 +1,4 @@
-import { createCrudServer, type Provider } from "@crud-api/core";
+import { createCrudServer, type Extension, type Provider } from "@crud-api/core";
 import { createMemoryProvider } from "@crud-api/memory";
 import { metadata } from "@crud-api/metadata";
 import { relationships } from "@crud-api/relationships";
@@ -163,6 +163,24 @@ describe("reads (D144)", () => {
     assert.deepEqual(listed.meta.annotations, { schema: { collection: "orders", version: 1 } });
     const users = many(await s.exec({ operation: "list", collection: "users" }));
     assert.equal(users.meta.annotations, undefined);
+  });
+
+  test("listByView of a data Collection with a registered schema gets no schema annotation, list still does (D157)", async () => {
+    const provider = createMemoryProvider({ collections: { orders: {}, users: {} } });
+    provider.testing.seed("orders", [{ _id: "o1" }]);
+    const fake: Extension = {
+      name: "views",
+      spec: "views",
+      versions: ["0.1.0"],
+      operations: [{ name: "listByView", resolve: async () => ({ filter: null, sort: [], projection: null }) }],
+    };
+    const server = createCrudServer({ provider, extensions: [schema(), fake, metadata()] });
+    one(await server.execute({ operation: "create", collection: "@schema", resources: { _id: "orders", schema: ID_ONLY } }));
+    const listed = many(await server.execute({ operation: "list", collection: "orders" }));
+    assert.deepEqual(listed.meta.annotations, { schema: { collection: "orders", version: 1 } });
+    const byView = many(await server.execute({ operation: "listByView", collection: "orders", view: "v" }));
+    assert.deepEqual(byView.resources, [{ _id: "o1" }]);
+    assert.equal(byView.meta.annotations, undefined);
   });
 
   test("the version is null when the stored schema has none", async () => {

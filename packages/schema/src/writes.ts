@@ -28,13 +28,21 @@ function* subschemas(schema: unknown): Generator<SchemaNode> {
 const supported = (dialect: string): boolean => SUPPORTED_DIALECTS.includes(dialect.endsWith("#") ? dialect.slice(0, -1) : dialect);
 
 /**
- * D142, in this order: the dialect of every `$schema` (SCHEMA_DIALECT, NEGOTIATION), the meta-schema of the dialect and
- * both vocabularies (SCHEMA_META_SCHEMA, SCHEMA_VOCABULARY), the ESType compilation (SCHEMA_META_SCHEMA), `refCollection`
- * only with `estype: rel` (SCHEMA_REF_COLLECTION), an explicit type for `_id` (SCHEMA_ID_FIELD, S59, S60), no `_meta`
- * (SCHEMA_NO_META_FIELD) and last the compilation of the ESType result by the validator (SCHEMA_META_SCHEMA, D143
- * amended). These failures are INVALID_INPUT, as the rules name it, whatever produced the Resource.
+ * D157.1, steps 1 to 4 and 6 of D142, in this order: the dialect of every `$schema` (SCHEMA_DIALECT, NEGOTIATION), the
+ * meta-schema of the dialect and both vocabularies (`rule`), the ESType compilation (`rule`), `refCollection` only with
+ * `estype: rel` (SCHEMA_REF_COLLECTION) and the compilation of the ESType result by the validator (`rule`, D143
+ * amended). The checks that name a Collection (`_id`, `_meta`) are not here: `checkWrittenSchema` adds them. These
+ * failures are INVALID_INPUT, as the rules name it, whatever produced the schema. `rule` is SCHEMA_META_SCHEMA for the
+ * Schema extension; another extension that holds schemas (Views, `params` and `schema`) gives its own rule, and the
+ * placement failure of `refCollection` then has that rule too.
  */
-function checkWrittenSchema(schema: unknown, validator: SchemaValidator): void {
+export function checkSchemaDefinition(schema: unknown, validator: SchemaValidator, rule = "SCHEMA_META_SCHEMA"): void {
+  definition(schema, validator, rule, () => {});
+}
+
+/** `checkSchemaDefinition`, running `between` after the `refCollection` check and before the validator compiles (D142 order). */
+function definition(schema: unknown, validator: SchemaValidator, rule: string, between: () => void): void {
+  const placement = rule === "SCHEMA_META_SCHEMA" ? "SCHEMA_REF_COLLECTION" : rule;
   for (const node of subschemas(schema)) {
     const dialect = node.$schema;
     if (typeof dialect === "string" && !supported(dialect)) {
@@ -43,7 +51,7 @@ function checkWrittenSchema(schema: unknown, validator: SchemaValidator): void {
   }
   const errors = validator.checkSchema(schema);
   if (errors.length > 0) {
-    throw new CrudError("INVALID_INPUT", `the schema does not conform to its meta-schema: ${errors[0]?.error ?? ""}`, { rule: "SCHEMA_META_SCHEMA", data: { errors } });
+    throw new CrudError("INVALID_INPUT", `the schema does not conform to its meta-schema: ${errors[0]?.error ?? ""}`, { rule, data: { errors } });
   }
   let compiled: unknown;
   try {
@@ -51,24 +59,16 @@ function checkWrittenSchema(schema: unknown, validator: SchemaValidator): void {
   } catch (error) {
     if (!(error instanceof EstypeError)) throw error;
     throw new CrudError("INVALID_INPUT", `the schema cannot be compiled by ESType: ${error.message}`, {
-      rule: "SCHEMA_META_SCHEMA",
+      rule,
       data: { estypeCode: error.code, path: [...error.path] },
     });
   }
   for (const node of subschemas(schema)) {
     if (Object.hasOwn(node, "refCollection") && node.estype !== "rel") {
-      throw new CrudError("INVALID_INPUT", "refCollection is only allowed with estype rel", { rule: "SCHEMA_REF_COLLECTION" });
+      throw new CrudError("INVALID_INPUT", "refCollection is only allowed with estype rel", { rule: placement });
     }
   }
-  const properties = isPlainObject(schema) && isPlainObject(schema.properties) ? schema.properties : undefined;
-  const id = properties !== undefined && Object.hasOwn(properties, "_id") ? properties._id : undefined;
-  if (!isPlainObject(id) || !Object.hasOwn(id, "type")) {
-    throw new CrudError("INVALID_INPUT", "the schema must describe the _id Field with an explicit type (properties._id.type)", { rule: "SCHEMA_ID_FIELD" });
-  }
-  const required = isPlainObject(schema) && Array.isArray(schema.required) ? schema.required : [];
-  if (Object.hasOwn(properties as SchemaNode, "_meta") || required.includes("_meta")) {
-    throw new CrudError("INVALID_INPUT", "the schema must not describe the _meta Field", { rule: "SCHEMA_NO_META_FIELD" });
-  }
+  between();
   // D143 amended: the validator compiles the schema now, so that a schema it cannot compile (an unresolvable `$ref`, an
   // invalid `pattern`, a `$ref` cycle, an `$id` clash) is refused here instead of making its Collection unwritable.
   try {
@@ -77,8 +77,27 @@ function checkWrittenSchema(schema: unknown, validator: SchemaValidator): void {
     // Ajv's MissingRefError keeps the name Error: the class name tells it apart.
     const reason = error instanceof Error ? error.constructor.name || error.name : typeof error;
     const detail = error instanceof Error ? error.message : String(error);
-    throw new CrudError("INVALID_INPUT", `the schema cannot be compiled by the validator: ${detail}`, { rule: "SCHEMA_META_SCHEMA", data: { reason } });
+    throw new CrudError("INVALID_INPUT", `the schema cannot be compiled by the validator: ${detail}`, { rule, data: { reason } });
   }
+}
+
+/**
+ * D142, in this order: `checkSchemaDefinition` up to the ESType compilation and `refCollection` (SCHEMA_DIALECT,
+ * SCHEMA_META_SCHEMA, SCHEMA_VOCABULARY, SCHEMA_REF_COLLECTION), an explicit type for `_id` (SCHEMA_ID_FIELD, S59, S60),
+ * no `_meta` (SCHEMA_NO_META_FIELD) and last the compilation by the validator (SCHEMA_META_SCHEMA, D143 amended).
+ */
+function checkWrittenSchema(schema: unknown, validator: SchemaValidator): void {
+  definition(schema, validator, "SCHEMA_META_SCHEMA", () => {
+    const properties = isPlainObject(schema) && isPlainObject(schema.properties) ? schema.properties : undefined;
+    const id = properties !== undefined && Object.hasOwn(properties, "_id") ? properties._id : undefined;
+    if (!isPlainObject(id) || !Object.hasOwn(id, "type")) {
+      throw new CrudError("INVALID_INPUT", "the schema must describe the _id Field with an explicit type (properties._id.type)", { rule: "SCHEMA_ID_FIELD" });
+    }
+    const required = isPlainObject(schema) && Array.isArray(schema.required) ? schema.required : [];
+    if (Object.hasOwn(properties as SchemaNode, "_meta") || required.includes("_meta")) {
+      throw new CrudError("INVALID_INPUT", "the schema must not describe the _meta Field", { rule: "SCHEMA_NO_META_FIELD" });
+    }
+  });
 }
 
 /** SCHEMA_DB_TYPE_INFER: top-level properties without `dbType` get the one the Data source infers; a new tree. */

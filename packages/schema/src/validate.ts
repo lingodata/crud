@@ -1,7 +1,8 @@
 // D147: validation and conversion of the Resources written to a data Collection with a registered schema
 // (SCHEMA_VALIDATE_WRITES, SCHEMA_ESTYPE_VALIDATE, SCHEMA_VALUE_CONVERSION, SCHEMA_VALUE_NO_ESTYPE, SCHEMA_STRICT,
 // SCHEMA_LENIENT, SCHEMA_REF_COLLECTION, SCHEMA_VIOLATION_DETAILS; S64 to S67).
-import { checkFieldNames, CrudError, isPlainObject, isSlug, jsonTree, type BeforeWriteInput, type HookCtx, type OwnedValues, type Resource } from "@crud-api/core";
+import { checkFieldNames, CrudError, isPlainObject, isSlug, jsonTree, type BeforeWriteInput, type HookCtx, type OwnedValues, type Representation, type Resource } from "@crud-api/core";
+import type { Codec } from "@ecson/core";
 import { compile, toPointer, type Path, type Schema } from "@estype/core";
 import { SCHEMA_COLLECTION, type SchemaEnv } from "./collection.ts";
 import { createCollectingConverter, type CollectingConverter } from "./convert.ts";
@@ -34,6 +35,22 @@ function hasMember(value: unknown, name: string): boolean {
   return Object.hasOwn(value, name) || Object.values(value).some((member) => hasMember(member, name));
 }
 
+/** A schema prepared for `check`: compiled by ESType and by the validator, with its converter (throws for a schema they refuse). */
+function prepare(schema: Schema, validator: SchemaValidator, codec: Codec, validation: "strict" | "lenient"): Registered {
+  const matches = patternTest(validator.regExp);
+  const compiled = compile(schema);
+  return {
+    validation,
+    schema,
+    compiled,
+    validate: validator.compile(compiled),
+    convert: createCollectingConverter(schema, { codec, matches }),
+    matches,
+    owned: ownedValues(schema, matches),
+    refCollection: hasMember(schema, "refCollection"),
+  };
+}
+
 /** The registered schema of a data Collection, prepared for validation, or null without one (SCHEMA_NULL). */
 async function registered(env: SchemaEnv, validator: SchemaValidator, collection: string, ctx: HookCtx): Promise<Registered | null> {
   if (collection === SCHEMA_COLLECTION || !isSlug(collection)) return null; // other reserved Collections are not described
@@ -48,14 +65,8 @@ async function registered(env: SchemaEnv, validator: SchemaValidator, collection
   let prepared: Registered | null = null;
   if (resource !== null && (typeof resource.schema === "boolean" || isPlainObject(resource.schema))) {
     const schema = resource.schema as Schema;
-    let compiled: Schema;
-    let validate: Registered["validate"];
-    let convert: CollectingConverter;
-    const matches = patternTest(validator.regExp);
     try {
-      compiled = compile(schema);
-      validate = validator.compile(compiled);
-      convert = createCollectingConverter(schema, { codec: env.codec, matches });
+      prepared = prepare(schema, validator, env.codec, resource.validation === "strict" ? "strict" : "lenient");
     } catch (error) {
       // D147 amended: a schema stored before D143 compiled it at write time, seeded, or that a custom validator refuses.
       // The Server is at fault, not the Client's Resource; nothing is written.
@@ -64,16 +75,6 @@ async function registered(env: SchemaEnv, validator: SchemaValidator, collection
         cause: error,
       });
     }
-    prepared = {
-      validation: resource.validation === "strict" ? "strict" : "lenient",
-      schema,
-      compiled,
-      validate,
-      convert,
-      matches,
-      owned: ownedValues(schema, matches),
-      refCollection: hasMember(schema, "refCollection"),
-    };
   }
   cache.set(collection, prepared);
   return prepared;
@@ -191,31 +192,28 @@ function convertEach(target: Registered, body: Record<string, unknown>, units: O
   return value;
 }
 
-/**
- * D147: `beforeWrite` on a data Collection with a registered schema. The Resource, without `_meta`
- * (SCHEMA_VALIDATE_WRITES), is validated as received (SCHEMA_ESTYPE_VALIDATE) against the schema compiled by ESType,
- * then converted (SCHEMA_VALUE_CONVERSION, SCHEMA_VALUE_NO_ESTYPE). `strict`: any unit fails the write with
- * INVALID_INPUT (SCHEMA_STRICT); `lenient`: one SCHEMA_VIOLATION Warning per unit (SCHEMA_LENIENT, S67), and every
- * value is written converted, except those that cannot be, which are written as received (S64). Without a registered
- * schema: unchanged.
- */
-export async function validateWrite(env: SchemaEnv, validator: SchemaValidator, input: BeforeWriteInput, ctx: HookCtx): Promise<Resource> {
-  const { next } = input;
-  const target = await registered(env, validator, input.collection, ctx);
-  if (target === null) return next;
-  const { codec } = ctx;
-  const hasMeta = Object.hasOwn(next, "_meta");
-  const { _meta: meta, ...body } = next;
-  const id = typeof next._id === "string" ? next._id : undefined;
+/** What `check` reads besides the Resource: the codec, the Representation of the Subject and the `dbType` conversion. */
+interface CheckOptions {
+  readonly codec: Codec;
+  readonly input: Representation;
+  readonly convertDbType?: (dbType: string, value: unknown) => unknown;
+}
 
+/**
+ * D147.2 and D147.3 without the policy: the units of `body` against a prepared schema (validation as received, the
+ * second pass of `refCollection`, then the conversion failures), and `body` converted, every value that cannot be
+ * converted kept as received (S64).
+ */
+function check(target: Registered, body: Record<string, unknown>, options: CheckOptions): { readonly units: OutputUnit[]; readonly converted: unknown } {
+  const { codec } = options;
   // D147.2: the validation tree is the value as received: a JSON tree for a plain JSON Subject, else its ECSON tree.
-  const units = target.validate(ctx.input === "json" ? jsonTree(body, codec) : codec.encode(body));
+  const units = target.validate(options.input === "json" ? jsonTree(body, codec) : codec.encode(body));
 
   // D147.3: conversion of the values with `estype`, then of those with `dbType` only (each failing one left as received).
   const conversion: OutputUnit[] = [];
   let result = convertEach(target, body, conversion);
-  const hooks = env.provider.schema;
-  if (hooks !== undefined) result = convertDbTypes(target.schema, result, (dbType, value) => hooks.convertValue(dbType, value), [], conversion);
+  const { convertDbType } = options;
+  if (convertDbType !== undefined) result = convertDbTypes(target.schema, result, convertDbType, [], conversion);
 
   if (target.refCollection) {
     // SCHEMA_REF_COLLECTION, S65: `refCollection` sits in the plain branch of the compiled schema, so every reference is
@@ -230,6 +228,44 @@ export async function validateWrite(env: SchemaEnv, validator: SchemaValidator, 
     }
   }
   units.push(...conversion);
+  return { units, converted: result };
+}
+
+/**
+ * D157.2: the validation and the conversion of D147 (items 2 and 3) of `value` against any schema, without the strict or
+ * lenient policy: the validation tree (a JSON tree for `input: "json"`, the ECSON tree for `"ecson"`), the `refCollection`
+ * second pass, the ESType conversion and, with `convertDbType`, the `dbType` conversion of the values without `estype`.
+ * `units` is every violation; `value` is the converted copy when there is no unit, else `value` as received. Throws what
+ * ESType or the validator throw for a schema they refuse: check it first with `checkSchemaDefinition`. `validateWrite`
+ * runs the same steps on the registered schema, which it prepares once per operation.
+ */
+export function checkValue(schema: unknown, value: Resource, options: { validator: SchemaValidator; codec: Codec; input: Representation; convertDbType?: (dbType: string, value: unknown) => unknown }): { units: OutputUnit[]; value: Resource } {
+  const { units, converted } = check(prepare(schema as Schema, options.validator, options.codec, "strict"), value, options);
+  return { units, value: units.length === 0 ? (converted as Resource) : value };
+}
+
+/**
+ * D147: `beforeWrite` on a data Collection with a registered schema. The Resource, without `_meta`
+ * (SCHEMA_VALIDATE_WRITES), is validated as received (SCHEMA_ESTYPE_VALIDATE) against the schema compiled by ESType,
+ * then converted (SCHEMA_VALUE_CONVERSION, SCHEMA_VALUE_NO_ESTYPE). `strict`: any unit fails the write with
+ * INVALID_INPUT (SCHEMA_STRICT); `lenient`: one SCHEMA_VIOLATION Warning per unit (SCHEMA_LENIENT, S67), and every
+ * value is written converted, except those that cannot be, which are written as received (S64). Without a registered
+ * schema: unchanged.
+ */
+export async function validateWrite(env: SchemaEnv, validator: SchemaValidator, input: BeforeWriteInput, ctx: HookCtx): Promise<Resource> {
+  const { next } = input;
+  const target = await registered(env, validator, input.collection, ctx);
+  if (target === null) return next;
+  const hasMeta = Object.hasOwn(next, "_meta");
+  const { _meta: meta, ...body } = next;
+  const id = typeof next._id === "string" ? next._id : undefined;
+
+  const hooks = env.provider.schema;
+  const { units, converted: result } = check(target, body, {
+    codec: ctx.codec,
+    input: ctx.input,
+    ...(hooks !== undefined ? { convertDbType: (dbType: string, value: unknown) => hooks.convertValue(dbType, value) } : {}),
+  });
 
   if (units.length > 0) {
     if (target.validation === "strict") {

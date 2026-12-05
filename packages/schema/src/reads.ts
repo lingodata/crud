@@ -36,7 +36,7 @@ function define(target: Record<string, unknown>, key: string, value: unknown): v
  * `afterRead` (D144). On `@schema` with `compiled: true`: the annotation `compiled`, the schema compiled by ESType of
  * every returned Resource with a schema; `get` of a placeholder fails with NOT_FOUND, target `schema`
  * (SCHEMA_NOT_FOUND_TARGET). On a data Collection with a registered schema: the annotation `schema`, its Collection and
- * version (`_meta.version`, null when absent).
+ * version (`_meta.version`, null when absent), for `get` and `list` only (D157.3).
  */
 export async function readSchema(env: SchemaEnv, input: AfterReadInput, ctx: HookCtx): Promise<Resource[]> {
   const { collection, resources } = input;
@@ -55,7 +55,9 @@ export async function readSchema(env: SchemaEnv, input: AfterReadInput, ctx: Hoo
     ctx.annotate("compiled", compiled);
     return resources;
   }
-  if (!isSlug(collection)) return resources;
+  // D157.3: only `get` and `list` describe their Resources with the schema; `listByView` returns what a View makes of
+  // them (an aggregate, a projection), which the schema of the Collection does not describe (VIEW_SCHEMA).
+  if (!isSlug(collection) || (input.operation !== "get" && input.operation !== "list")) return resources;
   const registered = await registeredSchema(env, collection, ctx);
   if (registered !== null) {
     const meta = registered._meta;
