@@ -1,0 +1,214 @@
+// D161: `listByView` (SUB_VIEW, RES_VIEW_NOT_FOUND, VIEW_PARAMS_VALIDATE, VIEW_PARAMS_CONVERT, VIEW_COMBO_*,
+// VIEW_AGGREGATED), the rendering of D159 through the engine, and the configuration of D156.
+import { createCrudServer, UNQUERY_JSON, UNQUERY_SQL, type Resource } from "@crud-api/core";
+import { createMemoryProvider, MEMORY_PIPELINE_FORMAT } from "@crud-api/memory";
+import { metadata } from "@crud-api/metadata";
+import { schema } from "@crud-api/schema";
+import { assert, harness } from "../../../test-support/harness.ts";
+import { views } from "../src/index.ts";
+import { byView, createView, failed, ids, many, ok, setup, type Setup } from "./helpers.ts";
+
+const { describe, test } = harness(import.meta.url);
+
+const BY_YEAR = {
+  _id: "by-year",
+  queryFormat: UNQUERY_SQL,
+  query: "year = {{year}}{{#status}} AND status = {{status}}{{/status}}",
+  params: { type: "object", properties: { year: { type: "integer" }, status: { type: "string" } }, required: ["year"] },
+};
+const PAID = { _id: "paid", query: { status: "paid" }, sort: "total", fields: "total,status,month" };
+const BY_STATUS = { _id: "by-status", query: { status: "{{status}}" }, params: { type: "object", properties: { status: { type: "string", default: "open" } } } };
+
+async function withViews(...resources: Resource[]): Promise<Setup> {
+  const s = setup();
+  ok(await createView(s, resources));
+  return s;
+}
+
+describe("the Subject (SUB_VIEW, RES_VIEW_NOT_FOUND, VIEW_PARAMS_VALIDATE)", () => {
+  test("a missing or non-string view is SUB_VIEW", async () => {
+    const s = await withViews(PAID);
+    failed(await s.exec({ operation: "listByView", collection: "orders" }), "INVALID_INPUT", "SUB_VIEW");
+    failed(await byView(s, 3), "INVALID_INPUT", "SUB_VIEW");
+  });
+
+  test("an unknown View, also a non-Slug name, is NOT_FOUND with target view", async () => {
+    const s = await withViews(PAID);
+    for (const name of ["nope", "Not A Slug", "o1"]) {
+      const error = failed(await byView(s, name), "NOT_FOUND", "RES_VIEW_NOT_FOUND");
+      assert.equal(error.target, "view");
+    }
+  });
+
+  test("viewParams must be a plain object; an undeclared parameter names itself", async () => {
+    const s = await withViews(PAID, BY_YEAR);
+    failed(await byView(s, "by-year", { viewParams: [2026] as unknown as Record<string, unknown> }), "INVALID_INPUT", "VIEW_PARAMS_VALIDATE");
+    const error = failed(await byView(s, "by-year", { viewParams: { year: 2026, month: 1 } }), "INVALID_INPUT", "VIEW_PARAMS_VALIDATE");
+    assert.equal(error.data.parameter, "month");
+    // A View without params declares none.
+    assert.equal(failed(await byView(s, "paid", { viewParams: { year: 2026 } }), "INVALID_INPUT", "VIEW_PARAMS_VALIDATE").data.parameter, "year");
+  });
+
+  test("a missing required parameter and a value of the wrong type are reported in data.errors", async () => {
+    const s = await withViews(BY_YEAR);
+    const missing = failed(await byView(s, "by-year"), "INVALID_INPUT", "VIEW_PARAMS_VALIDATE");
+    assert.ok(Array.isArray(missing.data.errors) && missing.data.errors.length > 0);
+    const wrong = failed(await byView(s, "by-year", { viewParams: { year: "2026" } }), "INVALID_INPUT", "VIEW_PARAMS_VALIDATE");
+    assert.ok((wrong.data.errors as { instanceLocation: string }[]).some((unit) => unit.instanceLocation === "/year"));
+  });
+
+  test("the default of an omitted parameter applies", async () => {
+    const s = await withViews(BY_STATUS);
+    assert.deepEqual(ids(await byView(s, "by-status")), ["o3", "o5"]);
+    assert.deepEqual(ids(await byView(s, "by-status", { viewParams: { status: "paid" } })), ["o1", "o2", "o4"]);
+  });
+
+  test("an estype date parameter reaches the template as the same Date from an ISO string and from a Date (VIEW_PARAMS_CONVERT)", async () => {
+    const at = (iso: string) => new Date(iso);
+    const s = setup({
+      memory: { collections: { orders: {}, events: {} } },
+      seed: { events: [{ _id: "e1", at: at("2026-01-10T00:00:00.000Z") }, { _id: "e2", at: at("2026-06-10T00:00:00.000Z") }, { _id: "e3", at: at("2026-09-10T00:00:00.000Z") }] },
+    });
+    const since = { _id: "since", query: { at: { "@gte": "{{since}}" } }, params: { type: "object", properties: { since: { type: "string", format: "date-time", estype: "date" } }, required: ["since"] } };
+    ok(await createView(s, since, "events"));
+    assert.deepEqual(ids(await byView(s, "since", { viewParams: { since: "2026-06-01T00:00:00.000Z" } }, "events")), ["e2", "e3"]);
+    assert.deepEqual(ids(await byView(s, "since", { viewParams: { since: at("2026-06-01T00:00:00.000Z") } }, "events")), ["e2", "e3"]);
+  });
+});
+
+describe("rendering per format (D159)", () => {
+  test("UnQuery SQL: an omitted optional parameter drops its section", async () => {
+    const s = await withViews(BY_YEAR);
+    assert.deepEqual(ids(await byView(s, "by-year", { viewParams: { year: 2026 } })), ["o1", "o2", "o3", "o5"]);
+    assert.deepEqual(ids(await byView(s, "by-year", { viewParams: { year: 2026, status: "paid" } })), ["o1", "o2"]);
+  });
+
+  test("UnQuery SQL: a value written to break out of its literal matches nothing extra", async () => {
+    const s = await withViews(BY_YEAR);
+    assert.deepEqual(ids(await byView(s, "by-year", { viewParams: { year: 2026, status: "x' OR status = 'paid" } })), []);
+  });
+
+  test("UnQuery JSON object: exact tags take the value with its type; a missing one is VIEW_TEMPLATE_OBJECT (S72)", async () => {
+    const s = await withViews(BY_STATUS, { _id: "year", query: { year: "{{year}}", status: "{{status}} and more" }, params: { type: "object", properties: { year: { type: "integer" } } } });
+    assert.deepEqual(ids(await byView(s, "by-status", { viewParams: { status: "paid" } })), ["o1", "o2", "o4"]);
+    failed(await byView(s, "year"), "INVALID_INPUT", "VIEW_TEMPLATE_OBJECT");
+    // Other strings are not templates: no Resource has that status.
+    assert.deepEqual(ids(await byView(s, "year", { viewParams: { year: 2026 } })), []);
+  });
+
+  test("UnQuery JSON string: values are JSON-encoded, so they cannot add members", async () => {
+    const s = await withViews({ _id: "text", queryFormat: UNQUERY_JSON, query: '{"status": {{status}}}', params: { type: "object", properties: { status: { type: "string" } } } });
+    assert.deepEqual(ids(await byView(s, "text", { viewParams: { status: "open" } })), ["o3", "o5"]);
+    assert.deepEqual(ids(await byView(s, "text", { viewParams: { status: '"}, "a": {"@exists": true' } })), []);
+  });
+
+  test("native text: every value is bound, also one that spans a JSON string literal", async () => {
+    const view = { _id: "pipe", queryFormat: MEMORY_PIPELINE_FORMAT, query: '{"filter": {"status": {{status}}}}', params: { type: "object", properties: { status: { type: "string" } } } };
+    const s = await withViews(view);
+    assert.deepEqual(ids(await byView(s, "pipe", { viewParams: { status: "paid" } })), ["o1", "o2", "o4"]);
+    assert.deepEqual(ids(await byView(s, "pipe", { viewParams: { status: '"}, "x": {"@exists": true}, "y": {"' } })), []);
+  });
+
+  test("native object: exact tags replaced by the values (S74)", async () => {
+    const view = { _id: "pipe", queryFormat: MEMORY_PIPELINE_FORMAT, query: { filter: { status: "{{status}}" } }, params: { type: "object", properties: { status: { type: "string" } } } };
+    const s = await withViews(view);
+    assert.deepEqual(ids(await byView(s, "pipe", { viewParams: { status: "open" } })), ["o3", "o5"]);
+  });
+
+  test("a format the data provider no longer declares is NEGOTIATION", async () => {
+    const s = setup({ memory: { pipeline: false } });
+    s.system.testing.seed("orders/@views", [{ _id: "pipe", queryFormat: MEMORY_PIPELINE_FORMAT, query: "{}" }]);
+    failed(await byView(s, "pipe"), "NEGOTIATION", "VIEW_QUERY_FORMAT");
+  });
+});
+
+describe("aggregated Views (VIEW_AGGREGATED) and combination (VIEW_COMBO_*)", () => {
+  const SALES = {
+    _id: "sales",
+    queryFormat: MEMORY_PIPELINE_FORMAT,
+    query: '{"filter": {"year": {{year}}}, "group": {"by": {"month": "month"}, "count": "orders", "sum": {"total": "total"}}}',
+    params: { type: "object", properties: { year: { type: "integer" } }, required: ["year"] },
+    schema: { type: "object", properties: { month: { type: "string" }, orders: { type: "integer" }, total: { type: "number" } } },
+  };
+
+  test("pipeline group: rows without _id, and annotations.view only when the View has a schema", async () => {
+    const s = await withViews(SALES, PAID);
+    const sales = many(await byView(s, "sales", { viewParams: { year: 2026 } }));
+    assert.deepEqual(sales.resources, [
+      { month: "jan", orders: 2, total: 30 },
+      { month: "feb", orders: 1, total: 5 },
+      { month: "mar", orders: 1, total: 30 },
+    ]);
+    assert.deepEqual(sales.meta.annotations?.view, { collection: "orders", name: "sales" });
+    assert.equal(many(await byView(s, "paid")).meta.annotations, undefined);
+  });
+
+  test("a Client filter narrows aggregated rows (HAVING), sort and pages apply to them, Matched Count counts them", async () => {
+    const s = await withViews(SALES);
+    const page = many(
+      await byView(s, "sales", { viewParams: { year: 2026 }, query: { format: UNQUERY_JSON, text: '{"total": {"@gte": 30}}' }, params: { sort: "-month", limit: 1, offset: 1 } }),
+    );
+    assert.deepEqual(page.resources, [{ month: "jan", orders: 2, total: 30 }]);
+    assert.equal(page.meta.matchedCount, 2);
+    assert.equal(page.meta.hasNext, false);
+  });
+
+  test("UnQuery View: Client filter and-ed, Client sort after the View's, fields intersected, pagination", async () => {
+    const s = await withViews({ ...PAID, sort: "month" });
+    // Paid: o1 (jan, 10), o2 (jan, 20), o4 (feb, 15); by month, then -total among equal months.
+    assert.deepEqual(ids(await byView(s, "paid", { params: { sort: "-total" } })), ["o4", "o2", "o1"]);
+    assert.deepEqual(ids(await byView(s, "paid", { query: { format: UNQUERY_JSON, text: '{"year": 2026}' }, params: { sort: "-total" } })), ["o2", "o1"]);
+    const narrowed = many(await byView(s, "paid", { params: { fields: "total,year", sort: "-total", limit: 1, offset: 1 } }));
+    assert.deepEqual(narrowed.resources, [{ _id: "o2", total: 20 }]);
+    assert.equal(narrowed.meta.matchedCount, 3);
+    assert.equal(narrowed.meta.hasNext, true);
+  });
+
+  test("a configuration View runs as a stored one", async () => {
+    const s = setup({ options: { views: { orders: [{ _id: "open", query: { status: "open" }, sort: "-total" }] } } });
+    assert.deepEqual(ids(await byView(s, "open")), ["o5", "o3"]);
+  });
+});
+
+describe("configuration (D156)", () => {
+  const server = (options: Parameters<typeof views>[0], provider = createMemoryProvider({ collections: { orders: {} } })) =>
+    createCrudServer({ provider, extensions: [schema(), views(options), metadata()] });
+
+  test("options other than views, or of other types, are a TypeError at construction", () => {
+    assert.throws(() => views({ other: 1 } as never), TypeError);
+    assert.throws(() => views({ views: [] } as never), TypeError);
+    assert.throws(() => views({ views: { orders: {} } } as never), TypeError);
+    assert.throws(() => views({ views: { orders: [1] } } as never), TypeError);
+    assert.throws(() => views({ views: { "Not A Slug": [] } } as never), TypeError);
+  });
+
+  test("an invalid configuration View throws at createCrudServer, naming the Collection and the View", () => {
+    assert.throws(() => server({ views: { orders: [{ _id: "bad", sort: 3 }] } }), /orders.*bad|bad.*orders/);
+    assert.throws(() => server({ views: { orders: [{ _id: "a" }, { _id: "a" }] } }), /orders/);
+  });
+
+  test("a configuration View of a missing Collection fails the Views operations, naming them", async () => {
+    const errors: unknown[] = [];
+    const provider = createMemoryProvider({ collections: { orders: {} } });
+    const crud = createCrudServer({ provider, extensions: [schema(), views({ views: { missing: [{ _id: "x" }] } }), metadata()], onError: (e) => errors.push(e) });
+    failed(await crud.execute({ operation: "list", collection: "orders/@views" }), "INTERNAL");
+    assert.match(String((errors[0] as Error).message), /missing.*x|x.*missing/);
+  });
+
+  test("a configuration View named like a Resource of its Collection fails the Views operations too (VIEW_ID_CONFLICT)", async () => {
+    const errors: unknown[] = [];
+    const provider = createMemoryProvider({ collections: { orders: {} } });
+    provider.testing.seed("orders", [{ _id: "o1" }]);
+    const crud = createCrudServer({ provider, extensions: [schema(), views({ views: { orders: [{ _id: "o1" }] } }), metadata()], onError: (e) => errors.push(e) });
+    failed(await crud.execute({ operation: "listByView", collection: "orders", view: "o1" }), "INTERNAL");
+    assert.match(String((errors[0] as Error).message), /o1.*VIEW_ID_CONFLICT/);
+  });
+
+  test("views() needs schema (requires) and one instance per Server", () => {
+    const provider = createMemoryProvider({ collections: { orders: {} } });
+    assert.throws(() => createCrudServer({ provider, extensions: [views(), metadata()] }), /requires extension schema/);
+    const shared = views();
+    createCrudServer({ provider, extensions: [schema(), shared, metadata()] });
+    assert.throws(() => createCrudServer({ provider, extensions: [schema(), shared, metadata()] }), /already attached/);
+  });
+});

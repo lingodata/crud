@@ -5,6 +5,7 @@ import type { SchemaValidator } from "@crud-api/schema";
 import type { Codec } from "@ecson/core";
 import { compile } from "@estype/core";
 import { resourceNamed, slugOf, viewsProvider, type ViewsEnv } from "./collection.ts";
+import { resolveView } from "./execute.ts";
 import { checkResourceId, normalizeView, ownsViewValues, refuseConfigWrite, writeView } from "./writes.ts";
 
 /** The version of the Views specification this package implements. */
@@ -117,6 +118,7 @@ export function views(options: ViewsOptions = {}): Extension {
     needsSystemStorage: true,
     reservedCollections: ["*/@views"],
     parameters: [COMPILED_VIEWS],
+    operations: [{ name: "listByView", resolve: async (input, ctx) => resolveView(await attached(), input, ctx) }], // D161
     attach(server: ExtensionEnv): void {
       if (env !== undefined) throw new Error("this views extension is already attached to a Server: create one per Server");
       if (server.system === null) throw new Error("the views extension needs the system storage of design 6.10");
