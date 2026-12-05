@@ -2,9 +2,8 @@
 // reserved Collections `<slug>/@views` and executed by `listByView`.
 import { CrudError, isPlainObject, isSlug, type Extension, type ExtensionEnv, type ExtensionParameter, type Provider, type Resource } from "@crud-api/core";
 import type { SchemaValidator } from "@crud-api/schema";
-import type { Codec } from "@ecson/core";
 import { compile } from "@estype/core";
-import { resourceNamed, slugOf, viewsProvider, type ViewsEnv } from "./collection.ts";
+import { slugOf, viewsProvider, type ViewsEnv } from "./collection.ts";
 import { resolveView } from "./execute.ts";
 import { checkResourceId, normalizeView, ownsViewValues, refuseConfigWrite, writeView } from "./writes.ts";
 
@@ -47,7 +46,12 @@ function define(target: Record<string, unknown>, key: string, value: unknown): v
   Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
 }
 
-/** D156: the configuration Views checked as written ones (D160); an invalid one stops the Server, naming it. */
+/**
+ * D156: the configuration Views checked as written ones (D160); an invalid one stops the Server, naming it. Only the
+ * checks without I/O run here (`attach` is synchronous): a configuration View of a Collection that does not exist is
+ * unreachable (`<slug>/@views` and `listByView` are NOT_FOUND, target `collection`), and one named like an existing
+ * Resource is not detected (see `checkResourceId`).
+ */
 function configure(options: ViewsOptions, server: ExtensionEnv, validator: SchemaValidator): Map<string, Map<string, Resource>> {
   const check = { codec: server.codec, validator, formats: server.provider.capabilities().queryFormats };
   const config = new Map<string, Map<string, Resource>>();
@@ -71,31 +75,6 @@ function configure(options: ViewsOptions, server: ExtensionEnv, validator: Schem
 }
 
 /**
- * D156: a configuration View is checked as a write: its Collection must exist, and no Resource of it may have the
- * View's name (VIEW_ID_CONFLICT). The data provider answers only asynchronously, while `attach` is synchronous: the
- * check starts in `attach`, and every operation of the extension waits for it and fails (INTERNAL, the Error naming
- * the Collection and its Views going to `onError`) when it found a problem.
- */
-function readiness(provider: Provider, config: ReadonlyMap<string, ReadonlyMap<string, Resource>>, codec: Codec): () => Promise<void> {
-  const problem = async (slug: string, names: readonly string[]): Promise<string | null> => {
-    if ((await provider.collection(slug, {})) === null) return `the Collection ${slug} of the configuration Views ${names.join(", ")} does not exist`;
-    const taken = await resourceNamed(provider, provider, slug, names, codec);
-    return taken === undefined ? null : `the configuration View ${taken} of the Collection ${slug} has the ID of one of its Resources (VIEW_ID_CONFLICT)`;
-  };
-  const pending: Promise<Error | null> = Promise.all([...config].map(([slug, byName]) => problem(slug, [...byName.keys()]))).then(
-    (problems) => {
-      const found = problems.filter((entry): entry is string => entry !== null);
-      return found.length === 0 ? null : new Error(`views(): ${found.join("; ")}`);
-    },
-    (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
-  );
-  return async () => {
-    const error = await pending;
-    if (error !== null) throw error;
-  };
-}
-
-/**
  * The Views extension: pass it to `createCrudServer({ extensions: [schema(), views(), metadata()] })`, after Schema and
  * before Metadata, whose hash covers the View as stored (D156). It needs the system storage of design 6.10. One
  * instance serves one Server.
@@ -104,9 +83,8 @@ export function views(options: ViewsOptions = {}): Extension {
   checkOptions(options);
   let env: ViewsEnv | undefined;
   let virtual: Provider | undefined;
-  const attached = async (): Promise<ViewsEnv> => {
+  const attached = (): ViewsEnv => {
     if (env === undefined) throw new Error("the views extension is not attached to a Server");
-    await env.ready();
     return env;
   };
   return {
@@ -118,28 +96,27 @@ export function views(options: ViewsOptions = {}): Extension {
     needsSystemStorage: true,
     reservedCollections: ["*/@views"],
     parameters: [COMPILED_VIEWS],
-    operations: [{ name: "listByView", resolve: async (input, ctx) => resolveView(await attached(), input, ctx) }], // D161
+    operations: [{ name: "listByView", resolve: async (input, ctx) => resolveView(attached(), input, ctx) }], // D161
     attach(server: ExtensionEnv): void {
       if (env !== undefined) throw new Error("this views extension is already attached to a Server: create one per Server");
       if (server.system === null) throw new Error("the views extension needs the system storage of design 6.10");
       const validator = (server.extension("schema") as { readonly validator?: SchemaValidator } | undefined)?.validator;
       if (validator === undefined) throw new Error("the views extension needs the schema extension (its validator)");
       const config = configure(options, server, validator);
-      env = Object.freeze({ provider: server.provider, system: server.system, codec: server.codec, validator, config, ready: readiness(server.provider, config, server.codec) });
+      env = Object.freeze({ provider: server.provider, system: server.system, codec: server.codec, validator, config });
       virtual = viewsProvider(env);
     },
     reservedProvider: (collection) => (slugOf(collection) !== undefined ? virtual : undefined),
     ownedValues: async (input) => (slugOf(input.collection) !== undefined ? ownsViewValues : null), // D160
     beforeWrite: async (input, ctx) => {
-      const views = await attached();
+      const views = attached();
       if (slugOf(input.collection) !== undefined) return writeView(views, input, ctx); // D160
       return isSlug(input.collection) ? checkResourceId(views, input, ctx) : input.next; // VIEW_ID_CONFLICT, data side
     },
-    precondition: async (input) => refuseConfigWrite(await attached(), input), // VIEW_WRITE_UNSUPPORTED
+    precondition: (input) => refuseConfigWrite(attached(), input), // VIEW_WRITE_UNSUPPORTED
     afterRead: async (input, ctx) => {
       // D156: `compiledViews`, the ESType compilation of `params` and `schema` of every returned View.
       if (slugOf(input.collection) === undefined || input.params.compiledViews !== true) return input.resources;
-      await attached();
       const compiled: Record<string, unknown> = {};
       for (const view of input.resources) {
         if (typeof view._id !== "string") continue;

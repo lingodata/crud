@@ -53,8 +53,6 @@ export interface ViewsEnv {
   readonly validator: SchemaValidator;
   /** The configuration Views, normalized as a write would store them, by Collection Slug and name (read-only). */
   readonly config: ReadonlyMap<string, ReadonlyMap<string, Resource>>;
-  /** Resolves once the Collections of the configuration Views are known to exist; else throws an Error naming them (D156). */
-  ready(): Promise<void>;
 }
 
 /** The primitives the virtual provider reads and writes with: the providers themselves, or a transaction's. */
@@ -141,7 +139,7 @@ export async function viewNames(env: ViewsEnv, slug: string): Promise<Set<string
  * VIEW_ID_CONFLICT: the first of `names` that is the Resource ID of a Resource of the Collection `slug`, read with `io`
  * (the data provider, or its transaction); undefined when none is, or when the Collection does not exist.
  */
-export async function resourceNamed(io: Io, provider: Provider, slug: string, names: readonly unknown[], codec: Codec | undefined): Promise<string | undefined> {
+async function resourceNamed(io: Io, provider: Provider, slug: string, names: readonly unknown[], codec: Codec | undefined): Promise<string | undefined> {
   const info = await provider.collection(slug, {});
   if (info === null) return undefined;
   const ids = names.filter((name): name is string => {
@@ -300,7 +298,6 @@ export function viewsProvider(env: ViewsEnv): Provider {
     capabilities: () => capabilities,
     // VIEW_COLLECTION: `<slug>/@views` exists when the Collection `slug` does.
     collection: async (name) => {
-      await env.ready();
       const slug = slugOf(name);
       return slug !== undefined && (await provider.collection(slug, {})) !== null ? infoOf(name) : null;
     },

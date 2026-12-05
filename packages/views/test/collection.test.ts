@@ -132,6 +132,7 @@ describe("VIEW_ID_CONFLICT", () => {
     const s = withConfig();
     failed(await s.exec({ operation: "create", collection: "orders", resources: { _id: "open" } }), "CONFLICT", "VIEW_ID_CONFLICT");
     failed(await s.exec({ operation: "clone", collection: "orders", id: "o1", newId: "open" }), "CONFLICT", "VIEW_ID_CONFLICT");
+    failed(await s.exec({ operation: "replaceById", collection: "orders", id: "open", resource: { _id: "open" } }), "CONFLICT", "VIEW_ID_CONFLICT");
     ok(await s.exec({ operation: "create", collection: "orders", resources: { _id: "o9" } }));
     ok(await s.exec({ operation: "patchById", collection: "orders", id: "o1", patch: merge({ total: 11 }) }));
     assert.equal(s.data().find((r) => r._id === "open"), undefined);

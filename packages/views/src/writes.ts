@@ -200,7 +200,9 @@ const NAMES = "@crud-api/views names";
  * D160, data side of VIEW_ID_CONFLICT: a Resource created (create, clone, upsert, a write over a placeholder) with a
  * Slug `_id` that names a View of its Collection, stored or configuration, is CONFLICT. The names are read once per
  * operation. This runs before the write scope, so a View created meanwhile with a separate system storage can slip
- * through (design 6.10: the system storage is not the data provider's transaction).
+ * through (design 6.10: the system storage is not the data provider's transaction). Limitation (D160, VIEW_ID_CONFLICT):
+ * a configuration View named like a Resource that already exists when the Server starts is not detected, since
+ * configuration Views are checked without I/O (D156); this check still refuses every new Resource with that name.
  */
 export async function checkResourceId(env: ViewsEnv, input: BeforeWriteInput, ctx: HookCtx): Promise<Resource> {
   const { next, collection } = input;

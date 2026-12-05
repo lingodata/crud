@@ -187,21 +187,15 @@ describe("configuration (D156)", () => {
     assert.throws(() => server({ views: { orders: [{ _id: "a" }, { _id: "a" }] } }), /orders/);
   });
 
-  test("a configuration View of a missing Collection fails the Views operations, naming them", async () => {
-    const errors: unknown[] = [];
+  test("a configuration View of a missing Collection is unreachable; nothing else is affected", async () => {
     const provider = createMemoryProvider({ collections: { orders: {} } });
-    const crud = createCrudServer({ provider, extensions: [schema(), views({ views: { missing: [{ _id: "x" }] } }), metadata()], onError: (e) => errors.push(e) });
-    failed(await crud.execute({ operation: "list", collection: "orders/@views" }), "INTERNAL");
-    assert.match(String((errors[0] as Error).message), /missing.*x|x.*missing/);
-  });
-
-  test("a configuration View named like a Resource of its Collection fails the Views operations too (VIEW_ID_CONFLICT)", async () => {
-    const errors: unknown[] = [];
-    const provider = createMemoryProvider({ collections: { orders: {} } });
-    provider.testing.seed("orders", [{ _id: "o1" }]);
-    const crud = createCrudServer({ provider, extensions: [schema(), views({ views: { orders: [{ _id: "o1" }] } }), metadata()], onError: (e) => errors.push(e) });
-    failed(await crud.execute({ operation: "listByView", collection: "orders", view: "o1" }), "INTERNAL");
-    assert.match(String((errors[0] as Error).message), /o1.*VIEW_ID_CONFLICT/);
+    provider.testing.seed("orders", [{ _id: "o1", status: "paid" }]);
+    const crud = createCrudServer({ provider, extensions: [schema(), views({ views: { missing: [{ _id: "x" }], orders: [{ _id: "paid", query: { status: "paid" } }] } }), metadata()] });
+    assert.equal(failed(await crud.execute({ operation: "list", collection: "missing/@views" }), "NOT_FOUND").target, "collection");
+    assert.equal(failed(await crud.execute({ operation: "listByView", collection: "missing", view: "x" }), "NOT_FOUND").target, "collection");
+    ok(await crud.execute({ operation: "create", collection: "orders", resources: { _id: "o2", status: "paid" } }));
+    assert.deepEqual(ids(await crud.execute({ operation: "listByView", collection: "orders", view: "paid" })), ["o1", "o2"]);
+    assert.deepEqual(many(await crud.execute({ operation: "list", collection: "orders/@views" })).resources.map((r) => r._id), ["paid"]);
   });
 
   test("views() needs schema (requires) and one instance per Server", () => {
