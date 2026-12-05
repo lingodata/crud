@@ -136,6 +136,19 @@
         "@ecson/core": "^0.2.0",
       },
     },
+    "packages/views": {
+      "name": "@crud-api/views",
+      "version": "0.1.0",
+      "dependencies": {
+        "@crud-api/core": "workspace:^",
+        "@crud-api/schema": "workspace:^",
+        "@estype/core": "^0.2.0",
+        "@unquery/core": "^0.2.0",
+      },
+      "peerDependencies": {
+        "@ecson/core": "^0.2.0",
+      },
+    },
   },
   "packages": {
     "@crud-api/conformance": ["@crud-api/conformance@workspace:packages/conformance"],
@@ -153,6 +166,8 @@
     "@crud-api/relationships": ["@crud-api/relationships@workspace:packages/relationships"],
 
     "@crud-api/schema": ["@crud-api/schema@workspace:packages/schema"],
+
+    "@crud-api/views": ["@crud-api/views@workspace:packages/views"],
 
     "@ecson/core": ["@ecson/core@0.2.0", "", {}, "sha512-a1npPdPZSM9XH47YnhaWOzts8P0VVDWnMikPpxe0/5w+TtkQaqkPVXPiK/riADVvQ6Dldjf0lK6olv3rp7aDXA=="],
 

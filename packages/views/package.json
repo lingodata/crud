@@ -1,0 +1,55 @@
+{
+  "name": "@crud-api/views",
+  "version": "0.1.0",
+  "description": "Views extension of the CRUD API reference implementation: named, parameterized queries per Collection, with Mustache templates whose values are encoded for the query format, served as the virtual Collection <slug>/@views",
+  "keywords": [
+    "crud",
+    "api",
+    "views",
+    "mustache",
+    "query",
+    "lingodata"
+  ],
+  "homepage": "https://lingodata.3gr.am/crud/",
+  "bugs": {
+    "url": "https://github.com/lingodata/crud/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lingodata/crud.git",
+    "directory": "packages/views"
+  },
+  "license": "Apache-2.0",
+  "author": "Gustavo Gondim",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "@crud-api/source": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@crud-api/core": "workspace:^",
+    "@crud-api/schema": "workspace:^",
+    "@estype/core": "^0.2.0",
+    "@unquery/core": "^0.2.0"
+  },
+  "peerDependencies": {
+    "@ecson/core": "^0.2.0"
+  }
+}
