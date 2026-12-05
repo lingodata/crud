@@ -3,7 +3,7 @@
 import { ConformanceMismatch } from "@crud-api/conformance";
 import type { VectorCase, VectorFile } from "@crud-api/conformance";
 import { assert, harness } from "../../test-support/harness.ts";
-import { compareBody, httpOps, requestOf } from "./ops/http.ts";
+import { compareBody, compareHeaders, httpOps, requestOf } from "./ops/http.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -54,6 +54,16 @@ describe("http op", () => {
     const request = requestOf({ method: "POST", target: "/orders", body: { _id: "b" } });
     assert.equal(request.headers.get("content-type"), null);
     assert.equal(requestOf({ method: "POST", target: "/orders", headers: { "content-type": "application/json" }, bodyText: "{}" }).headers.get("content-type"), "application/json");
+  });
+  test("Link targets are resolved against the request URL before comparing (RFC 8288: relative and absolute forms are equal)", () => {
+    const base = "http://crud.test/orders/by-year?year=2026";
+    const relative = new Response(null, { headers: { link: '</orders/@views/by-year>; rel="describedby", <?year=2026&@page=2>; rel="next"' } });
+    const absolute = new Response(null, { headers: { link: '<http://crud.test/orders/@views/by-year>; rel="describedby"' } });
+    compareHeaders(relative, { link: { describedby: "http://crud.test/orders/@views/by-year", next: "http://crud.test/orders/by-year?year=2026&@page=2" } }, base);
+    compareHeaders(absolute, { link: { describedby: "/orders/@views/by-year" } }, base);
+    compareHeaders(absolute, { link: '</orders/@views/by-year>; rel="describedby"' }, base);
+    assert.throws(() => compareHeaders(relative, { link: { describedby: "http://other.test/orders/@views/by-year" } }, base), (error: unknown) => error instanceof ConformanceMismatch && /header link/.test(error.message));
+    assert.throws(() => compareHeaders(absolute, { link: { describedby: "/orders/@views/other" } }, base), ConformanceMismatch);
   });
   test("state", () => mismatch(run({ method: "DELETE", target: "/orders/a" }, { status: 204, noBody: true, state: { orders: fixtures.orders } }), /expect.state/));
   test("an invalid case is an Error, not a pass", async () => {

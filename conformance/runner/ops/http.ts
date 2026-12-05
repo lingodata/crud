@@ -62,8 +62,8 @@ function acceptQueryOf(text: string): string[] {
 
 /**
  * How a header field is compared: the Structured Fields `CRUD-Specs` (SF Dictionary, as an object), `Accept-Query`
- * (SF List, as a list of media types) and `Link` (RFC 8288, as an object from relation type to URL) after parsing;
- * every other field as its text. An expected value written as text is parsed the same way, so both forms work.
+ * (SF List, as a list of media types) and `Link` (RFC 8288, as an object from relation type to URL, targets resolved
+ * against the request URL) after parsing; every other field as its text. An expected value written as text is parsed the same way, so both forms work.
  */
 const PARSED: Readonly<Record<string, (text: string) => unknown>> = {
   "crud-specs": decodeSpecs,
@@ -71,7 +71,30 @@ const PARSED: Readonly<Record<string, (text: string) => unknown>> = {
   link: parseLinks,
 };
 
-function compareHeaders(response: Response, expected: unknown): void {
+/**
+ * The links of a `Link` field with each target resolved against `base`, the request URL (RFC 8288 section 3.2: a
+ * relative reference and its absolute form name the same target, so HTTP_VIEW_DESCRIBEDBY's relative example and an
+ * absolute URL both match). A target that does not resolve stays as written.
+ */
+function resolvedLinks(links: unknown, base: string): unknown {
+  if (!isRecord(links)) return links;
+  const out: Record<string, unknown> = {};
+  for (const [relation, target] of Object.entries(links)) {
+    let value = target;
+    if (typeof target === "string") {
+      try {
+        value = new URL(target, base).href;
+      } catch {
+        value = target;
+      }
+    }
+    out[relation] = value;
+  }
+  return out;
+}
+
+/** `expect.headers` against `response`; `base` is the request URL, which `Link` targets are resolved against. */
+export function compareHeaders(response: Response, expected: unknown, base: string): void {
   if (expected === undefined) return;
   if (!isRecord(expected)) throw new Error("http: expect.headers must be an object");
   for (const [rawName, want] of Object.entries(expected)) {
@@ -94,6 +117,10 @@ function compareHeaders(response: Response, expected: unknown): void {
         throw new ConformanceMismatch(`header ${rawName}: cannot parse ${JSON.stringify(got)}: ${String(error)}`);
       }
       if (typeof want === "string") wanted = parse(want);
+      if (name === "link") {
+        actual = resolvedLinks(actual, base);
+        wanted = resolvedLinks(wanted, base);
+      }
     }
     check(matchesJson(actual, wanted), `header ${rawName}: expected ${JSON.stringify(wanted)}, got ${JSON.stringify(actual)}`);
   }
@@ -189,7 +216,7 @@ async function runHttpCase(testCase: VectorCase, file: VectorFile): Promise<void
   const text = await response.text();
   const cause = prepared.internalErrors.length > 0 ? `; INTERNAL originals: ${prepared.internalErrors.map((e) => (e instanceof Error ? e.message : String(e))).join(" | ")}` : "";
   check(response.status === want.status, `status: expected ${want.status}, got ${response.status}: ${text}${cause}`);
-  compareHeaders(response, want.headers);
+  compareHeaders(response, want.headers, request.url);
   compareWarnings(response, want.warnings);
   compareBody(response, text, want);
   prepared.compareState(want.state, want.ordered === true, "expect.state");
