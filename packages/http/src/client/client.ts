@@ -1,6 +1,7 @@
 // HTTP client of the CRUD API (design 9): one method per Base operation, on top of `fetch`, speaking the HTTP Protocol
 // specification (`specs/http`). It reads and writes the header fields of HTTP section 4 with the codecs of
-// `../headers.ts` (shared with the Server adapter, D93) and never imports the Server modules (D110).
+// `../headers.ts` (shared with the Server adapter, D93) and never imports the Server modules (D110). The async helpers
+// (`async`, `callback`, `operation`, `wait`, `watch`) speak HTTP section 6 (D172) as D174 decides.
 
 import { CrudError, createUuidV7, isPlainObject, isSlug, isUuidHex, isWarningMemberName } from "@crud-api/core";
 import type { ProblemDetails, Resource, ResourceId, Warning } from "@crud-api/core";
@@ -11,6 +12,11 @@ import type { Codec } from "@ecson/core";
 const ECSON_TYPE = "application/vnd.ecson+json";
 const JSON_TYPE = "application/json";
 const PROBLEM_TYPE = "application/problem+json";
+const EVENT_STREAM_TYPE = "text/event-stream";
+/** `Retry-After` of a `425` the Server sent no readable one for (D174: one second). */
+const DEFAULT_RETRY_MS = 1000;
+/** The longest delay `setTimeout` takes (2^31 - 1 ms); a longer one fires at once. */
+const MAX_DELAY = 2_147_483_647;
 
 /** `handling=strict`, optionally with the Warning codes that stay Warnings (HTTP_PREFER_ALLOW); `false` is `handling=lenient`. */
 export type StrictOption = boolean | { allow: string[] };
@@ -44,10 +50,22 @@ export interface HttpClientOptions {
   correlationId?: () => string;
 }
 
+/**
+ * An operation the Server accepted to run asynchronously (HTTP_ASYNC_202, D172): its Operation ID and the absolute URL
+ * of its state (`Location`, `/@operations/<id>`), which `operation()`, `wait()` and `watch()` take.
+ */
+export interface OperationRef {
+  id: string;
+  location: string;
+}
+
 export interface ClientResult<T> {
   /** True for a 2xx status. */
   ok: boolean;
+  /** `202` when the Server accepted the call to run asynchronously (`resources` is null, `operation` says which). */
   status: number;
+  /** The accepted operation, on a `202` (D174). */
+  operation?: OperationRef;
   /** The Resources the Server sent; null when it sent none (an error, `204`, `return=minimal`). */
   resources: T;
   /** The Problem Details of a failure; a `STRICT_WARNINGS` one carries its Warnings in `warnings` (HTTP_STRICT_WARNINGS). */
@@ -73,7 +91,7 @@ export interface ClientResult<T> {
 }
 
 /** Options of any call; the ones the operation has no use for are sent anyway, and the Server answers a Warning. */
-export interface CallOptions {
+export interface CallOptions extends AsyncCallOptions {
   /** `Prefer: return` (HTTP_PREFER). */
   return?: "minimal" | "representation";
   /** Replaces the client's `strict`. */
@@ -102,6 +120,71 @@ export interface CallOptions {
   /** Replaces the client's `patchRepresentation` for the patch of this call (`clone`, `patchById`, `patchByQuery`). */
   patchRepresentation?: PatchRepresentation;
 }
+
+/**
+ * Options of every operation method for the Asynchronous operations extension (D174). A Server without the extension
+ * ignores them and answers synchronously; so does one that runs the operation synchronously only.
+ */
+export interface AsyncCallOptions {
+  /**
+   * `"prefer"` sends `Prefer: respond-async` (HTTP_ASYNC_PREFER, ASYNC_CLIENT_PREFER): the Server may answer `202`.
+   * `"require"` sends `Expect: 202-accepted` (HTTP_ASYNC_EXPECT, ASYNC_CLIENT_REQUIRE): a Server that cannot run the
+   * operation asynchronously answers `417`. Node's built-in `fetch` (undici) refuses to send `Expect` ("expect header not
+   * supported"); on Node give `fetch` a transport that sends it, or use `"prefer"`. A `202` is a `ClientResult` with `status: 202`, `resources: null` and `operation`.
+   */
+  async?: "prefer" | "require";
+  /**
+   * Where the Server delivers the completed operation as a Standard Webhooks callback (`Callback`, and `Callback-Error`
+   * for a failure; HTTP_ASYNC_CALLBACK_HEADERS). The Server refuses a URL it does not call back (`INVALID_INPUT`) and
+   * ignores it on a synchronous run (S92). Receivers verify the delivery with `verifyWebhook`.
+   */
+  callback?: { url: string; errorUrl?: string };
+}
+
+/** What `operation()` says of an operation that is not completed yet: the `425` (HTTP_ASYNC_POLL_425, ASYNC_POLL_PENDING). */
+export interface OperationPending {
+  pending: true;
+  /** The progress the Server reports (ASYNC_PROGRESS); `total` only when it knows it. */
+  progress?: { done: number; total?: number };
+  /** When the Server forgets the operation (ISO 8601). */
+  expiresAt?: string;
+  /** `Retry-After` in seconds, when the Server sent a readable one. */
+  retryAfter?: number;
+}
+
+/** What a poll answers: pending, or the `ClientResult` of the replayed response of the operation (HTTP_ASYNC_POLL_DONE). */
+export type OperationResult<T> = OperationPending | ClientResult<T>;
+
+/**
+ * What the original operation returned, for the completed replay: the client knows it from the call but not from the
+ * poll alone. `"resource"`: the body is one Resource; `"list"`: a list (a lone Resource is wrapped in an array);
+ * `"none"`: no Resources (`resources` is null). Without it the body is decoded as it comes: null for no content, an
+ * array as a list, an object as one Resource.
+ */
+export type OperationAs = "resource" | "list" | "none";
+
+export interface OperationOptions {
+  as?: OperationAs;
+  /** Aborts the request. */
+  signal?: AbortSignal;
+  /** Correlation ID of the poll instead of a new one (HTTP_CORRELATION_ID). */
+  correlationId?: string;
+}
+
+export interface WaitOptions extends OperationOptions {
+  /**
+   * Waits `ms` milliseconds between two polls; default a `setTimeout` promise that rejects with the reason of `signal`
+   * when it aborts (and clears its timer). Tests inject a recording one.
+   */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** The most polls sent; a still pending operation then throws. Default: no limit (wait until the signal aborts). */
+  maxPolls?: number;
+}
+
+/** An event of `watch()` (HTTP_ASYNC_SSE): the progress, or the completed response, which ends the stream. */
+export type OperationEvent =
+  | { type: "progress"; progress: { done: number; total?: number } }
+  | { type: "done"; status: number; headers: Record<string, string>; body: unknown };
 
 /** A Search Query: conditions (`{ field: valueText }`, UnQuery section 4) and/or `@q` text, combined with `and`. */
 export interface SearchQuery {
@@ -161,6 +244,25 @@ export interface HttpClient {
   replaceByQuery<T = Resource>(collection: string, query: SearchQuery, resource: Resource, options?: ConditionalOptions): Promise<ClientResult<T[] | null>>;
   deleteById<T = Resource>(collection: string, id: ResourceId, options?: ConditionalOptions): Promise<ClientResult<T[] | null>>;
   deleteByQuery<T = Resource>(collection: string, query: SearchQuery, options?: ConditionalOptions): Promise<ClientResult<T[] | null>>;
+  /**
+   * One poll of an operation accepted with `async` (D174): `{ pending: true, progress?, expiresAt? }` while it runs
+   * (`425`), else the `ClientResult` of the replayed response, decoded as the original operation's would be (`as`).
+   * `idOrLocation` is an Operation ID (the URL is `baseUrl` plus `/@operations/<id>`) or an absolute URL.
+   */
+  operation<T = Resource>(idOrLocation: string, options?: OperationOptions): Promise<OperationResult<T | T[] | null>>;
+  /**
+   * Polls `operation()` until it is not pending, sleeping the `Retry-After` of each `425` (1 second without a readable
+   * one), and returns the `ClientResult` (a failure of the operation is `ok: false`, not a throw). It rejects with the
+   * reason of an aborted `signal`, and when `maxPolls` polls found it still pending.
+   */
+  wait<T = Resource>(idOrLocation: string, options?: WaitOptions): Promise<ClientResult<T | T[] | null>>;
+  /**
+   * The progress stream of an operation (`Accept: text/event-stream`): `progress` events while it runs, then one `done`
+   * with the status, header fields (lowercase names) and body of the completed response; the iteration ends after it.
+   * The `done` body is the parsed JSON, decoded from ECSON when the response is. Breaking out of the loop or aborting
+   * `signal` closes the connection. A response that is not a stream, or an error status, throws a `CrudError`.
+   */
+  watch(idOrLocation: string, options?: { signal?: AbortSignal }): AsyncIterable<OperationEvent>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -419,7 +521,19 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     if (opts.return !== undefined) prefer.push(`return=${opts.return}`);
     const handling = handlingPreference(opts.strict ?? options.strict);
     if (handling !== undefined) prefer.push(handling);
+    // D174: `prefer` is `Prefer: respond-async` (HTTP_ASYNC_PREFER), `require` is `Expect: 202-accepted` (HTTP_ASYNC_EXPECT).
+    if (opts.async !== undefined && opts.async !== "prefer" && opts.async !== "require") throw new TypeError(`async must be "prefer" or "require", got ${JSON.stringify(opts.async)}`);
+    if (opts.async === "prefer") prefer.push("respond-async");
     if (prefer.length > 0) headers.set("Prefer", prefer.join(", ")); // HTTP_PREFER
+    if (opts.async === "require") headers.set("Expect", "202-accepted");
+    if (opts.callback !== undefined) {
+      // HTTP_ASYNC_CALLBACK_HEADERS: the Server checks the URLs (host, scheme); only text that can be a field value is checked here.
+      const { url: callback, errorUrl } = opts.callback;
+      if (typeof callback !== "string" || callback === "") throw new TypeError("callback.url must be a non-empty URL text");
+      if (errorUrl !== undefined && (typeof errorUrl !== "string" || errorUrl === "")) throw new TypeError("callback.errorUrl must be a non-empty URL text");
+      headers.set("Callback", callback);
+      if (errorUrl !== undefined) headers.set("Callback-Error", errorUrl);
+    }
     if (opts.expectMatch !== undefined) headers.set("Expect-Match", expectMatchText(opts.expectMatch)); // HTTP_EXPECT_MATCH
     if (opts.ifMatch !== undefined) headers.set("If-Match", ifMatchField(opts.ifMatch, opts.denyUpsert)); // HTTP_META_IF_MATCH
     else if (opts.denyUpsert === true) headers.set("If-Match", "*"); // HTTP_DENY_UPSERT
@@ -428,7 +542,21 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     const request = new Request(url, { method: call.method, headers, ...(call.body === undefined ? {} : { body: call.body.text }) });
     const response = await send(request);
     const text = await response.text();
+    // The Link `next` of a cursor page carries the cursor of the next page (HTTP_PAGINATION_LINKS), on a list only.
+    return read<T>(response, text, url, { ...(call.method === "GET" && call.id === undefined ? { cursor: opts.cursor !== undefined } : {}), ...(call.upsert === true ? { upsert: true } : {}) });
+  }
 
+  interface ReadHints {
+    /** A list: read the next cursor from `Link`; the value is whether the request had a cursor (PAGINATION_CURSOR). */
+    cursor?: boolean;
+    /** `replaceById`: the status `201` is an upsert (HTTP_UPSERTED). */
+    upsert?: boolean;
+    /** The shape of the Resources of a replayed operation (`operation()`). */
+    as?: OperationAs;
+  }
+
+  /** The `ClientResult` of a response (the body read as `text`), of a call or of the replay of an operation (D174). */
+  function read<T>(response: Response, text: string, url: string, hints: ReadHints): ClientResult<T> {
     const links = parseLinks(response.headers.get("link"));
     const meta: ClientResult<T>["meta"] = { specs: specsOf(response), warnings: warningsOf(response), links };
     const correlationId = correlationIdOf(response.headers);
@@ -437,16 +565,144 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     if (matched !== undefined) meta.matchedCount = matched;
     const modified = countOf(response.headers.get("modified-count"));
     if (modified !== undefined) meta.modifiedCount = modified;
-    const location = response.headers.get("location") ?? response.headers.get("content-location");
+    // The `Location` of a 202 is the operation's, which `operation` carries; it is not a written Resource's (HTTP_LOCATION).
+    const location = response.status === 202 ? null : (response.headers.get("location") ?? response.headers.get("content-location"));
     if (location !== null) meta.location = location;
-    // The Link `next` of a cursor page carries the cursor of the next page (HTTP_PAGINATION_LINKS).
     // Only on a successful list: a null nextCursor reads as the last page.
-    const nextCursor = response.ok && call.method === "GET" && call.id === undefined ? nextCursorOf(links, new URL(url), opts.cursor !== undefined) : undefined;
+    const nextCursor = response.ok && hints.cursor !== undefined ? nextCursorOf(links, new URL(url), hints.cursor) : undefined;
     if (nextCursor !== undefined) meta.nextCursor = nextCursor;
-    if (call.upsert === true && response.ok) meta.upserted = response.status === 201; // HTTP_UPSERTED
+    if (hints.upsert === true && response.ok) meta.upserted = response.status === 201; // HTTP_UPSERTED
 
     if (!response.ok) return { ok: false, status: response.status, resources: null as T, error: problemOf(response, text), meta };
-    return { ok: true, status: response.status, resources: decode(response, text) as T, meta };
+    if (response.status === 202) {
+      // HTTP_ASYNC_202: the pending body says nothing a poll does not; the Operation ID and the URL of the state are what matters.
+      const operation = operationOf(response, url);
+      return { ok: true, status: 202, resources: null as T, ...(operation === undefined ? {} : { operation }), meta };
+    }
+    return { ok: true, status: response.status, resources: shaped(decode(response, text), hints.as) as T, meta };
+  }
+
+  /** The URL of an operation: an absolute `http(s)` URL as it is, else an Operation ID under `/@operations` (HTTP_ASYNC_OPERATIONS_PATH). */
+  function operationUrl(idOrLocation: string): string {
+    if (typeof idOrLocation !== "string" || idOrLocation === "") throw new TypeError("an operation is an Operation ID or an absolute URL");
+    return /^https?:\/\//i.test(idOrLocation) ? idOrLocation : `${base}/@operations/${encodeURIComponent(idOrLocation)}`;
+  }
+
+  /** D174 `operation()`: one `GET` of the operation URL. */
+  async function poll<T>(idOrLocation: string, opts: OperationOptions = {}): Promise<OperationResult<T>> {
+    if (opts.as !== undefined && opts.as !== "resource" && opts.as !== "list" && opts.as !== "none") throw new TypeError(`as must be "resource", "list" or "none", got ${JSON.stringify(opts.as)}`);
+    const url = operationUrl(idOrLocation);
+    const headers = new Headers({ Accept: accept, "Correlation-ID": opts.correlationId ?? newCorrelationId() }); // HTTP_CORRELATION_ID
+    const response = await send(new Request(url, { method: "GET", headers, ...(opts.signal === undefined ? {} : { signal: opts.signal }) }));
+    const text = await response.text();
+    if (response.status === 425) return pendingOf(response, text); // HTTP_ASYNC_POLL_425
+    return read<T>(response, text, url, { cursor: false, ...(opts.as === undefined ? {} : { as: opts.as }) }); // HTTP_ASYNC_POLL_DONE
+  }
+
+  /** D174 `wait()`. */
+  async function wait<T>(idOrLocation: string, opts: WaitOptions = {}): Promise<ClientResult<T>> {
+    const { maxPolls, signal } = opts;
+    if (maxPolls !== undefined && (!Number.isSafeInteger(maxPolls) || maxPolls < 1)) throw new TypeError("maxPolls must be a positive integer");
+    const sleep = opts.sleep ?? defaultSleep;
+    for (let polls = 1; ; polls += 1) {
+      signal?.throwIfAborted();
+      const polled = await poll<T>(idOrLocation, opts);
+      if (!("pending" in polled)) return polled;
+      if (maxPolls !== undefined && polls >= maxPolls) throw new Error(`the operation is still pending after ${polls} polls`);
+      await sleep(polled.retryAfter === undefined ? DEFAULT_RETRY_MS : Math.min(MAX_DELAY, polled.retryAfter * 1000), signal);
+    }
+  }
+
+  /** D174 `watch()`: the events of the SSE stream of an operation (HTTP_ASYNC_SSE), read per the WHATWG format. */
+  async function* watch(idOrLocation: string, opts: { signal?: AbortSignal } = {}): AsyncGenerator<OperationEvent, void, undefined> {
+    const url = operationUrl(idOrLocation);
+    // The stream is asked for first; the Representation of the `done` body is the client's, as for any call (HTTP_ACCEPT).
+    const headers = new Headers({ Accept: `${EVENT_STREAM_TYPE}, ${accept};q=0.9`, "Correlation-ID": newCorrelationId() });
+    const response = await send(new Request(url, { method: "GET", headers, ...(opts.signal === undefined ? {} : { signal: opts.signal }) }));
+    if (!response.ok) {
+      const problem = problemOf(response, await response.text());
+      throw new CrudError(problem.code, problem.detail === "" ? problem.title : problem.detail, { ...(problem.target === undefined ? {} : { target: problem.target }) });
+    }
+    if (mediaTypeOf(response) !== EVENT_STREAM_TYPE || response.body === null) {
+      await response.body?.cancel();
+      throw new CrudError("INTERNAL", `the Server did not answer with a ${EVENT_STREAM_TYPE} stream`, { rule: "HTTP_ASYNC_SSE" });
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder(); // UTF-8; a leading byte order mark is dropped (WHATWG)
+    let text = "";
+    let eventType = "";
+    let data: string[] = [];
+    // One line of the stream: a blank line dispatches the event built from the `event:` and `data:` fields before it.
+    const line = (row: string): OperationEvent | undefined => {
+      if (row === "") {
+        const type = eventType;
+        const lines = data;
+        eventType = "";
+        data = [];
+        return lines.length === 0 ? undefined : dispatch(type, lines.join("\n"));
+      }
+      if (row.startsWith(":")) return undefined; // a comment
+      const colon = row.indexOf(":");
+      const field = colon < 0 ? row : row.slice(0, colon);
+      const value = colon < 0 ? "" : row.slice(colon + 1).replace(/^ /, "");
+      if (field === "event") eventType = value;
+      else if (field === "data") data.push(value);
+      return undefined; // `id` and `retry` are of no use to a stream that is not resumed
+    };
+    const dispatch = (type: string, payload: string): OperationEvent | undefined => {
+      if (type === "progress") return progressEvent(payload);
+      if (type === "done") return doneEvent(payload);
+      return undefined; // an event this client does not know (WHATWG: ignored)
+    };
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        text += chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true });
+        let start = 0;
+        for (;;) {
+          const end = text.slice(start).search(/[\r\n]/);
+          if (end < 0) break;
+          const at = start + end;
+          // A CR at the end of the text may be the first half of a CRLF the next chunk completes.
+          if (text[at] === "\r" && at === text.length - 1 && chunk.done !== true) break;
+          const row = text.slice(start, at);
+          start = text[at] === "\r" && text[at + 1] === "\n" ? at + 2 : at + 1;
+          const event = line(row);
+          if (event !== undefined) {
+            yield event;
+            if (event.type === "done") return; // the end of the stream
+          }
+        }
+        text = text.slice(start);
+        if (chunk.done === true) {
+          // A transport that ends the stream cleanly on abort (an in-process handler) still ends the iteration with the reason.
+          opts.signal?.throwIfAborted();
+          return; // an event the stream cut before its blank line is dropped (WHATWG)
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
+  }
+
+  /** The `progress` event: `{ done, total? }` (ASYNC_PROGRESS). */
+  function progressEvent(payload: string): OperationEvent {
+    const value = eventData(payload, "progress");
+    const { done, total } = value;
+    if (typeof done !== "number" || (total !== undefined && typeof total !== "number")) throw eventError("progress", "needs a number `done` and, if any, a number `total`");
+    return { type: "progress", progress: total === undefined ? { done } : { done, total } };
+  }
+
+  /** The `done` event: `{ operationId, status, headers, body }` (D172 item 6); an ECSON body is decoded. */
+  function doneEvent(payload: string): OperationEvent {
+    const value = eventData(payload, "done");
+    const { status, headers, body } = value;
+    if (typeof status !== "number" || !isPlainObject(headers) || !Object.values(headers).every((v) => typeof v === "string") || !Object.hasOwn(value, "body")) {
+      throw eventError("done", "needs a number `status`, `headers` of text values and a `body`");
+    }
+    const fields = headers as Record<string, string>;
+    const type = (fields["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+    return { type: "done", status, headers: fields, body: type === ECSON_TYPE && body !== null ? codec.decode(body as Parameters<Codec["decode"]>[0]) : body };
   }
 
   const by = (call: Omit<Call, "options">, opts: Call["options"] = {}): Call => ({ ...call, options: opts });
@@ -468,6 +724,9 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     replaceByQuery: (collection, query, resource, opts) => run(by({ method: "PUT", collection, body: resourceBody(resource) }, searching(query, opts))),
     deleteById: (collection, id, opts) => run(by({ method: "DELETE", collection, id }, opts)),
     deleteByQuery: (collection, query, opts) => run(by({ method: "DELETE", collection }, searching(query, opts))),
+    operation: (idOrLocation, opts) => poll(idOrLocation, opts),
+    wait: (idOrLocation, opts) => wait(idOrLocation, opts),
+    watch,
   };
 }
 
@@ -491,4 +750,79 @@ function warningsOf(response: Response): Warning[] {
   } catch {
     return [];
   }
+}
+
+/** The Resources of a replayed response in the shape the original operation returned them (`OperationAs`). */
+function shaped(value: unknown, as: OperationAs | undefined): unknown {
+  if (as === "none") return null;
+  if (as === "list" && value !== null && !Array.isArray(value)) return [value];
+  return value;
+}
+
+/** The operation a `202` accepted: `Operation-ID` and the absolute `Location` of its state (HTTP_ASYNC_202); the ID may come from the URL. */
+function operationOf(response: Response, url: string): OperationRef | undefined {
+  const header = response.headers.get("location");
+  let location: string | undefined;
+  try {
+    location = header === null ? undefined : new URL(header, url).href;
+  } catch {
+    location = undefined;
+  }
+  const id = response.headers.get("operation-id") ?? (location === undefined ? undefined : /\/@operations\/([^/?#]+)$/.exec(new URL(location).pathname)?.[1]);
+  if (id === undefined || location === undefined) return undefined;
+  return { id, location };
+}
+
+/** The `425` of a pending operation: the body `{ status, progress?, expiresAt }` (read leniently) and `Retry-After` in seconds. */
+function pendingOf(response: Response, text: string): OperationPending {
+  const pending: OperationPending = { pending: true };
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = undefined;
+  }
+  if (isPlainObject(body)) {
+    const progress = body.progress;
+    if (isPlainObject(progress) && typeof progress.done === "number") {
+      pending.progress = typeof progress.total === "number" ? { done: progress.done, total: progress.total } : { done: progress.done };
+    }
+    if (typeof body.expiresAt === "string") pending.expiresAt = body.expiresAt;
+  }
+  const retryAfter = response.headers.get("retry-after");
+  const seconds = retryAfter === null ? undefined : countOf(retryAfter.trim());
+  if (seconds !== undefined) pending.retryAfter = seconds;
+  return pending;
+}
+
+/** The default `sleep` of `wait()`: a timer that a signal clears, rejecting with its reason. */
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted === true) return reject(signal.reason);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, Math.min(MAX_DELAY, ms));
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function eventError(event: string, what: string): CrudError {
+  return new CrudError("INTERNAL", `the ${event} event ${what}`, { rule: "HTTP_ASYNC_SSE" });
+}
+
+/** The data of an event as a JSON object (an event that is not one is a broken stream). */
+function eventData(payload: string, event: string): Record<string, unknown> {
+  let value: unknown;
+  try {
+    value = JSON.parse(payload);
+  } catch (error) {
+    throw new CrudError("INTERNAL", `the ${event} event data is not JSON`, { rule: "HTTP_ASYNC_SSE", ...(error instanceof Error ? { cause: error } : {}) });
+  }
+  if (!isPlainObject(value)) throw eventError(event, "data is not a JSON object");
+  return value;
 }
