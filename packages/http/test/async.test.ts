@@ -204,3 +204,207 @@ describe("negotiation and the 202 (HTTP_ASYNC_PREFER, HTTP_ASYNC_EXPECT, HTTP_AS
   });
 });
 
+
+/** The synchronous response of a request, and the replay of the same request run asynchronously, settled. */
+async function twin(method: string, target: string, init: Init = {}, options: SetupOptions = {}): Promise<{ sync: Response; replay: Response; head: Response; s: Setup; id: string }> {
+  const headers = { ...init.headers, "correlation-id": CORRELATION };
+  const sync = await setup(options).send(method, target, { ...init, headers });
+  const s = setup(options);
+  const accepted = await s.send(method, target, { ...init, headers: { ...headers, expect: "202-accepted" } });
+  const id = operationId(accepted);
+  await s.runner.settle();
+  // The operation URL as the 202 gave it, under the base path if any.
+  const path = new URL(accepted.headers.get("location") as string).pathname;
+  const replay = await s.send("GET", path);
+  const head = await s.send("HEAD", path);
+  return { sync, replay, head, s, id };
+}
+
+/** HTTP_ASYNC_POLL_DONE: the replay has the status, every header field and the body of the synchronous response, plus `Expires`. */
+async function assertReplays(sync: Response, replay: Response, head: Response): Promise<void> {
+  assert.equal(replay.status, sync.status);
+  assert.deepEqual(fields(replay), fields(sync));
+  assert.equal(sync.headers.get("expires"), null);
+  assert.equal(replay.headers.get("expires"), formatHttpDate(NOW + DAY)); // completedAt + retention (HTTP_ASYNC_EXPIRES)
+  assert.equal(await replay.text(), await sync.text());
+  // HTTP_HEAD: the same status and header fields, without content.
+  assert.equal(head.status, replay.status);
+  assert.deepEqual(fields(head), fields(replay));
+  assert.equal(head.headers.get("expires"), replay.headers.get("expires"));
+  assert.equal(head.body, null);
+}
+
+describe("the operation URL (HTTP_ASYNC_POLL_425, HTTP_ASYNC_POLL_DONE, HTTP_ASYNC_EXPIRES, D172)", () => {
+  test("pending: 425 with Retry-After, Expires, Cache-Control: no-cache and the pending body", async () => {
+    const s = setup();
+    const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
+    const response = await s.send("GET", `/@operations/${id}`);
+    assert.equal(response.status, 425);
+    assert.equal(response.headers.get("retry-after"), "1");
+    assert.equal(response.headers.get("expires"), formatHttpDate(NOW + DAY));
+    assert.equal(response.headers.get("cache-control"), "no-cache");
+    assert.equal(response.headers.get("content-type"), "application/json");
+    assert.equal(response.headers.get("correlation-id"), CORRELATION, "the original request's when the poll sends none");
+    assert.deepEqual(decodeSpecs(response.headers.get("crud-specs") as string), { base: "0.2.0", async: "0.1.0" });
+    assert.deepEqual(await json(response), { status: "pending", expiresAt: "2026-12-06T12:00:00.000Z" });
+    const head = await s.send("HEAD", `/@operations/${id}`);
+    assert.equal(head.status, 425);
+    assert.deepEqual(fields(head), fields(response));
+    assert.equal(head.body, null);
+  });
+
+  test("pending: the poll's own Correlation-ID is echoed (META_CORRELATION_ID)", async () => {
+    const s = setup();
+    const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: { prefer: "respond-async" } }));
+    const other = "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a91";
+    const response = await s.send("GET", `/@operations/${id}`, { headers: { "correlation-id": other } });
+    assert.equal(response.headers.get("correlation-id"), other);
+  });
+
+  test("Retry-After is the polling interval rounded up to whole seconds, at least 1", async () => {
+    for (const [pollInterval, expected] of [
+      [1, "1"],
+      [1000, "1"],
+      [1001, "2"],
+      [2500, "3"],
+    ] as const) {
+      const s = setup({ async: { pollInterval } });
+      const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
+      assert.equal((await s.send("GET", `/@operations/${id}`)).headers.get("retry-after"), expected, String(pollInterval));
+    }
+  });
+
+  test("pending with progress: the body has it (ASYNC_PROGRESS)", async () => {
+    const s = setup();
+    const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
+    const [doc] = s.provider.testing.snapshot(OPERATIONS_COLLECTION) ?? [];
+    s.provider.testing.seed(OPERATIONS_COLLECTION, [{ ...doc, progress: { done: 2, total: 3 } }]);
+    assert.deepEqual(await json(await s.send("GET", `/@operations/${id}`)), { status: "pending", progress: { done: 2, total: 3 }, expiresAt: "2026-12-06T12:00:00.000Z" });
+    s.provider.testing.seed(OPERATIONS_COLLECTION, [{ ...doc, progress: { done: 1 } }]);
+    assert.deepEqual(await json(await s.send("GET", `/@operations/${id}`)), { status: "pending", progress: { done: 1 }, expiresAt: "2026-12-06T12:00:00.000Z" });
+  });
+
+  test("completed deleteByQuery: exactly the synchronous 204 with Modified-Count, plus Expires", async () => {
+    const { sync, replay, head, s } = await twin("DELETE", DELETE_OLD);
+    assert.equal(sync.status, 204);
+    assert.equal(replay.headers.get("modified-count"), "3");
+    await assertReplays(sync, replay, head);
+    assert.deepEqual(s.provider.testing.snapshot("orders")?.map((r) => r._id), ["o3"]);
+  });
+
+  test("completed create: the synchronous 201 with Location, Content-Location and the body", async () => {
+    const init = { headers: { "content-type": "application/json", accept: "application/json" }, body: '{"_id":"o9","n":9}' };
+    const { sync, replay, head, s } = await twin("POST", "/orders", init);
+    assert.equal(sync.status, 201);
+    // D172 item 2: the stored context is JSON, without the body.
+    const [doc] = s.provider.testing.snapshot(OPERATIONS_COLLECTION) ?? [];
+    assert.deepEqual(doc?.context, {
+      protocol: "http",
+      method: "POST",
+      url: `${ORIGIN}/orders`,
+      route: { collection: "orders" },
+      operation: { operation: "create", collection: "orders", meta: { correlationId: CORRELATION } },
+    });
+    assert.equal(replay.headers.get("location"), `${ORIGIN}/orders/o9`);
+    assert.equal(replay.headers.get("content-location"), `${ORIGIN}/orders/o9`);
+    await assertReplays(sync, replay, head);
+  });
+
+  test("completed create of a list, under a base path, with return=minimal: no Location, Preference-Applied replayed", async () => {
+    const init = { headers: { "content-type": "application/json", prefer: "return=minimal" }, body: '[{"_id":"o8"},{"_id":"o9"}]' };
+    const { sync, replay, head } = await twin("POST", "/api/orders", init, { http: { basePath: "/api" } });
+    assert.equal(sync.status, 201);
+    assert.equal(replay.headers.get("location"), null);
+    assert.equal(replay.headers.get("preference-applied"), "return=minimal");
+    await assertReplays(sync, replay, head);
+  });
+
+  test("completed list with a page: the synchronous 200 with the Link pagination, Accept-Query and the body", async () => {
+    const { sync, replay, head } = await twin("GET", "/orders?status=old&@page=2&@limit=1&@sort=n", { headers: { accept: "application/json" } });
+    assert.equal(sync.status, 200);
+    const link = replay.headers.get("link") as string;
+    assert.match(link, /rel="next"/);
+    assert.match(link, /<http:\/\/api\.test\/orders\?status=old&@page=1&@limit=1&@sort=n>; rel="prev"/);
+    assert.notEqual(replay.headers.get("accept-query"), null);
+    assert.deepEqual(JSON.parse(await sync.clone().text()), [{ _id: "o2", status: "old", n: 2 }]);
+    await assertReplays(sync, replay, head);
+  });
+
+  test("a failed operation replays the Problem Details and its status (ASYNC_POLL_FAILURE)", async () => {
+    const init = { headers: { "content-type": "application/json" }, body: '{"_id":"o1","n":9}' };
+    const { sync, replay, head } = await twin("POST", "/orders", init);
+    assert.equal(sync.status, 409);
+    assert.equal(replay.headers.get("content-type"), "application/problem+json");
+    await assertReplays(sync, replay, head);
+  });
+
+  test("expired: 404 NOT_FOUND with target operation (ASYNC_RETENTION)", async () => {
+    const s = setup();
+    const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
+    s.advance(DAY);
+    const response = await s.send("GET", `/@operations/${id}`);
+    assert.equal(response.status, 404);
+    const body = await problem(response);
+    assert.equal(body.code, "NOT_FOUND");
+    assert.equal(body.target, "operation");
+    assert.equal(response.headers.get("expires"), null);
+  });
+
+  test("unknown and malformed Operation IDs are 404 with target operation", async () => {
+    const s = setup();
+    for (const id of ["0190a5f2-9a00-7c00-8000-00000000abcd", "x", "%E0%A4%A", "0190A5F2-9A00-7C00-8000-00000000ABCD"]) {
+      const response = await s.send("GET", `/@operations/${id}`, { headers: { "correlation-id": CORRELATION } });
+      assert.equal(response.status, 404, id);
+      assert.equal(response.headers.get("correlation-id"), CORRELATION);
+      assert.notEqual(response.headers.get("crud-specs"), null);
+      assert.equal((await problem(response)).target, "operation", id);
+    }
+  });
+
+  test("other methods on the operation URL are 405 with Allow: GET, HEAD; /@operations alone and longer paths are 404", async () => {
+    const s = setup();
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "QUERY"]) {
+      const response = await s.send(method, "/@operations/x");
+      assert.equal(response.status, 405, method);
+      assert.equal(response.headers.get("allow"), "GET, HEAD");
+    }
+    for (const target of ["/@operations", "/@operations/", "/@operations/x/y"]) {
+      const response = await s.send("GET", target);
+      assert.equal(response.status, 404, target);
+      assert.equal((await problem(response)).code, "NOT_FOUND");
+    }
+    const based = setup({ http: { basePath: "/api" } });
+    assert.equal((await based.send("POST", "/api/@operations/x")).status, 405);
+  });
+
+  test("without the extension, /@operations/x answers as today (the engine's 404 for the Collection)", async () => {
+    const s = setup({ async: false });
+    const response = await s.send("GET", "/@operations/x");
+    assert.equal(response.status, 404);
+    const body = await problem(response);
+    assert.equal(body.code, "NOT_FOUND");
+    assert.equal(body.target, "collection");
+    assert.equal((await s.send("POST", "/@operations/x")).status, 405);
+  });
+
+  test("authorize refusing @operations gives 403; the lookup carries the host's principal", async () => {
+    const seen: unknown[] = [];
+    const s = setup({
+      http: { meta: () => ({ principal: "alice" }) },
+      server: {
+        authorize: (request) => {
+          if (request.collection === OPERATIONS_COLLECTION) {
+            seen.push([request.operation, request.id, request.meta?.principal, request.meta?.correlationId]);
+            return false;
+          }
+          return true;
+        },
+      },
+    });
+    const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
+    const response = await s.send("GET", `/@operations/${id}`, { headers: { "correlation-id": CORRELATION } });
+    assert.equal(response.status, 403);
+    assert.equal((await problem(response)).code, "ACCESS_DENIED");
+    assert.deepEqual(seen, [["get", id, "alice", CORRELATION]]);
+  });
+});

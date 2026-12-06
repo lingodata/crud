@@ -175,3 +175,34 @@ export function viewCandidate(method: string, pathname: string, options: RouteOp
   if (id === undefined || clone === true || !isSlug(collection) || !isSlug(id)) return undefined;
   return { collection, view: id };
 }
+
+/** The literal segment of the operation URLs, right after the base path (HTTP_ASYNC_OPERATIONS_PATH). */
+const OPERATIONS_SEGMENT = "@operations";
+
+/**
+ * HTTP_ASYNC_OPERATIONS_PATH (D172): the routing of `/@operations/:id`, for a Server with the Async extension. Undefined
+ * when the path does not start with the literal `@operations` segment after the base path (`routeOf` routes it). One
+ * segment after it is the Operation ID (decoded; a malformed escape is kept as written, an ID no state has), for `GET`
+ * and `HEAD` only (405 with `Allow: GET, HEAD` otherwise); `/@operations` alone, an empty ID or more segments name no
+ * endpoint (404).
+ */
+export function operationRouteOf(method: string, pathname: string, options: RouteOptions = {}): { ok: true; id: string } | RouteFailure | undefined {
+  const basePath = (options.basePath ?? "").replace(/\/+$/, "");
+  if (!pathname.startsWith(`${basePath}/${OPERATIONS_SEGMENT}`)) return undefined;
+  const segments = pathname.slice(basePath.length + 1).split("/");
+  if (segments[0] !== OPERATIONS_SEGMENT) return undefined;
+  if (segments.length !== 2 || segments[1] === "") {
+    const error = new CrudError("NOT_FOUND", "no endpoint at this path", { target: "resource", rule: "HTTP_ASYNC_OPERATIONS_PATH" });
+    return { ok: false, status: 404, error };
+  }
+  if (method !== "GET" && method !== "HEAD") {
+    const error = new CrudError("UNSUPPORTED", `the method ${method} is not supported on this endpoint`, { rule: "HTTP_ERROR_STATUS" });
+    return { ok: false, status: 405, error, allow: ["GET", "HEAD"] };
+  }
+  const raw = segments[1] as string;
+  try {
+    return { ok: true, id: decodeURIComponent(raw) };
+  } catch {
+    return { ok: true, id: raw };
+  }
+}

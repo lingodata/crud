@@ -3,11 +3,14 @@
 
 import { CrudError, negotiateSpecs } from "@crud-api/core";
 import type { CrudServer } from "@crud-api/core";
+import { supportsAsync } from "./async.ts";
 import { correlationIdOf, encodeSpecs } from "./headers.ts";
+import { lookupFailure, operationResponse } from "./operations.ts";
 import { problemResponse } from "./problem.ts";
 import { HTTP_PROTOCOL, toOperationRequest } from "./request.ts";
 import type { HttpOptions } from "./request.ts";
 import { toResponse } from "./response.ts";
+import { operationRouteOf } from "./route.ts";
 
 /** The 500 of a thrown value: a generic detail, never the thrown message (it may hold internals; D99). */
 function internalResponse(server: CrudServer, request: Request): Response {
@@ -25,16 +28,24 @@ function internalResponse(server: CrudServer, request: Request): Response {
 /**
  * The HTTP Protocol adapter as a fetch handler. Registers the HTTP specification's codes on `server` once, here
  * (`CONDITION_IGNORED`, WARN_EXTENSION_CODES; throws when another Protocol or extension owns them), then answers each
- * request with `toOperationRequest`, `server.execute` and `toResponse`, without content for `HEAD`. Never rejects: a
- * thrown value becomes a 500 Problem Details `INTERNAL` with a generic detail.
+ * request with `toOperationRequest`, `server.execute` and `toResponse`, without content for `HEAD`. With the Async
+ * extension, `/@operations/:id` answers the state of an operation (HTTP section 6.3, D172). Never rejects: a thrown
+ * value becomes a 500 Problem Details `INTERNAL` with a generic detail.
  */
 export function createFetchHandler(server: CrudServer, options: HttpOptions = {}): (request: Request) => Promise<Response> {
   server.registerProtocol(HTTP_PROTOCOL);
   return async (request: Request): Promise<Response> => {
     let response: Response;
     try {
-      const mapping = await toOperationRequest(server, request, options);
-      response = mapping.kind === "response" ? mapping.response : toResponse(server, mapping, await server.execute(mapping.operation), options);
+      // HTTP_ASYNC_OPERATIONS_PATH (D172 item 3): `/@operations/:id` is the operation URL when the Server supports the
+      // Async extension; without it the path routes as any other (D100).
+      const operation = supportsAsync(server) ? operationRouteOf(request.method, new URL(request.url).pathname, options) : undefined;
+      if (operation !== undefined) {
+        response = operation.ok ? await operationResponse(server, request, operation.id, options) : lookupFailure(server, request, operation.error, operation.status, operation.allow === undefined ? {} : { Allow: operation.allow.join(", ") });
+      } else {
+        const mapping = await toOperationRequest(server, request, options);
+        response = mapping.kind === "response" ? mapping.response : toResponse(server, mapping, await server.execute(mapping.operation), options);
+      }
     } catch {
       response = internalResponse(server, request);
     }

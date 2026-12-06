@@ -12,7 +12,7 @@ type Meta = NonNullable<OperationRequest["meta"]>;
 type Params = NonNullable<OperationRequest["params"]>;
 
 /** The path segment of the operation URLs, after the base path (HTTP_ASYNC_OPERATIONS_PATH). */
-export const OPERATIONS_SEGMENT = "@operations";
+const OPERATIONS_SEGMENT = "@operations";
 
 /** D172: everything below applies only when the Server supports the Async extension; otherwise nothing changes (D100). */
 export function supportsAsync(server: CrudServer): boolean {
