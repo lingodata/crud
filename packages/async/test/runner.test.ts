@@ -79,7 +79,7 @@ describe("manualRunner", () => {
 });
 
 describe("the task (D170)", () => {
-  test("`onSettled` runs after the final state is stored, then the watchers are notified", async () => {
+  test("the final state is stored, the watchers are notified, then `onSettled` runs (D170, amended)", async () => {
     const s = setup();
     const order: string[] = [];
     let seenInside: OperationState | undefined;
@@ -95,7 +95,7 @@ describe("the task (D170)", () => {
     });
     s.server.operations?.watch(accepted.id, (state) => void order.push(`watch:${state.status}`));
     await s.runner.settle();
-    assert.deepEqual(order, ["settled:succeeded", "watch:succeeded"]);
+    assert.deepEqual(order, ["watch:succeeded", "settled:succeeded"]);
     assert.equal(seenInside?.status, "succeeded");
   });
 

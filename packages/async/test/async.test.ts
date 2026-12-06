@@ -177,6 +177,32 @@ describe("watch (D172)", () => {
     assert.equal(seen.length, again);
   });
 
+  test("watchers get the final state before `onSettled` runs, so a slow callback never delays them (D170, amended)", async () => {
+    const s = setup();
+    const seen: string[] = [];
+    let release = (): void => {};
+    let atSettled: string[] | undefined;
+    const accepted = await s.accept({
+      operation: "list",
+      collection: "items",
+      meta: {
+        onSettled: () => {
+          atSettled = [...seen];
+          return new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        },
+      },
+    });
+    s.server.operations?.watch(accepted.id, (state) => void seen.push(state.status));
+    const settling = s.runner.settle();
+    for (let i = 0; i < 10_000 && atSettled === undefined; i++) await Promise.resolve();
+    assert.deepEqual(atSettled, ["succeeded"]);
+    release();
+    await settling;
+    assert.deepEqual(seen, ["succeeded"]);
+  });
+
   test("watching an unknown ID is allowed and never fires", async () => {
     const s = setup();
     const seen: OperationState[] = [];

@@ -54,7 +54,7 @@ It plugs into the core through the execution hook of `@crud-api/core` 0.7.0 (D16
 
 ## Runner and `waitUntil`
 
-The accept stores the pending state, hands the task (run the operation, store the final state, call `meta.onSettled`, notify the watchers) to the runner and returns; the response never waits for the task.
+The accept stores the pending state, hands the task (run the operation, store the final state, notify the watchers, then call `meta.onSettled`, so a slow callback never delays them) to the runner and returns; the response never waits for the task.
 
 - `inProcessRunner()` starts the task on the next microtask in the same process and passes its promise to the host's `waitUntil` (`OperationRequest.meta.waitUntil`, design 7.3) when the request carries one, so serverless hosts (Cloudflare Workers `ctx.waitUntil`, Vercel `waitUntil`) keep the process alive until the state is stored and the callbacks are sent. The task never rejects: failures are results stored in the state.
 - `manualRunner()` queues tasks and runs them in order only when `settle()` is called (tasks queued while settling included); `size` is the number of queued tasks. It never calls `waitUntil`. For deterministic tests and the conformance vectors.

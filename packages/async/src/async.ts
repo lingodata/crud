@@ -138,7 +138,8 @@ export function asyncOperations(options?: AsyncOptions): Extension {
       };
       // ASYNC_POLL_PENDING: the state is stored before the accept resolves, so it is retrievable at once.
       await store.insert(doc);
-      // D170: run the closure, store the final state, then `onSettled` (its failure ignored), then the watchers.
+      // D170 (amended by the final review, D7): run the closure, store the final state, notify the watchers and drop
+      // them, then `onSettled` (its failure ignored), so a slow callback delivery never delays an SSE `done`.
       const task = async (): Promise<void> => {
         try {
           const writer = new StateWriter(store, doc, clock, config.retention, notify);
@@ -147,12 +148,13 @@ export function asyncOperations(options?: AsyncOptions): Extension {
           // Not stored: the write failed (the state stays pending until it expires, D169), or the operation outlived
           // its retention (the state stays NOT_FOUND, so no callback carries it and watchers get nothing more, S97).
           if (final === undefined) return;
+          notify(final);
+          watchers.delete(id);
           try {
             await meta?.onSettled?.(final);
           } catch {
             // ignored (D170): a callback failure never changes the stored state
           }
-          notify(final);
         } finally {
           watchers.delete(id);
         }
