@@ -388,14 +388,19 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
     lateWarnings,
   });
 
-  let state: State = new Map();
+  const state: State = new Map();
   /**
    * The Server's codec, from the context of the last executed primitive (design 6.4): `testing.inspectNative` reads
    * tags with it, so that extension types (`$rel`) have theirs. Absent until then: the default codec of `@ecson/core`.
    */
   let serverCodec: Codec | undefined;
-  /** Incremented on every committed write, so that a transaction detects writes made outside it. */
-  let version = 0;
+  /**
+   * The committed writes of each Collection, so that a transaction detects writes made outside it on the Collections it
+   * uses (D44): a write on another Collection, such as the state of an asynchronous operation stored outside its data
+   * transaction (D169), does not fail it, as on a Data source with row or table locks.
+   */
+  const versions = new Map<string, number>();
+  const bump = (slug: string): void => void versions.set(slug, (versions.get(slug) ?? 0) + 1);
   for (const [slug, collection] of Object.entries(options.collections ?? {})) state.set(slug, newStore(freezeInfo(slug, collection)));
   // D149: the Collections with a schema of their own exist from the start, with their initial columns.
   const ownSchema = new Map<string, ReadonlyMap<string, string>>();
@@ -680,7 +685,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
       if (existing !== undefined) return existing.info;
       const store = newStore(freezeInfo(slug));
       state.set(slug, store);
-      version++;
+      bump(slug);
       return store.info;
     },
 
@@ -689,7 +694,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
       const existing = state.get(slug);
       if (existing === undefined || existing.docs.size > 0 || existing.columns !== null) return false; // D149: a schema of its own stays
       state.delete(slug);
-      version++;
+      bump(slug);
       return true;
     },
 
@@ -697,7 +702,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
 
     async execute(prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult> {
       const { result, wrote } = await executeOn(state, prepared, ctx);
-      if (wrote) version++;
+      if (wrote) bump(prepared.request.collection);
       return result;
     },
 
@@ -732,7 +737,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
           }
           store.docs.set(id, cloneValue(stored)); // Decision: seeding an existing ID replaces it
         }
-        version++;
+        bump(collection);
       },
       snapshot(collection) {
         const store = state.get(collection);
@@ -779,8 +784,11 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
   if (capabilities.transactions) {
     provider.transaction = async <T>(fn: (tx: ProviderTx) => Promise<T>, ctx: Ctx): Promise<T> => {
       ctx.signal?.throwIfAborted();
-      const start = version;
+      const start = new Map(versions);
       const working = copyState(state);
+      /** The Collections `fn` read or wrote, and those it wrote, which alone are committed. */
+      const used = new Set<string>();
+      const written = new Set<string>();
       let open = true;
       const guard = (): void => {
         if (!open) throw new TypeError("the transaction is over");
@@ -792,25 +800,38 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         },
         execute: async (prepared, execCtx) => {
           guard();
-          return (await executeOn(working, prepared, execCtx)).result;
+          const collection = prepared.request.collection;
+          used.add(collection);
+          const { result, wrote } = await executeOn(working, prepared, execCtx);
+          if (wrote) written.add(collection);
+          return result;
         },
         // COLLECTION_CREATE_IMPLICIT inside the transaction: created in the working copy, so it rolls back (D51).
         createCollection: async (slug) => {
           guard();
+          used.add(slug);
           const existing = working.get(slug);
           if (existing !== undefined) return existing.info;
           const store = newStore(freezeInfo(slug));
           working.set(slug, store);
+          written.add(slug);
           return store.info;
         },
       };
       try {
         const value = await fn(tx);
-        // Decision: optimistic concurrency; a write committed outside the transaction while it ran fails it
-        // (rolled back) instead of being lost by the swap.
-        if (version !== start) throw new Error("memory provider: the data changed outside the transaction while it ran; rolled back");
-        state = working; // WRITE_ATOMIC_TRANSACTIONAL: every write of `fn`, at once
-        version++;
+        // Decision: optimistic concurrency; a write committed outside the transaction while it ran, on a Collection
+        // the transaction used, fails it (rolled back) instead of being lost (D44).
+        for (const slug of used) {
+          if ((versions.get(slug) ?? 0) !== (start.get(slug) ?? 0)) throw new Error("memory provider: the data changed outside the transaction while it ran; rolled back");
+        }
+        // WRITE_ATOMIC_TRANSACTIONAL: every Collection `fn` wrote, at once; the others keep what was committed meanwhile.
+        for (const slug of written) {
+          const store = working.get(slug);
+          if (store === undefined) state.delete(slug);
+          else state.set(slug, store);
+          bump(slug);
+        }
         return value;
       } finally {
         open = false; // on throw, `working` is discarded: none of the writes happened

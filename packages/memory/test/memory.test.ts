@@ -750,6 +750,36 @@ describe("transaction (WRITE_ATOMIC_TRANSACTIONAL, copy-on-write)", () => {
     );
     assert.deepEqual(ids(p.testing.snapshot("items") ?? []), ["a", "b", "c", "out"]);
   });
+
+  test("a write outside on a Collection the transaction does not use keeps both, as a Data source with row locks does", async () => {
+    const p = seeded();
+    await p.transaction!(async (tx) => {
+      const ctx = sink();
+      await tx.execute(tx.prepare(insert("items", [{ _id: "in" }]), ctx), ctx);
+      // Such as the state of an asynchronous operation written while its data transaction runs (D169).
+      await run(p, insert("@operations", [{ _id: "op" }]));
+      await tx.execute(tx.prepare(insert("items", [{ _id: "in2" }]), ctx), ctx);
+    }, {});
+    assert.deepEqual(ids(p.testing.snapshot("items") ?? []), ["a", "b", "c", "in", "in2"]);
+    assert.deepEqual(p.testing.snapshot("@operations"), [{ _id: "op" }]);
+  });
+
+  test("a Collection the transaction only read and that changed outside also fails it", async () => {
+    const p = seeded();
+    p.testing.seed("other", [{ _id: "o1" }]);
+    await assert.rejects(
+      () =>
+        p.transaction!(async (tx) => {
+          const ctx = sink();
+          await tx.execute(tx.prepare(find("other"), ctx), ctx);
+          await run(p, insert("other", [{ _id: "o2" }]));
+          await tx.execute(tx.prepare(insert("items", [{ _id: "in" }]), ctx), ctx);
+        }, {}),
+      /outside the transaction/,
+    );
+    assert.deepEqual(ids(p.testing.snapshot("items") ?? []), ["a", "b", "c"]);
+    assert.deepEqual(ids(p.testing.snapshot("other") ?? []), ["o1", "o2"]);
+  });
 });
 
 describe("testing harness", () => {
