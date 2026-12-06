@@ -44,6 +44,7 @@
     "access": "public"
   },
   "dependencies": {
+    "@crud-api/async": "workspace:^",
     "@crud-api/core": "workspace:^",
     "@crud-api/metadata": "workspace:^",
     "@crud-api/relationships": "workspace:^",

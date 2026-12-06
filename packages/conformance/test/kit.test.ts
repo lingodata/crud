@@ -194,6 +194,26 @@ describe("runVectorFiles", () => {
     assert.deepEqual(report.skippedRules, ["C_RULE", "D_RULE", "Z_RULE"]);
   });
 
+  test("sequences of engine steps run, citing the error rules of their steps; a sequence with a Protocol step is not counted (D176)", async () => {
+    const id = "01a24613-4e00-7000-8000-000000000001";
+    const options = { clock: "2026-12-05T12:00:00.000Z", server: { extensions: [{ extension: "async", options: { operationIds: [id] } }] } };
+    const steps = [
+      { op: "execute", input: { operation: "get", collection: "items", id: "a", meta: { async: "prefer" } }, expect: { accepted: { status: "pending", id }, meta: {} } },
+      { op: "settle" },
+      { op: "lookup", input: { id }, expect: { state: { status: "succeeded", result: { result: item("a"), meta: {} } } } },
+      { op: "clock", input: "2026-12-07T00:00:00Z" },
+      { op: "lookup", input: { id }, error: { rule: "ASYNC_RETENTION", code: "NOT_FOUND", target: "operation" } },
+    ];
+    const engine: VectorCase = { name: "engine steps", rule: "ASYNC_POLL_SUCCESS", op: "sequence", input: steps, options, fixtures: { items: [item("a")] }, expect: { state: { items: [item("a")] } } };
+    const http: VectorCase = { ...engine, name: "with http", input: [...steps, { op: "http", input: { method: "GET", target: "/items" }, expect: { status: 200 } }] };
+    const seen: string[] = [];
+    const report = await runVectorFiles([fileOf(engine, http)], { createProvider: memory, filter: (c) => (seen.push(c.name), true) });
+    assert.deepEqual(seen, ["engine steps"]);
+    assert.deepEqual(report.outcomes, [{ file: "base/kit.json", name: "engine steps", rules: ["ASYNC_POLL_SUCCESS", "ASYNC_RETENTION"], status: "passed" }]);
+    const noSystem = await runVectorFiles([fileOf(engine)], { createProvider: () => createMemoryProvider({ systemCollections: false }) });
+    assert.deepEqual(noSystem.outcomes.map((o) => o.reason), ["unmet requirements: extensions.async: the system storage does not declare systemCollections"]);
+  });
+
   test("extensions reach the server of every case", async () => {
     const extension: Extension = { name: "test", spec: "@test/ext", versions: ["0.1.0"], afterRead: ({ resources }) => resources.map((r) => ({ ...r, seen: true })) };
     const report = await runVectorFiles([fileOf(caseOf({}))], { createProvider: memory, extensions: [extension] });
@@ -221,7 +241,8 @@ describe("runProviderConformance", () => {
         return false;
       },
     });
-    assert.deepEqual([...ops].sort(), ["check", "execute", "inspectNative"]);
+    // D176: sequences are offered too, only those whose steps are all engine steps (see "sequences of engine steps run").
+    assert.deepEqual([...ops].filter((op) => op !== "sequence").sort(), ["check", "execute", "inspectNative"]);
     assert.deepEqual([report.passed, report.failed, report.skipped, report.outcomes.length], [0, 0, 0, 0]);
   });
 });
@@ -287,10 +308,11 @@ describe("defineVectorFiles", () => {
     assert.deepEqual(logged, [["skipped: provider cannot honour configuration"]]);
   });
 
-  test("defineProviderConformance registers one test per bundled engine and native storage case, then one per check", () => {
+  test("defineProviderConformance registers one test per bundled engine, native storage and engine-only sequence case, then one per check", () => {
     const { tests, test: register } = collect();
     defineProviderConformance({ createProvider: memory }, register);
-    const kitCases = vectorFiles.flatMap((f) => f.cases.filter((c) => c.op === "execute" || c.op === "inspectNative").map((c) => `${f.file} > ${c.name}`));
+    const engineOnly = (c: VectorCase) => Array.isArray(c.input) && c.input.every((step: { op: string }) => ["execute", "lookup", "settle", "clock"].includes(step.op));
+    const kitCases = vectorFiles.flatMap((f) => f.cases.filter((c) => c.op === "execute" || c.op === "inspectNative" || (c.op === "sequence" && engineOnly(c))).map((c) => `${f.file} > ${c.name}`));
     assert.ok(kitCases.length > 0);
     assert.deepEqual(
       tests.map((t) => t.name),

@@ -31,6 +31,7 @@
       "name": "@crud-api/conformance",
       "version": "0.6.0",
       "dependencies": {
+        "@crud-api/async": "workspace:^",
         "@crud-api/core": "workspace:^",
         "@crud-api/metadata": "workspace:^",
         "@crud-api/relationships": "workspace:^",

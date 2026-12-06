@@ -70,11 +70,54 @@ describe("skipReason", () => {
   });
 });
 
+describe("validate: sequence cases (D176)", () => {
+  const execute = { op: "execute", input: { operation: "list", collection: "items" }, expect: { result: [] } };
+  const lookup = { op: "lookup", input: { id: "x" }, expect: { state: { status: "pending" } } };
+  const seq = (input: unknown, extra: object = {}) => base([{ name: "s", rule: "R", op: "sequence", input, expect: { state: {} }, ...extra }]);
+  test("a sequence of every step op passes", () => {
+    validate("f", seq([execute, lookup, { op: "settle" }, { op: "settle", expect: {} }, { op: "clock", input: "2026-12-05T12:00:00.000Z" }, { op: "lookup", input: { id: "x" }, error: { rule: "R", code: "NOT_FOUND" } }, { op: "http", input: {}, expect: {} }, { op: "mcp", input: {}, expect: {} }]));
+    validate("f", seq([execute], { expect: { state: { items: [] }, ordered: true } }));
+  });
+  test("input is a non-empty list of steps with a known op", () => {
+    assert.throws(() => validate("f", seq([])), /non-empty list of steps/);
+    assert.throws(() => validate("f", seq({})), /non-empty list of steps/);
+    assert.throws(() => validate("f", seq([{ op: "wat" }])), /step 1 needs op, one of execute, lookup, settle, clock, http, mcp/);
+    assert.throws(() => validate("f", seq([{ ...execute, extra: 1 }])), /step 1 has unknown members extra/);
+  });
+  test("the case's expect holds only state; errors belong to the steps", () => {
+    assert.throws(() => validate("f", seq([execute], { expect: { result: [] } })), /holding only state/);
+    assert.throws(() => validate("f", base([{ name: "s", rule: "R", op: "sequence", input: [execute], error: { rule: "R", code: "X" } }])), /errors belong to its steps/);
+  });
+  test("compared steps need input and exactly one of expect and error; settle and clock have no error", () => {
+    assert.throws(() => validate("f", seq([{ op: "execute", input: {} }])), /step 1 needs exactly one of expect and error/);
+    assert.throws(() => validate("f", seq([{ op: "execute", expect: {} }])), /step 1 needs input/);
+    assert.throws(() => validate("f", seq([{ ...lookup, error: { rule: "R" } }])), /exactly one of expect and error/);
+    assert.throws(() => validate("f", seq([{ op: "lookup", input: { id: "x" }, error: { rule: "R" } }])), /step 1 has an invalid error/);
+    assert.throws(() => validate("f", seq([{ op: "settle", error: { rule: "R", code: "X" } }])), /a settle step has no error/);
+  });
+  test("lookup takes { id }, expect { state: { status } }; clock an ISO instant; settle no input", () => {
+    assert.throws(() => validate("f", seq([{ ...lookup, input: "x" }])), /lookup step's input is \{ id, meta\? \}/);
+    assert.throws(() => validate("f", seq([{ ...lookup, expect: { status: "pending" } }])), /lookup step's expect is \{ state/);
+    assert.throws(() => validate("f", seq([{ op: "clock", input: "tomorrow" }])), /clock step has an ISO 8601 instant/);
+    assert.throws(() => validate("f", seq([{ op: "clock", input: "2026-12-05T12:00:00Z", expect: {} }])), /clock step/);
+    assert.throws(() => validate("f", seq([{ op: "settle", input: 1 }])), /settle step has no input/);
+  });
+  test("the error rules of the steps must be known rules", () => {
+    const file = seq([{ op: "lookup", input: { id: "x" }, error: { rule: "NOPE", code: "NOT_FOUND" } }]);
+    assert.throws(() => validate("f", file, new Set(["R"])), /step 1 error cites unknown rule NOPE/);
+  });
+});
+
 describe("citedRules", () => {
   test("rule and error.rule, without duplicates", () => {
     assert.deepEqual(citedRules({ rule: "A" }), ["A"]);
     assert.deepEqual(citedRules({ rule: ["A", "B"], error: { rule: "C", code: "X" } }), ["A", "B", "C"]);
     assert.deepEqual(citedRules({ rule: "A", error: { rule: "A", code: "X" } }), ["A"]);
+  });
+  test("a sequence also cites the error rules of its steps (D176)", () => {
+    const input = [{ op: "execute", input: {}, error: { rule: "B", code: "X" } }, { op: "settle" }, { op: "lookup", input: { id: "x" }, error: { rule: "A", code: "NOT_FOUND" } }];
+    assert.deepEqual(citedRules({ rule: "A", op: "sequence", input }), ["A", "B"]);
+    assert.deepEqual(citedRules({ rule: "A", op: "execute", input }), ["A"]);
   });
 });
 

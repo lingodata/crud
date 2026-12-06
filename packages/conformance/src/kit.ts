@@ -9,6 +9,7 @@ import { ConformanceMismatch } from "./compare.ts";
 import { caseExtensionList, extensionItemName, providerConfigOf, runEngineCase, runInspectNativeCase, separateSystem } from "./engine.ts";
 import type { EngineCaseOptions, ProviderConfig } from "./engine.ts";
 import { missingHostCapabilities, requirementsOf, unmetRequirements } from "./requirements.ts";
+import { engineOnlySequence, runSequenceCase } from "./sequence.ts";
 import { vectorFiles } from "./vectors.generated.ts";
 import type { BundledVectorFile, VectorCase, VectorFile } from "./vectors.ts";
 
@@ -55,11 +56,14 @@ interface CaseRunner {
   run(testCase: VectorCase, file: VectorFile, provider: Provider, options: EngineCaseOptions): Promise<void>;
   /** What the provider lacks to run such a case (the skip reason), checked after the requirements; none by default. */
   missing?(provider: Provider): string | undefined;
+  /** Whether the kit runs this case at all (a case it does not is neither run nor counted); every case by default. */
+  accepts?(testCase: VectorCase): boolean;
 }
 
 /**
- * The operations the kit runs, by `op`: the engine cases and the native storage cases. Every other operation (pure
- * functions, Protocol adapters) is not the provider's business and is neither run nor counted.
+ * The operations the kit runs, by `op`: the engine cases, the native storage cases and the sequences of engine steps
+ * (D176). Every other operation (pure functions, Protocol adapters), and every sequence with a Protocol step, is not the
+ * provider's business and is neither run nor counted.
  */
 const caseRunners: Readonly<Record<string, CaseRunner>> = Object.freeze({
   execute: { run: runEngineCase },
@@ -68,6 +72,8 @@ const caseRunners: Readonly<Record<string, CaseRunner>> = Object.freeze({
     run: runInspectNativeCase,
     missing: (provider: Provider) => (typeof provider.testing?.inspectNative === "function" ? undefined : "testing.inspectNative missing"),
   },
+  // D176: `execute`, `lookup`, `settle` and `clock` steps only; `http` and `mcp` steps run in the repository runner.
+  sequence: { run: runSequenceCase, accepts: engineOnlySequence },
 });
 
 /**
@@ -91,6 +97,13 @@ const failure = (error: unknown, prefix = ""): Attempt => ({
 function citedRules(testCase: VectorCase): string[] {
   const rules = new Set(Array.isArray(testCase.rule) ? testCase.rule : [testCase.rule]);
   if (testCase.error !== undefined && typeof testCase.error.rule === "string") rules.add(testCase.error.rule);
+  // D176: the steps of a sequence cite the rules of their errors too.
+  if (testCase.op === "sequence" && Array.isArray(testCase.input)) {
+    for (const step of testCase.input as unknown[]) {
+      const error = typeof step === "object" && step !== null ? (step as { error?: { rule?: unknown } }).error : undefined;
+      if (typeof error?.rule === "string") rules.add(error.rule);
+    }
+  }
   return [...rules];
 }
 
@@ -111,8 +124,10 @@ function selectedCases(files: readonly BundledVectorFile[], options: ProviderCon
   for (const file of files) {
     for (const testCase of file.cases) {
       if (!Object.hasOwn(caseRunners, testCase.op)) continue;
+      const runner = caseRunners[testCase.op] as CaseRunner;
+      if (runner.accepts !== undefined && !runner.accepts(testCase)) continue;
       if (options.filter !== undefined && !options.filter(testCase, file)) continue;
-      selected.push({ file, testCase, runner: caseRunners[testCase.op] as CaseRunner, testName: `${file.file} > ${testCase.name}` });
+      selected.push({ file, testCase, runner, testName: `${file.file} > ${testCase.name}` });
     }
   }
   if (checks.length > 0) {

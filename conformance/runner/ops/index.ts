@@ -11,6 +11,7 @@ import { negotiationOps } from "./negotiation.ts";
 import { paginationOps } from "./pagination.ts";
 import { patchOps } from "./patch.ts";
 import { searchQueryOps } from "./search-query.ts";
+import { sequenceOps } from "./sequence.ts";
 import { sortingOps } from "./sorting.ts";
 
 /**
@@ -31,4 +32,5 @@ export const ops: Record<string, OperationHandler> = {
   ...httpOps,
   ...mcpOps,
   ...metadataOps,
+  ...sequenceOps,
 };

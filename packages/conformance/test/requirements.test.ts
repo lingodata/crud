@@ -90,6 +90,15 @@ describe("requirements of enabled extensions (D153 amended)", () => {
     assert.deepEqual(unmetRequirements(requirements, createMemoryProvider().capabilities(), createMemoryProvider()), []);
   });
 
+  test("async needs system storage only (D176)", () => {
+    assert.deepEqual(requirementsOf({}, ["async"]).slice(2).map((r) => [r.kind, r.option]), [["systemStorage", "extensions.async"]]);
+    const without = createMemoryProvider({ systemCollections: false });
+    const requirements = requirementsOf({}, ["async"]);
+    assert.deepEqual(unmetRequirements(requirements, without.capabilities(), without), ["extensions.async: the system storage does not declare systemCollections"]);
+    assert.deepEqual(unmetRequirements(requirements, without.capabilities(), without, "data"), []);
+    assert.deepEqual(unmetRequirements(requirements, createMemoryProvider().capabilities(), createMemoryProvider()), []);
+  });
+
   test("systemStorage applies to the system storage, listCollections to the data provider", () => {
     const requirements = requirementsOf({}, ["schema"]);
     const without = createMemoryProvider({ systemCollections: false });

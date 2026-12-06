@@ -9,12 +9,14 @@ import { memoryProviderFor } from "../../../conformance/runner/memory-config.ts"
 
 const { describe, test } = harness(import.meta.url);
 
-/** The cases the kit runs (engine and native storage), and the harness checks after them (D91). */
-const kitCases = vectorFiles.reduce((n, f) => n + f.cases.filter((c) => c.op === "execute" || c.op === "inspectNative").length, 0);
+/** The cases the kit runs (engine, native storage and sequences of engine steps, D176), and the harness checks after them (D91). */
+const ENGINE_STEPS = new Set(["execute", "lookup", "settle", "clock"]);
+const engineOnly = (input: unknown): boolean => Array.isArray(input) && input.every((step: { op: string }) => ENGINE_STEPS.has(step.op));
+const kitCases = vectorFiles.reduce((n, f) => n + f.cases.filter((c) => c.op === "execute" || c.op === "inspectNative" || (c.op === "sequence" && engineOnly(c.input))).length, 0);
 const CHECKS = ["check: prepare purity", "check: insert order"];
 
 describe("self-test against @crud-api/memory", () => {
-  test("every engine and native storage case and every harness check passes: 0 failed, 0 skipped", async () => {
+  test("every engine, native storage and engine-only sequence case and every harness check passes: 0 failed, 0 skipped", async () => {
     const report = await runProviderConformance({ createProvider: memoryProviderFor });
     const notPassed = report.outcomes.filter((o) => o.status !== "passed").map((o) => `${o.file} > ${o.name}: ${o.status} (${o.reason})`);
     assert.deepEqual(notPassed, []);
@@ -54,6 +56,6 @@ defineProviderConformance({ createProvider: memoryProviderFor }, (name, fn) => {
   test(`kit > ${name}`, fn);
 });
 
-test("defineProviderConformance registered one test per engine and native storage case and per check", () => {
+test("defineProviderConformance registered one test per engine, native storage and engine-only sequence case and per check", () => {
   assert.equal(registered, kitCases + CHECKS.length);
 });

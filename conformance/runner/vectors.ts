@@ -37,10 +37,16 @@ export function rulesOf(testCase: Pick<VectorCase, "rule" | "error">): string[] 
   return Array.isArray(testCase.rule) ? testCase.rule : [testCase.rule];
 }
 
-/** Every rule code a case cites: `rule` plus `error.rule` (what coverage counts). */
-export function citedRules(testCase: Pick<VectorCase, "rule" | "error">): string[] {
+/** Every rule code a case cites: `rule` plus `error.rule`, and the `error.rule` of the steps of a sequence (what coverage counts). */
+export function citedRules(testCase: Pick<VectorCase, "rule" | "error"> & Partial<Pick<VectorCase, "op" | "input">>): string[] {
   const cited = new Set(rulesOf(testCase));
   if (testCase.error !== undefined && typeof testCase.error.rule === "string") cited.add(testCase.error.rule);
+  if (testCase.op === "sequence" && Array.isArray(testCase.input)) {
+    for (const step of testCase.input as unknown[]) {
+      const rule = isRecord(step) && isRecord(step.error) ? step.error.rule : undefined;
+      if (typeof rule === "string") cited.add(rule);
+    }
+  }
   return [...cited];
 }
 
@@ -61,6 +67,11 @@ function listJson(dir: string): string[] {
 }
 
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+
+/** The ops of the steps of a `sequence` case (D176): the engine steps, then the Protocol steps (repository runner only). */
+export const SEQUENCE_STEP_OPS: ReadonlySet<string> = new Set(["execute", "lookup", "settle", "clock", "http", "mcp"]);
+/** The steps that compare an outcome: exactly one of `expect` and `error`, as the cases of the same op. */
+const COMPARED_STEPS: ReadonlySet<string> = new Set(["execute", "lookup", "http", "mcp"]);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
@@ -80,6 +91,42 @@ export function validate(file: string, data: unknown, rules?: ReadonlySet<string
   const checkRule = (where: string, code: unknown): void => {
     if (rules !== undefined && typeof code === "string" && !rules.has(code)) fail(`${where} cites unknown rule ${code}`);
   };
+  const checkError = (where: string, e: unknown): void => {
+    if (!isRecord(e) || typeof e.rule !== "string" || typeof e.code !== "string") fail(`${where} has an invalid error (rule and code strings expected)`);
+    else {
+      if (e.target !== undefined && typeof e.target !== "string") fail(`${where} has an invalid error.target (string expected)`);
+      if (e.data !== undefined && !isRecord(e.data)) fail(`${where} has an invalid error.data (object expected)`);
+      if (e.state !== undefined && !isRecord(e.state)) fail(`${where} has an invalid error.state (object expected)`);
+      checkRule(`${where} error`, e.rule);
+    }
+  };
+  // D176: a sequence lists its steps in `input`; its `expect` holds only `state` (and `ordered`), its steps the rest.
+  const checkSequence = (where: string, c: Record<string, unknown>): void => {
+    if (!Array.isArray(c.input) || c.input.length === 0) return fail(`${where} needs input: a non-empty list of steps`);
+    if (c.error !== undefined) fail(`${where}: a sequence has expect (state only); errors belong to its steps`);
+    if (!isRecord(c.expect) || Object.keys(c.expect).some((k) => k !== "state" && k !== "ordered")) fail(`${where}: a sequence's expect is an object holding only state (and ordered)`);
+    for (const [i, step] of (c.input as unknown[]).entries()) {
+      const at = `${where} step ${i + 1}`;
+      if (!isRecord(step) || typeof step.op !== "string" || !SEQUENCE_STEP_OPS.has(step.op)) {
+        fail(`${at} needs op, one of ${[...SEQUENCE_STEP_OPS].join(", ")}`);
+        continue;
+      }
+      const s = step as Record<string, unknown> & { op: string };
+      const unknown = Object.keys(s).filter((k) => !["op", "input", "expect", "error"].includes(k));
+      if (unknown.length > 0) fail(`${at} has unknown members ${unknown.join(", ")}`);
+      if (COMPARED_STEPS.has(s.op)) {
+        if (!("input" in s)) fail(`${at} needs input`);
+        if (("expect" in s) === (s.error !== undefined)) fail(`${at} needs exactly one of expect and error`);
+        if (s.error !== undefined) checkError(at, s.error);
+      } else if (s.error !== undefined) fail(`${at}: a ${s.op} step has no error`);
+      if (s.op === "lookup" && !(isRecord(s.input) && typeof s.input.id === "string")) fail(`${at}: a lookup step's input is { id, meta? }`);
+      if (s.op === "lookup" && s.expect !== undefined && !(isRecord(s.expect) && isRecord(s.expect.state) && typeof s.expect.state.status === "string")) {
+        fail(`${at}: a lookup step's expect is { state: { status, ... } }`);
+      }
+      if (s.op === "clock" && (typeof s.input !== "string" || Number.isNaN(Date.parse(s.input)) || "expect" in s)) fail(`${at}: a clock step has an ISO 8601 instant as input and no expect`);
+      if (s.op === "settle" && ("input" in s || (s.expect !== undefined && !isRecord(s.expect)))) fail(`${at}: a settle step has no input, and expect is an object`);
+    }
+  };
   const names = new Set<string>();
   for (const c of data.cases as unknown[]) {
     if (!isRecord(c) || typeof c.name !== "string") return fail("case without name");
@@ -91,16 +138,8 @@ export function validate(file: string, data: unknown, rules?: ReadonlySet<string
     if (typeof c.op !== "string") fail(`${where} needs op`);
     if (!("input" in c)) fail(`${where} needs input`);
     if (("expect" in c) === (c.error !== undefined)) fail(`${where} needs exactly one of expect and error`);
-    if (c.error !== undefined) {
-      const e = c.error;
-      if (!isRecord(e) || typeof e.rule !== "string" || typeof e.code !== "string") fail(`${where} has an invalid error (rule and code strings expected)`);
-      else {
-        if (e.target !== undefined && typeof e.target !== "string") fail(`${where} has an invalid error.target (string expected)`);
-        if (e.data !== undefined && !isRecord(e.data)) fail(`${where} has an invalid error.data (object expected)`);
-        if (e.state !== undefined && !isRecord(e.state)) fail(`${where} has an invalid error.state (object expected)`);
-        checkRule(`${where} error`, e.rule);
-      }
-    }
+    if (c.error !== undefined) checkError(where, c.error);
+    if (c.op === "sequence") checkSequence(where, c);
     if (c.fixtures !== undefined && !(isRecord(c.fixtures) && Object.values(c.fixtures).every(Array.isArray))) {
       fail(`${where} has invalid fixtures (object of arrays expected)`);
     }

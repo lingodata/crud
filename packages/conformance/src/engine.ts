@@ -3,8 +3,9 @@
 // built from `options.server`, `options.clock` and `options.ids`, and the result, meta and `state` are compared.
 // Moved from the repository runner; the translation of `options.provider` into a provider stays with whoever creates
 // the provider (the repository runner for `@crud-api/memory`, D88).
+import { asyncOperations, manualRunner, type AsyncOptions, type AsyncRunner } from "@crud-api/async";
 import { createCrudServer } from "@crud-api/core";
-import type { CollectionInfo, CrudServer, CrudServerOptions, Extension, KeySpec, OperationRequest, OperationResult, Path, Provider, Resource, TestHarness } from "@crud-api/core";
+import type { CollectionInfo, CrudServer, CrudServerOptions, Extension, KeySpec, OperationRequest, OperationResult, OperationState, Path, Provider, Resource, TestHarness } from "@crud-api/core";
 import { metadata } from "@crud-api/metadata";
 import { relationships, type RelationshipsOptions } from "@crud-api/relationships";
 import { schema, type SchemaOptions } from "@crud-api/schema";
@@ -38,6 +39,15 @@ export interface PreparedEngineCase {
   readonly provider: Provider;
   /** The separate system storage of the case (`options.server.system: "separate"`), when it has one. */
   readonly system?: Provider;
+  /**
+   * The manual runner of the case (D170, D176): the `async` extension the kit builds runs accepted operations only when
+   * a `settle` step (or the caller) settles it. One per case, whether or not the case enables `async`.
+   */
+  readonly runner: { readonly size: number; settle(): Promise<void> };
+  /** The clock the Server reads (`options.clock`), mutable through `setClock` (the `clock` step of a sequence, D176). */
+  readonly clock: () => number;
+  /** Sets the case clock to an ISO 8601 instant or epoch milliseconds; later reads of `clock` give it. */
+  setClock(value: string | number): void;
   /** How the case's descriptions are read and compared: the Server codec of the case (`options.server.codec`, D88, D111). */
   readonly descriptionOptions: DescriptionOptions;
   /** The originals of the INTERNAL errors the server reported through `onError` (design 6.9), for failure messages. */
@@ -108,12 +118,46 @@ function namedCodec(name: unknown): Codec {
  * options, if any. Only the extensions of the specifications the vectors cover are known; an unknown name is a bug of
  * the case.
  */
-const EXTENSION_FACTORIES: Readonly<Record<string, (options?: Record<string, unknown>) => Extension>> = Object.freeze({
+const EXTENSION_FACTORIES: Readonly<Record<string, (options: Record<string, unknown> | undefined, context: FactoryContext) => Extension>> = Object.freeze({
+  async: asyncExtension,
   metadata: () => metadata(),
   relationships: (options?: Record<string, unknown>) => relationships(options as RelationshipsOptions | undefined),
   schema: (options?: Record<string, unknown>) => schema(options as SchemaOptions | undefined),
   views: (options?: Record<string, unknown>) => views(options as ViewsOptions | undefined),
 });
+
+/** What a factory gets from the case besides its options: the case's manual runner (D176). */
+interface FactoryContext {
+  readonly runner: AsyncRunner;
+}
+
+/** The options of `{ "extension": "async", "options": {...} }` (D176), as JSON. */
+const ASYNC_OPTION_NAMES: ReadonlySet<string> = new Set(["operations", "only", "retention", "pollInterval", "operationIds", "owner"]);
+
+/**
+ * D176: `async` with the case's manual runner. `operationIds` (UUIDs handed out in order; running out is a bug of the
+ * case) becomes `generateId`; `owner: true` becomes the principal when it is a string (D169); the other options pass as
+ * they are, so `asyncOperations` validates them (a `TypeError` is a bug of the case).
+ */
+function asyncExtension(options: Record<string, unknown> | undefined, context: FactoryContext): Extension {
+  const { operationIds, owner, ...rest } = options ?? {};
+  for (const name of Object.keys(options ?? {})) {
+    if (!ASYNC_OPTION_NAMES.has(name)) throw new Error(`options.server.extensions: async has no option ${JSON.stringify(name)} (one of ${[...ASYNC_OPTION_NAMES].join(", ")})`);
+  }
+  const asyncOptions: { -readonly [K in keyof AsyncOptions]: AsyncOptions[K] } = { ...(rest as AsyncOptions), runner: context.runner };
+  if (operationIds !== undefined) {
+    if (!Array.isArray(operationIds) || !operationIds.every((id) => typeof id === "string")) throw new Error("options.server.extensions: async operationIds must be a list of UUIDs");
+    const queue = [...(operationIds as string[])];
+    asyncOptions.generateId = () => {
+      const next = queue.shift();
+      if (next === undefined) throw new Error("async operationIds: the case accepts more operations than it lists IDs");
+      return next;
+    };
+  }
+  if (owner !== undefined && owner !== true) throw new Error("options.server.extensions: async owner must be true");
+  if (owner === true) asyncOptions.owner = (principal) => (typeof principal === "string" ? principal : undefined);
+  return asyncOperations(asyncOptions);
+}
 
 /** An extension a case asks the kit to build with options (D133): `{ "extension": "relationships", "options": {...} }`. */
 export interface ExtensionUse {
@@ -154,16 +198,18 @@ export const extensionItemName = (item: string | ExtensionUse | Extension): stri
  * case's order. A name the kit was given uses the kit's instance; `{ extension, options }` is always built with the
  * case's options. Then an extension that must come before another (`Extension.before`) is moved ahead of it.
  */
-function caseExtensions(testCase: VectorCase, given: readonly Extension[] | undefined): Extension[] | undefined {
+function caseExtensions(testCase: VectorCase, given: readonly Extension[] | undefined, context: FactoryContext): Extension[] | undefined {
   const items = caseExtensionList(testCase);
   if (items.length === 0) return given === undefined ? undefined : [...given];
   const named = new Set(items.map(extensionItemName));
   const list = (given ?? []).filter((e) => !named.has(e.name));
+  type Factory = (o: Record<string, unknown> | undefined, c: FactoryContext) => Extension;
   for (const item of items) {
-    const own = typeof item === "string" ? given?.find((e) => e.name === item) : undefined;
+    // D176: `async` is always built by the kit, with the case's manual runner (an instance attaches to one Server only).
+    const own = typeof item === "string" && item !== "async" ? given?.find((e) => e.name === item) : undefined;
     if (own !== undefined) list.push(own);
-    else if (typeof item === "string") list.push((EXTENSION_FACTORIES[item] as () => Extension)());
-    else if (isUse(item)) list.push((EXTENSION_FACTORIES[item.extension] as (o?: Record<string, unknown>) => Extension)(item.options));
+    else if (typeof item === "string") list.push((EXTENSION_FACTORIES[item] as Factory)(undefined, context));
+    else if (isUse(item)) list.push((EXTENSION_FACTORIES[item.extension] as Factory)(item.options, context));
     else list.push(item as Extension);
   }
   for (let i = 0; i < list.length; i++) {
@@ -199,12 +245,11 @@ const isSystemSlug = (slug: string): boolean => slug.startsWith("@") || slug.inc
 /** The instant used when a case gives no `options.clock`: 2025-12-01T00:00:00Z (D84). */
 const DEFAULT_CLOCK = 1_764_547_200_000;
 
-/** `options.clock`: an ISO 8601 instant or epoch milliseconds. */
-function clockOf(value: unknown): () => number {
-  if (value === undefined) return () => DEFAULT_CLOCK;
+/** `options.clock` (or a `clock` step, D176): an ISO 8601 instant or epoch milliseconds. */
+function instantOf(value: unknown, where = "options.clock"): number {
   const ms = typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : Number.NaN;
-  if (!Number.isFinite(ms)) throw new Error("options.clock must be an ISO 8601 instant or epoch milliseconds");
-  return () => ms;
+  if (!Number.isFinite(ms)) throw new Error(`${where} must be an ISO 8601 instant or epoch milliseconds`);
+  return ms;
 }
 
 /** A deterministic random source (bytes 1, 2, 3, ... across calls), so that generated UUIDv7 values are reproducible (D84). */
@@ -282,7 +327,8 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
   const systemTesting = system === undefined ? undefined : harnessOf(system);
   // With a separate system storage, the Collections whose name starts with `@` are held by it (SCHEMA_COLLECTION).
   const harnessFor = (slug: string): TestHarness => (systemTesting !== undefined && isSystemSlug(slug) ? systemTesting : testing);
-  const extensions = caseExtensions(testCase, options.extensions);
+  const runner = manualRunner();
+  const extensions = caseExtensions(testCase, options.extensions, { runner });
   const codec = namedCodec(codecName);
   const descriptionOptions: DescriptionOptions = { codec };
 
@@ -295,6 +341,13 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
     else harnessFor(slug).seed(slug, resources, info);
   }
 
+  // D176: one mutable instant per case; the Server and its extensions read it at every call.
+  let now = opts.clock === undefined ? DEFAULT_CLOCK : instantOf(opts.clock);
+  const clock = (): number => now;
+  const setClock = (value: string | number): void => {
+    now = instantOf(value, "clock");
+  };
+
   const internalErrors: unknown[] = [];
   const serverOptions: CrudServerOptions = {
     ...(serverRest as Partial<CrudServerOptions>),
@@ -302,7 +355,7 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
     ...(extensions === undefined ? {} : { extensions }),
     provider,
     ...(system === undefined ? {} : { system }),
-    clock: clockOf(opts.clock),
+    clock,
     random: counterRandom(),
     onError: (error) => internalErrors.push(error),
   };
@@ -325,7 +378,7 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
     }
   };
 
-  return { server, provider, ...(system === undefined ? {} : { system }), descriptionOptions, internalErrors, compareState };
+  return { server, provider, ...(system === undefined ? {} : { system }), runner, clock, setClock, descriptionOptions, internalErrors, compareState };
 }
 
 /**
@@ -337,20 +390,54 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
  */
 export async function runEngineCase(testCase: VectorCase, file: VectorFile, provider: Provider, options: EngineCaseOptions = {}): Promise<void> {
   const prepared = await prepareEngineCase(testCase, file, provider, options);
-  const { server, internalErrors, descriptionOptions } = prepared;
-  const request = requestOf(testCase.input, descriptionOptions);
+  const result = await executeRequest(prepared, testCase.input);
+  compareExecution(result, testCase, prepared);
+}
 
-  let result: OperationResult;
+/** Runs the request of an `execute` case or step (`input`, as JSON) on the prepared server; a throw is a mismatch. */
+export async function executeRequest(prepared: PreparedEngineCase, input: unknown): Promise<OperationResult> {
+  const request = requestOf(input, prepared.descriptionOptions);
   try {
-    result = await server.execute(request);
+    return await prepared.server.execute(request);
   } catch (error) {
     // `execute` reports failures as results; a throw is an engine bug.
     throw new ConformanceMismatch(`execute threw instead of returning a result: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
   }
+}
+
+/** ASYNC_OPERATION_ID: a UUIDv7 (version 7, variant 10) in `uuid-hex`, lowercase; repeated here so the kit checks what it does not implement. */
+const OPERATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/** A Unix ms instant as ISO text, for comparing with a vector's ISO instant; anything else as JSON. */
+const isoOf = (value: unknown): unknown => (typeof value === "number" && Number.isFinite(value) ? new Date(value).toISOString() : value);
+
+/**
+ * `expect.accepted` of an `execute` case or step (D176): the operation was accepted to run asynchronously; its pending
+ * state has `status` (`"pending"`), `expiresAt` (ISO) and, when the case fixes it, `id` (exact). The Operation ID is a
+ * UUIDv7 in `uuid-hex` whatever the case lists (ASYNC_OPERATION_ID).
+ */
+function compareAccepted(state: OperationState, expected: unknown): void {
+  if (!isRecord(expected)) throw new Error("expect.accepted must be an object { status, expiresAt?, id? }");
+  check(OPERATION_ID.test(state.id), `accepted: the Operation ID ${JSON.stringify(state.id)} is not a UUIDv7 in uuid-hex (ASYNC_OPERATION_ID)`);
+  for (const key of Object.keys(expected)) {
+    if (!["status", "expiresAt", "id"].includes(key)) throw new Error(`expect.accepted.${key}: only status, expiresAt and id are compared`);
+  }
+  check(state.status === expected.status, `accepted.status: expected ${JSON.stringify(expected.status)}, got ${JSON.stringify(state.status)}`);
+  if (expected.expiresAt !== undefined) check(isoOf(state.expiresAt) === expected.expiresAt, `accepted.expiresAt: expected ${JSON.stringify(expected.expiresAt)}, got ${JSON.stringify(isoOf(state.expiresAt))}`);
+  if (expected.id !== undefined) check(state.id === expected.id, `accepted.id: expected ${JSON.stringify(expected.id)}, got ${JSON.stringify(state.id)}`);
+}
+
+/**
+ * Compares the result of an `execute` case or step with its `expect` (`{ result, meta, state?, ordered? }`, or
+ * `{ accepted, meta, state? }` for an operation accepted to run asynchronously, D176) or `error` (`{ rule, code,
+ * target?, data?, state?, meta?, ordered? }`). Throws `ConformanceMismatch` when it does not match.
+ */
+export function compareExecution(result: OperationResult, expectation: Pick<VectorCase, "expect" | "error">, prepared: PreparedEngineCase): void {
+  const { internalErrors, descriptionOptions } = prepared;
   if (!result.ok) {
     const failure = result.error;
     const cause = internalErrors.length > 0 ? `; original: ${internalErrors.map((e) => (e instanceof Error ? e.message : String(e))).join(" | ")}` : "";
-    const expected = testCase.error as (VectorCase["error"] & { meta?: unknown; ordered?: boolean }) | undefined;
+    const expected = expectation.error as (VectorCase["error"] & { meta?: unknown; ordered?: boolean }) | undefined;
     if (expected === undefined) {
       throw new ConformanceMismatch(`expected success, got ${failure.code} (rule ${String(failure.rule)}): ${failure.message}${cause}; meta ${JSON.stringify(result.meta)}`);
     }
@@ -363,13 +450,19 @@ export async function runEngineCase(testCase: VectorCase, file: VectorFile, prov
     compareError(failure, expected); // code, rule, target and data
     return;
   }
-  const actual = { resources: result.resources, meta: result.meta };
-  check(testCase.error === undefined, `expected error ${testCase.error?.code}, got ${show(actual, descriptionOptions)}`);
-  const want = isRecord(testCase.expect) ? testCase.expect : {};
+  const actual = result.accepted === undefined ? { resources: result.resources, meta: result.meta } : { accepted: result.accepted, meta: result.meta };
+  check(expectation.error === undefined, `expected error ${expectation.error?.code}, got ${show(actual, descriptionOptions)}`);
+  const want = isRecord(expectation.expect) ? expectation.expect : {};
   prepared.compareState(want.state, want.ordered === true, "expect.state");
-  check("result" in want, "an execute case needs expect.result (null when no Resources are returned)");
-  check(matches(actual.resources, want.result, descriptionOptions), `result: expected ${JSON.stringify(want.result)}\n   got ${show(actual.resources, descriptionOptions)}`);
-  compareMeta(actual.meta, want.meta);
+  if (result.accepted !== undefined) {
+    check("accepted" in want, `expected a synchronous result, got an operation accepted to run asynchronously: ${show(actual, descriptionOptions)}`);
+    compareAccepted(result.accepted, want.accepted);
+  } else {
+    check(!("accepted" in want), `expected the operation to be accepted to run asynchronously, got a synchronous result: ${show(actual, descriptionOptions)}`);
+    check("result" in want, "an execute case needs expect.result (null when no Resources are returned)");
+    check(matches(result.resources, want.result, descriptionOptions), `result: expected ${JSON.stringify(want.result)}\n   got ${show(result.resources, descriptionOptions)}`);
+  }
+  compareMeta(result.meta, want.meta);
 }
 
 /**

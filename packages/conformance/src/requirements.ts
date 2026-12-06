@@ -76,11 +76,13 @@ const isStringList = (v: unknown): v is string[] => Array.isArray(v) && v.every(
 /**
  * D153 amended, D165: what an extension a case enables needs from the providers, by extension name. `schema` keeps
  * `@schema` in the system storage (SCHEMA_COLLECTION) and lists every Collection of the data provider (SCHEMA_LIST_ALL);
- * `views` keeps `<slug>/@views` in the system storage (VIEW_COLLECTION).
+ * `views` keeps `<slug>/@views` in the system storage (VIEW_COLLECTION); `async` keeps `@operations` there (design 6.10,
+ * D169, D176).
  */
 const EXTENSION_NEEDS: Readonly<Record<string, readonly ("systemStorage" | "listCollections")[]>> = Object.freeze({
   schema: Object.freeze(["systemStorage", "listCollections"] as const),
   views: Object.freeze(["systemStorage"] as const),
+  async: Object.freeze(["systemStorage"] as const),
 });
 
 /**
