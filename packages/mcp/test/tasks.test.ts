@@ -50,12 +50,15 @@ interface Setup {
 }
 
 /** A Server with `asyncOperations` (manual runner) unless `async` is false. */
-function setup(async: AsyncOptions | false = {}): Setup {
+function setup(async: AsyncOptions | false = {}, authorized: unknown[] = []): Setup {
   const provider = createMemoryProvider({ collections: { orders: {} } });
   provider.testing.seed("orders", ORDERS);
   const runner = manualRunner();
   let now = NOW;
-  const server = createCrudServer({ provider, extensions: async === false ? [] : [asyncOperations({ runner, ...async })], clock: () => now });
+  const server = createCrudServer({ provider, extensions: async === false ? [] : [asyncOperations({ runner, ...async })], clock: () => now, authorize: (request) => {
+    authorized.push(request);
+    return true;
+  } });
   const mcp = createMcpTools(server, { collectionTools: ["orders"] });
   let id = 0;
   const send = async (method: string, params: Record<string, unknown>): Promise<JsonRpcResponse> => {
@@ -258,7 +261,7 @@ describe("negotiation (MCP_ASYNC_TASKS, MCP_ASYNC_NEGOTIATION, S90)", () => {
 
   test("an async-only operation for a Client without the Tasks capability: -32021 with requiredCapabilities", async () => {
     const s = setup({ operations: ["deleteByQuery"], only: true });
-    for (const extra of [{}, { [K("async")]: "prefer" }]) {
+    for (const extra of [{}, { [K("async")]: "prefer" }, { [K("async")]: "require" }]) {
       const error = errorOf(await s.call("crud.delete", DELETE_OLD, meta(false, extra)), -32021);
       assert.deepEqual(error.data, REQUIRED);
     }
@@ -288,6 +291,21 @@ describe("negotiation (MCP_ASYNC_TASKS, MCP_ASYNC_NEGOTIATION, S90)", () => {
     toolError(await s.call("crud.delete", { collection: "orders", id: "o3" }, meta(false, { [K("async")]: "require" })), "NEGOTIATION");
     assert.equal(s.provider.testing.snapshot("orders")?.length, 1, "nothing ran");
     assert.deepEqual(s.docs(), []);
+  });
+
+  test("require without the Tasks capability on an operation that is not async-only: NEGOTIATION, and the engine never runs it (S90)", async () => {
+    for (const options of [{}, { operations: ["get"] as const, only: true }]) {
+      // `{}`: deleteByQuery supports both modes; the second: deleteByQuery is sync only (get is async only).
+      const authorized: unknown[] = [];
+      const s = setup({ ...options, operations: options.operations === undefined ? undefined : [...options.operations] }, authorized);
+      const problem = toolError(await s.call("crud.delete", DELETE_OLD, meta(false, { [K("async")]: "require", traceparent: TRACEPARENT })), "NEGOTIATION");
+      assert.match(String(problem.detail), /MCP Tasks/);
+      const result = resultOf(await s.call("crud.delete", DELETE_OLD, meta(false, { [K("async")]: "require", traceparent: TRACEPARENT })));
+      assert.deepEqual(result._meta, { [K("specs")]: { base: "0.2.0", async: "0.1.0" }, [K("modifiedCount")]: 0, traceparent: TRACEPARENT });
+      assert.equal(s.provider.testing.snapshot("orders")?.length, 3, "nothing ran");
+      assert.deepEqual(authorized, [], "the engine stopped before authorization");
+      assert.deepEqual(s.docs(), []);
+    }
   });
 
   test("another value of the key: INVALID_INPUT, with or without the capability", async () => {
