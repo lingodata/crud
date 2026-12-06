@@ -66,6 +66,15 @@ export class OperationStore {
     await this.#run({ kind: "replace", collection: OPERATIONS_COLLECTION, key: ID_KEY, id: doc._id, resource: doc as unknown as Resource });
   }
 
+  /** Removes the state `id`, if still stored; never throws (the sweep or a later call removes it otherwise). */
+  async remove(id: string): Promise<void> {
+    try {
+      await this.#run({ kind: "remove", collection: OPERATIONS_COLLECTION, key: ID_KEY, ids: [id] });
+    } catch {
+      // ignored: lookups refuse an expired state anyway (ASYNC_RETENTION)
+    }
+  }
+
   /** The stored document, or null when there is none. A malformed document throws (INTERNAL for the Client, D19). */
   async read(id: string): Promise<OperationDocument | null> {
     let result: PrimitiveResult;
@@ -180,12 +189,15 @@ function checkDocument(stored: Resource, id: string): OperationDocument {
 /**
  * The writes of one running operation (D169): progress is written with `replace`, coalesced (one write in flight, the
  * newest value written after it, the values in between never), and the final state after any pending progress write.
- * A failed progress write is ignored. `onWritten` receives each state once it is stored (watchers).
+ * A failed progress write is ignored. `onWritten` receives each state once it is stored (watchers). Each progress write
+ * extends `expiresAt` to `updatedAt + retention` (ASYNC_RETENTION: "the Server MAY extend it while the operation
+ * runs"); once `expiresAt` has passed nothing is written any more, so an expired state never comes back (S97).
  */
 export class StateWriter {
   readonly #store: OperationStore;
   readonly #clock: () => number;
   readonly #onWritten: (state: OperationState) => void;
+  readonly #retention: number;
   #doc: OperationDocument;
   /** The last value reported, which the final state keeps. */
   #progress: Progress | undefined;
@@ -194,10 +206,11 @@ export class StateWriter {
   #inflight: Promise<void> | undefined;
   #closed = false;
 
-  constructor(store: OperationStore, doc: OperationDocument, clock: () => number, onWritten: (state: OperationState) => void) {
+  constructor(store: OperationStore, doc: OperationDocument, clock: () => number, retention: number, onWritten: (state: OperationState) => void) {
     this.#store = store;
     this.#doc = doc;
     this.#clock = clock;
+    this.#retention = retention;
     this.#onWritten = onWritten;
   }
 
@@ -212,7 +225,9 @@ export class StateWriter {
   async #drain(): Promise<void> {
     for (let progress = this.#queued; progress !== undefined; progress = this.#queued) {
       this.#queued = undefined;
-      const doc: OperationDocument = { ...this.#doc, progress, updatedAt: this.#clock() };
+      const now = this.#clock();
+      if (this.#doc.expiresAt <= now) break; // ASYNC_RETENTION: expired, never revived (S97)
+      const doc: OperationDocument = { ...this.#doc, progress, updatedAt: now, expiresAt: now + this.#retention };
       try {
         await this.#store.replace(doc);
         this.#doc = doc;
@@ -227,12 +242,18 @@ export class StateWriter {
   /**
    * Stores the final state (ASYNC_POLL_SUCCESS, ASYNC_POLL_FAILURE) once any progress write is over, with `expiresAt`
    * extended to `completedAt + retention` (ASYNC_RETENTION allows it). Resolves with the state as read back from the
-   * stored text, or undefined when the write failed: the state then stays pending until it expires.
+   * stored text, or undefined when the write failed: the state then stays pending until it expires. When `expiresAt`
+   * has already passed, the final state is not stored and the expired document is removed: the state stays NOT_FOUND
+   * (ASYNC_RETENTION: "after that instant, retrieving the state MUST fail"), and undefined is the answer (S97).
    */
-  async complete(result: OperationResult, retention: number): Promise<OperationState | undefined> {
+  async complete(result: OperationResult): Promise<OperationState | undefined> {
     this.#closed = true;
     await this.#inflight;
     const now = this.#clock();
+    if (this.#doc.expiresAt <= now) {
+      await this.#store.remove(this.#doc._id);
+      return undefined;
+    }
     let output: string;
     let status: OperationState["status"] = result.ok ? "succeeded" : "failed";
     try {
@@ -249,7 +270,7 @@ export class StateWriter {
       ...(this.#progress !== undefined ? { progress: this.#progress } : {}),
       updatedAt: now,
       completedAt: now,
-      expiresAt: now + retention,
+      expiresAt: now + this.#retention,
       output,
     };
     try {

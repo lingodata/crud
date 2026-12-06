@@ -187,6 +187,67 @@ describe("retention (ASYNC_RETENTION)", () => {
     );
   });
 
+  test("an operation that completes after `expiresAt` never comes back: no final state stored, no `onSettled` (S97)", async () => {
+    const s = setup({ options: { retention: 1000 } });
+    const settled: OperationState[] = [];
+    const accepted = await s.accept({ operation: "deleteById", collection: "items", id: "r1", meta: { onSettled: (state) => void settled.push(state) } });
+    const seen: OperationState[] = [];
+    s.server.operations?.watch(accepted.id, (state) => void seen.push(state));
+    s.advance(5000);
+    assert.equal(await s.missing(accepted.id), "ASYNC_RETENTION");
+    await s.runner.settle();
+    assert.deepEqual(
+      s.data().map((r) => r._id),
+      ["r2", "r3"],
+      "the data change was applied",
+    );
+    assert.equal(await s.missing(accepted.id), "ASYNC_PROTOCOL_LOOKUP", "the expired document is removed, not revived");
+    assert.equal(s.docs().length, 0);
+    assert.deepEqual(settled, [], "no callback for a state that no longer exists");
+    assert.deepEqual(seen, [], "watchers get nothing more");
+  });
+
+  test("an operation swept before it completes stays NOT_FOUND, without `onSettled` (S97)", async () => {
+    const s = setup({ options: { retention: 1000 } });
+    const settled: OperationState[] = [];
+    const first = await s.accept({ operation: "deleteById", collection: "items", id: "r1", meta: { onSettled: (state) => void settled.push(state) } });
+    s.advance(5000);
+    const second = await s.accept({ operation: "list", collection: "items" }); // sweeps the first
+    assert.deepEqual(
+      s.docs().map((d) => d._id),
+      [second.id],
+    );
+    await s.runner.settle();
+    assert.equal(await s.missing(first.id), "ASYNC_PROTOCOL_LOOKUP");
+    assert.deepEqual(settled, []);
+    assert.equal((await s.state(second.id)).status, "succeeded");
+  });
+
+  test("a progress write extends `expiresAt` to `updatedAt + retention`, so an operation that reports progress stays retrievable", async () => {
+    const s = setup({ system: {}, options: { retention: 1000 }, seed: { items: [1, 2, 3, 4].map((n) => ({ _id: `r${n}`, n })) } });
+    const settled: OperationState[] = [];
+    const accepted = await s.accept({ operation: "deleteByQuery", collection: "items", query: { filter: { type: "condition", path: ["n"], op: "gte", operand: 1 } }, meta: { onSettled: (state) => void settled.push(state) } });
+    const seen: OperationState[] = [];
+    s.server.operations?.watch(accepted.id, (state) => {
+      seen.push(state);
+      if (seen.length === 1) s.advance(600); // the run goes on past the accept's `expiresAt`
+    });
+    s.advance(900);
+    await s.runner.settle();
+    assert.deepEqual(
+      seen.map((state) => [state.status, state.updatedAt - NOW, (state.expiresAt ?? 0) - NOW]),
+      [
+        ["pending", 900, 1900],
+        ["pending", 1500, 2500],
+        ["succeeded", 1500, 2500],
+      ],
+    );
+    const done = await s.state(accepted.id);
+    assert.equal(done.status, "succeeded");
+    assert.equal(done.expiresAt, NOW + 2500);
+    assert.equal(settled.length, 1);
+  });
+
   test("a failing sweep never fails the accept", async () => {
     const s = setup({ system: {}, options: { retention: 1000 } });
     await s.accept({ operation: "list", collection: "items" });

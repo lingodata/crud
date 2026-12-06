@@ -771,3 +771,11 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Interpretation:** implemented as specified. The HTTP client sends `Expect` with `async: "require"` and documents that Node needs another `fetch` (or `async: "prefer"`); the README of `@crud-api/http` tells `node:http` hosts to handle `checkExpectation` and pass the request to the handler (D172, D174).
 - **Proposal:** allow a `Prefer`-based requirement (for example a preference parameter) besides `Expect`, or document the limitation in HTTP section 6.
 - **Status:** open.
+
+## S97 An operation that outlives its retention
+
+- **Rule:** Async `ASYNC_RETENTION`, `ASYNC_CALLBACK_URL`; HTTP `HTTP_ASYNC_CALLBACK_PAYLOAD`; MCP `MCP_ASYNC_EXPIRES`.
+- **Problem:** ASYNC_RETENTION says the state is kept until `expiresAt`, that "after that instant, retrieving the state MUST fail with the `NOT_FOUND` error", and that the Server MAY extend the instant while the operation runs. It does not say whether a Server must keep the state of an operation that is still running, or extend it. An operation that runs past `expiresAt` then either comes back after a Client was told it no longer exists, which breaks the MUST, or completes with no state to store. ASYNC_CALLBACK_URL makes the Server send the final state when the operation completes, but that state no longer exists.
+- **Interpretation:** every progress write extends `expiresAt` to `updatedAt + retention`. When an operation completes after `expiresAt`, its final state is not stored (the expired document is removed), the state stays `NOT_FOUND`, and no callback is sent, since the state it would carry no longer exists. Hosts set a retention above the longest run of an operation without progress reports (D169).
+- **Proposal:** say in ASYNC_RETENTION whether a Server must keep a running operation's state until it completes, or extend `expiresAt` while it runs, and what a callback carries for an operation that completes after its state expired.
+- **Status:** open.

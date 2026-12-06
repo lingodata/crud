@@ -141,10 +141,12 @@ export function asyncOperations(options?: AsyncOptions): Extension {
       // D170: run the closure, store the final state, then `onSettled` (its failure ignored), then the watchers.
       const task = async (): Promise<void> => {
         try {
-          const writer = new StateWriter(store, doc, clock, notify);
+          const writer = new StateWriter(store, doc, clock, config.retention, notify);
           const result = await input.run((done, total) => writer.progress(done, total));
-          const final = await writer.complete(result, config.retention);
-          if (final === undefined) return; // not stored: the state stays pending until it expires (D169)
+          const final = await writer.complete(result);
+          // Not stored: the write failed (the state stays pending until it expires, D169), or the operation outlived
+          // its retention (the state stays NOT_FOUND, so no callback carries it and watchers get nothing more, S97).
+          if (final === undefined) return;
           try {
             await meta?.onSettled?.(final);
           } catch {
