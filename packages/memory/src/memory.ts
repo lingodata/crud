@@ -396,8 +396,8 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
   let serverCodec: Codec | undefined;
   /**
    * The committed writes of each Collection, so that a transaction detects writes made outside it on the Collections it
-   * uses (D44): a write on another Collection, such as the state of an asynchronous operation stored outside its data
-   * transaction (D169), does not fail it, as on a Data source with row or table locks.
+   * uses (D179, amends D44): a write on another Collection, such as the state of an asynchronous operation stored
+   * outside its data transaction (D169), does not fail it, as on a Data source with row or table locks.
    */
   const versions = new Map<string, number>();
   const bump = (slug: string): void => void versions.set(slug, (versions.get(slug) ?? 0) + 1);
@@ -821,7 +821,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
       try {
         const value = await fn(tx);
         // Decision: optimistic concurrency; a write committed outside the transaction while it ran, on a Collection
-        // the transaction used, fails it (rolled back) instead of being lost (D44).
+        // the transaction used, fails it (rolled back) instead of being lost (D179, amends D44).
         for (const slug of used) {
           if ((versions.get(slug) ?? 0) !== (start.get(slug) ?? 0)) throw new Error("memory provider: the data changed outside the transaction while it ran; rolled back");
         }
