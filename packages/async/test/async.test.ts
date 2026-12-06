@@ -43,6 +43,9 @@ describe("asyncOperations (D168)", () => {
       { retention: Number.POSITIVE_INFINITY },
       { pollInterval: 0 },
       { pollInterval: 2.5 },
+      { retention: Number.MAX_SAFE_INTEGER },
+      { retention: 315_360_000_001 },
+      { pollInterval: 315_360_000_001 },
       { runner: {} },
       { runner: null },
       { runner: { run: "now" } },
@@ -51,6 +54,7 @@ describe("asyncOperations (D168)", () => {
     ];
     for (const options of bad) assert.throws(() => asyncOperations(options as AsyncOptions), TypeError, JSON.stringify(options));
     asyncOperations({ operations: [], only: false, retention: 1, pollInterval: 1, owner: () => undefined, generateId: () => "x" });
+    asyncOperations({ retention: 315_360_000_000, pollInterval: 315_360_000_000 }); // ten years, the largest (D168)
     asyncOperations(undefined);
   });
 

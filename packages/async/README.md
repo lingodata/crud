@@ -42,8 +42,8 @@ The extension needs a system storage (design 6.10: by default the data provider,
 - `asyncOperations(options?)`: the extension, for `createCrudServer({ extensions })`. One instance serves one Server (a second `attach` throws). Options, checked at construction (`TypeError` otherwise):
   - `operations` (default every Base operation and `listByView`): the operations that may run asynchronously; the others run only synchronously.
   - `only` (default false): true makes the listed operations run only asynchronously (ASYNC_SERVER_MATRIX, "async only"); false lets them run either way ("both").
-  - `retention` (ms, default 86_400_000, one day): how long a state is kept after the accept, and again after completion (ASYNC_RETENTION).
-  - `pollInterval` (ms, default 1000): the polling interval suggested in each state (HTTP `Retry-After`, MCP `pollIntervalMs`).
+  - `retention` (ms, default 86_400_000, one day, at most 315_360_000_000, ten years): how long a state is kept after the accept, after each progress write and again after completion (ASYNC_RETENTION).
+  - `pollInterval` (ms, default 1000, at most ten years like `retention`): the polling interval suggested in each state (HTTP `Retry-After`, MCP `pollIntervalMs`).
   - `runner` (default `inProcessRunner()`): what runs accepted operations (below).
   - `generateId` (default the Server's UUIDv7 generator, over its injected clock and random source): new Operation IDs, which must be UUIDv7 in `uuid-hex` (ASYNC_OPERATION_ID); another value makes the accept fail with `INTERNAL`.
   - `owner(principal)` (default none): the owner of a state, from the Client's identity (`meta.principal`); see "Owner" below.

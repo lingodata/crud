@@ -36,7 +36,13 @@ const DEFAULT_POLL_INTERVAL = 1000;
 /** Every operation the execution hook can be asked about: the Base ones and `listByView` (D155). */
 const KNOWN_OPERATIONS: readonly OperationName[] = Object.freeze([...OPERATIONS, "listByView"]);
 
-const isPositiveInteger = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+/**
+ * The largest `retention` and `pollInterval`, ten years in ms (D168): `expiresAt = now + retention` must stay a safe
+ * integer and a date every Protocol can write (HTTP `Expires`, ISO 8601), which a value near `MAX_SAFE_INTEGER` breaks.
+ */
+const MAX_DURATION = 315_360_000_000;
+
+const isDuration = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= MAX_DURATION;
 
 interface Config {
   readonly operations: ReadonlySet<OperationName>;
@@ -57,8 +63,8 @@ function configure(options: AsyncOptions | undefined): Config {
     throw new TypeError(`asyncOperations: operations must be a list of ${KNOWN_OPERATIONS.join(", ")}`);
   }
   if (typeof only !== "boolean") throw new TypeError("asyncOperations: only must be a boolean");
-  if (!isPositiveInteger(retention)) throw new TypeError("asyncOperations: retention must be a positive integer (ms)");
-  if (!isPositiveInteger(pollInterval)) throw new TypeError("asyncOperations: pollInterval must be a positive integer (ms)");
+  if (!isDuration(retention)) throw new TypeError(`asyncOperations: retention must be a positive integer (ms) up to ${MAX_DURATION}`);
+  if (!isDuration(pollInterval)) throw new TypeError(`asyncOperations: pollInterval must be a positive integer (ms) up to ${MAX_DURATION}`);
   if (runner !== undefined && (typeof runner !== "object" || runner === null || typeof runner.run !== "function")) {
     throw new TypeError("asyncOperations: runner must have a run function");
   }
