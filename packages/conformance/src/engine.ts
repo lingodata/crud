@@ -458,7 +458,10 @@ export function compareExecution(result: OperationResult, expectation: Pick<Vect
     check("accepted" in want, `expected a synchronous result, got an operation accepted to run asynchronously: ${show(actual, descriptionOptions)}`);
     compareAccepted(result.accepted, want.accepted);
   } else {
-    check(!("accepted" in want), `expected the operation to be accepted to run asynchronously, got a synchronous result: ${show(actual, descriptionOptions)}`);
+    // A preference falls back to a synchronous run when the accept fails (D167 item 4, amended): the reported original
+    // (such as `operationIds` running out) tells why.
+    const why = internalErrors.length > 0 ? `; reported: ${internalErrors.map((e) => (e instanceof Error ? e.message : String(e))).join(" | ")}` : "";
+    check(!("accepted" in want), `expected the operation to be accepted to run asynchronously, got a synchronous result: ${show(actual, descriptionOptions)}${why}`);
     check("result" in want, "an execute case needs expect.result (null when no Resources are returned)");
     check(matches(result.resources, want.result, descriptionOptions), `result: expected ${JSON.stringify(want.result)}\n   got ${show(result.resources, descriptionOptions)}`);
   }

@@ -78,7 +78,11 @@ describe("the async extension in the kit (D176)", () => {
 
   test("options: operationIds in order (running out is a bug of the case), owner: true, unknown options refused", async () => {
     const twice: VectorCase = caseOf({ input: [accept, { ...accept, expect: { accepted: { status: "pending" }, meta: {} } }] });
-    await assert.rejects(runSequenceCase(twice, file, createMemoryProvider()), mismatch(/step 2 \(execute\): expected success, got INTERNAL.*operationIds: the case accepts more operations than it lists IDs/));
+    // With `prefer`, the failed accept falls back to a synchronous run (D167 item 4); the reported cause still names the bug.
+    await assert.rejects(runSequenceCase(twice, file, createMemoryProvider()), mismatch(/step 2 \(execute\): expected the operation to be accepted.*reported: .*operationIds: the case accepts more operations than it lists IDs/));
+    const required = { ...accept, input: { ...listAsync, meta: { ...listAsync.meta, async: "require" } } };
+    const twiceRequired: VectorCase = caseOf({ input: [required, { ...required, expect: { accepted: { status: "pending" }, meta: {} } }] });
+    await assert.rejects(runSequenceCase(twiceRequired, file, createMemoryProvider()), mismatch(/step 2 \(execute\): expected success, got INTERNAL.*operationIds: the case accepts more operations than it lists IDs/));
     const owned = caseOf({
       options: { clock: NOW, server: { extensions: [{ extension: "async", options: { operationIds: [OP_ID], owner: true } }] } },
       input: [
