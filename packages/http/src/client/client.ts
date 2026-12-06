@@ -181,6 +181,20 @@ export interface WaitOptions extends OperationOptions {
   maxPolls?: number;
 }
 
+export interface WatchOptions {
+  /** Aborting closes the connection; the iteration then rejects with the reason. */
+  signal?: AbortSignal;
+  /**
+   * The most characters one event may hold before it is dispatched, the unfinished line and its `data` lines together
+   * (D174): a stream that passes it fails the iteration with an `Error`. Default 16,777,216 (16 Mi): a `done` event
+   * carries the whole completed body, so the bound sits well above usual results.
+   */
+  maxEventLength?: number;
+}
+
+/** D174: the default `maxEventLength` of `watch()`. */
+const DEFAULT_MAX_EVENT_LENGTH = 16_777_216;
+
 /** An event of `watch()` (HTTP_ASYNC_SSE): the progress, or the completed response, which ends the stream. */
 export type OperationEvent =
   | { type: "progress"; progress: { done: number; total?: number } }
@@ -262,7 +276,7 @@ export interface HttpClient {
    * The `done` body is the parsed JSON, decoded from ECSON when the response is. Breaking out of the loop or aborting
    * `signal` closes the connection. A response that is not a stream, or an error status, throws a `CrudError`.
    */
-  watch(idOrLocation: string, options?: { signal?: AbortSignal }): AsyncIterable<OperationEvent>;
+  watch(idOrLocation: string, options?: WatchOptions): AsyncIterable<OperationEvent>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -614,7 +628,9 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
   }
 
   /** D174 `watch()`: the events of the SSE stream of an operation (HTTP_ASYNC_SSE), read per the WHATWG format. */
-  async function* watch(idOrLocation: string, opts: { signal?: AbortSignal } = {}): AsyncGenerator<OperationEvent, void, undefined> {
+  async function* watch(idOrLocation: string, opts: WatchOptions = {}): AsyncGenerator<OperationEvent, void, undefined> {
+    const maxEventLength = opts.maxEventLength ?? DEFAULT_MAX_EVENT_LENGTH;
+    if (!Number.isSafeInteger(maxEventLength) || maxEventLength <= 0) throw new TypeError("watch: maxEventLength must be a positive integer");
     const url = operationUrl(idOrLocation);
     // The stream is asked for first; the Representation of the `done` body is the client's, as for any call (HTTP_ACCEPT).
     const headers = new Headers({ Accept: `${EVENT_STREAM_TYPE}, ${accept};q=0.9`, "Correlation-ID": newCorrelationId() });
@@ -629,9 +645,16 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder(); // UTF-8; a leading byte order mark is dropped (WHATWG)
-    let text = "";
+    // D174 (amended by the final review, D9): each chunk is scanned once; the text of an unfinished line is kept as
+    // parts and joined only when its line ends, so a long line in many chunks costs linear time.
+    let parts: string[] = [];
+    let partsLength = 0;
+    /** A chunk ended with CR: a LF at the start of the next one belongs to the same line end. */
+    let skipLf = false;
     let eventType = "";
     let data: string[] = [];
+    /** The characters of the `data` lines of the event being built, counted against `maxEventLength`. */
+    let dataLength = 0;
     // One line of the stream: a blank line dispatches the event built from the `event:` and `data:` fields before it.
     const line = (row: string): OperationEvent | undefined => {
       if (row === "") {
@@ -639,6 +662,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
         const lines = data;
         eventType = "";
         data = [];
+        dataLength = 0;
         return lines.length === 0 ? undefined : dispatch(type, lines.join("\n"));
       }
       if (row.startsWith(":")) return undefined; // a comment
@@ -646,7 +670,10 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
       const field = colon < 0 ? row : row.slice(0, colon);
       const value = colon < 0 ? "" : row.slice(colon + 1).replace(/^ /, "");
       if (field === "event") eventType = value;
-      else if (field === "data") data.push(value);
+      else if (field === "data") {
+        data.push(value);
+        dataLength += value.length + 1;
+      }
       return undefined; // `id` and `retry` are of no use to a stream that is not resumed
     };
     const dispatch = (type: string, payload: string): OperationEvent | undefined => {
@@ -657,23 +684,34 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     try {
       for (;;) {
         const chunk = await reader.read();
-        text += chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true });
+        const piece = chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true });
         let start = 0;
-        for (;;) {
-          const end = text.slice(start).search(/[\r\n]/);
-          if (end < 0) break;
-          const at = start + end;
-          // A CR at the end of the text may be the first half of a CRLF the next chunk completes.
-          if (text[at] === "\r" && at === text.length - 1 && chunk.done !== true) break;
-          const row = text.slice(start, at);
-          start = text[at] === "\r" && text[at + 1] === "\n" ? at + 2 : at + 1;
+        if (skipLf && piece.length > 0) {
+          if (piece[0] === "\n") start = 1;
+          skipLf = false;
+        }
+        const lineEnd = /[\r\n]/g;
+        lineEnd.lastIndex = start;
+        for (let found = lineEnd.exec(piece); found !== null; found = lineEnd.exec(piece)) {
+          const at = found.index;
+          const row = parts.length === 0 ? piece.slice(start, at) : parts.join("") + piece.slice(start, at);
+          parts = [];
+          partsLength = 0;
+          if (piece[at] === "\r" && at === piece.length - 1) skipLf = true;
+          start = piece[at] === "\r" && piece[at + 1] === "\n" ? at + 2 : at + 1;
+          lineEnd.lastIndex = start;
           const event = line(row);
           if (event !== undefined) {
             yield event;
             if (event.type === "done") return; // the end of the stream
           }
         }
-        text = text.slice(start);
+        if (start < piece.length) {
+          parts.push(piece.slice(start));
+          partsLength += piece.length - start;
+        }
+        // A Server that never ends a line or an event cannot grow the client's memory without bound.
+        if (partsLength + dataLength > maxEventLength) throw new Error(`watch: an event of the stream exceeds maxEventLength (${maxEventLength} characters)`);
         if (chunk.done === true) {
           // A transport that ends the stream cleanly on abort (an in-process handler) still ends the iteration with the reason.
           opts.signal?.throwIfAborted();

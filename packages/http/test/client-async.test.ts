@@ -553,6 +553,51 @@ describe("watch(): the SSE stream (HTTP_ASYNC_SSE, D174)", () => {
       assert.deepEqual(await read(streaming([""]).client), []);
     });
 
+    test("an event longer than maxEventLength fails the iteration with an Error and cancels the stream (D174, amended)", async () => {
+      // No line break at all: the pending text alone passes the bound.
+      const flood = streaming(["data: ", "x".repeat(600), "x".repeat(600), "never read"]);
+      await assert.rejects(
+        (async () => {
+          for await (const _ of flood.client.watch("op1", { maxEventLength: 1000 })) void _;
+        })(),
+        (error: unknown) => error instanceof Error && /maxEventLength/.test(error.message),
+      );
+      assert.equal(flood.state.cancelled, true);
+      // Many data lines of one event, never dispatched: their sum passes it too.
+      const lines = streaming(["data: aaaaaaaaaa\n".repeat(200)]);
+      await assert.rejects(
+        (async () => {
+          for await (const _ of lines.client.watch("op1", { maxEventLength: 1000 })) void _;
+        })(),
+        /maxEventLength/,
+      );
+      // At the bound, events still parse; a bad bound is a TypeError.
+      assert.equal((await (async () => {
+        const out: unknown[] = [];
+        for await (const event of streaming([DONE]).client.watch("op1", { maxEventLength: DONE.length })) out.push(event);
+        return out;
+      })()).length, 1);
+      for (const bad of [0, -1, 1.5, "big"]) {
+        await assert.rejects(
+          (async () => {
+            for await (const _ of streaming([DONE]).client.watch("op1", { maxEventLength: bad as number })) void _;
+          })(),
+          TypeError,
+        );
+      }
+    });
+
+    test("a long line in many small chunks parses in linear time (no rescan of the pending text)", async () => {
+      const payload = `{"done":1,"note":"${"y".repeat(2_000_000)}"}`;
+      const text = `event: progress\ndata: ${payload}\n\n${DONE}`;
+      const chunks: string[] = [];
+      for (let at = 0; at < text.length; at += 64) chunks.push(text.slice(at, at + 64));
+      const started = performance.now();
+      const events = await read(streaming(chunks).client);
+      assert.equal(events.length, 2);
+      assert.ok(performance.now() - started < 2000, `took ${Math.round(performance.now() - started)} ms`);
+    });
+
     test("an event whose data is not what the format says is an INTERNAL error; a stream failure propagates", async () => {
       for (const text of ["event: progress\ndata: nope\n\n", "event: progress\ndata: [1]\n\n", 'event: done\ndata: {"status":"x"}\n\n', "event: done\ndata: 3\n\n"]) {
         await assert.rejects(read(streaming([text]).client), (error: unknown) => (error as { code?: string }).code === "INTERNAL", text);
