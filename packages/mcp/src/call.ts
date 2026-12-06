@@ -109,21 +109,6 @@ function asyncOnly(result: OperationResult): boolean {
   return Array.isArray(supported) && supported.length === 1 && supported[0] === "async";
 }
 
-/** The Warning that makes the probe of `asyncOnlyProbe` stop at STRICT_WARNINGS when the operation is not async-only. */
-const PROBE_WARNING: Warning = { code: "PARAM_IGNORED", message: "the asynchronous processing declaration was not applied", parameter: "dev.lingodata/crud.async" };
-
-/**
- * S90, MCP_ASYNC_NEGOTIATION: whether the operation runs only asynchronously, asked of the engine without ever executing
- * it. The request goes without `async` (so an async-only operation fails its step 1 negotiation with `supported:
- * ["async"]`) and with one Warning under the strict preference, so any other operation fails STRICT_WARNINGS, which the
- * engine checks right after negotiation, before authorization and any I/O: in no case does the operation run.
- */
-async function asyncOnlyProbe(server: CrudServer, request: OperationRequest): Promise<boolean> {
-  const { async: _async, ...meta } = request.meta ?? {};
-  const probe = await server.execute({ ...request, meta: { ...meta, strict: { strict: true } }, warnings: [...(request.warnings ?? []), PROBE_WARNING] });
-  return asyncOnly(probe);
-}
-
 /** What a tool name stands for: the operation suffix (`get` ... `delete`, `listByView`), its Collection, its arguments. */
 export interface ToolTarget {
   readonly suffix: string;
@@ -478,8 +463,8 @@ export function createCallTool(
         // S90, MCP_ASYNC_NEGOTIATION: `require` without the Tasks capability cannot be served, since the Server cannot
         // return a task to that Client. For an async-only operation that is the -32021 MCP Tasks defines (the Client is
         // told which capability to add), whatever the key; for any other operation the tool error NEGOTIATION. The engine
-        // is only asked which case applies and never executes the operation.
-        if (await asyncOnlyProbe(server, request)) throw (refused = missingTasksCapability());
+        // is never asked to execute it: `operations.support` answers which case applies (D175).
+        if (server.operations?.support(request.operation, request.collection) === "async") throw (refused = missingTasksCapability());
         throw new CrudError("NEGOTIATION", `the Client requires asynchronous processing without declaring the MCP Tasks extension (${TASKS_EXTENSION_ID}) on its request, so the Server cannot return a task to it`, {
           rule: "MCP_ASYNC_NEGOTIATION",
         });
