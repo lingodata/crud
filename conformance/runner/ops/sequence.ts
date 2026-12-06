@@ -7,9 +7,14 @@ import { providerConfigOf, runSequenceCase } from "@crud-api/conformance";
 import type { SequenceStepRunner } from "@crud-api/conformance";
 import { engineOptionsFor, memoryProviderFor } from "../memory-config.ts";
 import type { OperationHandler } from "../registry.ts";
+import { httpStep, settleStep } from "./http.ts";
+import { mcpStep } from "./mcp.ts";
 
-/** The step runners the repository runner adds to the engine ones, by `op`. */
-export const protocolSteps: Record<string, SequenceStepRunner> = {};
+/**
+ * The step runners the repository runner adds to the engine ones, by `op`: `http` and `mcp`, and a `settle` that wraps
+ * the engine's to compare the recorded callbacks (`expect.callbacks`, `expect.delays`).
+ */
+export const protocolSteps: Record<string, SequenceStepRunner> = { http: httpStep, mcp: mcpStep, settle: settleStep };
 
 const sequenceOp: OperationHandler = {
   runCase: (testCase, file) => runSequenceCase(testCase, file, memoryProviderFor(providerConfigOf(testCase)), { ...engineOptionsFor(testCase), steps: protocolSteps }),

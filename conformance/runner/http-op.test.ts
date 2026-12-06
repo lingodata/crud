@@ -4,6 +4,7 @@ import { ConformanceMismatch } from "@crud-api/conformance";
 import type { VectorCase, VectorFile } from "@crud-api/conformance";
 import { assert, harness } from "../../test-support/harness.ts";
 import { compareBody, compareHeaders, httpOps, requestOf } from "./ops/http.ts";
+import { sequenceOps } from "./ops/sequence.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -70,5 +71,44 @@ describe("http op", () => {
     await assert.rejects(run(get, { status: 200, headers: { warning: "x" } }), /expect.warnings/);
     await assert.rejects(run({ method: "GET" }, { status: 200 }), /input must be/);
     await assert.rejects(run(get, { status: 200 }, { error: { rule: "R", code: "X" } } as Partial<VectorCase>), /never error/);
+  });
+});
+
+describe("http steps of a sequence (D176): bodyText, callbacks, delays", () => {
+  const ID = "0190a5f2-9a00-7c00-8000-00000000abcd";
+  const HOOK = "https://hooks.example/crud";
+  const callbacks = { allowedHosts: ["hooks.example"], secret: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw" };
+  const options = (http: Record<string, unknown> = {}) => ({ server: { extensions: [{ extension: "async", options: { operationIds: [ID] } }] }, clock: "2026-12-05T12:00:00.000Z", http: { callbacks, ...http } });
+  const accept = { op: "http", input: { method: "DELETE", target: "/orders/a", headers: { prefer: "respond-async", callback: HOOK } }, expect: { status: 202 } };
+  const seq = (steps: unknown[], http?: Record<string, unknown>): Promise<void> =>
+    (sequenceOps.sequence!.runCase as (c: VectorCase, f: VectorFile) => Promise<void>)({ name: "s", rule: "R", op: "sequence", input: steps, fixtures, options: options(http), expect: {} } as VectorCase, file);
+  const payload = { type: "crud.operation.succeeded", timestamp: "2026-12-05T12:00:00.000Z", data: { operationId: ID, status: 204, headers: { "modified-count": "1" }, body: null } };
+  const delivered = { method: "POST", url: HOOK, headers: { "webhook-id": ID, "webhook-timestamp": "1796472000", "content-type": "application/json" }, body: payload };
+
+  test("a matching sequence passes: the http step shares the case's handler, settle compares the callbacks and delays", async () => {
+    await seq([accept, { op: "settle", expect: { callbacks: [delivered], delays: [] } }, { op: "settle", expect: { callbacks: [], delays: [] } }]);
+  });
+  test("the number of callbacks, each listed header, the payload and data.headers (null: absent)", async () => {
+    await mismatch(seq([accept, { op: "settle", expect: { callbacks: [] } }]), /callbacks: expected 0 requests, got 1/);
+    await mismatch(seq([accept, { op: "settle", expect: { callbacks: [{ ...delivered, headers: { "webhook-id": "x" } }] } }]), /callbacks\[0\].headers.webhook-id/);
+    await mismatch(seq([accept, { op: "settle", expect: { callbacks: [{ ...delivered, url: "https://hooks.example/other" }] } }]), /callbacks\[0\].url/);
+    await mismatch(seq([accept, { op: "settle", expect: { callbacks: [{ ...delivered, body: { ...payload, type: "crud.operation.failed" } }] } }]), /callbacks\[0\].body/);
+    await mismatch(seq([accept, { op: "settle", expect: { callbacks: [{ body: { ...payload, data: { ...payload.data, headers: { "modified-count": null } } } }] } }]), /data.headers.modified-count: expected no member/);
+    await mismatch(seq([accept, { op: "settle", expect: { callbacks: [{ body: { ...payload, data: { ...payload.data, headers: { "Modified-Count": "1" } } } }] } }]), /data.headers.Modified-Count/);
+  });
+  test("responses answer the attempts in order (then 200); the recording sleep keeps each delay", async () => {
+    const answered = { callbacks: { ...callbacks, retryDelays: [1000], responses: [503] } };
+    await seq([accept, { op: "settle", expect: { callbacks: [{ url: HOOK }, { url: HOOK }], delays: [900] } }], answered);
+    await mismatch(seq([accept, { op: "settle", expect: { delays: [1000] } }], answered), /delays: expected \[1000\], got \[900\]/);
+  });
+  test("bodyText is the exact text of the body", async () => {
+    const stream = { op: "http", input: { method: "GET", target: `/@operations/${ID}`, headers: { accept: "text/event-stream" } } };
+    await mismatch(seq([accept, { op: "settle" }, { ...stream, expect: { status: 200, bodyText: "event: done\n" } }]), /bodyText/);
+    await assert.rejects(seq([accept, { op: "settle" }, { ...stream, expect: { status: 200, bodyText: "x", noBody: true } }]), /bodyText with body or noBody/);
+  });
+  test("an invalid case is an Error: runner-injected callback options, unknown settle expectations, malformed responses", async () => {
+    await assert.rejects(seq([accept], { callbacks: { ...callbacks, fetch: "x" } }), /injected by the runner/);
+    await assert.rejects(seq([accept, { op: "settle", expect: { requests: [] } }]), /not compared/);
+    await assert.rejects(seq([accept], { callbacks: { ...callbacks, responses: ["500"] } }), /responses must be a list/);
   });
 });

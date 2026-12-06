@@ -2,6 +2,7 @@ import { ConformanceMismatch } from "@crud-api/conformance";
 import type { VectorCase, VectorFile } from "@crud-api/conformance";
 import { assert, harness } from "../../test-support/harness.ts";
 import { checkToolResult, compareMeta, mcpOps } from "./ops/mcp.ts";
+import { sequenceOps } from "./ops/sequence.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -170,5 +171,26 @@ describe("mcp op", () => {
     await assert.rejects(run(getA, undefined, { expect: undefined, error: { rule: "R", code: "X" } } as Partial<VectorCase>), /never error/);
     await assert.rejects(run(getZ, { jsonrpc: "2.0", id: 1, result: { isError: true, structuredContent: "NOT_FOUND" } }), /object of members/);
     await assert.rejects(run(getA, { jsonrpc: "2.0", id: 1, result: {}, extra: 1 }), /unknown member/);
+  });
+});
+
+describe("mcp steps of a sequence (D176): tasks", () => {
+  const ID = "0190a5f2-9a00-7c00-8000-00000000abcd";
+  const TASKS = { "io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/tasks": {} } } };
+  const options = { server: { extensions: [{ extension: "async", options: { operationIds: [ID] } }] }, clock: "2026-12-05T12:00:00.000Z" };
+  const seq = (steps: unknown[]): Promise<void> =>
+    (sequenceOps.sequence!.runCase as (c: VectorCase, f: VectorFile) => Promise<void>)({ name: "s", rule: "R", op: "sequence", input: steps, fixtures, options, expect: {} } as VectorCase, file);
+  const accept = { op: "mcp", input: call("crud.delete", { collection: "orders", id: "a" }, { ...TASKS, "dev.lingodata/crud.async": "prefer" }), expect: { response: { jsonrpc: "2.0", id: 1, result: { resultType: "task", taskId: ID, status: "working" } } } };
+  const get = (result: unknown) => ({ op: "mcp", input: { jsonrpc: "2.0", id: 2, method: "tasks/get", params: { _meta: { ...META, ...TASKS }, taskId: ID } }, expect: { response: { jsonrpc: "2.0", id: 2, result } } });
+
+  test("a CreateTaskResult is no tool result; a member of a task listed with null must be absent", async () => {
+    await seq([accept, get({ resultType: "complete", status: "working", statusMessage: null, result: null })]);
+    await mismatch(seq([{ ...accept, expect: { response: { jsonrpc: "2.0", id: 1, result: { resultType: "task", ttlMs: null } } } }]), /result.ttlMs/);
+    await mismatch(seq([accept, get({ resultType: "complete", status: "working", statusMessage: "x" })]), /statusMessage: expected "x", got no member/);
+  });
+  test("the result of a completed task is compared as a tool result", async () => {
+    await seq([accept, { op: "settle" }, get({ resultType: "complete", status: "completed", result: { resultType: "complete", isError: false, structuredContent: null } })]);
+    await mismatch(seq([accept, { op: "settle" }, get({ resultType: "complete", result: { resultType: "complete", isError: true } })]), /result.result.isError/);
+    await mismatch(seq([accept, { op: "settle" }, get({ resultType: "complete", result: null })]), /result.result: expected no member/);
   });
 });

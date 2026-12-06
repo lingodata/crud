@@ -4,9 +4,9 @@
 // `@crud-api/memory` provider; the response, as it travels (`JSON.stringify`, then `JSON.parse`), is compared with
 // `expect.response`. Run only by the repository runner: the provider conformance kit never runs Protocol cases (D106).
 import { ConformanceMismatch, invalidWarningMembers, matches, matchesJson, prepareEngineCase, providerConfigOf, toDescription, warningsMatch } from "@crud-api/conformance";
-import type { PreparedEngineCase, VectorCase, VectorFile } from "@crud-api/conformance";
+import type { PreparedEngineCase, SequenceStepRunner, VectorCase, VectorFile } from "@crud-api/conformance";
 import { createMcpTools } from "@crud-api/mcp";
-import type { McpToolsOptions } from "@crud-api/mcp";
+import type { McpTools, McpToolsOptions } from "@crud-api/mcp";
 import type { JsonValue } from "@ecson/core";
 import { engineOptionsFor, memoryProviderFor } from "../memory-config.ts";
 import type { OperationHandler } from "../registry.ts";
@@ -207,29 +207,59 @@ function compareResponse(actual: unknown, expected: unknown, method: unknown, pr
 
   check(Object.hasOwn(actual, "result"), `expected a result, got ${show(actual)}`);
   const result = actual.result;
-  // MCP 2026-07-28: every result carries `resultType` (MCP_VERSION).
   check(isRecord(result) && typeof result.resultType === "string", `result: expected an object with a string resultType, got ${show(result)}`);
   const want = expected.result;
   if (!isRecord(want)) throw new Error("mcp: expect.response.result must be an object of members");
-  const toolResult = method === "tools/call";
+  // A `tools/call` answered with a task (MCP_ASYNC_CREATE_TASK, `resultType: "task"`) is no tool result; the tool
+  // result of a completed task is the `result` of `tasks/get` (MCP_ASYNC_RESULT), checked and compared as one.
+  const toolResult = method === "tools/call" && result.resultType !== "task";
+  compareResult(result, want, toolResult, prepared, "result", method === "tasks/get");
+}
+
+/**
+ * A result object against its expectation (`where` names it in messages): the tool result invariants for a tool result,
+ * listed members as a subset, `_meta` and `structuredContent` as section 7 says. With `taskResult`, a listed `result`
+ * member is the tool result of a completed task (MCP_ASYNC_RESULT), compared the same way (`null`: no member).
+ */
+function compareResult(result: Record<string, unknown>, want: Record<string, unknown>, toolResult: boolean, prepared: PreparedEngineCase, where: string, taskResult = false): void {
   if (toolResult) checkToolResult(result);
   const { structuredContent, _meta, ...rest } = want;
-  compareSubset(result, rest, "result", { content: contentComparer("content"), contents: contentComparer("contents"), tools: itemListComparer("tools", "tool"), resources: itemListComparer("resources", "resource"), resourceTemplates: itemListComparer("resourceTemplates", "template") });
+  const special: Record<string, (actual: unknown, expected: unknown) => void> = { content: contentComparer("content"), contents: contentComparer("contents"), tools: itemListComparer("tools", "tool"), resources: itemListComparer("resources", "resource"), resourceTemplates: itemListComparer("resourceTemplates", "template") };
+  if (taskResult || result.resultType === "task") {
+    // A task (MCP Tasks `Task`): a member listed with `null` must be absent (`statusMessage` without progress, `result`
+    // while working), except `ttlMs`, whose `null` is a value (a state without `expiresAt`).
+    for (const [key, value] of Object.entries(rest)) {
+      if (value !== null || key === "ttlMs") continue;
+      check(!Object.hasOwn(result, key), `${where}.${key}: expected no member, got ${show(result[key])}`);
+      delete rest[key];
+    }
+  }
+  if (taskResult) {
+    // The tool result of a completed task is checked like any tool result, listed or not (MCP_ASYNC_RESULT).
+    if (rest.result === undefined && Object.hasOwn(result, "result")) {
+      check(isRecord(result.result), `${where}.result: expected a tool result, got ${show(result.result)}`);
+      checkToolResult(result.result);
+    }
+    if (rest.result !== undefined) {
+      special.result = (inner, expected) => {
+        if (!isRecord(expected)) throw new Error(`mcp: expect ${where}.result must be an object of members`);
+        check(isRecord(inner) && typeof inner.resultType === "string", `${where}.result: expected a tool result with a string resultType, got ${show(inner)}`);
+        compareResult(inner, expected, true, prepared, `${where}.result`);
+      };
+    }
+  }
+  compareSubset(result, rest, where, special);
   compareMeta(result._meta, _meta);
   if (Object.hasOwn(want, "structuredContent")) {
-    check(Object.hasOwn(result, "structuredContent"), `result.structuredContent: expected ${show(structuredContent)}, got no member`);
+    check(Object.hasOwn(result, "structuredContent"), `${where}.structuredContent: expected ${show(structuredContent)}, got no member`);
     compareStructured(result.structuredContent, structuredContent, result.isError === true, prepared);
   }
 }
 
-async function runMcpCase(testCase: VectorCase, file: VectorFile): Promise<void> {
-  if (testCase.error !== undefined) throw new Error("mcp: JSON-RPC errors and tool execution errors are responses; use expect, never error");
-  const want = testCase.expect;
+/** Passes `input` to `mcp.handle` and compares the response with `want` (the `mcp` case and the `mcp` step alike). */
+async function exchange(mcp: McpTools, input: unknown, want: unknown, prepared: PreparedEngineCase): Promise<void> {
   if (!isRecord(want) || !Object.hasOwn(want, "response")) throw new Error("mcp: expect must be { response, state?, ordered? }");
-  const prepared = await prepareEngineCase(testCase, file, memoryProviderFor(providerConfigOf(testCase)), engineOptionsFor(testCase));
-  const mcp = createMcpTools(prepared.server, mcpOptionsOf(testCase));
-  const answer = await mcp.handle(structuredClone(testCase.input));
-  // The response as it travels: it must serialize as JSON (REPR_JSON); `undefined` members do not travel.
+  const answer = await mcp.handle(structuredClone(input));
   let text: string;
   try {
     text = JSON.stringify(answer);
@@ -239,7 +269,7 @@ async function runMcpCase(testCase: VectorCase, file: VectorFile): Promise<void>
   const response: unknown = text === undefined ? undefined : JSON.parse(text);
   const cause = prepared.internalErrors.length > 0 ? `; INTERNAL originals: ${prepared.internalErrors.map((e) => (e instanceof Error ? e.message : String(e))).join(" | ")}` : "";
   try {
-    compareResponse(response, want.response, isRecord(testCase.input) ? testCase.input.method : undefined, prepared);
+    compareResponse(response, want.response, isRecord(input) ? input.method : undefined, prepared);
   } catch (error) {
     if (error instanceof ConformanceMismatch && cause !== "") throw new ConformanceMismatch(`${error.message}${cause}`);
     throw error;
@@ -247,4 +277,19 @@ async function runMcpCase(testCase: VectorCase, file: VectorFile): Promise<void>
   prepared.compareState(want.state, want.ordered === true, "expect.state");
 }
 
+async function runMcpCase(testCase: VectorCase, file: VectorFile): Promise<void> {
+  if (testCase.error !== undefined) throw new Error("mcp: JSON-RPC errors and tool execution errors are responses; use expect, never error");
+  const want = testCase.expect;
+  if (!isRecord(want) || !Object.hasOwn(want, "response")) throw new Error("mcp: expect must be { response, state?, ordered? }");
+  const prepared = await prepareEngineCase(testCase, file, memoryProviderFor(providerConfigOf(testCase)), engineOptionsFor(testCase));
+  await exchange(createMcpTools(prepared.server, mcpOptionsOf(testCase)), testCase.input, want, prepared);
+}
+
 export const mcpOps: Record<string, OperationHandler> = { mcp: { runCase: runMcpCase } };
+
+/** The `mcp` step of a sequence (D176): the message through the case's one tool layer (built on first use with `options.mcp`), compared as an `mcp` case. */
+export const mcpStep: SequenceStepRunner = async (step, { testCase, prepared, once }) => {
+  if (step.error !== undefined) throw new Error("mcp: JSON-RPC errors and tool execution errors are responses; use expect, never error");
+  const mcp = once("mcp", () => createMcpTools(prepared.server, mcpOptionsOf(testCase)));
+  await exchange(mcp, step.input, step.expect, prepared);
+};

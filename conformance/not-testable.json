@@ -9,41 +9,5 @@
   "unsupported": {
     "SCHEMA_LIST_CACHE": "MAY, not used: the implementation never caches the enumeration of the Collections of the Data source, so every list on @schema sees the current ones (D150)"
   },
-  "deferred": {
-    "ASYNC_CLIENT_PREFER": "phase 11: Async",
-    "ASYNC_CLIENT_REQUIRE": "phase 11: Async",
-    "ASYNC_CLIENT_DEFAULT": "phase 11: Async",
-    "ASYNC_SERVER_MATRIX": "phase 11: Async",
-    "ASYNC_OPERATION_ID": "phase 11: Async",
-    "ASYNC_PROTOCOL_LOOKUP": "phase 11: Async",
-    "ASYNC_POLL_PENDING": "phase 11: Async",
-    "ASYNC_PROGRESS": "phase 11: Async",
-    "ASYNC_POLL_SUCCESS": "phase 11: Async",
-    "ASYNC_POLL_FAILURE": "phase 11: Async",
-    "ASYNC_RETENTION": "phase 11: Async",
-    "ASYNC_CALLBACK_URL": "phase 11: Async",
-    "ASYNC_CALLBACK_ERROR_URL": "phase 11: Async",
-    "ASYNC_CALLBACK_SIGNATURE": "phase 11: Async",
-    "ASYNC_CALLBACK_POLL_FALLBACK": "phase 11: Async",
-    "HTTP_ASYNC_PREFER": "phase 11: Async",
-    "HTTP_ASYNC_EXPECT": "phase 11: Async",
-    "HTTP_ASYNC_417": "phase 11: Async",
-    "HTTP_ASYNC_202": "phase 11: Async",
-    "HTTP_ASYNC_OPERATIONS_PATH": "phase 11: Async",
-    "HTTP_ASYNC_POLL_425": "phase 11: Async",
-    "HTTP_ASYNC_POLL_DONE": "phase 11: Async",
-    "HTTP_ASYNC_EXPIRES": "phase 11: Async",
-    "HTTP_ASYNC_SSE": "phase 11: Async",
-    "HTTP_ASYNC_CALLBACK_HEADERS": "phase 11: Async",
-    "HTTP_ASYNC_STANDARD_WEBHOOKS": "phase 11: Async",
-    "HTTP_ASYNC_CALLBACK_PAYLOAD": "phase 11: Async",
-    "HTTP_ASYNC_CALLBACK_LARGE": "phase 11: Async",
-    "HTTP_ASYNC_CALLBACK_RETRIES": "phase 11: Async",
-    "MCP_ASYNC_TASKS": "phase 11: Async",
-    "MCP_ASYNC_NEGOTIATION": "phase 11: Async",
-    "MCP_ASYNC_CREATE_TASK": "phase 11: Async",
-    "MCP_ASYNC_RESULT": "phase 11: Async",
-    "MCP_ASYNC_EXPIRES": "phase 11: Async",
-    "MCP_ASYNC_PROGRESS": "phase 11: Async"
-  }
+  "deferred": {}
 }
