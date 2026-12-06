@@ -546,9 +546,11 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     // 2. Output representation and Search Query format (META_RES_PREFERENCE, META_RES_FALLBACK, META_RES_TIE).
     meta.representation = negotiateRepresentation(request.meta?.accept, server.representations);
     // D167: the execution mode (ASYNC_SERVER_MATRIX, ASYNC_CLIENT_DEFAULT). Without an execution hook `meta.async` is
-    // ignored: a Server without the extension follows no Async rule. A non-string operation or Collection is
-    // synchronous: the steps below report it.
-    if (hook !== undefined && typeof operation === "string" && typeof request.collection === "string") {
+    // ignored: a Server without the extension follows no Async rule. The hook is asked only about a Base operation or
+    // one an enabled extension declares (D155); any other operation, or a non-string Collection, is synchronous: the
+    // steps below report it (step 5 UNSUPPORTED, step 4 COLLECTION_SLUG).
+    const known = typeof operation === "string" && (OPERATIONS.includes(operation) || server.extensions.isListOperation(operation));
+    if (hook !== undefined && known && typeof request.collection === "string") {
       mode = negotiateExecution(hook.support(operation, request.collection), request.meta?.async);
     }
     let provider: Provider = server.provider;

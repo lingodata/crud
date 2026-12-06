@@ -166,6 +166,21 @@ describe("the accepted result (D167)", () => {
     assert.deepEqual(failed(await o.exec({ operation: "list", collection: "items" }), "NEGOTIATION", "ASYNC_SERVER_MATRIX").error.data.supported, ["async"]);
   });
 
+  test("the hook is asked only about known operations: an unknown one is synchronous and UNSUPPORTED", async () => {
+    const asked: string[] = [];
+    const a = fakeAsync({ support: (operation) => (asked.push(operation), "async") });
+    const s = setup({ seed: SEED, server: { extensions: [a.extension] } });
+    for (const operation of ["frobnicate", "listByView", "toString"]) {
+      const r = failed(await s.exec({ operation: operation as OperationName, collection: "items", meta: { async: "require" } }), "UNSUPPORTED");
+      assert.equal(r.error.rule, undefined);
+    }
+    assert.deepEqual(asked, []);
+    assert.equal(a.accepted.length, 0);
+    // A Base operation is asked about.
+    failed(await s.exec({ operation: "list", collection: "items" }), "NEGOTIATION", "ASYNC_SERVER_MATRIX");
+    assert.deepEqual(asked, ["list"]);
+  });
+
   test("an invalid `meta.async` is INVALID_INPUT", async () => {
     const a = fakeAsync();
     const s = setup({ seed: SEED, server: { extensions: [a.extension] } });
