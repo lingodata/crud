@@ -88,6 +88,17 @@ describe("http steps of a sequence (D176): bodyText, callbacks, delays", () => {
   test("a matching sequence passes: the http step shares the case's handler, settle compares the callbacks and delays", async () => {
     await seq([accept, { op: "settle", expect: { callbacks: [delivered], delays: [] } }, { op: "settle", expect: { callbacks: [], delays: [] } }]);
   });
+  test("expect.callbacks or expect.delays without options.http.callbacks is an Error: nothing records them (non-vacuous)", async () => {
+    const run = (expect: Record<string, unknown>): Promise<void> =>
+      (sequenceOps.sequence!.runCase as (c: VectorCase, f: VectorFile) => Promise<void>)(
+        { name: "s", rule: "R", op: "sequence", input: [{ ...accept, input: { ...accept.input, headers: { prefer: "respond-async" } } }, { op: "settle", expect }], fixtures, options: { ...options(), http: {} }, expect: {} } as VectorCase,
+        file,
+      );
+    for (const expect of [{ callbacks: [] }, { delays: [] }]) {
+      await assert.rejects(run(expect), (error: unknown) => error instanceof Error && !(error instanceof ConformanceMismatch) && /options\.http\.callbacks/.test(error.message), JSON.stringify(expect));
+    }
+    await run({});
+  });
   test("the number of callbacks, each listed header, the payload and data.headers (null: absent)", async () => {
     await mismatch(seq([accept, { op: "settle", expect: { callbacks: [] } }]), /callbacks: expected 0 requests, got 1/);
     await mismatch(seq([accept, { op: "settle", expect: { callbacks: [{ ...delivered, headers: { "webhook-id": "x" } }] } }]), /callbacks\[0\].headers.webhook-id/);

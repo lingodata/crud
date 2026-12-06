@@ -398,6 +398,12 @@ export const settleStep: SequenceStepRunner = async (step, context) => {
   const want = step.expect ?? {};
   if (!isRecord(want)) throw new Error("settle: expect must be an object");
   for (const key of Object.keys(want)) if (key !== "callbacks" && key !== "delays") throw new Error(`settle: expect.${key} is not compared (callbacks, delays)`);
+  // Non-vacuous (final review, K3): only `options.http.callbacks` gives the handler the recording `fetch` and `sleep`;
+  // without it nothing could ever be recorded, so an expectation of callbacks or delays, even `[]`, is a case error.
+  const http = context.testCase.options?.http;
+  if ((want.callbacks !== undefined || want.delays !== undefined) && !(isRecord(http) && http.callbacks !== undefined)) {
+    throw new Error("settle: expect.callbacks and expect.delays need options.http.callbacks, which installs the recording fetch and sleep");
+  }
   const recorder = recorderOf(context);
   const from = recorder.requests.length;
   const fromDelays = recorder.delays.length;
