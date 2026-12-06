@@ -100,6 +100,19 @@ function retryAfterOf(value: string | null, now: number): number | undefined {
   return Number.isNaN(date) ? undefined : Math.max(0, date - now);
 }
 
+/** Canonical padded base64, as webhooks.ts decodes it. */
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+/**
+ * D173: the byte length of a key `prefix` + base64, undefined when it is not one. The same check as the decoders of
+ * webhooks.ts, so a key `signWebhook` would refuse on every delivery is a `TypeError` at construction instead.
+ */
+function keyLength(key: unknown, prefix: string): number | undefined {
+  if (typeof key !== "string" || !key.startsWith(prefix)) return undefined;
+  const text = key.slice(prefix.length);
+  return BASE64.test(text) ? atob(text).length : undefined;
+}
+
 const isDelay = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 
 /** The delivery of the callbacks of one fetch handler (D173). */
@@ -117,8 +130,11 @@ export function createCallbacks(options: HttpCallbackOptions): Callbacks {
   const { allowedHosts, secretKey, secret } = options;
   if (!Array.isArray(allowedHosts) || !allowedHosts.every((host) => typeof host === "string")) throw new TypeError("callbacks.allowedHosts must be a list of host names");
   if (secretKey === undefined && secret === undefined) throw new TypeError("callbacks need a secretKey (whsk_) or a secret (whsec_) to sign with");
-  if (secretKey !== undefined && (typeof secretKey !== "string" || !secretKey.startsWith("whsk_"))) throw new TypeError("callbacks.secretKey must start with whsk_");
-  if (secret !== undefined && (typeof secret !== "string" || !secret.startsWith("whsec_"))) throw new TypeError("callbacks.secret must start with whsec_");
+  if (secretKey !== undefined && keyLength(secretKey, "whsk_") !== 32) throw new TypeError('callbacks.secretKey must be "whsk_" followed by the base64 of a 32-byte Ed25519 seed');
+  if (secret !== undefined) {
+    const length = keyLength(secret, "whsec_");
+    if (length === undefined || length < 24 || length > 64) throw new TypeError('callbacks.secret must be "whsec_" followed by the base64 of 24 to 64 bytes');
+  }
   const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const retryDelays = options.retryDelays ?? DEFAULT_RETRY_DELAYS;
   const timeout = options.timeout ?? DEFAULT_TIMEOUT;

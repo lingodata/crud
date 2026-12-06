@@ -527,4 +527,19 @@ describe("callback options (D173)", () => {
     assert.throws(() => createFetchHandler(server, { callbacks: { allowedHosts: ["hooks.example"], secret: "whsk_abc" } }), TypeError);
     assert.throws(() => createFetchHandler(server, { callbacks: { allowedHosts: "hooks.example" as unknown as string[], secret: SECRET } }), TypeError);
   });
+
+  test("a key that signWebhook would refuse is a TypeError at construction: bad base64, wrong length", () => {
+    const server = createCrudServer({ provider: createMemoryProvider({ collections: { orders: {} } }), extensions: [asyncOperations({ runner: manualRunner() })] });
+    const allowedHosts = ["hooks.example"];
+    for (const secretKey of ["whsk_abc", "whsk_" + btoa("abc"), "whsk_" + btoa("x".repeat(31)), "whsk_" + btoa("x".repeat(33)), "whsk_!!!!"]) {
+      assert.throws(() => createFetchHandler(server, { callbacks: { allowedHosts, secretKey } }), TypeError, secretKey);
+    }
+    for (const secret of ["whsec_" + btoa("x".repeat(10)), "whsec_" + btoa("x".repeat(23)), "whsec_" + btoa("x".repeat(65)), "whsec_abc", "whsec_"]) {
+      assert.throws(() => createFetchHandler(server, { callbacks: { allowedHosts, secret } }), TypeError, secret);
+    }
+    // The limits themselves are accepted, as are the test keys.
+    createFetchHandler(server, { callbacks: { allowedHosts, secret: "whsec_" + btoa("x".repeat(24)) } });
+    createFetchHandler(server, { callbacks: { allowedHosts, secret: "whsec_" + btoa("x".repeat(64)) } });
+    createFetchHandler(server, { callbacks: { allowedHosts, secretKey: SECRET_KEY, secret: SECRET } });
+  });
 });
