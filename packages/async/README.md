@@ -74,7 +74,7 @@ Times are Unix ms numbers from the Server's clock, so every provider can compare
 
 ## Behaviour
 
-Decisions D167 to D170 and D179 in `docs/decisions.md` record each reading, and S87 to S96 in `docs/spec-issues.md` the gaps of the specifications; in short:
+Decisions D167 to D170 and D179 in `docs/decisions.md` record each reading, and S87 to S97 in `docs/spec-issues.md` the gaps of the specifications; in short:
 
 - **Negotiation** (ASYNC_SERVER_MATRIX, ASYNC_CLIENT_DEFAULT, ASYNC_CLIENT_PREFER, ASYNC_CLIENT_REQUIRE): `meta.async` is `"prefer"`, `"require"` or absent (another value is `INVALID_INPUT`, rule ASYNC_SERVER_MATRIX). A preference never fails: a sync-only operation with `prefer` runs synchronously. `require` on a sync-only operation, and nothing declared on an async-only one, fail with `NEGOTIATION`, rule ASYNC_SERVER_MATRIX, `data.supported` `["sync"]` or `["async"]`. Without the extension `meta.async` is ignored.
 - **Accept** (ASYNC_OPERATION_ID, ASYNC_POLL_PENDING): the request is validated first (versions, authorization, the Collection, Parameters, the Subject, the Search Query), and those failures are synchronous (S87); then the pending state is stored and the result is `{ ok: true, resources: null, accepted, meta }`, where `meta` carries the Warnings found so far. The state is retrievable once the accept resolves.
