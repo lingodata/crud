@@ -74,13 +74,16 @@ function fallbackMapping(state: OperationState, url: URL): Mapped {
 /**
  * D172 item 5: the response the operation URL gives for a completed state (HTTP_ASYNC_POLL_DONE, ASYNC_POLL_SUCCESS,
  * ASYNC_POLL_FAILURE): `toResponse` over the mapping rebuilt from the stored context and the stored result, so the
- * status, header fields and body are the synchronous response's (its Correlation ID the original request's), plus
- * `Expires` (HTTP_ASYNC_EXPIRES). `url` serves only a state without an HTTP context. Also what a callback carries (D173).
+ * status, header fields and body are the synchronous response's, plus `Expires` (HTTP_ASYNC_EXPIRES). Its
+ * `Correlation-ID` is `correlationId`, the poll's own when it sent one (META_CORRELATION_ID: "If the Client sends one,
+ * the Server MUST return the same value"; S95), else the original request's. `url` serves only a state without an HTTP
+ * context. Also what a callback carries (D173), with the original Correlation ID since there is no poll.
  */
-export function completedResponse(server: CrudServer, state: OperationState, options: HttpOptions, url: URL): Response {
+export function completedResponse(server: CrudServer, state: OperationState, options: HttpOptions, url: URL, correlationId?: string): Response {
   if (state.status === "pending" || state.result === undefined) throw new Error(`the operation ${state.id} has not completed`);
   const replayed = toResponse(server, mappingOf(state.context) ?? fallbackMapping(state, url), state.result, options);
   const headers = new Headers(replayed.headers);
+  if (correlationId !== undefined) headers.set("Correlation-ID", correlationId);
   if (state.expiresAt !== undefined) headers.set("Expires", formatHttpDate(state.expiresAt));
   return new Response(replayed.body, { status: replayed.status, statusText: replayed.statusText, headers });
 }
@@ -105,30 +108,40 @@ export async function operationResponse(server: CrudServer, request: Request, id
   // HTTP_ASYNC_SSE: only `GET` streams; `HEAD` answers the ordinary response's status and header fields.
   if (request.method === "GET" && prefersEventStream(request.headers.get("accept"))) return eventStream(server, request, state, lookup as OperationLookupMeta, options);
   if (state.status === "pending") return pendingResponse(server, request, state);
-  return completedResponse(server, state, options, new URL(request.url));
+  return completedResponse(server, state, options, new URL(request.url), correlationId);
 }
 
 /**
  * The completed state as a callback carries it and the `done` event of the stream sends it (D172 item 6, D173 item 3;
- * HTTP_ASYNC_CALLBACK_PAYLOAD): the Operation ID, then the status, every header field (lowercase names, S91) and the
- * body (parsed as JSON, null when there is none) of the response the operation URL returns for it.
+ * HTTP_ASYNC_CALLBACK_PAYLOAD): the status, every header field (lowercase names, S91) and the body text (null when
+ * there is none) of the response the operation URL returns for it.
  */
-export interface SettledPayload {
-  readonly operationId: string;
+export interface SettledParts {
   readonly status: number;
   readonly headers: Record<string, string>;
-  readonly body: unknown;
+  /** The body as sent: JSON text (ECSON JSON, plain JSON, Problem Details), never parsed again. */
+  readonly body: string | null;
 }
 
-/** D172 item 6, D173 item 3: the `SettledPayload` of a completed state, from `completedResponse`. */
-export async function settledPayload(server: CrudServer, state: OperationState, options: HttpOptions, url: URL): Promise<SettledPayload> {
-  const response = completedResponse(server, state, options, url);
+/** D172 item 6, D173 item 3: the `SettledParts` of a completed state, from `completedResponse`. */
+export async function settledParts(server: CrudServer, state: OperationState, options: HttpOptions, url: URL, correlationId?: string): Promise<SettledParts> {
+  const response = completedResponse(server, state, options, url, correlationId);
   const headers: Record<string, string> = {};
   response.headers.forEach((value, name) => {
     Object.defineProperty(headers, name, { value, writable: true, enumerable: true, configurable: true });
   });
   const text = await response.text();
-  return { operationId: state.id, status: response.status, headers, body: text === "" ? null : (JSON.parse(text) as unknown) };
+  return { status: response.status, headers, body: text === "" ? null : text };
+}
+
+/**
+ * The JSON text of `{ "operationId", "status", "headers", "body" }` (the `done` event, the callback's `data`), or with
+ * `truncated: true` in place of `body` (HTTP_ASYNC_CALLBACK_LARGE). The body text is spliced verbatim, never through
+ * `JSON.parse` and `JSON.stringify`, so plain JSON integers above 2^53 keep their digits (D173).
+ */
+export function settledText(operationId: string, parts: SettledParts, truncated = false): string {
+  const head = `{"operationId":${JSON.stringify(operationId)},"status":${parts.status},"headers":${JSON.stringify(parts.headers)}`;
+  return truncated ? `${head},"truncated":true}` : `${head},"body":${parts.body ?? "null"}}`;
 }
 
 /** The progress of a pending state as a `progress` event sends it (ASYNC_PROGRESS). */
@@ -145,7 +158,7 @@ const MAX_DELAY = 2_147_483_647;
  * D172 item 6 (HTTP_ASYNC_SSE): the state as Server-Sent Events. `200`, `Content-Type: text/event-stream`,
  * `Cache-Control: no-cache`, `Expires` (HTTP_ASYNC_EXPIRES), `CRUD-Specs` and the Correlation ID as the `425` has them.
  * While pending: a `progress` event for the current progress and for each change (`server.operations.watch`; the same
- * progress is never sent twice); on completion one `done` event with the `SettledPayload`, and the stream ends.
+ * progress is never sent twice); on completion one `done` event with `settledText` (the body spliced verbatim), and the stream ends.
  * Since watchers live in one process and may be dropped (a final write that failed, a runner in another process), the
  * state is also read again with `operations.get` right after watching and then every polling interval: a completed
  * state ends the stream with `done`, a lookup that fails (expired, D169) ends it without. An aborted request or a
@@ -176,8 +189,9 @@ function eventStream(server: CrudServer, request: Request, state: OperationState
         }
       };
       release = finish;
+      // A line break in the data (a body sent with layout) continues it on another `data:` line, which the Client joins.
       const send = (event: string, data: string): void => {
-        if (!closed) controller.enqueue(encoder.encode(`event: ${event}\ndata: ${data}\n\n`));
+        if (!closed) controller.enqueue(encoder.encode(`event: ${event}\n${data.split(/\r\n|\r|\n/).map((line) => `data: ${line}\n`).join("")}\n`));
       };
       // One state at a time, in order, so `done` is always the last event.
       const handle = (current: OperationState): void => {
@@ -192,7 +206,8 @@ function eventStream(server: CrudServer, request: Request, state: OperationState
             return;
           }
           try {
-            send("done", JSON.stringify(await settledPayload(server, current, options, url)));
+            // The response a poll with the same request would get, its Correlation ID included (S95).
+            send("done", settledText(current.id, await settledParts(server, current, options, url, correlationIdOf(request.headers))));
           } finally {
             finish();
           }

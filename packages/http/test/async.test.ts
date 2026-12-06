@@ -261,6 +261,22 @@ describe("the operation URL (HTTP_ASYNC_POLL_425, HTTP_ASYNC_POLL_DONE, HTTP_ASY
     assert.equal(response.headers.get("correlation-id"), other);
   });
 
+  test("completed: the poll's own Correlation-ID is echoed, else the original request's (META_CORRELATION_ID, S95)", async () => {
+    const s = setup();
+    const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
+    await s.runner.settle();
+    const other = "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a91";
+    const own = await s.send("GET", `/@operations/${id}`, { headers: { "correlation-id": other } });
+    assert.equal(own.status, 204);
+    assert.equal(own.headers.get("correlation-id"), other);
+    const head = await s.send("HEAD", `/@operations/${id}`, { headers: { "correlation-id": other } });
+    assert.equal(head.headers.get("correlation-id"), other);
+    const none = await s.send("GET", `/@operations/${id}`);
+    assert.equal(none.headers.get("correlation-id"), CORRELATION);
+    const [done] = await events(await s.send("GET", `/@operations/${id}`, { headers: { accept: "text/event-stream", "correlation-id": other } }));
+    assert.equal((done?.data as { headers: Record<string, string> }).headers["correlation-id"], other, "the done event is the response this poll gets");
+  });
+
   test("Retry-After is the polling interval rounded up to whole seconds, at least 1", async () => {
     for (const [pollInterval, expected] of [
       [1, "1"],
