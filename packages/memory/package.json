@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/memory",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "In-memory provider for the CRUD API reference implementation. Only for tests, examples and prototypes: no persistence",
   "keywords": [
     "crud",
