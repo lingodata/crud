@@ -2,12 +2,14 @@
 // 2026-07-28 era over `StreamableHTTPClientTransport`, its `fetch` routed to `createMcpFetchHandler` in the same process
 // (no network). Runs on Node, Bun and Deno (D107).
 import { readFileSync } from "node:fs";
-import { Client, ProtocolError, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { asyncOperations, manualRunner } from "@crud-api/async";
+import { Client, ProtocolError, SdkError, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import type { StandardSchemaV1 } from "@modelcontextprotocol/client";
 import { Server } from "@modelcontextprotocol/server";
 import { createCrudServer, CrudError } from "@crud-api/core";
 import type { CrudServer, OperationResult } from "@crud-api/core";
 import { createMemoryProvider } from "@crud-api/memory";
-import { createMcpTools, MCP_EXTENSION_ID, MCP_VERSION } from "../src/index.ts";
+import { createMcpTools, MCP_EXTENSION_ID, MCP_VERSION, TASKS_EXTENSION_ID } from "../src/index.ts";
 import type { McpProtocolError, McpTools } from "../src/index.ts";
 import { createMcpFetchHandler, createSdkServer } from "../src/sdk.ts";
 import { assert, harness } from "../../../test-support/harness.ts";
@@ -203,6 +205,153 @@ describe("resources with the Schema extension (MCP_SCHEMA_RESOURCES, D152)", () 
     await withClient(async (client) => {
       assert.equal(client.getServerCapabilities()?.resources, undefined);
     });
+  });
+});
+
+// D175 item 7: MCP Tasks through the binding. The SDK Client 2.4.0 sends the Tasks capability per request (its
+// `capabilities.extensions`), but rejects a `resultType: "task"` result of `tools/call` (UnsupportedResultType), so the
+// CreateTaskResult is read from the wire (the transport's `fetch` keeps every response) and `tasks/*` are sent with
+// `client.request` and an explicit result schema, which the SDK allows for them.
+const NOW = Date.UTC(2026, 11, 5, 12);
+const ANY: StandardSchemaV1<unknown, Record<string, unknown>> = {
+  "~standard": { version: 1, vendor: "test", validate: (value) => ({ value: value as Record<string, unknown> }) },
+};
+
+interface TasksSetup {
+  client: Client;
+  /** The JSON-RPC messages of every response, in order. */
+  wire: Record<string, unknown>[];
+  runner: ReturnType<typeof manualRunner>;
+  close(): Promise<void>;
+}
+
+/** The JSON-RPC messages of a Streamable HTTP response: a JSON body or the `data` lines of an event stream. */
+function messagesOf(text: string, type: string | null): Record<string, unknown>[] {
+  if (text.length === 0) return [];
+  if (type?.startsWith("text/event-stream") === true) {
+    return text.split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)) as Record<string, unknown>);
+  }
+  const parsed = JSON.parse(text) as Record<string, unknown> | Record<string, unknown>[];
+  return Array.isArray(parsed) ? parsed : [parsed];
+}
+
+async function tasksClient(options: { tasks?: boolean; only?: boolean } = {}): Promise<TasksSetup> {
+  const provider = createMemoryProvider({ collections: { orders: {} } });
+  provider.testing.seed("orders", [{ _id: "r1", status: "old" }, { _id: "r2", status: "old" }, { _id: "r3", status: "new" }]);
+  const runner = manualRunner();
+  const server = createCrudServer({ provider, extensions: [asyncOperations({ runner, ...(options.only === true ? { operations: ["deleteByQuery"], only: true } : {}) })], clock: () => NOW });
+  const handler = createMcpFetchHandler(createMcpTools(server), INFO);
+  const wire: Record<string, unknown>[] = [];
+  const client = new Client(
+    { name: "crud-sdk-test-client", version: "0.1.0" },
+    { versionNegotiation: { mode: { pin: MCP_VERSION } }, ...(options.tasks === false ? {} : { capabilities: { extensions: { [TASKS_EXTENSION_ID]: {} } } }) },
+  );
+  const transport = new StreamableHTTPClientTransport(new URL("http://crud.test/mcp"), {
+    fetch: async (url, init) => {
+      const response = await handler(new Request(url, init));
+      wire.push(...messagesOf(await response.clone().text(), response.headers.get("content-type")));
+      return response;
+    },
+  });
+  await client.connect(transport);
+  return { client, wire, runner, close: () => client.close() };
+}
+
+const DELETE_OLD = { name: "crud.delete", arguments: { collection: "orders", query: { status: "old" } } };
+
+describe("MCP Tasks through the SDK binding (D175 item 7)", () => {
+  test("server/discover advertises the Tasks extension beside dev.lingodata/crud", async () => {
+    const s = await tasksClient();
+    try {
+      const capabilities = s.client.getServerCapabilities();
+      assert.deepEqual(capabilities?.extensions?.[TASKS_EXTENSION_ID], {});
+      assert.deepEqual(capabilities?.extensions?.[MCP_EXTENSION_ID], { specs: { base: "0.2.0", async: "0.1.0" } });
+    } finally {
+      await s.close();
+    }
+  });
+
+  test("tools/call sends the CreateTaskResult; tasks/get, tasks/cancel and tasks/update answer", async () => {
+    const s = await tasksClient();
+    try {
+      // The SDK Client 2.4.0 cannot take a task result: it rejects it, after the server sent it.
+      await assert.rejects(s.client.callTool({ ...DELETE_OLD, _meta: { [K("async")]: "prefer" } }), (error: unknown) => error instanceof SdkError && error.code === "UNSUPPORTED_RESULT_TYPE");
+      const sent = s.wire.at(-1)?.result as Record<string, unknown>;
+      assert.equal(sent.resultType, "task");
+      assert.equal(sent.status, "working");
+      assert.match(String(sent.taskId), /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      assert.equal(sent.createdAt, new Date(NOW).toISOString());
+      assert.equal(sent.ttlMs, 86_400_000);
+      assert.equal(sent.pollIntervalMs, 1000);
+      const taskId = String(sent.taskId);
+      assert.ok(!("content" in sent), "a CreateTaskResult has no content (MCP Tasks)");
+
+      const working = await s.client.request({ method: "tasks/get", params: { taskId } }, ANY);
+      assert.equal(working.status, "working");
+      assert.equal(working.taskId, taskId);
+      // S94: empty acknowledgements (the SDK stamps serverInfo in every result _meta).
+      const ack = { _meta: { "io.modelcontextprotocol/serverInfo": INFO } };
+      assert.deepEqual(await s.client.request({ method: "tasks/cancel", params: { taskId } }, ANY), ack);
+      assert.deepEqual(await s.client.request({ method: "tasks/update", params: { taskId, inputResponses: {} } }, ANY), ack);
+      assert.equal((s.wire.at(-1)?.result as Record<string, unknown>).resultType, "complete");
+
+      await s.runner.settle();
+      const completed = await s.client.request({ method: "tasks/get", params: { taskId } }, ANY);
+      assert.equal(completed.status, "completed");
+      const result = completed.result as Record<string, unknown>;
+      assert.equal(result.isError, false);
+      assert.equal(result.structuredContent, null);
+      assert.equal((result._meta as Record<string, unknown>)[K("modifiedCount")], 2);
+      const raw = s.wire.at(-1)?.result as Record<string, unknown>;
+      assert.equal(raw.resultType, "complete");
+      assert.equal((raw.result as Record<string, unknown>).resultType, "complete");
+    } finally {
+      await s.close();
+    }
+  });
+
+  test("tasks/get: unknown taskId -32602 with the CRUD error in data; without the capability -32021", async () => {
+    const s = await tasksClient();
+    try {
+      await assert.rejects(
+        s.client.request({ method: "tasks/get", params: { taskId: "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90" } }, ANY),
+        (error: unknown) => error instanceof ProtocolError && error.code === -32602 && (error.data as Record<string, unknown>).code === "NOT_FOUND",
+      );
+    } finally {
+      await s.close();
+    }
+    const bare = await tasksClient({ tasks: false });
+    try {
+      await assert.rejects(bare.client.request({ method: "tasks/get", params: { taskId: "x" } }, ANY), (error: unknown) => {
+        assert.ok(error instanceof ProtocolError, String(error));
+        assert.equal(error.code, -32021);
+        assert.deepEqual(error.data, { requiredCapabilities: { extensions: { [TASKS_EXTENSION_ID]: {} } } });
+        return true;
+      });
+    } finally {
+      await bare.close();
+    }
+  });
+
+  test("an async-only operation for a Client without the capability is -32021; with it and no key, a task", async () => {
+    const bare = await tasksClient({ tasks: false, only: true });
+    try {
+      await assert.rejects(bare.client.callTool(DELETE_OLD), (error: unknown) => {
+        assert.ok(error instanceof ProtocolError, String(error));
+        assert.equal(error.code, -32021);
+        assert.deepEqual(error.data, { requiredCapabilities: { extensions: { [TASKS_EXTENSION_ID]: {} } } });
+        return true;
+      });
+    } finally {
+      await bare.close();
+    }
+    const s = await tasksClient({ only: true });
+    try {
+      await assert.rejects(s.client.callTool(DELETE_OLD), (error: unknown) => error instanceof SdkError);
+      assert.equal((s.wire.at(-1)?.result as Record<string, unknown>).resultType, "task");
+    } finally {
+      await s.close();
+    }
   });
 });
 
