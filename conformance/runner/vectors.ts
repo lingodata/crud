@@ -100,6 +100,20 @@ export function validate(file: string, data: unknown, rules?: ReadonlySet<string
       checkRule(`${where} error`, e.rule);
     }
   };
+  // D176: `expect.accepted` of an `execute` case or step is the pending state the kit compares (`status`, and when
+  // fixed `expiresAt` and `id`), never beside `result`, which the kit would silently skip for an accepted operation.
+  const checkAccepted = (where: string, expect: unknown): void => {
+    if (!isRecord(expect) || !("accepted" in expect)) return;
+    const accepted = expect.accepted;
+    if ("result" in expect) fail(`${where} has expect.accepted together with result`);
+    if (!isRecord(accepted)) return fail(`${where}: expect.accepted must be an object { status, expiresAt?, id? }`);
+    const unknown = Object.keys(accepted).filter((k) => !["status", "expiresAt", "id"].includes(k));
+    if (unknown.length > 0) fail(`${where}: expect.accepted holds only status, expiresAt and id (not ${unknown.join(", ")})`);
+    if (typeof accepted.status !== "string") fail(`${where}: expect.accepted.status must be a string`);
+    if ((accepted.expiresAt !== undefined && typeof accepted.expiresAt !== "string") || (accepted.id !== undefined && typeof accepted.id !== "string")) {
+      fail(`${where}: expect.accepted.expiresAt and id must be strings`);
+    }
+  };
   // D176: a sequence lists its steps in `input`; its `expect` holds only `state` (and `ordered`), its steps the rest.
   const checkSequence = (where: string, c: Record<string, unknown>): void => {
     if (!Array.isArray(c.input) || c.input.length === 0) return fail(`${where} needs input: a non-empty list of steps`);
@@ -119,6 +133,7 @@ export function validate(file: string, data: unknown, rules?: ReadonlySet<string
         if (("expect" in s) === (s.error !== undefined)) fail(`${at} needs exactly one of expect and error`);
         if (s.error !== undefined) checkError(at, s.error);
       } else if (s.error !== undefined) fail(`${at}: a ${s.op} step has no error`);
+      if (s.op === "execute") checkAccepted(at, s.expect);
       if (s.op === "lookup" && !(isRecord(s.input) && typeof s.input.id === "string")) fail(`${at}: a lookup step's input is { id, meta? }`);
       if (s.op === "lookup" && s.expect !== undefined && !(isRecord(s.expect) && isRecord(s.expect.state) && typeof s.expect.state.status === "string")) {
         fail(`${at}: a lookup step's expect is { state: { status, ... } }`);
@@ -140,6 +155,7 @@ export function validate(file: string, data: unknown, rules?: ReadonlySet<string
     if (("expect" in c) === (c.error !== undefined)) fail(`${where} needs exactly one of expect and error`);
     if (c.error !== undefined) checkError(where, c.error);
     if (c.op === "sequence") checkSequence(where, c);
+    if (c.op === "execute") checkAccepted(where, c.expect);
     if (c.fixtures !== undefined && !(isRecord(c.fixtures) && Object.values(c.fixtures).every(Array.isArray))) {
       fail(`${where} has invalid fixtures (object of arrays expected)`);
     }

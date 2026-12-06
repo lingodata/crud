@@ -95,6 +95,21 @@ describe("validate: sequence cases (D176)", () => {
     assert.throws(() => validate("f", seq([{ op: "lookup", input: { id: "x" }, error: { rule: "R" } }])), /step 1 has an invalid error/);
     assert.throws(() => validate("f", seq([{ op: "settle", error: { rule: "R", code: "X" } }])), /a settle step has no error/);
   });
+  test("expect.accepted of an execute case or step is { status, expiresAt?, id? }, never beside result (D176)", () => {
+    const accepted = { op: "execute", input: {}, expect: { accepted: { status: "pending", expiresAt: "2026-12-05T12:00:00.000Z", id: "x" }, meta: {} } };
+    validate("f", seq([accepted]));
+    validate("f", base([{ name: "x", rule: "R", ...accepted }]));
+    for (const [bad, pattern] of [
+      [{ accepted: { status: "pending" }, result: [] }, /accepted together with result/],
+      [{ accepted: { status: "pending", progress: {} } }, /accepted holds only status, expiresAt and id/],
+      [{ accepted: { expiresAt: "2026-12-05T12:00:00.000Z" } }, /accepted\.status must be a string/],
+      [{ accepted: "pending" }, /accepted must be an object/],
+      [{ accepted: { status: "pending", expiresAt: 5 } }, /accepted\.expiresAt and id must be strings/],
+    ] as const) {
+      assert.throws(() => validate("f", seq([{ ...accepted, expect: bad }])), pattern, JSON.stringify(bad));
+      assert.throws(() => validate("f", base([{ name: "x", rule: "R", op: "execute", input: {}, expect: bad }])), pattern, JSON.stringify(bad));
+    }
+  });
   test("lookup takes { id }, expect { state: { status } }; clock an ISO instant; settle no input", () => {
     assert.throws(() => validate("f", seq([{ ...lookup, input: "x" }])), /lookup step's input is \{ id, meta\? \}/);
     assert.throws(() => validate("f", seq([{ ...lookup, expect: { status: "pending" } }])), /lookup step's expect is \{ state/);
