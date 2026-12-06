@@ -194,6 +194,36 @@ describe("Standard Webhooks (HTTP_ASYNC_STANDARD_WEBHOOKS, ASYNC_CALLBACK_SIGNAT
       await rejects(check(base + 600_001, 600));
     });
 
+    test("a tolerance that is not a finite non-negative number fails closed with a TypeError (never disables the check)", async () => {
+      const old = now; // a delivery a minute off, which the default tolerance accepts
+      for (const tolerance of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -1, "300" as unknown as number]) {
+        await assert.rejects(
+          verifyWebhook({ headers: headers(V1), body: BODY, secrets: [SECRET], now: () => old() + 10 ** 12, tolerance }),
+          TypeError,
+          String(tolerance),
+        );
+      }
+      await verifyWebhook({ headers: headers(V1), body: BODY, secrets: [SECRET], now, tolerance: 0 }).then(
+        () => assert.fail("a tolerance of 0 is a valid number that rejects a minute"),
+        (error: unknown) => assert.ok(error instanceof WebhookVerificationError),
+      );
+    });
+
+    test("a now() that is not finite fails the delivery (never disables the check)", async () => {
+      for (const at of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+        await rejects(verifyWebhook({ headers: headers(V1), body: BODY, secrets: [SECRET], now: () => at }));
+      }
+    });
+
+    test("at most 10 signature entries are read; more is refused before any crypto", async () => {
+      const noise = Array.from({ length: 9 }, () => "v2,AAAA");
+      await verifyWebhook({ headers: headers([...noise, V1].join(" ")), body: BODY, secrets: [SECRET], now });
+      const error = await rejects(verifyWebhook({ headers: headers([...noise, "v2,AAAA", V1].join(" ")), body: BODY, secrets: [SECRET], now }));
+      assert.match(error.message, /signature/);
+      // Unknown or malformed entries count too, and runs of spaces do not add entries.
+      await verifyWebhook({ headers: headers([...noise, "", "", V1].join(" ")), body: BODY, secrets: [SECRET], now });
+    });
+
     test("a malformed timestamp", async () => {
       for (const timestamp of ["abc", "1614265330.5", "", " "])
         await rejects(verifyWebhook({ headers: headers(V1, ID, timestamp), body: BODY, secrets: [SECRET], now }));

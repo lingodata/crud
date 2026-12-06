@@ -16,6 +16,8 @@ const PKCS8_ED25519_PREFIX = Uint8Array.from([
 ]);
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const TIMESTAMP = /^[0-9]{1,15}$/;
+/** Most entries of `webhook-signature` that are read: a header cannot force unbounded crypto work (D171). */
+const MAX_SIGNATURES = 10;
 const ED25519 = { name: "Ed25519" } as const;
 const HMAC = { name: "HMAC", hash: "SHA-256" } as const;
 const encoder = new TextEncoder();
@@ -181,17 +183,27 @@ const required = (headers: VerifyWebhookOptions["headers"], name: string): strin
 /**
  * Verifies a delivery and returns its parsed JSON body. Throws {@link WebhookVerificationError} on a missing header,
  * a timestamp farther than `tolerance` seconds from `now()`, or when no signature matches a configured public key
- * (`v1a`) or secret (`v1`). Unknown signature versions are ignored; HMAC comparison is constant time
+ * (`v1a`) or secret (`v1`), or when the header holds more than 10 entries. A `tolerance` that is not a finite, non-negative
+ * number is a `TypeError` and a `now()` that is not finite a verification failure: neither disables the timestamp check.
+ * Unknown signature versions are ignored; HMAC comparison is constant time
  * (`crypto.subtle.verify`). Configured keys that are malformed throw `TypeError`.
  */
 export const verifyWebhook = async (options: VerifyWebhookOptions): Promise<unknown> => {
   const { headers, body, publicKeys = [], secrets = [], tolerance = 300, now = Date.now } = options;
+  // Fail closed (D171): a NaN or infinite tolerance would make every timestamp pass the check below.
+  if (typeof tolerance !== "number" || !Number.isFinite(tolerance) || tolerance < 0)
+    throw new TypeError("tolerance must be a finite, non-negative number of seconds");
   const id = required(headers, ID_HEADER);
   const timestamp = required(headers, TIMESTAMP_HEADER);
   const header = required(headers, SIGNATURE_HEADER);
   if (!TIMESTAMP.test(timestamp)) throw new WebhookVerificationError(`malformed ${TIMESTAMP_HEADER} header`);
-  if (Math.abs(now() - Number(timestamp) * 1000) > tolerance * 1000)
+  const current = now();
+  // Fail closed (D171): `Math.abs(NaN) > x` is false, so a clock that is not a finite number would skip the check.
+  if (typeof current !== "number" || !Number.isFinite(current)) throw new WebhookVerificationError("the clock did not return a finite time");
+  if (Math.abs(current - Number(timestamp) * 1000) > tolerance * 1000)
     throw new WebhookVerificationError(`${TIMESTAMP_HEADER} is outside the tolerance of ${tolerance} seconds`);
+  const entries = header.split(" ").filter((entry) => entry !== "");
+  if (entries.length > MAX_SIGNATURES) throw new WebhookVerificationError(`${SIGNATURE_HEADER} holds more than ${MAX_SIGNATURES} signatures`);
 
   const content = contentOf(id, timestamp, body);
   const keys = {
@@ -201,7 +213,7 @@ export const verifyWebhook = async (options: VerifyWebhookOptions): Promise<unkn
     v1: await Promise.all(secrets.map((secret) => crypto.subtle.importKey("raw", decodeSecret(secret), HMAC, false, ["verify"]))),
   };
   let matched = false;
-  for (const entry of header.split(" ")) {
+  for (const entry of entries) {
     const comma = entry.indexOf(",");
     if (comma < 0) continue;
     const version = entry.slice(0, comma);
