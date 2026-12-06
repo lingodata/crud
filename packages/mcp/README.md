@@ -2,7 +2,7 @@
 
 MCP Protocol adapter of the CRUD API reference implementation (MCP Protocol specification `0.2.0`, `specs/mcp`, MCP revision `2026-07-28`). The tool layer depends only on `@crud-api/core` (and its peer `@ecson/core`); it uses only standard APIs, no `node:*` module. ESM only, requires Node 24 or later (also runs on Bun and Deno). Apache-2.0.
 
-This version has the tool definitions, the capability declaration, tool calls, a JSON-RPC dispatcher and a binding to the official MCP TypeScript SDK v2 (subpath `@crud-api/mcp/sdk`).
+This version has the tool definitions, the capability declaration, tool calls, the MCP Tasks extension for asynchronous operations, a JSON-RPC dispatcher and a binding to the official MCP TypeScript SDK v2 (subpath `@crud-api/mcp/sdk`).
 
 ```ts
 import { createCrudServer } from "@crud-api/core";
@@ -29,6 +29,7 @@ await mcp.callTool("crud.list", { collection: "orders", query: { status: "paid" 
 - With Metadata, `ifMatch` on `crud.patch`, `crud.replace` and `crud.delete` (and their Collection tool variants) is the expected `_meta.hash`, one string (MCP_ARGS_PRECONDITIONS). The write fails with `PRECONDITION_FAILED`, as a tool result with `isError: true`, and writes nothing when the hash differs or the Resource does not exist; with `query`, every matched Resource must match. A value that is not a string is `INVALID_INPUT` (MCP_ARGS_FORMATS). Without Metadata, `ifMatch` is ignored with `PARAM_IGNORED`. Results carry `_meta` with `version`, `hash` and `events` in `structuredContent`, and `META_IGNORED` Warnings in `dev.lingodata/crud.warnings`.
 - With Schema (D152), see the Schema section below: `derive`, the `crud.schema.*` tools, schema-typed Collection tools and the MCP resources.
 - With Views (D164), see the Views section below: `crud.listByView`, the `crud.views.*` tools and a tool per View.
+- With Async (D175), see the Async section below: tool calls may return MCP tasks.
 - With Relationships, `expand` on `crud.get`, `crud.list` and their Collection tool variants is a field list of relationship Fields, a string or an array of strings, read like `fields` (MCP_ARGS_FORMATS): another type is `INVALID_INPUT`, and the engine checks the paths (`-author` is `INVALID_INPUT`, REL_EXPAND). The referenced Resources come back in the `data` member of each `$rel` inside `structuredContent`, and `REFERENCE_NOT_FOUND` and `EXPAND_IGNORED` Warnings in `dev.lingodata/crud.warnings`. `crud.create` and the other writes keep only the reference: `data` is dropped (REL_WRITE_REFERENCE), and `expand` there is ignored with `PARAM_IGNORED`. Without Relationships, `expand` is ignored with `PARAM_IGNORED` whatever its type (D135).
 
 ## Schema
@@ -54,17 +55,42 @@ With the Views extension among the Server's specifications (MCP section 2.3, D16
 - `crud.views.get`, `.list`, `.create`, `.clone`, `.patch`, `.replace` and `.delete` (MCP_VIEWS_TOOLS) are those tools on `<collection>/@views`, with `collection` (required) the Collection whose Views they manage; they are listed after `crud.schema.*`.
 - `viewTools: ["orders"]` (MCP_VIEW_TOOLS) adds one tool per View of each listed Collection, `orders.<view>`, listed after every other tool: title `View <view> of orders`, the View's `description`, `readOnlyHint`, no `outputSchema`, and an `inputSchema` with the View parameters (from its compiled `params`, `required` included, `$defs` hoisted) besides the optional arguments of `crud.list`. `listTools()` reads the Views on every call (`list` on `orders/@views`, every page: by cursor, or by offset when the engine reports `hasNext` without a cursor, as under `maxLimit`); when that fails, the other tools are still listed. A call resolves the View with one `get`; a View that no longer exists is JSON-RPC `-32602` unknown tool. Parameter arguments become `viewParams`; unknown arguments are Custom Parameters (`PARAM_IGNORED`). A View gets no tool (S77) when its name is a Collection tool suffix (`list`, `get`, ...), a parameter is named like an argument of `crud.list` (or `expand`, `ifMatch`, `derive`) or like a Server Custom Parameter (MCP_ARGS_CUSTOM), or the tool name would exceed 128 characters; `crud.listByView` still runs it. `viewTools` entries must be Slugs other than `crud` (`TypeError`), and are ignored without Views.
 
+## Async (MCP Tasks)
+
+With the Async extension among the Server's specifications (`createCrudServer({ extensions: [asyncOperations()] })`, `@crud-api/async`; MCP section 5, D175), long operations run as tasks of the MCP Tasks extension (`io.modelcontextprotocol/tasks`, revision `2026-07-28`):
+
+```ts
+const meta = {
+  "io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/tasks": {} } },
+  "dev.lingodata/crud.async": "prefer",
+};
+const task = await mcp.callTool("crud.delete", { collection: "orders", query: { status: "cancelled" } }, meta);
+// { resultType: "task", taskId: "01a2...", status: "working", createdAt, lastUpdatedAt, ttlMs: 86400000, pollIntervalMs: 1000, _meta }
+await mcp.getTask(task.taskId, meta);
+// { taskId, status: "working", statusMessage: "1200 of 5000 items done", ... }, later
+// { taskId, status: "completed", ..., result: { resultType: "complete", isError: false, structuredContent: null, _meta: { ... } } }
+```
+
+- Capability: `capabilities()` adds `extensions["io.modelcontextprotocol/tasks"] = {}` beside `dev.lingodata/crud` (`TASKS_EXTENSION_ID`).
+- Declaration (MCP_ASYNC_TASKS): the request `_meta` key `dev.lingodata/crud.async` is `"prefer"` or `"require"` (another value is `INVALID_INPUT`, rule MCP_ASYNC_TASKS), and counts only when the same request declares the Tasks capability in `_meta["io.modelcontextprotocol/clientCapabilities"].extensions`. Without the capability, `prefer` runs synchronously and `require` is the tool execution error `NEGOTIATION` (rule MCP_ASYNC_NEGOTIATION). With the capability and no key, an operation that runs only asynchronously becomes a task and the others run synchronously (S90).
+- `-32021` (MCP_ASYNC_NEGOTIATION): an operation that runs only asynchronously, for a Client without the Tasks capability, is the JSON-RPC error `MissingRequiredClientCapability` (`MISSING_REQUIRED_CLIENT_CAPABILITY`) with `data: { requiredCapabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } } }`, whatever the key says; nothing runs. `require` on an operation that runs only synchronously is the tool execution error `NEGOTIATION`.
+- Task (MCP_ASYNC_CREATE_TASK, MCP_ASYNC_EXPIRES): an accepted call returns the flat `CreateTaskResult` `{ resultType: "task", taskId, status: "working", createdAt, lastUpdatedAt, ttlMs, pollIntervalMs, _meta }`: the Operation ID as `taskId`, ISO 8601 times, `ttlMs` such that `createdAt + ttlMs` is the state's `expiresAt` (it grows when completion extends the retention), and the usual result `_meta` (specs, the Warnings found so far, `traceparent`). Failures found before the accept are ordinary tool results (S87).
+- `tasks/get` (`getTask(taskId, _meta)`; MCP_ASYNC_RESULT, MCP_ASYNC_PROGRESS): requires the Tasks capability on that request (else `-32021`). A working task carries progress in `statusMessage` (`"<done> of <total> items done"`, or `"<done> items done"`); no progress notification is sent, since MCP Tasks forbids them for tasks (S89). A completed task (MCP's `failed` status is never used: CRUD failures are tool results) has `status: "completed"` and `result`, the tool result the synchronous call would have returned (`isError` false or true, its `_meta`), rendered by the same function, with `resultType: "complete"`. An unknown, foreign, malformed or expired `taskId` is `-32602` with the CRUD error (`code: "NOT_FOUND"`, `target: "operation"`, no `status`) in `data` (S93); an `ACCESS_DENIED` from `authorize` is `-32602` too, and a Server failure `-32603` with the generic `INTERNAL` Problem.
+- `tasks/cancel` and `tasks/update` (`cancelTask`, `updateTask`): checked as `tasks/get`, acknowledged with an empty result, and change nothing: CRUD operations cannot be cancelled and never wait for input (S94).
+- `callTool` returns `CallToolResult | CreateTaskResult`: TypeScript hosts that read `.isError` must first narrow on `"resultType" in result` (a breaking type change of 0.7.0). A synchronous tool result still has no `resultType` (`handle` adds it on the wire), while `getTask(...).result` carries `resultType: "complete"`.
+- Without Async, the key is ignored, no Tasks capability is advertised and `tasks/*` are `-32601`.
+
 ## Capabilities
 
-`capabilities()` returns what the Server advertises in `server/discover` (MCP_EXTENSION_ID): `tools`, `resources` with the Schema extension, and the `dev.lingodata/crud` extension, whose `specs` hold the highest supported version of each specification the Server implements.
+`capabilities()` returns what the Server advertises in `server/discover` (MCP_EXTENSION_ID): `tools`, `resources` with the Schema extension, the `io.modelcontextprotocol/tasks` extension with Async, and the `dev.lingodata/crud` extension, whose `specs` hold the highest supported version of each specification the Server implements.
 
 ## Tool calls
 
-`callTool(name, arguments, _meta)` runs one operation through the Server and returns the MCP tool result.
+`callTool(name, arguments, _meta)` runs one operation through the Server and returns the MCP tool result, or a `CreateTaskResult` when it runs as a task (Async section).
 
 - Arguments (MCP_ARGS_FORMATS, MCP_ARGS_ECSON): `query` is UnQuery JSON as an object or UnQuery SQL as a string; `fields` and `sort` are strings or arrays of field paths; `page`, `limit` and `offset` are integers; Resources, patches (`value` of JSON Patch operations, whole Merge Patch documents) and query operands are read as ECSON with the Server's codec. `crud.patch`, `crud.replace` and `crud.delete` take `id` or `query`, never both (MCP_TOOLS).
 - An argument that is neither of the tool nor a Custom Parameter of the Server is ignored with a `PARAM_IGNORED` Warning (MCP_ARGS_CUSTOM). Extension arguments the Server does not map are ignored the same way.
-- Request `_meta` (MCP_META_KEYS): `dev.lingodata/crud.require`, `.prefer`, `.handling`, `.allowedWarnings`, and `traceparent`, whose trace-id is the Correlation ID (MCP_META_TRACEPARENT). `.async` is ignored.
+- Request `_meta` (MCP_META_KEYS): `dev.lingodata/crud.require`, `.prefer`, `.handling`, `.allowedWarnings`, and `traceparent`, whose trace-id is the Correlation ID (MCP_META_TRACEPARENT). `.async` counts only with the Async extension and the Tasks capability (Async section); otherwise it is ignored.
 - Results (MCP_RESULT_STRUCTURED): `structuredContent` is the Resource, the list, the written list or `null`, in ECSON, and `content` has the same value as text. `_meta` has `.specs`, `.matchedCount`, `.modifiedCount`, `.upserted`, `.warnings`, `.nextCursor` and the request's `traceparent`, when they apply.
 - Errors: a failed operation, including an argument of the wrong type, is a tool result with `isError: true` and the Problem Details object, without `status` (MCP_ERROR_TOOL_RESULT, MCP_ERROR_META, MCP_STRICT_WARNINGS). Only an unknown tool or a malformed request rejects, with `McpProtocolError` (JSON-RPC `-32602`, MCP_ERROR_PROTOCOL).
 
@@ -82,7 +108,7 @@ await mcp.handle({
 //   ttlMs: 0, cacheScope: "private", _meta: { "io.modelcontextprotocol/serverInfo": { name: "orders-api", version: "1.0.0" } } } }
 ```
 
-- `server/discover` returns the supported versions and `capabilities()`; `tools/list` returns `listTools()` in one page; both carry `ttlMs: 0` and `cacheScope: "private"`. With Schema, `resources/templates/list`, `resources/list` and `resources/read` answer as the Schema section says, also with `ttlMs: 0` and `cacheScope: "private"` (a cursor on the lists is `-32602`); without it they are `-32601`. `tools/call` returns the tool result of `callTool` with `resultType: "complete"`. `serverInfo`, when configured, goes to the `_meta` of every result.
+- `server/discover` returns the supported versions and `capabilities()`; `tools/list` returns `listTools()` in one page; both carry `ttlMs: 0` and `cacheScope: "private"`. With Schema, `resources/templates/list`, `resources/list` and `resources/read` answer as the Schema section says, also with `ttlMs: 0` and `cacheScope: "private"` (a cursor on the lists is `-32602`); without it they are `-32601`. `tools/call` returns the tool result of `callTool` with `resultType: "complete"`, or its `CreateTaskResult` (`resultType: "task"`). With Async, `tasks/get`, `tasks/cancel` and `tasks/update` answer as the Async section says; without it they are `-32601`. `serverInfo`, when configured, goes to the `_meta` of every result.
 - JSON-RPC errors (MCP_ERROR_PROTOCOL): `-32600` for a malformed message (the `id` is `null` when it cannot be read), `-32601` for any other method (including `initialize`, whose error names the supported versions), `-32602` for missing per-request `_meta` fields, a cursor, an unknown tool or malformed `tools/call` params, and `-32022` (UnsupportedProtocolVersionError, with `data.supported` and `data.requested`) for another protocol version (MCP_VERSION). A notification resolves `null`. `handle` never rejects.
 
 ## Binding to the official SDK
@@ -103,6 +129,8 @@ const sdkServer = createSdkServer(mcp, { name: "orders-api", version: "1.0.0" })
 
 - `createSdkServer(tools, info)` returns a low-level SDK `Server` that declares `tools.capabilities()` (with the `dev.lingodata/crud` extension) and handles `tools/list` with `listTools()` and `tools/call` with `callTool(name, arguments, _meta)`, and, with the Schema extension, `resources/templates/list`, `resources/list` and `resources/read`. The `McpProtocolError` of `callTool` (an unknown tool, malformed params) becomes the SDK's `ProtocolError` with the same code, message and data; a cursor on `tools/list` is `-32602`, as in `handle`.
 - `createMcpFetchHandler(tools, info)` serves MCP `2026-07-28` with the SDK's `createMcpHandler`, statelessly (one `Server` per request). The SDK answers `server/discover` and checks the protocol headers. Clients of the 2025 revisions (`initialize`) are refused with `-32022` naming `2026-07-28`, since the 2025 wire cannot carry the array `structuredContent` of `crud.list` and other tools.
+- With Async, the binding serves the whole task flow (D175): the Tasks capability passes through the SDK's `server/discover`; `tasks/get`, `tasks/cancel` and `tasks/update` are registered with `setRequestHandler` and explicit schemas (the SDK would otherwise answer the 2025 methods `tasks/get` and `tasks/cancel` with `-32601`); the SDK moves the `io.modelcontextprotocol/*` keys out of `params._meta` into its request envelope, and the binding joins them again so the Tasks capability is seen; and the server class overrides the SDK's `Server._wrapHandler` for `tools/call` to remove the `content: []` the SDK adds to a task result, so the wire `CreateTaskResult` is the flat MCP Tasks shape. That override relies on an SDK internal (tested on 2.4.0; the peer range is `^2.4.0`). The `Mcp-Name` header that MCP Tasks asks Streamable HTTP clients to send on `tasks/*` is neither required nor checked.
+- The SDK `Client` 2.4.0 does not support tasks: `client.callTool` rejects a `CreateTaskResult` with `SdkError` `UNSUPPORTED_RESULT_TYPE` after the Server sent it. Hosts on that client send the call with `client.request({ method: "tools/call", params }, schema)` and a schema that accepts `resultType: "task"`, and call `tasks/get` the same way.
 - An SDK `Client` must negotiate the modern era: `new Client(info, { versionNegotiation: { mode: { pin: "2026-07-28" } } })` (or `mode: "auto"`) with `StreamableHTTPClientTransport`.
 - The SDK depends on `zod` at run time. The low-level `Server` does not validate arguments against `inputSchema`: the tool layer checks them, so an argument of the wrong type is a tool execution error `INVALID_INPUT`, never a JSON-RPC error (MCP_ERROR_PROTOCOL). Only `arguments` that is not an object fails in the SDK, with `-32602`.
 
@@ -114,11 +142,12 @@ const sdkServer = createSdkServer(mcp, { name: "orders-api", version: "1.0.0" })
 import { conformance } from "@crud-api/mcp";
 ```
 
-The package implements all the Base rules of the MCP specification; 138 Base vectors, 25 Metadata vectors, 23 Relationships vectors, 64 Schema vectors and 48 Views vectors (`conformance/vectors/mcp/`, op `mcp`, run by the repository runner against `handle` over `@crud-api/memory`) cover them, and `conformance/COVERAGE.md` lists each rule.
+The package implements every rule of the MCP specification, those of the extension mappings included; 138 Base vectors, 25 Metadata vectors, 23 Relationships vectors, 64 Schema vectors, 48 Views vectors and 21 Async vectors (`conformance/vectors/mcp/`, op `mcp`, run by the repository runner against `handle` over `@crud-api/memory`) cover them, and `conformance/COVERAGE.md` lists each rule.
 
 ## Limits
 
-- Only the Base Specification and the Metadata (`ifMatch`, D126), Relationships (`expand`, D135), Schema (D152) and Views (`crud.listByView`, `crud.views.*` and the `viewTools` option with a tool per View, D164) mappings are mapped. Other extension arguments are ignored with `PARAM_IGNORED` and the request `_meta` key `.async` is ignored; the MCP mapping rules of Async are deferred (D103).
+- Every extension is mapped: Metadata (`ifMatch`, D126), Relationships (`expand`, D135), Schema (D152), Views (`crud.listByView`, `crud.views.*` and the `viewTools` option with a tool per View, D164) and Async (MCP Tasks, D175). Other extension arguments are ignored with `PARAM_IGNORED`.
+- Async: progress travels only in `statusMessage` (S89); `tasks/cancel` does not cancel (S94); a task still working when its process stops stays `working` until it expires (the in-process runner of `@crud-api/async`); the nested `result` of a completed task does not get the `serverInfo` `_meta` a synchronous result gets.
 - Only the modern era (`2026-07-28`) is served. A 2025 revision Client (`initialize`) is refused with `-32022`: that wire cannot carry the array `structuredContent` of `crud.list` (D105, D107).
 - Nesting depth (D108, closing the limit of D104): a Resource the Server could not encode back inside a list (deeper than 999 levels with the default ECSON `DEPTH_LIMIT` of 1000, typed values counted in their ECSON form) is refused by the core with `INVALID_INPUT` (`ecsonCode: "DEPTH_LIMIT"`) before anything is written, for `crud.create`, `crud.clone`, `crud.patch` and `crud.replace`; arguments are read with the codec's limit, and a `query` object deeper than 1000 levels is `INVALID_INPUT` too. A Server built with a codec whose `maxDepth` is below 1000 is still checked against 999 for plain Resources.
 - `structuredContent` of a Server without ECSON is plain JSON, which loses the precision of typed values (S41). The base example of an MCP error and the client side of the extension are open in the specification (S43, S44).
