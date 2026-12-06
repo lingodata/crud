@@ -691,3 +691,83 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Interpretation:** sections nest at most 64 deep (deeper is `INVALID_INPUT`, rule VIEW_TEMPLATE, at write), and one rendering is bounded to 1 MiB of text and 1,048,576 visited template nodes, every inserted or bound value counting its size against the text budget (characters of strings and keys, one per other scalar, element or member), also the exact-tag values of object queries; past them `listByView` fails with `INVALID_INPUT`, rule VIEW_TEMPLATE, `data.view`, before any query runs (D158, D159). The core has no error of its own for exceeded Search Query limits (UnQuery limit errors map to SUB_SEARCH_QUERY, which names the Client's Search Query), so VIEW_TEMPLATE is cited.
 - **Proposal:** say in VIEW_TEMPLATE that a Server MAY limit template nesting and the size of a rendered query, and which error it reports when a rendering exceeds them.
 - **Status:** open.
+
+## S87 Failures of an operation the Client asked to run asynchronously
+
+- **Rule:** Async `ASYNC_SERVER_MATRIX`, `ASYNC_OPERATION_ID`, `ASYNC_POLL_FAILURE`; HTTP `HTTP_ASYNC_202`; MCP `MCP_ASYNC_CREATE_TASK`.
+- **Problem:** ASYNC_OPERATION_ID makes the Server answer "immediately" with an Operation ID when it runs an operation asynchronously, and ASYNC_POLL_FAILURE puts the error of a failed operation in its state. Nothing says which failures may still be reported synchronously: a request that names an unknown Collection, has a malformed Subject or Search Query, or is refused by authorization could be accepted and fail in its state, or fail at once. Accepting everything delays obvious errors and stores a state for each of them; refusing some at once makes the same request answer `202` or `400` depending on the kind of error.
+- **Interpretation:** the steps that validate the request (versions and representation, the execution mode, authorization, the Collection, the operation, Parameters, the Subject and the Search Query, steps 1 to 8 of the design) run before the accept and their failures are synchronous, as for a synchronous call; only the execution (hooks, the write policy, the primitives) runs in the state, whose failures follow ASYNC_POLL_FAILURE. Under the strict preference, Warnings found before the accept travel in the accepted response and the final state fails `STRICT_WARNINGS` as the synchronous run does, while Warnings a Protocol adapter passes in fail synchronously (D167).
+- **Proposal:** say in section 1.2 that a Server MAY report failures it detects before accepting synchronously, as for a synchronous call, and that a state holds only failures of the execution.
+- **Status:** open.
+
+## S88 Standard Webhooks replaced `v1a` by `v2a`
+
+- **Rule:** HTTP `HTTP_ASYNC_STANDARD_WEBHOOKS`; Async `ASYNC_CALLBACK_SIGNATURE`.
+- **Problem:** HTTP_ASYNC_STANDARD_WEBHOOKS names Standard Webhooks 1.0 and its asymmetric scheme `v1a` (Ed25519). The Standard Webhooks specification replaced `v1a` by `v2a` on 2026-11-18, so a receiver built on the current libraries may not verify `v1a`, and the rule's "as that specification defines" now points at a text without the scheme it names.
+- **Interpretation:** `v1a` (Ed25519, `whsk_` and `whpk_` keys) and `v1` (HMAC-SHA256, `whsec_`) as the rule names them, verified against the revision of the Standard Webhooks specification that defines `v1a` (commit `ab68441`); `v2a` is not implemented (D171).
+- **Proposal:** pin the Standard Webhooks revision in the rule, or move to `v2a` and say which schemes a Server sends.
+- **Status:** open.
+
+## S89 Progress over MCP: notifications forbidden for tasks
+
+- **Rule:** MCP `MCP_ASYNC_PROGRESS`; Async `ASYNC_PROGRESS`; MCP Tasks (`io.modelcontextprotocol/tasks`, `2026-07-28`).
+- **Problem:** MCP_ASYNC_PROGRESS lets the Server report progress "with MCP progress notifications, when the request carries a `progressToken`, and in the `statusMessage` of the task". MCP Tasks forbids `notifications/progress` for a request answered with a task, so the first channel cannot be used when the operation runs as a task, which is the only case with progress.
+- **Interpretation:** progress goes only in the `statusMessage` of a working task (`"<done> of <total> items done"`, or `"<done> items done"` without a total); no progress notification is sent (D175).
+- **Proposal:** drop progress notifications from MCP_ASYNC_PROGRESS, or limit them to what MCP Tasks allows.
+- **Status:** open.
+
+## S90 Partial declarations of asynchronous processing over MCP, and HTTP_ASYNC_417 without a declaration
+
+- **Rule:** MCP `MCP_ASYNC_TASKS`, `MCP_ASYNC_NEGOTIATION`; HTTP `HTTP_ASYNC_417`; Async `ASYNC_SERVER_MATRIX`, `ASYNC_CLIENT_DEFAULT`.
+- **Problem:** MCP_ASYNC_TASKS makes a Client that prefers or requires asynchronous processing declare both the MCP Tasks capability and the `dev.lingodata/crud.async` key. Nothing says what a request with only one of them means: the capability without the key (MCP Tasks lets a Server create a task for any Client that declared the capability), or the key without the capability (the Server cannot return a task to that Client). MCP_ASYNC_NEGOTIATION gives `-32021` when "the Server can only run the operation asynchronously and the Client did not declare the MCP Tasks extension", which also covers a `require` without the capability. Over HTTP, ASYNC_SERVER_MATRIX makes an async-only operation with nothing declared a failed negotiation, and HTTP_ASYNC_417 answers `417 Expectation Failed` although the request sent no expectation.
+- **Interpretation:** over MCP, the key counts only with the capability on the same request. Without the capability, `prefer` is synchronous, `require` is the tool execution error `NEGOTIATION` (rule MCP_ASYNC_NEGOTIATION), and an async-only operation is `-32021` whatever the key says. With the capability and no key, an async-only operation runs as a task and the others run synchronously. Over HTTP, the failed negotiation is `417` whether or not the Client sent `Expect` (D172, D175).
+- **Proposal:** say in MCP_ASYNC_TASKS how a request with only the capability or only the key is read, and in HTTP_ASYNC_417 whether a failed negotiation without `Expect` is `417` or another status.
+- **Status:** open.
+
+## S91 Case of the header field names in a callback
+
+- **Rule:** HTTP `HTTP_ASYNC_CALLBACK_PAYLOAD`.
+- **Problem:** the callback's `data.headers` holds "the relevant `headers`" of the response the operation URL returns, as a JSON object. HTTP field names are case-insensitive, but JSON member names are not, so a receiver cannot read `data.headers["Location"]` reliably unless the case is fixed; "relevant" does not say which fields either.
+- **Interpretation:** every field of the completed response the operation URL returns (`Expires` included), with lowercase names, as the Fetch API's `Headers` gives them (D173).
+- **Proposal:** say that `data.headers` names are lowercase, and which fields are relevant (or all of them).
+- **Status:** open.
+
+## S92 Refused callback URLs, Servers without callbacks and synchronous runs
+
+- **Rule:** Async `ASYNC_CALLBACK_URL`, `ASYNC_CALLBACK_ERROR_URL`, section 1.4 (Security); HTTP `HTTP_ASYNC_CALLBACK_HEADERS`.
+- **Problem:** the Security caution lets Servers restrict the hosts accepted as callback URLs, but names no error for a refused URL nor says when it is refused (before accepting, or by not sending the callback). Nothing says what a Server that does not send callbacks does with a callback URL (ASYNC_CALLBACK_URL makes sending a MUST once the Client sent one), nor what happens to a callback URL on an operation that runs synchronously.
+- **Interpretation:** a callback URL that is not an absolute `http` or `https` URL, or whose host is not allowed, fails the request with `INVALID_INPUT`, rule ASYNC_CALLBACK_URL, before anything runs (HTTP `400`); a Server without callbacks configured ignores the fields as any unknown header field; on a synchronous run they are ignored, the response itself being the outcome (D173).
+- **Proposal:** say which error refuses a callback URL and that it is reported before accepting; say that a Server MAY ignore callback URLs when it does not support callbacks, and that they are ignored when the operation runs synchronously.
+- **Status:** open.
+
+## S93 An expired or unknown operation over MCP
+
+- **Rule:** Async `ASYNC_RETENTION`, `ASYNC_PROTOCOL_LOOKUP`; MCP `MCP_ASYNC_RESULT`; MCP Tasks `tasks/get`.
+- **Problem:** ASYNC_RETENTION makes the lookup of an expired state fail with `NOT_FOUND`, target `operation`, a CRUD error. MCP Tasks answers `tasks/get` for an unknown or expired task with the JSON-RPC error `-32602`, and a JSON-RPC error is not a tool result, so the CRUD error has no place to travel as Base section 3.4.4 describes it.
+- **Interpretation:** `-32602` (MCP Tasks) with the CRUD error as Problem Details, without `status`, in `data` (`code: "NOT_FOUND"`, `target: "operation"`), for unknown, foreign, malformed and expired task IDs alike; the message follows the MCP Tasks examples (`Task not found`, `Task has expired`) (D175).
+- **Proposal:** say in MCP section 5 that a failed `tasks/get` is `-32602` with the CRUD error data in `data`.
+- **Status:** open.
+
+## S94 `tasks/cancel` and `tasks/update` without CRUD counterparts
+
+- **Rule:** MCP section 5; MCP Tasks `tasks/cancel`, `tasks/update`; Async section 1.3.
+- **Problem:** MCP Tasks defines `tasks/cancel` (cooperative cancellation) and `tasks/update` (input to a task that waits for it). The Async extension has no cancellation and no operation that waits for input, and MCP section 5 does not mention either method, so a Server must choose between refusing them and acknowledging them.
+- **Interpretation:** both are checked as `tasks/get` (capability, task ID, lookup) and acknowledged with an empty result, changing nothing: MCP Tasks makes cancellation cooperative and lets the task reach another terminal status, which here is the operation's own completion (D175).
+- **Proposal:** say in MCP section 5 how a Server answers `tasks/cancel` and `tasks/update`, or add cancellation to the Async extension.
+- **Status:** open.
+
+## S95 Correlation ID of a completed operation
+
+- **Rule:** HTTP `HTTP_ASYNC_POLL_DONE`, `HTTP_CORRELATION_ID`; Base `META_CORRELATION_ID`.
+- **Problem:** HTTP_ASYNC_POLL_DONE makes the operation URL answer a completed operation with "the status code, header fields and body that the synchronous response would have had", whose `Correlation-ID` is the original request's. META_CORRELATION_ID says that if the Client sends a Correlation ID, the Server MUST return the same value; a poll that sends its own ID would then get two different required answers. The rules also do not say which ID a pending state's response or a failed lookup carries when the poll sent none.
+- **Interpretation:** a completed replay (and the SSE `done` event) carries the poll's own Correlation ID when the poll sends one, else the original request's; the `425`, the SSE response and lookup failures carry the poll's when sent, else the original request's when that request sent one, else none; a callback carries the original request's (D172).
+- **Proposal:** say in HTTP_ASYNC_POLL_DONE that `Correlation-ID` follows META_CORRELATION_ID for the poll, or name it as the exception.
+- **Status:** open.
+
+## S96 `Expect: 202-accepted` in common runtimes
+
+- **Rule:** HTTP `HTTP_ASYNC_EXPECT`, `HTTP_ASYNC_417`; Async `ASYNC_CLIENT_REQUIRE`.
+- **Problem:** HTTP_ASYNC_EXPECT makes a Client that requires asynchronous processing send `Expect: 202-accepted`. Node's built-in `fetch` (undici) refuses to send any `Expect` header field ("expect header not supported"), and `node:http` servers answer any expectation other than `100-continue` with `417` before the application sees the request (the `checkExpectation` event), so on the most common JavaScript runtime neither side can use the field without extra code; other servers and proxies may behave the same (RFC 9110 lets a server answer an unknown expectation with `417`).
+- **Interpretation:** implemented as specified. The HTTP client sends `Expect` with `async: "require"` and documents that Node needs another `fetch` (or `async: "prefer"`); the README of `@crud-api/http` tells `node:http` hosts to handle `checkExpectation` and pass the request to the handler (D172, D174).
+- **Proposal:** allow a `Prefer`-based requirement (for example a preference parameter) besides `Expect`, or document the limitation in HTTP section 6.
+- **Status:** open.
