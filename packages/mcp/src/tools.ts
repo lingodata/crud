@@ -4,7 +4,7 @@
 import { isSlug, negotiateSpecs } from "@crud-api/core";
 import type { CrudServer, OperationRequest, Resource } from "@crud-api/core";
 import { createCallTool, INVALID_PARAMS, McpProtocolError, SCHEMA_COLLECTION, VIEWS_SUFFIX } from "./call.ts";
-import type { CallToolResult, CreateTaskResult, ToolTarget } from "./call.ts";
+import type { CallToolResult, CreateTaskResult, McpPrincipalContext, McpRequestContext, ToolTarget } from "./call.ts";
 import { createJsonRpcHandler, METHOD_NOT_FOUND } from "./jsonrpc.ts";
 import type { Implementation, JsonRpcResponse } from "./jsonrpc.ts";
 import { isObject, TASKS_EXTENSION_ID } from "./meta.ts";
@@ -33,6 +33,15 @@ export interface McpToolsOptions {
    * result of `handle` (MCP `2026-07-28` per-response protocol fields, SHOULD). Omitted when not configured (D105).
    */
   serverInfo?: Implementation;
+  /**
+   * The Client's identity for one request (D175 item 8, as D163 for HTTP), from its `_meta` and the `authInfo` the host
+   * or the SDK binding passes (`McpRequestContext`). It goes to `OperationRequest.meta.principal` of a tool call (and
+   * of the View lookup that resolves a View tool) and to `server.operations.get(id, { principal })` of `tasks/*`, so
+   * the host's `authorize` and the `owner` of `@crud-api/async` (D169) can tell MCP Clients apart (MCP Tasks: "Servers
+   * MUST perform authentication and authorization checks on each task-related request"). Undefined: no principal.
+   * A throw is the `INTERNAL` tool error of a call, or `-32603` for `tasks/*`.
+   */
+  principal?: (context: McpPrincipalContext) => unknown;
 }
 
 /** The part of JSON Schema 2020-12 the tools use. */
@@ -94,25 +103,26 @@ export interface McpTools {
    * `isError: true`; it rejects with `McpProtocolError` only for an unknown tool or a malformed request
    * (MCP_ERROR_PROTOCOL).
    */
-  callTool(name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>): Promise<CallToolResult | CreateTaskResult>;
+  callTool(name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>, context?: McpRequestContext): Promise<CallToolResult | CreateTaskResult>;
   /**
    * MCP Tasks `tasks/get` (D175 item 5) for the request `_meta` (its per-request client capabilities must declare MCP
    * Tasks). Rejects with `McpProtocolError`: -32601 without the Async extension, -32021 without the capability, -32602
    * for a `taskId` that is not a string or names no retrievable state (the CRUD Problem Details in `data`, S93).
    */
-  getTask(taskId: unknown, meta: Record<string, unknown>): Promise<GetTaskResult>;
+  getTask(taskId: unknown, meta: Record<string, unknown>, context?: McpRequestContext): Promise<GetTaskResult>;
   /** MCP Tasks `tasks/cancel`: checked as `getTask`, acknowledged with `{}`, no effect (D175 item 6, S94). */
-  cancelTask(taskId: unknown, meta: Record<string, unknown>): Promise<Record<string, never>>;
+  cancelTask(taskId: unknown, meta: Record<string, unknown>, context?: McpRequestContext): Promise<Record<string, never>>;
   /** MCP Tasks `tasks/update`: checked as `getTask`, acknowledged with `{}`, no effect (D175 item 6, S94). */
-  updateTask(taskId: unknown, meta: Record<string, unknown>): Promise<Record<string, never>>;
+  updateTask(taskId: unknown, meta: Record<string, unknown>, context?: McpRequestContext): Promise<Record<string, never>>;
   /**
    * One parsed JSON-RPC message of MCP `2026-07-28` (a `JsonRpcRequest` when well formed): `server/discover`,
    * `tools/list` and `tools/call` (and the three `resources/*` methods with the Schema extension, the three `tasks/*`
    * methods of MCP Tasks with the Async extension, D175); JSON-RPC errors only
    * for the errors JSON-RPC and MCP define (MCP_ERROR_PROTOCOL).
-   * Resolves `null` for a notification, which gets no response; never rejects (D105).
+   * Resolves `null` for a notification, which gets no response; never rejects (D105). `context` carries the host's
+   * `authInfo` to `principal` (D175 item 8).
    */
-  handle(message: unknown): Promise<JsonRpcResponse | null>;
+  handle(message: unknown, context?: McpRequestContext): Promise<JsonRpcResponse | null>;
 }
 
 // Argument schemas (MCP_ARGS_FORMATS). `query` is an UnQuery filter: a JSON object, or a string in SQL syntax.
@@ -467,7 +477,7 @@ async function viewToolsOf(server: CrudServer, collections: readonly string[], f
  * `compiledViews: true`; `undefined` (so an unknown tool, -32602) for a name that is no tool of a View, a View that does not
  * exist or has no tool, and a View that cannot be read.
  */
-async function resolveViewTool(server: CrudServer, collections: readonly string[], name: string, features: Features, suffixes: readonly string[]): Promise<ToolTarget | undefined> {
+async function resolveViewTool(server: CrudServer, collections: readonly string[], name: string, features: Features, suffixes: readonly string[], principal: unknown): Promise<ToolTarget | undefined> {
   const dot = name.indexOf(".");
   if (dot <= 0) return undefined;
   const collection = name.slice(0, dot);
@@ -475,6 +485,7 @@ async function resolveViewTool(server: CrudServer, collections: readonly string[
   if (!collections.includes(collection) || !isSlug(view) || suffixes.includes(view)) return undefined;
   try {
     const request: OperationRequest = { operation: "get", collection: `${collection}${VIEWS_SUFFIX}`, id: view, params: { compiledViews: true } };
+    if (principal !== undefined) request.meta = { principal }; // D175 item 8: the caller's identity, for `authorize`
     const result = await server.execute(request);
     if (!result.ok) return undefined;
     const resource = Array.isArray(result.resources) ? result.resources[0] : result.resources;
@@ -536,6 +547,8 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
   const viewCollections = checkViewTools(options.viewTools);
   const viewToolCollections = views ? viewCollections : [];
   const serverInfo = checkServerInfo(options.serverInfo);
+  if (options.principal !== undefined && typeof options.principal !== "function") throw new TypeError("principal must be a function");
+  const principalOf = options.principal;
   // The tools `callTool` knows: exactly those `listTools()` returns (MCP_ERROR_PROTOCOL: any other is unknown).
   const targets = new Map<string, ToolTarget>();
   for (const blueprint of all) {
@@ -557,9 +570,9 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
   }
 
   // D175: the MCP Tasks methods, only on a Server with the Async extension (its execution hook gives `operations`).
-  const tasks = Object.hasOwn(specs, "async") && server.operations !== null ? createTasks(server) : undefined;
+  const tasks = Object.hasOwn(specs, "async") && server.operations !== null ? createTasks(server, principalOf) : undefined;
   const noTasks = (): Promise<never> => Promise.reject(new McpProtocolError(METHOD_NOT_FOUND, "Method not found"));
-  const callTool = createCallTool(server, targets, viewToolCollections.length === 0 ? undefined : (name) => resolveViewTool(server, viewToolCollections, name, features, suffixes));
+  const callTool = createCallTool(server, targets, viewToolCollections.length === 0 ? undefined : (name, principal) => resolveViewTool(server, viewToolCollections, name, features, suffixes, principal), principalOf);
   const resources = schema ? createResources(server) : undefined;
   const tools = {
     capabilities() {
@@ -604,9 +617,9 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
       return resources.read(uri);
     },
     callTool,
-    getTask: (taskId: unknown, meta: Record<string, unknown>) => tasks?.get(taskId, meta) ?? noTasks(),
-    cancelTask: (taskId: unknown, meta: Record<string, unknown>) => tasks?.cancel(taskId, meta) ?? noTasks(),
-    updateTask: (taskId: unknown, meta: Record<string, unknown>) => tasks?.update(taskId, meta) ?? noTasks(),
+    getTask: (taskId: unknown, meta: Record<string, unknown>, context?: McpRequestContext) => tasks?.get(taskId, meta, context) ?? noTasks(),
+    cancelTask: (taskId: unknown, meta: Record<string, unknown>, context?: McpRequestContext) => tasks?.cancel(taskId, meta, context) ?? noTasks(),
+    updateTask: (taskId: unknown, meta: Record<string, unknown>, context?: McpRequestContext) => tasks?.update(taskId, meta, context) ?? noTasks(),
   } satisfies Omit<McpTools, "handle">;
   return {
     ...tools,

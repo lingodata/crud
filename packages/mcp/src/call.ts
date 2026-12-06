@@ -412,6 +412,17 @@ function toResult(server: CrudServer, result: OperationResult, traceparent: stri
   return { content: [{ type: "text", text }], structuredContent: tree, isError: false, _meta: meta };
 }
 
+/** What `McpToolsOptions.principal` reads: the request `_meta` and the host's `authInfo`. */
+export interface McpPrincipalContext {
+  readonly meta?: Readonly<Record<string, unknown>>;
+  readonly authInfo?: unknown;
+}
+
+/** What a host knows about one request beside its JSON-RPC message (D175 item 8): the validated `authInfo`, if any. */
+export interface McpRequestContext {
+  readonly authInfo?: unknown;
+}
+
 /**
  * Creates `callTool` for the tools `targets` names (the tools `listTools()` returns). `resolve` finds the tools that are
  * not static, those of the Views (MCP_VIEW_TOOLS): it is asked for a name no target has, and answers `undefined` for
@@ -420,11 +431,23 @@ function toResult(server: CrudServer, result: OperationResult, traceparent: stri
 export function createCallTool(
   server: CrudServer,
   targets: ReadonlyMap<string, ToolTarget>,
-  resolve?: (name: string) => Promise<ToolTarget | undefined>,
-): (name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>) => Promise<CallToolResult | CreateTaskResult> {
+  resolve?: (name: string, principal: unknown) => Promise<ToolTarget | undefined>,
+  principalOf?: (context: McpPrincipalContext) => unknown,
+): (name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>, context?: McpRequestContext) => Promise<CallToolResult | CreateTaskResult> {
   const supportsAsync = Object.hasOwn(server.description.specs, "async");
-  return async (name, args, meta) => {
-    const target = typeof name === "string" ? (targets.get(name) ?? (await resolve?.(name))) : undefined;
+  return async (name, args, meta, context) => {
+    // D175 item 8: the Client's identity, for `authorize` and the `owner` of D169. A throw becomes the INTERNAL tool
+    // error below (callTool rejects only with MCP errors, D104).
+    let principal: unknown;
+    let principalFailed = false;
+    if (principalOf !== undefined) {
+      try {
+        principal = principalOf({ ...(isObject(meta) ? { meta } : {}), ...(context?.authInfo === undefined ? {} : { authInfo: context.authInfo }) });
+      } catch {
+        principalFailed = true;
+      }
+    }
+    const target = typeof name === "string" ? (targets.get(name) ?? (await resolve?.(name, principal))) : undefined;
     // MCP_ERROR_PROTOCOL: an unknown tool and a malformed request are the errors MCP defines (JSON-RPC -32602).
     if (target === undefined) throw new McpProtocolError(INVALID_PARAMS, `Unknown tool: ${String(name)}`);
     if (args !== undefined && !isObject(args)) throw new McpProtocolError(INVALID_PARAMS, "the arguments of tools/call must be an object");
@@ -437,7 +460,9 @@ export function createCallTool(
     let result: OperationResult | undefined;
     let refused: McpProtocolError | undefined;
     try {
+      if (principalFailed) throw new Error("the principal function failed");
       const operationMeta = readRequestMeta(requestMeta);
+      if (principal !== undefined) operationMeta.principal = principal;
       // D175 items 2 and 3 (MCP_ASYNC_TASKS, MCP_ASYNC_NEGOTIATION, S90): only on a Server with the Async extension. The
       // `async` key counts only with the Tasks capability on this request: without it `prefer` is synchronous and
       // `require` is NEGOTIATION, since the Server cannot return a task to that Client.

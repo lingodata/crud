@@ -3,7 +3,7 @@
 // `resources/list` and `resources/read` (MCP_SCHEMA_RESOURCES, D152), without the SDK. JSON-RPC errors are only the errors MCP and
 // JSON-RPC define (MCP_ERROR_PROTOCOL); failed operations stay tool results (call.ts). D105.
 import { INVALID_PARAMS, McpProtocolError } from "./call.ts";
-import type { CallToolResult, CreateTaskResult } from "./call.ts";
+import type { CallToolResult, CreateTaskResult, McpRequestContext } from "./call.ts";
 import { isObject } from "./meta.ts";
 import type { ResourceLayer } from "./resources.ts";
 import type { TaskLayer } from "./tasks.ts";
@@ -50,7 +50,7 @@ export interface JsonRpcResponse {
 export interface ToolLayer {
   capabilities(): unknown;
   listTools(): Promise<unknown[]>;
-  callTool(name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>): Promise<CallToolResult | CreateTaskResult>;
+  callTool(name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>, context?: McpRequestContext): Promise<CallToolResult | CreateTaskResult>;
   /** The `resources/*` methods, present only on a Server that supports the Schema extension (MCP_SCHEMA_RESOURCES, D152). */
   resources?: ResourceLayer;
   /** The `tasks/*` methods of MCP Tasks, present only on a Server that supports the Async extension (D175). */
@@ -100,7 +100,7 @@ const TASK_METHODS = new Set(["tasks/get", "tasks/cancel", "tasks/update"]);
  * rejects. Order of checks (D105): the envelope (`-32600`), the method (`-32601`), the per-request `_meta`
  * (`-32602`, `-32022`), then the method's own params (`-32602`).
  */
-export function createJsonRpcHandler(tools: ToolLayer, serverInfo?: Implementation): (message: unknown) => Promise<JsonRpcResponse | null> {
+export function createJsonRpcHandler(tools: ToolLayer, serverInfo?: Implementation): (message: unknown, context?: McpRequestContext) => Promise<JsonRpcResponse | null> {
   /** The result `_meta` with the server's identity (MCP SHOULD), when the host configured one (D105). */
   const withServerInfo = (meta: Record<string, unknown> | undefined): Record<string, unknown> | undefined => {
     if (serverInfo === undefined) return meta;
@@ -124,7 +124,7 @@ export function createJsonRpcHandler(tools: ToolLayer, serverInfo?: Implementati
     return tools.resources;
   };
 
-  async function dispatch(method: string, params: Record<string, unknown> | undefined): Promise<Record<string, unknown>> {
+  async function dispatch(method: string, params: Record<string, unknown> | undefined, context: McpRequestContext | undefined): Promise<Record<string, unknown>> {
     const meta = checkRequestMeta(params);
     const body = params as Record<string, unknown>;
     switch (method) {
@@ -148,23 +148,24 @@ export function createJsonRpcHandler(tools: ToolLayer, serverInfo?: Implementati
         return complete({ ...(await resourceLayer().read(own(body, "uri"))), ttlMs: 0, cacheScope: "private" });
       // D175 items 5 and 6: the request `_meta` carries the per-request Tasks capability the methods check.
       case "tasks/get":
-        return complete({ ...(await taskLayer().get(own(body, "taskId"), meta)) });
+        return complete({ ...(await taskLayer().get(own(body, "taskId"), meta, context)) });
       case "tasks/cancel":
-        return complete(await taskLayer().cancel(own(body, "taskId"), meta));
+        return complete(await taskLayer().cancel(own(body, "taskId"), meta, context));
       case "tasks/update":
-        return complete(await taskLayer().update(own(body, "taskId"), meta));
+        return complete(await taskLayer().update(own(body, "taskId"), meta, context));
       default: {
         const name = own(body, "name");
         if (typeof name !== "string") throw new JsonRpcError(INVALID_PARAMS, "Invalid params: tools/call needs the tool name as a string");
         // `arguments` and the tool's own checks are callTool's (McpProtocolError for MCP errors, D103).
-        const result = await tools.callTool(name, own(body, "arguments") as Record<string, unknown> | undefined, meta);
+        const result = await tools.callTool(name, own(body, "arguments") as Record<string, unknown> | undefined, meta, context);
         // MCP_ASYNC_CREATE_TASK: a CreateTaskResult keeps its `resultType: "task"`.
         return "resultType" in result && result.resultType === "task" ? { ...complete({ ...result }), resultType: "task" } : complete({ ...result });
       }
     }
   }
 
-  return async (message) => {
+  // D175 item 8: `context` (the host's `authInfo`) reaches `tools/call` and `tasks/*`, which derive the principal.
+  return async (message, context) => {
     // JSON-RPC 2.0 section 5: the id of a request whose id cannot be read is null. MCP has no batches.
     if (!isObject(message)) return failure(null, new JsonRpcError(INVALID_REQUEST, "Invalid Request: a JSON-RPC message must be an object"));
     const hasId = Object.hasOwn(message, "id");
@@ -186,7 +187,7 @@ export function createJsonRpcHandler(tools: ToolLayer, serverInfo?: Implementati
         throw new JsonRpcError(METHOD_NOT_FOUND, `Method not found: ${method}`);
       }
       if (Array.isArray(params)) throw new JsonRpcError(INVALID_PARAMS, "Invalid params: params must be an object");
-      return { jsonrpc: "2.0", id, result: await dispatch(method, params as Record<string, unknown> | undefined) };
+      return { jsonrpc: "2.0", id, result: await dispatch(method, params as Record<string, unknown> | undefined, context) };
     } catch (error) {
       if (error instanceof JsonRpcError || error instanceof McpProtocolError) return failure(id, error);
       // D105: callTool never rejects otherwise (D104); a value thrown anyway is not reported, never its message.

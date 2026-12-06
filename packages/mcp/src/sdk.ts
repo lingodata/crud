@@ -3,11 +3,21 @@
 // headers, per-request `_meta`), the tool layer owns the tools, the calls and their errors. The main entry
 // (`@crud-api/mcp`) never imports this module, so hosts without the SDK never load it.
 import { createMcpHandler, ProtocolError, ProtocolErrorCode, Server } from "@modelcontextprotocol/server";
-import type { CallToolResult as SdkCallToolResult, JSONRPCRequest, Result, ServerContext, StandardSchemaV1, Tool as SdkTool } from "@modelcontextprotocol/server";
+import type { AuthInfo, CallToolResult as SdkCallToolResult, JSONRPCRequest, Result, ServerContext, StandardSchemaV1, Tool as SdkTool } from "@modelcontextprotocol/server";
 import { McpProtocolError } from "./call.ts";
+import type { McpRequestContext } from "./call.ts";
 import { TASKS_EXTENSION_ID } from "./meta.ts";
 import type { Implementation } from "./jsonrpc.ts";
 import type { McpTools } from "./tools.ts";
+
+/**
+ * D175 item 8: what the tool layer's `principal` reads beside `_meta`: the validated `authInfo` the host gave the
+ * transport (`ctx.http.authInfo`, SDK 2.4.0; `createMcpFetchHandler` passes it on), absent otherwise.
+ */
+function requestContext(ctx: ServerContext): McpRequestContext | undefined {
+  const authInfo = ctx.http?.authInfo;
+  return authInfo === undefined ? undefined : { authInfo };
+}
 
 /**
  * The request `_meta` the tool layer reads: the SDK lifts the per-request protocol fields (`io.modelcontextprotocol/*`,
@@ -106,7 +116,7 @@ export function createSdkServer(tools: McpTools, info: Implementation): Server {
       // MCP_ERROR_TOOL: failed operations are tool results; the request `_meta` carries the Operation Metadata (MCP_META_KEYS).
       // MCP_ASYNC_CREATE_TASK (D175 item 7): a CreateTaskResult passes through: the SDK encoder keeps a handler's
       // `resultType` on `tools/call` (CrudSdkServer removes the `content` its result check adds).
-      return (await tools.callTool(name, args, requestMeta(_meta, ctx))) as SdkCallToolResult;
+      return (await tools.callTool(name, args, requestMeta(_meta, ctx), requestContext(ctx))) as SdkCallToolResult;
     } catch (error) {
       // MCP_ERROR_PROTOCOL: the JSON-RPC errors MCP defines (D103), -32021 of MCP Tasks among them (MCP_ASYNC_NEGOTIATION),
       // become the SDK's protocol error with the same code and data. D105: callTool never rejects otherwise (D104).
@@ -118,18 +128,18 @@ export function createSdkServer(tools: McpTools, info: Implementation): Server {
   // `tasks/*` out of its typed maps; a schema-registered `tasks/get` and `tasks/cancel` pass its era check), only for a
   // Server that advertises MCP Tasks. `tasks/list` and `tasks/result` do not exist in MCP Tasks 2026-07-28.
   if (tools.capabilities().extensions[TASKS_EXTENSION_ID] !== undefined) {
-    const task = (method: "tasks/get" | "tasks/cancel" | "tasks/update", run: (taskId: unknown, meta: Record<string, unknown>) => Promise<Record<string, unknown>>): void => {
+    const task = (method: "tasks/get" | "tasks/cancel" | "tasks/update", run: (taskId: unknown, meta: Record<string, unknown>, context: McpRequestContext | undefined) => Promise<Record<string, unknown>>): void => {
       server.setRequestHandler(method, { params: TASK_PARAMS }, async (params, ctx) => {
         try {
-          return { ...(await run(params.taskId, requestMeta(params._meta, ctx) ?? {})) };
+          return { ...(await run(params.taskId, requestMeta(params._meta, ctx) ?? {}, requestContext(ctx))) };
         } catch (error) {
           throw protocolError(error);
         }
       });
     };
-    task("tasks/get", async (taskId, meta) => ({ ...(await tools.getTask(taskId, meta)) }));
-    task("tasks/cancel", (taskId, meta) => tools.cancelTask(taskId, meta));
-    task("tasks/update", (taskId, meta) => tools.updateTask(taskId, meta));
+    task("tasks/get", async (taskId, meta, context) => ({ ...(await tools.getTask(taskId, meta, context)) }));
+    task("tasks/cancel", (taskId, meta, context) => tools.cancelTask(taskId, meta, context));
+    task("tasks/update", (taskId, meta, context) => tools.updateTask(taskId, meta, context));
   }
 
   return server;
@@ -138,9 +148,10 @@ export function createSdkServer(tools: McpTools, info: Implementation): Server {
 /**
  * A web-standard `fetch` handler serving MCP `2026-07-28` (MCP_VERSION) over Streamable HTTP with the SDK's
  * `createMcpHandler`: stateless, one `createSdkServer` per request. 2025-era requests (`initialize`) are refused with
- * the unsupported-protocol-version error naming `2026-07-28` (`legacy: "reject"`, D107).
+ * the unsupported-protocol-version error naming `2026-07-28` (`legacy: "reject"`, D107). `options.authInfo`, the
+ * host's validated token (the handler verifies nothing itself), reaches the tool layer's `principal` (D175 item 8).
  */
-export function createMcpFetchHandler(tools: McpTools, info: Implementation): (request: Request) => Promise<Response> {
+export function createMcpFetchHandler(tools: McpTools, info: Implementation): (request: Request, options?: { readonly authInfo?: AuthInfo }) => Promise<Response> {
   const handler = createMcpHandler(() => createSdkServer(tools, info), { legacy: "reject" });
-  return (request) => handler.fetch(request);
+  return (request, options) => handler.fetch(request, options?.authInfo === undefined ? undefined : { authInfo: options.authInfo });
 }

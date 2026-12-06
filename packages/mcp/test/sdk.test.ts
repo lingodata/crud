@@ -373,3 +373,49 @@ describe("package boundary", () => {
     assert.ok(seen.size > 3, "the import graph was walked");
   });
 });
+
+describe("principal through the SDK binding (D175 item 8)", () => {
+  test("createMcpFetchHandler passes authInfo to the principal: another client's tasks/get is -32602", async () => {
+    const provider = createMemoryProvider({ collections: { orders: {} } });
+    provider.testing.seed("orders", [{ _id: "r1", status: "old" }, { _id: "r2", status: "new" }]);
+    const runner = manualRunner();
+    const server = createCrudServer({ provider, extensions: [asyncOperations({ runner, owner: (principal) => (principal as { sub?: string } | undefined)?.sub })], clock: () => NOW });
+    const seen: unknown[] = [];
+    const tools = createMcpTools(server, {
+      principal: ({ authInfo }) => {
+        seen.push(authInfo);
+        return authInfo === undefined ? undefined : { sub: (authInfo as { clientId: string }).clientId };
+      },
+    });
+    const handler = createMcpFetchHandler(tools, INFO);
+    const clientOf = async (clientId: string): Promise<{ client: Client; wire: Record<string, unknown>[] }> => {
+      const authInfo = { token: `t-${clientId}`, clientId, scopes: [] };
+      const wire: Record<string, unknown>[] = [];
+      const client = new Client({ name: "crud-sdk-test-client", version: "0.1.0" }, { versionNegotiation: { mode: { pin: MCP_VERSION } }, capabilities: { extensions: { [TASKS_EXTENSION_ID]: {} } } });
+      const transport = new StreamableHTTPClientTransport(new URL("http://crud.test/mcp"), {
+        fetch: async (url, init) => {
+          const response = await handler(new Request(url, init), { authInfo });
+          wire.push(...messagesOf(await response.clone().text(), response.headers.get("content-type")));
+          return response;
+        },
+      });
+      await client.connect(transport);
+      return { client, wire };
+    };
+    const ana = await clientOf("ana");
+    const bob = await clientOf("bob");
+    try {
+      await assert.rejects(ana.client.callTool({ ...DELETE_OLD, _meta: { [K("async")]: "prefer" } }), (error: unknown) => error instanceof SdkError);
+      const taskId = String((ana.wire.at(-1)?.result as Record<string, unknown>).taskId);
+      assert.ok(seen.some((authInfo) => (authInfo as { clientId?: string } | undefined)?.clientId === "ana"), "the SDK context's authInfo reaches principal");
+      const mine = await ana.client.request({ method: "tasks/get", params: { taskId } }, ANY);
+      assert.equal(mine.status, "working");
+      await assert.rejects(bob.client.request({ method: "tasks/get", params: { taskId } }, ANY), (error: unknown) => error instanceof ProtocolError && error.code === -32602 && (error.data as Record<string, unknown>).code === "NOT_FOUND");
+      await runner.settle();
+      assert.equal((await ana.client.request({ method: "tasks/get", params: { taskId } }, ANY)).status, "completed");
+    } finally {
+      await ana.client.close();
+      await bob.client.close();
+    }
+  });
+});

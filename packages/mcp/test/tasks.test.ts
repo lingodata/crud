@@ -5,7 +5,7 @@
 import { asyncOperations, manualRunner, OPERATIONS_COLLECTION, type AsyncOptions } from "@crud-api/async";
 import { createCrudServer, UNQUERY_JSON, type CrudServer, type Resource } from "@crud-api/core";
 import { createMemoryProvider, type MemoryProvider } from "@crud-api/memory";
-import { createMcpTools, MCP_EXTENSION_ID, MCP_VERSION, TASKS_EXTENSION_ID } from "../src/index.ts";
+import { createMcpTools, MCP_EXTENSION_ID, MCP_VERSION, McpProtocolError, TASKS_EXTENSION_ID } from "../src/index.ts";
 import type { JsonRpcResponse, McpTools } from "../src/index.ts";
 import { assert, harness } from "../../../test-support/harness.ts";
 
@@ -345,3 +345,105 @@ describe("tasks/cancel and tasks/update (S94)", () => {
     }
   });
 });
+
+describe("principal (D175 item 8, MCP Tasks auth binding)", () => {
+  /** A Server whose states belong to `owner(principal)`, the principal coming from `authInfo` (or `_meta` as a fallback). */
+  function owned(authorized: unknown[] = []): Omit<Setup, "send"> & { principals: unknown[]; send(method: string, params: Record<string, unknown>, authInfo?: unknown): Promise<JsonRpcResponse> } {
+    const provider = createMemoryProvider({ collections: { orders: {} } });
+    provider.testing.seed("orders", ORDERS);
+    const runner = manualRunner();
+    const server = createCrudServer({
+      provider,
+      extensions: [asyncOperations({ runner, owner: (principal) => (principal as { sub?: string } | undefined)?.sub })],
+      clock: () => NOW,
+      authorize: (request) => {
+        authorized.push(request.meta?.principal);
+        return true;
+      },
+    });
+    const principals: unknown[] = [];
+    const mcp = createMcpTools(server, {
+      principal: (context) => {
+        principals.push(context);
+        const auth = context.authInfo as { clientId?: string } | undefined;
+        return auth?.clientId === undefined ? undefined : { sub: auth.clientId };
+      },
+    });
+    let id = 0;
+    const send = async (method: string, params: Record<string, unknown>, authInfo?: unknown): Promise<JsonRpcResponse> => {
+      const response = await mcp.handle({ jsonrpc: "2.0", id: ++id, method, params }, authInfo === undefined ? undefined : { authInfo });
+      assert.ok(response !== null);
+      return response;
+    };
+    return {
+      server,
+      provider,
+      runner,
+      mcp,
+      principals,
+      advance: () => {},
+      send,
+      call: (name, args, requestMeta = meta()) => send("tools/call", { _meta: requestMeta, name, arguments: args }),
+      docs: () => provider.testing.snapshot(OPERATIONS_COLLECTION) ?? [],
+    };
+  }
+  const ANA = { clientId: "ana", token: "t1", scopes: [] };
+  const BOB = { clientId: "bob", token: "t2", scopes: [] };
+
+  test("a task belongs to the principal that created it: another one, or none, gets -32602 on tasks/*", async () => {
+    const authorized: unknown[] = [];
+    const s = owned(authorized);
+    const created = await s.mcp.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { _meta: meta(true, { [K("async")]: "prefer" }), name: "crud.delete", arguments: DELETE_OLD } }, { authInfo: ANA });
+    assert.ok(created !== null);
+    const task = taskOf(created);
+    assert.equal(s.docs()[0]?.owner, "ana");
+    assert.deepEqual(authorized, [{ sub: "ana" }], "the tool call's principal reaches `authorize`");
+    assert.equal(resultOf(await s.send("tasks/get", { _meta: meta(), taskId: task.taskId }, ANA)).status, "working");
+    for (const method of ["tasks/get", "tasks/cancel", "tasks/update"]) {
+      for (const other of [BOB, undefined]) {
+        const error = errorOf(await s.send(method, { _meta: meta(), taskId: task.taskId }, other), -32602);
+        assert.equal((error.data as Record<string, unknown>).code, "NOT_FOUND", `${method} ${JSON.stringify(other)}`);
+        assert.match(error.message, /not found/);
+      }
+    }
+    assert.deepEqual(authorized.slice(1, 3), [{ sub: "ana" }, { sub: "bob" }], "lookups carry the principal to `authorize`");
+    await s.runner.settle();
+    assert.equal(resultOf(await s.send("tasks/get", { _meta: meta(), taskId: task.taskId }, ANA)).status, "completed");
+  });
+
+  test("the principal function gets the request `_meta` and `authInfo`; callTool and getTask take the context too", async () => {
+    const s = owned();
+    const requestMeta = meta(true, { [K("async")]: "prefer" });
+    const task = await s.mcp.callTool("crud.delete", DELETE_OLD, requestMeta, { authInfo: ANA });
+    assert.ok("resultType" in task && task.resultType === "task");
+    assert.deepEqual(s.principals.at(-1), { meta: requestMeta, authInfo: ANA });
+    assert.equal((await s.mcp.getTask(task.taskId, meta(), { authInfo: ANA })).status, "working");
+    await assert.rejects(s.mcp.getTask(task.taskId, meta(), { authInfo: BOB }), (error: unknown) => error instanceof McpProtocolError && error.code === -32602);
+    await assert.rejects(s.mcp.cancelTask(task.taskId, meta()), (error: unknown) => error instanceof McpProtocolError && error.code === -32602);
+    assert.deepEqual(await s.mcp.updateTask(task.taskId, meta(), { authInfo: ANA }), {});
+  });
+
+  test("a principal function that throws: the tool call is the INTERNAL tool error, a lookup -32603", async () => {
+    const provider = createMemoryProvider({ collections: { orders: {} } });
+    provider.testing.seed("orders", ORDERS);
+    const server = createCrudServer({ provider, extensions: [asyncOperations({ runner: manualRunner() })], clock: () => NOW });
+    const mcp = createMcpTools(server, {
+      principal: () => {
+        throw new Error("secret");
+      },
+    });
+    const called = await mcp.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { _meta: meta(), name: "crud.get", arguments: { collection: "orders", id: "o1" } } });
+    assert.ok(called !== null);
+    const problem = toolError(called, "INTERNAL");
+    assert.ok(!JSON.stringify(problem).includes("secret"));
+    const looked = await mcp.handle({ jsonrpc: "2.0", id: 2, method: "tasks/get", params: { _meta: meta(), taskId: "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90" } });
+    assert.ok(looked !== null);
+    assert.ok(!JSON.stringify(errorOf(looked, -32603)).includes("secret"));
+  });
+
+  test("`principal` must be a function (TypeError)", () => {
+    const server = createCrudServer({ provider: createMemoryProvider(), extensions: [asyncOperations({ runner: manualRunner() })] });
+    assert.throws(() => createMcpTools(server, { principal: "ana" as unknown as () => unknown }), TypeError);
+  });
+});
+

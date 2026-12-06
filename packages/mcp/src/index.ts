@@ -2,7 +2,7 @@
 export { conformance } from "./conformance.ts";
 export { MCP_EXTENSION_ID, MCP_VERSION, createMcpTools } from "./tools.ts";
 export { INVALID_PARAMS, McpProtocolError, MISSING_REQUIRED_CLIENT_CAPABILITY } from "./call.ts";
-export type { CallToolResult, CreateTaskResult, McpAsyncContext, Task } from "./call.ts";
+export type { CallToolResult, CreateTaskResult, McpAsyncContext, McpPrincipalContext, McpRequestContext, Task } from "./call.ts";
 export { TASKS_EXTENSION_ID } from "./meta.ts";
 export type { GetTaskResult } from "./tasks.ts";
 export type { McpResource, ReadResourceResult, ResourceTemplate } from "./resources.ts";
