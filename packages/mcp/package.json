@@ -62,6 +62,7 @@
     }
   },
   "devDependencies": {
+    "@crud-api/async": "workspace:^",
     "@crud-api/memory": "workspace:^",
     "@crud-api/metadata": "workspace:^",
     "@crud-api/relationships": "workspace:^",

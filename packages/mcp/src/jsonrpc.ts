@@ -3,9 +3,10 @@
 // `resources/list` and `resources/read` (MCP_SCHEMA_RESOURCES, D152), without the SDK. JSON-RPC errors are only the errors MCP and
 // JSON-RPC define (MCP_ERROR_PROTOCOL); failed operations stay tool results (call.ts). D105.
 import { INVALID_PARAMS, McpProtocolError } from "./call.ts";
-import type { CallToolResult } from "./call.ts";
+import type { CallToolResult, CreateTaskResult } from "./call.ts";
 import { isObject } from "./meta.ts";
 import type { ResourceLayer } from "./resources.ts";
+import type { TaskLayer } from "./tasks.ts";
 
 /** JSON-RPC `Invalid Request`: the message is not a valid request object. */
 export const INVALID_REQUEST = -32600;
@@ -49,9 +50,11 @@ export interface JsonRpcResponse {
 export interface ToolLayer {
   capabilities(): unknown;
   listTools(): Promise<unknown[]>;
-  callTool(name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>): Promise<CallToolResult>;
+  callTool(name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>): Promise<CallToolResult | CreateTaskResult>;
   /** The `resources/*` methods, present only on a Server that supports the Schema extension (MCP_SCHEMA_RESOURCES, D152). */
   resources?: ResourceLayer;
+  /** The `tasks/*` methods of MCP Tasks, present only on a Server that supports the Async extension (D175). */
+  tasks?: TaskLayer;
 }
 
 class JsonRpcError extends Error {
@@ -89,6 +92,8 @@ function checkRequestMeta(params: Record<string, unknown> | undefined): Record<s
 
 const METHODS = new Set(["server/discover", "tools/list", "tools/call"]);
 const RESOURCE_METHODS = new Set(["resources/templates/list", "resources/list", "resources/read"]);
+/** MCP Tasks `2026-07-28` (D175 items 5 and 6): no `tasks/list` and no `tasks/result` in this revision. */
+const TASK_METHODS = new Set(["tasks/get", "tasks/cancel", "tasks/update"]);
 
 /**
  * Creates `handle`: one JSON-RPC message in, its response out (`null` for a notification, which gets none). It never
@@ -105,6 +110,12 @@ export function createJsonRpcHandler(tools: ToolLayer, serverInfo?: Implementati
     const { _meta, ...rest } = members as { _meta?: Record<string, unknown> } & Record<string, unknown>;
     const meta = withServerInfo(_meta);
     return { resultType: "complete", ...rest, ...(meta === undefined ? {} : { _meta: meta }) };
+  };
+
+  /** The layer of the `tasks/*` methods; `handle` has already answered -32601 when there is none. */
+  const taskLayer = (): TaskLayer => {
+    if (tools.tasks === undefined) throw new JsonRpcError(METHOD_NOT_FOUND, "Method not found");
+    return tools.tasks;
   };
 
   /** The layer of the `resources/*` methods; `handle` has already answered -32601 when there is none. */
@@ -135,12 +146,20 @@ export function createJsonRpcHandler(tools: ToolLayer, serverInfo?: Implementati
         // MCP_SCHEMA_RESOURCES: a missing, malformed or unknown `uri` and a missing Collection are -32602, the last with `{ uri }` in `data` (McpProtocolError).
         // ReadResourceResult is cacheable like the lists.
         return complete({ ...(await resourceLayer().read(own(body, "uri"))), ttlMs: 0, cacheScope: "private" });
+      // D175 items 5 and 6: the request `_meta` carries the per-request Tasks capability the methods check.
+      case "tasks/get":
+        return complete({ ...(await taskLayer().get(own(body, "taskId"), meta)) });
+      case "tasks/cancel":
+        return complete(await taskLayer().cancel(own(body, "taskId"), meta));
+      case "tasks/update":
+        return complete(await taskLayer().update(own(body, "taskId"), meta));
       default: {
         const name = own(body, "name");
         if (typeof name !== "string") throw new JsonRpcError(INVALID_PARAMS, "Invalid params: tools/call needs the tool name as a string");
         // `arguments` and the tool's own checks are callTool's (McpProtocolError for MCP errors, D103).
         const result = await tools.callTool(name, own(body, "arguments") as Record<string, unknown> | undefined, meta);
-        return complete({ ...result });
+        // MCP_ASYNC_CREATE_TASK: a CreateTaskResult keeps its `resultType: "task"`.
+        return "resultType" in result && result.resultType === "task" ? { ...complete({ ...result }), resultType: "task" } : complete({ ...result });
       }
     }
   }
@@ -159,7 +178,7 @@ export function createJsonRpcHandler(tools: ToolLayer, serverInfo?: Implementati
     // A notification is never answered (JSON-RPC 2.0 section 4.1); none of the methods served here is one.
     if (!hasId) return null;
     try {
-      if (!METHODS.has(method) && !(tools.resources !== undefined && RESOURCE_METHODS.has(method))) {
+      if (!METHODS.has(method) && !(tools.resources !== undefined && RESOURCE_METHODS.has(method)) && !(tools.tasks !== undefined && TASK_METHODS.has(method))) {
         if (method === "initialize") {
           // MCP 2026-07-28 basic/versioning: a modern-only Server SHOULD name its versions in the error to `initialize`.
           throw new JsonRpcError(METHOD_NOT_FOUND, `Method not found: initialize (this Server speaks MCP ${SUPPORTED_VERSIONS.join(", ")} without a handshake; use server/discover)`, { supported: [...SUPPORTED_VERSIONS] });

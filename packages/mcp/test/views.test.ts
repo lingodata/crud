@@ -8,7 +8,8 @@ import { metadata } from "@crud-api/metadata";
 import { schema } from "@crud-api/schema";
 import { views } from "@crud-api/views";
 import type { ViewsOptions } from "@crud-api/views";
-import { createMcpTools, MCP_VERSION, McpProtocolError } from "../src/index.ts";
+import { MCP_VERSION, McpProtocolError } from "../src/index.ts";
+import { createMcpTools } from "./helpers.ts";
 import type { CallToolResult, McpTools, McpToolsOptions, Tool } from "../src/index.ts";
 import { assert, harness } from "../../../test-support/harness.ts";
 

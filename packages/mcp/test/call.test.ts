@@ -5,7 +5,8 @@ import { metadata, metaHash } from "@crud-api/metadata";
 import { relationships } from "@crud-api/relationships";
 import { Rel } from "@ecson/core";
 import type { MemoryOptions } from "@crud-api/memory";
-import { createMcpTools, McpProtocolError } from "../src/index.ts";
+import { McpProtocolError } from "../src/index.ts";
+import { createMcpTools } from "./helpers.ts";
 import type { CallToolResult, McpToolsOptions } from "../src/index.ts";
 import { assert, harness } from "../../../test-support/harness.ts";
 

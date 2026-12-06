@@ -38,8 +38,8 @@ export function correlationIdOf(traceparent: unknown): string | undefined {
  * Request `_meta` to the operation's Metadata (MCP_META_KEYS): `require` (Base META_CRUD_REQUIRE), `prefer`
  * (META_PREFER_REPRESENTATION), `handling` and `allowedWarnings` (META_WARN_PREFERENCE, META_WARN_PREFERENCE_EXCEPT) and
  * the Correlation ID of `traceparent` (MCP_META_TRACEPARENT). A value of the wrong type fails with INVALID_INPUT.
- * `async` belongs to the Asynchronous operations extension (MCP section 5, MCP_SPEC_RANGES), which this adapter does
- * not map, so it is ignored like any other key (D103).
+ * `async` belongs to the Asynchronous operations extension (MCP section 5): `asyncDeclarationOf` reads it on a Server
+ * that supports it (D175); a Server without it ignores it like any other key (D103).
  */
 export function readRequestMeta(meta: Record<string, unknown>): NonNullable<OperationRequest["meta"]> {
   const out: NonNullable<OperationRequest["meta"]> = {};
@@ -69,6 +69,32 @@ export function readRequestMeta(meta: Record<string, unknown>): NonNullable<Oper
   const correlationId = correlationIdOf(meta.traceparent);
   if (correlationId !== undefined) out.correlationId = correlationId;
   return out;
+}
+
+/** MCP extension identifier of MCP Tasks, revision `2026-07-28` (MCP section 5, D175). */
+export const TASKS_EXTENSION_ID = "io.modelcontextprotocol/tasks";
+
+const CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
+
+/**
+ * True when the request declares MCP Tasks in its per-request client capabilities:
+ * `_meta["io.modelcontextprotocol/clientCapabilities"].extensions["io.modelcontextprotocol/tasks"]` is an object
+ * (MCP Tasks: the capability counts on that request only, "regardless of prior declarations"; D175 item 2).
+ */
+export function declaresTasks(meta: Record<string, unknown>): boolean {
+  const capabilities = Object.hasOwn(meta, CLIENT_CAPABILITIES) ? meta[CLIENT_CAPABILITIES] : undefined;
+  if (!isObject(capabilities) || !Object.hasOwn(capabilities, "extensions") || !isObject(capabilities.extensions)) return false;
+  return Object.hasOwn(capabilities.extensions, TASKS_EXTENSION_ID) && isObject(capabilities.extensions[TASKS_EXTENSION_ID]);
+}
+
+/**
+ * MCP_ASYNC_TASKS (D175 item 2): the `dev.lingodata/crud.async` key, `prefer` or `require`; undefined when absent.
+ * Another value fails with INVALID_INPUT, as `readRequestMeta` does for `prefer`.
+ */
+export function asyncDeclarationOf(meta: Record<string, unknown>): "prefer" | "require" | undefined {
+  const value = Object.hasOwn(meta, metaKey("async")) ? meta[metaKey("async")] : undefined;
+  if (value === undefined || value === "prefer" || value === "require") return value;
+  throw new CrudError("INVALID_INPUT", `the _meta key ${metaKey("async")} must be "prefer" or "require"`, { rule: "MCP_ASYNC_TASKS" });
 }
 
 /**

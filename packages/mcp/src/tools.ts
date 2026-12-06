@@ -4,12 +4,14 @@
 import { isSlug, negotiateSpecs } from "@crud-api/core";
 import type { CrudServer, OperationRequest, Resource } from "@crud-api/core";
 import { createCallTool, INVALID_PARAMS, McpProtocolError, SCHEMA_COLLECTION, VIEWS_SUFFIX } from "./call.ts";
-import type { CallToolResult, ToolTarget } from "./call.ts";
-import { createJsonRpcHandler } from "./jsonrpc.ts";
+import type { CallToolResult, CreateTaskResult, ToolTarget } from "./call.ts";
+import { createJsonRpcHandler, METHOD_NOT_FOUND } from "./jsonrpc.ts";
 import type { Implementation, JsonRpcResponse } from "./jsonrpc.ts";
-import { isObject } from "./meta.ts";
+import { isObject, TASKS_EXTENSION_ID } from "./meta.ts";
 import { createResources, listPages, listSchemaPages, URI_PREFIX } from "./resources.ts";
 import type { McpResource, ReadResourceResult, ResourceTemplate } from "./resources.ts";
+import { createTasks } from "./tasks.ts";
+import type { GetTaskResult } from "./tasks.ts";
 
 /** MCP revision this adapter targets (MCP_VERSION). */
 export const MCP_VERSION = "2026-07-28";
@@ -66,7 +68,12 @@ export interface McpTools {
    * What the Server advertises in `server/discover` (MCP_EXTENSION_ID): the highest version of each specification, and
    * `resources` when it supports the Schema extension (MCP_SCHEMA_RESOURCES, D152).
    */
-  capabilities(): { tools: Record<string, never>; resources?: Record<string, never>; extensions: { [MCP_EXTENSION_ID]: { specs: Record<string, string> } } };
+  capabilities(): {
+    tools: Record<string, never>;
+    resources?: Record<string, never>;
+    /** MCP Tasks (`io.modelcontextprotocol/tasks`) only with the Asynchronous operations extension (D175 item 1). */
+    extensions: { [MCP_EXTENSION_ID]: { specs: Record<string, string> }; [TASKS_EXTENSION_ID]?: Record<string, never> };
+  };
   /**
    * The tools, in a fixed order; a fresh copy on every call. Asynchronous since the Schema extension (MCP_SCHEMA_INPUT,
    * D152): the Collection tools of a Collection with a registered schema declare it, read from the engine on every call.
@@ -87,10 +94,21 @@ export interface McpTools {
    * `isError: true`; it rejects with `McpProtocolError` only for an unknown tool or a malformed request
    * (MCP_ERROR_PROTOCOL).
    */
-  callTool(name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>): Promise<CallToolResult>;
+  callTool(name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>): Promise<CallToolResult | CreateTaskResult>;
+  /**
+   * MCP Tasks `tasks/get` (D175 item 5) for the request `_meta` (its per-request client capabilities must declare MCP
+   * Tasks). Rejects with `McpProtocolError`: -32601 without the Async extension, -32021 without the capability, -32602
+   * for a `taskId` that is not a string or names no retrievable state (the CRUD Problem Details in `data`, S93).
+   */
+  getTask(taskId: unknown, meta: Record<string, unknown>): Promise<GetTaskResult>;
+  /** MCP Tasks `tasks/cancel`: checked as `getTask`, acknowledged with `{}`, no effect (D175 item 6, S94). */
+  cancelTask(taskId: unknown, meta: Record<string, unknown>): Promise<Record<string, never>>;
+  /** MCP Tasks `tasks/update`: checked as `getTask`, acknowledged with `{}`, no effect (D175 item 6, S94). */
+  updateTask(taskId: unknown, meta: Record<string, unknown>): Promise<Record<string, never>>;
   /**
    * One parsed JSON-RPC message of MCP `2026-07-28` (a `JsonRpcRequest` when well formed): `server/discover`,
-   * `tools/list` and `tools/call` (and the three `resources/*` methods with the Schema extension); JSON-RPC errors only
+   * `tools/list` and `tools/call` (and the three `resources/*` methods with the Schema extension, the three `tasks/*`
+   * methods of MCP Tasks with the Async extension, D175); JSON-RPC errors only
    * for the errors JSON-RPC and MCP define (MCP_ERROR_PROTOCOL).
    * Resolves `null` for a notification, which gets no response; never rejects (D105).
    */
@@ -538,13 +556,20 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
     }
   }
 
+  // D175: the MCP Tasks methods, only on a Server with the Async extension (its execution hook gives `operations`).
+  const tasks = Object.hasOwn(specs, "async") && server.operations !== null ? createTasks(server) : undefined;
+  const noTasks = (): Promise<never> => Promise.reject(new McpProtocolError(METHOD_NOT_FOUND, "Method not found"));
   const callTool = createCallTool(server, targets, viewToolCollections.length === 0 ? undefined : (name) => resolveViewTool(server, viewToolCollections, name, features, suffixes));
   const resources = schema ? createResources(server) : undefined;
   const tools = {
     capabilities() {
       // The highest version of each specification the Server supports (MCP_SPEC_RANGES, META_CRUD_SPECS); MCP resources
       // are a capability of the Schema extension only (MCP_SCHEMA_RESOURCES, D152).
-      return { tools: {}, ...(schema ? { resources: {} } : {}), extensions: { [MCP_EXTENSION_ID]: { specs: negotiateSpecs(specs) } } };
+      return {
+        tools: {},
+        ...(schema ? { resources: {} } : {}),
+        extensions: { [MCP_EXTENSION_ID]: { specs: negotiateSpecs(specs) }, ...(tasks === undefined ? {} : { [TASKS_EXTENSION_ID]: {} }) },
+      };
     },
     async listTools() {
       const all = blueprints(features, views);
@@ -579,6 +604,12 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
       return resources.read(uri);
     },
     callTool,
+    getTask: (taskId: unknown, meta: Record<string, unknown>) => tasks?.get(taskId, meta) ?? noTasks(),
+    cancelTask: (taskId: unknown, meta: Record<string, unknown>) => tasks?.cancel(taskId, meta) ?? noTasks(),
+    updateTask: (taskId: unknown, meta: Record<string, unknown>) => tasks?.update(taskId, meta) ?? noTasks(),
   } satisfies Omit<McpTools, "handle">;
-  return { ...tools, handle: createJsonRpcHandler({ ...tools, ...(resources === undefined ? {} : { resources }) }, serverInfo) };
+  return {
+    ...tools,
+    handle: createJsonRpcHandler({ ...tools, ...(resources === undefined ? {} : { resources }), ...(tasks === undefined ? {} : { tasks }) }, serverInfo),
+  };
 }

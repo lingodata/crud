@@ -2,10 +2,10 @@
 // core's protocol-neutral `OperationRequest`, and its `OperationResult` to an MCP tool result. Failed operations are
 // tool execution errors; JSON-RPC errors (`McpProtocolError`) are only for errors MCP defines (MCP_ERROR_PROTOCOL).
 import { CrudError, decodePatch, DEPTH_LIMIT, exceedsDepth, negotiateSpecs, toProblemDetails, UNQUERY_JSON, UNQUERY_SQL } from "@crud-api/core";
-import type { CrudServer, OperationName, OperationRequest, OperationResult, ResultMeta, Warning } from "@crud-api/core";
+import type { CrudServer, OperationName, OperationRequest, OperationResult, OperationState, ResultMeta, Warning } from "@crud-api/core";
 import { EcsonError } from "@ecson/core";
 import type { JsonValue } from "@ecson/core";
-import { correlationIdOf, isObject, ownTraceparent, readRequestMeta, resultMeta } from "./meta.ts";
+import { asyncDeclarationOf, correlationIdOf, declaresTasks, isObject, ownTraceparent, readRequestMeta, resultMeta, TASKS_EXTENSION_ID } from "./meta.ts";
 
 /** The Collection of schemas (Schema `SCHEMA_COLLECTION`, MCP_SCHEMA_COLLECTION). */
 export const SCHEMA_COLLECTION = "@schema";
@@ -29,12 +29,84 @@ export class McpProtocolError extends Error {
   }
 }
 
+/** MCP `MissingRequiredClientCapability` (`-32021`, MCP `2026-07-28`, MCP Tasks). */
+export const MISSING_REQUIRED_CLIENT_CAPABILITY = -32021;
+
+/**
+ * MCP_ASYNC_NEGOTIATION (D175 items 3 and 5): the error MCP Tasks defines for a Client that did not declare the Tasks
+ * extension on its request, naming it in `requiredCapabilities`.
+ */
+export function missingTasksCapability(): McpProtocolError {
+  return new McpProtocolError(MISSING_REQUIRED_CLIENT_CAPABILITY, "Missing required client capability", { requiredCapabilities: { extensions: { [TASKS_EXTENSION_ID]: {} } } });
+}
+
 /** The tool result of `tools/call` (MCP `2026-07-28` CallToolResult, without `resultType`, which `handle` adds). */
 export interface CallToolResult {
   content: { type: "text"; text: string }[];
   structuredContent: unknown;
   isError: boolean;
   _meta?: Record<string, unknown>;
+}
+
+/**
+ * An MCP task (MCP Tasks `2026-07-28` `Task`) for the state of an operation (MCP section 5, D175): `working` while it
+ * is pending, `completed` once it succeeded or failed (a CRUD failure is a tool result, never the MCP `failed`).
+ */
+export interface Task {
+  /** The Operation ID (ASYNC_OPERATION_ID, MCP_ASYNC_CREATE_TASK). */
+  taskId: string;
+  status: "working" | "completed";
+  /** Progress, when known (MCP_ASYNC_PROGRESS): `<done> of <total> items done` or `<done> items done`. */
+  statusMessage?: string;
+  /** ISO 8601 in UTC with milliseconds. */
+  createdAt: string;
+  lastUpdatedAt: string;
+  /** `expiresAt - createdAt` (MCP_ASYNC_EXPIRES); null for a state without `expiresAt`. */
+  ttlMs: number | null;
+  pollIntervalMs?: number;
+}
+
+/** The result of `tools/call` for an operation accepted to run asynchronously (MCP Tasks `CreateTaskResult`, flat; MCP_ASYNC_CREATE_TASK). */
+export interface CreateTaskResult extends Task {
+  resultType: "task";
+  /** The Metadata of the accepted operation (MCP_META_KEYS): its versions and the Warnings found so far. */
+  _meta?: Record<string, unknown>;
+}
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+/** D175 items 4 and 5: the MCP task of an operation state (MCP_ASYNC_EXPIRES, MCP_ASYNC_PROGRESS; S89: progress only in `statusMessage`). */
+export function taskOf(state: OperationState): Task {
+  const task: Task = {
+    taskId: state.id,
+    status: state.status === "pending" ? "working" : "completed",
+    createdAt: iso(state.createdAt),
+    lastUpdatedAt: iso(state.updatedAt),
+    ttlMs: state.expiresAt === undefined ? null : state.expiresAt - state.createdAt,
+  };
+  const progress = state.progress;
+  if (state.status === "pending" && progress !== undefined) {
+    task.statusMessage = progress.total === undefined ? `${progress.done} items done` : `${progress.done} of ${progress.total} items done`;
+  }
+  if (state.pollInterval !== undefined) task.pollIntervalMs = state.pollInterval;
+  return task;
+}
+
+/**
+ * D175 item 4: what an MCP state keeps in `meta.asyncContext` to render its result again: the tool and the request's
+ * valid `traceparent`, which the synchronous result echoes (MCP_META_TRACEPARENT).
+ */
+export interface McpAsyncContext {
+  protocol: "mcp";
+  tool: string;
+  traceparent?: string;
+}
+
+/** True for the engine's NEGOTIATION of an operation that runs only asynchronously (ASYNC_SERVER_MATRIX, `supported: ["async"]`). */
+function asyncOnly(result: OperationResult): boolean {
+  if (result.ok || result.error.code !== "NEGOTIATION" || result.error.rule !== "ASYNC_SERVER_MATRIX") return false;
+  const supported = result.error.data.supported;
+  return Array.isArray(supported) && supported.length === 1 && supported[0] === "async";
 }
 
 /** What a tool name stands for: the operation suffix (`get` ... `delete`, `listByView`), its Collection, its arguments. */
@@ -292,22 +364,44 @@ function serialized(server: CrudServer, value: unknown, representation: ResultMe
  * failed operation (MCP_ERROR_META).
  */
 function failure(server: CrudServer, error: CrudError, meta: Record<string, unknown>): CallToolResult {
-  let tree: unknown;
-  let text: string;
+  const { tree, text } = problemOf(server, error);
+  return { content: [{ type: "text", text }], structuredContent: tree, isError: true, _meta: meta };
+}
+
+/**
+ * The Problem Details object of a CrudError without `status`, as an ECSON tree and as text (MCP_ERROR_TOOL_RESULT); also
+ * the `data` of the JSON-RPC errors of `tasks/*` (S93).
+ */
+export function problemOf(server: CrudServer, error: CrudError): { tree: unknown; text: string } {
   try {
-    ({ tree, text } = serialized(server, toProblemDetails(error), "ecson"));
+    return serialized(server, toProblemDetails(error), "ecson");
   } catch {
     // D104: a codec that cannot encode the Problem gives the generic INTERNAL one, plain JSON without the codec.
-    text = JSON.stringify(toProblemDetails(new CrudError("INTERNAL", INTERNAL_DETAIL)));
-    tree = JSON.parse(text);
+    const text = JSON.stringify(toProblemDetails(new CrudError("INTERNAL", INTERNAL_DETAIL)));
+    return { tree: JSON.parse(text), text };
   }
-  return { content: [{ type: "text", text }], structuredContent: tree, isError: true, _meta: meta };
 }
 
 /** The Metadata of a failed operation: annotations describe a successful Result only (D138), so none is reported. */
 function failedMeta(meta: ResultMeta): Pick<ResultMeta, "specs" | "warnings" | "matchedCount" | "modifiedCount" | "upserted" | "nextCursor"> {
   const { annotations: _annotations, ...rest } = meta;
   return rest;
+}
+
+/**
+ * The tool result of an operation result (MCP sections 3 and 4): the synchronous response of `tools/call` and, for an
+ * operation that ran asynchronously, the `result` of its completed task, rendered by this same function (MCP_ASYNC_RESULT).
+ * `traceparent` is the request's valid one (MCP_META_TRACEPARENT); without it, the Server's own (S40). Never throws: a
+ * codec that cannot encode the result gives the INTERNAL tool error with the result's Metadata (D104).
+ */
+export function renderResult(server: CrudServer, result: OperationResult, traceparent: string | undefined): CallToolResult {
+  try {
+    return toResult(server, result, traceparent);
+  } catch (error) {
+    // The engine ran (a write may have committed): its Metadata is the truth (MCP_ERROR_META).
+    const crudError = error instanceof CrudError ? error : new CrudError("INTERNAL", INTERNAL_DETAIL);
+    return failure(server, crudError, resultMeta(failedMeta(result.meta), traceparent ?? ownTraceparent(result.meta.correlationId)));
+  }
 }
 
 function toResult(server: CrudServer, result: OperationResult, traceparent: string | undefined): CallToolResult {
@@ -327,7 +421,8 @@ export function createCallTool(
   server: CrudServer,
   targets: ReadonlyMap<string, ToolTarget>,
   resolve?: (name: string) => Promise<ToolTarget | undefined>,
-): (name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>) => Promise<CallToolResult> {
+): (name: string, args: Record<string, unknown> | undefined, meta?: Record<string, unknown>) => Promise<CallToolResult | CreateTaskResult> {
+  const supportsAsync = Object.hasOwn(server.description.specs, "async");
   return async (name, args, meta) => {
     const target = typeof name === "string" ? (targets.get(name) ?? (await resolve?.(name))) : undefined;
     // MCP_ERROR_PROTOCOL: an unknown tool and a malformed request are the errors MCP defines (JSON-RPC -32602).
@@ -340,16 +435,52 @@ export function createCallTool(
     const traceparent = correlationIdOf(requestMeta.traceparent) === undefined ? undefined : (requestMeta.traceparent as string).trim();
     const warnings: Warning[] = [];
     let result: OperationResult | undefined;
+    let refused: McpProtocolError | undefined;
     try {
       const operationMeta = readRequestMeta(requestMeta);
+      // D175 items 2 and 3 (MCP_ASYNC_TASKS, MCP_ASYNC_NEGOTIATION, S90): only on a Server with the Async extension. The
+      // `async` key counts only with the Tasks capability on this request: without it `prefer` is synchronous and
+      // `require` is NEGOTIATION, since the Server cannot return a task to that Client.
+      let tasks = false;
+      if (supportsAsync) {
+        const declared = asyncDeclarationOf(requestMeta);
+        tasks = declaresTasks(requestMeta);
+        if (tasks) {
+          if (declared !== undefined) operationMeta.async = declared;
+          const context: McpAsyncContext = { protocol: "mcp", tool: name, ...(traceparent === undefined ? {} : { traceparent }) };
+          operationMeta.asyncContext = context;
+        } else if (declared === "require") {
+          throw new CrudError("NEGOTIATION", `the Client requires asynchronous processing without declaring the MCP Tasks extension (${TASKS_EXTENSION_ID}) on its request, so the Server cannot return a task to it`, {
+            rule: "MCP_ASYNC_NEGOTIATION",
+          });
+        }
+      }
       const request = toOperation(server, name, target, args ?? {}, warnings);
       // MCP_ARGS_ECSON (D152, D164): the Resources, patches and View parameters were read as ECSON; the Schema extension
       // (Views needs it) reads it in `HookCtx.input`.
       if (Object.hasOwn(server.description.specs, "schema") || Object.hasOwn(server.description.specs, "views")) operationMeta.input = "ecson";
       if (Object.keys(operationMeta).length > 0) request.meta = operationMeta;
       result = await server.execute(request);
-      return toResult(server, result, traceparent);
+      if (supportsAsync && asyncOnly(result)) {
+        // MCP_ASYNC_NEGOTIATION: an async-only operation for a Client without the Tasks capability is -32021.
+        if (!tasks) throw (refused = missingTasksCapability());
+        // S90: with the capability and no key, MCP Tasks lets the Server create a task for any request, so an async-only
+        // operation runs as one. The engine negotiates at step 1, before authorization and any I/O, so asking again
+        // with `prefer` repeats nothing.
+        if (operationMeta.async === undefined) {
+          request.meta = { ...operationMeta, async: "prefer" };
+          result = await server.execute(request);
+        }
+      }
+      // MCP_ASYNC_CREATE_TASK: an accepted operation is a task (only for a Client with the capability: without it no
+      // declaration reaches the engine).
+      if (result.ok && result.accepted !== undefined) {
+        return { resultType: "task", ...taskOf(result.accepted), _meta: resultMeta(result.meta, traceparent ?? ownTraceparent(result.meta.correlationId)) };
+      }
+      return renderResult(server, result, traceparent);
     } catch (error) {
+      // MCP_ASYNC_NEGOTIATION: the JSON-RPC error MCP Tasks defines is not a tool result.
+      if (refused !== undefined && error === refused) throw error;
       // D104: any other thrown value (a host `execute` wrapper, a codec that cannot encode the result) is a tool
       // execution error INTERNAL with a generic detail, never the thrown message, so `callTool` rejects only for the
       // errors of MCP_ERROR_PROTOCOL (the MCP counterpart of HTTP D99). The thrown value is not reported anywhere.

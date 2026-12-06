@@ -6,7 +6,8 @@ import type { CrudServer, Extension, OperationRequest, OperationResult, Resource
 import { createMemoryProvider } from "@crud-api/memory";
 import { metadata } from "@crud-api/metadata";
 import { schema } from "@crud-api/schema";
-import { createMcpTools, MCP_VERSION } from "../src/index.ts";
+import { MCP_VERSION } from "../src/index.ts";
+import { createMcpTools } from "./helpers.ts";
 import type { CallToolResult, JsonRpcResponse, McpTools, Tool } from "../src/index.ts";
 import { assert, harness } from "../../../test-support/harness.ts";
 
