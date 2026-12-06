@@ -25,7 +25,7 @@ export {
 export type { EntityTag, Preferences } from "./headers.ts";
 export { createFetchHandler } from "./handler.ts";
 export { HTTP_PROTOCOL, toOperationRequest } from "./request.ts";
-export type { HttpOptions, HttpRequestMapping } from "./request.ts";
+export type { HttpCallbackOptions, HttpOptions, HttpRequestMapping } from "./request.ts";
 export type { Route } from "./route.ts";
 export { toResponse } from "./response.ts";
 export { errorStatus } from "./status.ts";

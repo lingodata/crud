@@ -10,6 +10,8 @@ import { parseQueryString, UnQueryError } from "@unquery/core";
 import type { Filter } from "@unquery/core";
 import { correlationIdOf, decodeSpecs, ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, encodeSpecs, JSON_PATCH_TYPE, MERGE_PATCH_TYPE, parseAccept, parseEntityTags, parsePrefer, prefersSchemaJson } from "./headers.ts";
 import { asyncContextOf, asyncDeclarationOf, supportsAsync } from "./async.ts";
+import { callbackTargetsOf } from "./callbacks.ts";
+import type { CallbackTargets } from "./callbacks.ts";
 import { problemResponse } from "./problem.ts";
 import { routeOf, viewCandidate } from "./route.ts";
 import type { Route } from "./route.ts";
@@ -37,6 +39,44 @@ export interface HttpOptions {
    * read header fields only, or a `request.clone()`.
    */
   meta?: (request: Request) => Partial<Meta> | Promise<Partial<Meta>>;
+  /**
+   * Callbacks of the operations that run asynchronously (HTTP section 6.5, D173): the `Callback` and `Callback-Error`
+   * request header fields are read only with these options (else ignored as any unknown field), and the completed state
+   * is then POSTed there as a Standard Webhooks message. `createFetchHandler` throws a `TypeError` when they are invalid.
+   */
+  callbacks?: HttpCallbackOptions;
+}
+
+/** The callbacks of `HttpOptions` (D173; HTTP_ASYNC_CALLBACK_*, HTTP_ASYNC_STANDARD_WEBHOOKS, ASYNC_CALLBACK_*). */
+export interface HttpCallbackOptions {
+  /**
+   * The hosts a callback URL may name, against server-side request forgery (Async section 1.4, Security): a hostname,
+   * or a hostname and port (`hooks.example:8443`; IPv6 in brackets, `[::1]:9000`). Compared case-insensitively; an entry
+   * without port takes any port of that host, one with a port only that port (the scheme's default port included).
+   * Any other host is `400 INVALID_INPUT`, rule ASYNC_CALLBACK_URL (S92).
+   */
+  allowedHosts: readonly string[];
+  /** The `v1a` (Ed25519) signing key, `whsk_…` (HTTP_ASYNC_STANDARD_WEBHOOKS prefers it); at least one of the two keys. */
+  secretKey?: string;
+  /** The `v1` (HMAC-SHA256) secret, `whsec_…`. With both keys every message carries both signatures, `v1a` first. */
+  secret?: string;
+  /** The largest payload, in UTF-8 bytes, that carries the body; a larger one is sent with `truncated: true` (HTTP_ASYNC_CALLBACK_LARGE). Default 65_536. */
+  maxBodyBytes?: number;
+  /**
+   * The delays in ms before each retry of a failed delivery (HTTP_ASYNC_CALLBACK_RETRIES), each scaled by a jitter factor
+   * in [0.8, 1.2); default the Standard Webhooks schedule: 5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 14 h, 20 h, 24 h.
+   */
+  retryDelays?: readonly number[];
+  /** Sends the requests; default the global `fetch`. */
+  fetch?: typeof fetch;
+  /** Waits between attempts; default a `setTimeout` promise (capped at 2^31 - 1 ms). */
+  sleep?: (ms: number) => Promise<void>;
+  /** Unix ms, for `webhook-timestamp` and HTTP-date `Retry-After`; default `Date.now`. */
+  clock?: () => number;
+  /** Fills and returns `bytes` with random bytes, for the jitter; default `crypto.getRandomValues`. */
+  random?: (bytes: Uint8Array<ArrayBuffer>) => Uint8Array;
+  /** The time an attempt may take, in ms, before it is aborted and counted as failed. Default 15_000. */
+  timeout?: number;
 }
 
 /**
@@ -60,6 +100,12 @@ export type HttpRequestMapping =
        * sends `Preference-Applied: respond-async` (HTTP_ASYNC_PREFER, RFC 7240 section 4.1; D172).
        */
       respondAsync?: true;
+      /**
+       * The accepted `Callback` and `Callback-Error` URLs (D173 item 1), read when `HttpOptions.callbacks` is set, the
+       * Server supports the Async extension and the Client declared asynchronous processing; the fetch handler delivers
+       * the completed state there when the operation runs asynchronously.
+       */
+      callbacks?: CallbackTargets;
     }
   | { kind: "response"; response: Response; error: CrudError };
 
@@ -603,6 +649,14 @@ export async function toOperationRequest(server: CrudServer, request: Request, o
     if (Object.keys(merged).length > 0) op.meta = merged;
     if (warnings.length > 0) op.warnings = warnings;
     const mapped: Extract<HttpRequestMapping, { kind: "operation" }> = { kind: "operation", operation: op, route, url, ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }) };
+    // D173 item 1 (S92): the callback URLs, checked before anything runs when the operation may run asynchronously: the
+    // Client declared it (an async-only operation without a declaration is 417, S90). On a run that turns out
+    // synchronous they are ignored; an unacceptable one is still 400, since the mode is known only once it runs.
+    if (declaration?.declared !== undefined && options.callbacks !== undefined) {
+      const targets = callbackTargetsOf(request.headers, options.callbacks);
+      if (targets instanceof CrudError) throw new Failure(targets, 400);
+      if (targets.success !== undefined || targets.failure !== undefined) mapped.callbacks = targets;
+    }
     if (declaration !== undefined) {
       if (declaration.respondAsync) mapped.respondAsync = true;
       // D172 item 2: what the state keeps to render the completed response again; set for every operation, since an

@@ -4,6 +4,7 @@
 import { CrudError, negotiateSpecs } from "@crud-api/core";
 import type { CrudServer } from "@crud-api/core";
 import { supportsAsync } from "./async.ts";
+import { createCallbacks } from "./callbacks.ts";
 import { correlationIdOf, encodeSpecs } from "./headers.ts";
 import { lookupFailure, operationResponse } from "./operations.ts";
 import { problemResponse } from "./problem.ts";
@@ -29,10 +30,13 @@ function internalResponse(server: CrudServer, request: Request): Response {
  * The HTTP Protocol adapter as a fetch handler. Registers the HTTP specification's codes on `server` once, here
  * (`CONDITION_IGNORED`, WARN_EXTENSION_CODES; throws when another Protocol or extension owns them), then answers each
  * request with `toOperationRequest`, `server.execute` and `toResponse`, without content for `HEAD`. With the Async
- * extension, `/@operations/:id` answers the state of an operation (HTTP section 6.3, D172). Never rejects: a thrown
- * value becomes a 500 Problem Details `INTERNAL` with a generic detail.
+ * extension, `/@operations/:id` answers the state of an operation (HTTP section 6.3, D172), and with
+ * `options.callbacks` the completed state of an operation that ran asynchronously is delivered to the request's
+ * `Callback` or `Callback-Error` URL (HTTP section 6.5, D173; a `TypeError` here when those options are invalid). Never
+ * rejects: a thrown value becomes a 500 Problem Details `INTERNAL` with a generic detail.
  */
 export function createFetchHandler(server: CrudServer, options: HttpOptions = {}): (request: Request) => Promise<Response> {
+  const callbacks = options.callbacks === undefined ? undefined : createCallbacks(options.callbacks);
   server.registerProtocol(HTTP_PROTOCOL);
   return async (request: Request): Promise<Response> => {
     let response: Response;
@@ -44,6 +48,22 @@ export function createFetchHandler(server: CrudServer, options: HttpOptions = {}
         response = operation.ok ? await operationResponse(server, request, operation.id, options) : lookupFailure(server, request, operation.error, operation.status, operation.allow === undefined ? {} : { Allow: operation.allow.join(", ") });
       } else {
         const mapping = await toOperationRequest(server, request, options);
+        if (mapping.kind === "operation" && mapping.callbacks !== undefined && callbacks !== undefined) {
+          // D173 item 2: the core calls `onSettled` after storing the final state of an asynchronous run, inside the
+          // task `waitUntil` covers; a synchronous run never calls it, so the callback URLs are then ignored (S92).
+          const host = mapping.operation.meta?.onSettled;
+          const deliver = callbacks.onSettled(server, options, mapping.url, mapping.callbacks);
+          mapping.operation.meta = {
+            ...mapping.operation.meta,
+            onSettled: async (state) => {
+              try {
+                await host?.(state);
+              } finally {
+                await deliver(state);
+              }
+            },
+          };
+        }
         response = mapping.kind === "response" ? mapping.response : toResponse(server, mapping, await server.execute(mapping.operation), options);
       }
     } catch {
