@@ -181,7 +181,9 @@ const required = (headers: VerifyWebhookOptions["headers"], name: string): strin
 };
 
 /**
- * Verifies a delivery and returns its parsed JSON body. Throws {@link WebhookVerificationError} on a missing header,
+ * Verifies a delivery and returns its body parsed with `JSON.parse`, so plain JSON integers above 2^53 lose precision
+ * there although the callback body keeps their digits (D173): a receiver that needs them exact parses the raw `body` it
+ * passed in, once this resolves. Throws {@link WebhookVerificationError} on a missing header,
  * a timestamp farther than `tolerance` seconds from `now()`, or when no signature matches a configured public key
  * (`v1a`) or secret (`v1`), or when the header holds more than 10 entries. A `tolerance` that is not a finite, non-negative
  * number is a `TypeError` and a `now()` that is not finite a verification failure: neither disables the timestamp check.
