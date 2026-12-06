@@ -214,7 +214,16 @@ function eventStream(server: CrudServer, request: Request, state: OperationState
         });
         queue = queue.catch(finish);
       };
-      const reread = async (): Promise<void> => {
+      // D172 item 6 (amended by the final review, D8): each re-read on the polling interval that finds the state still
+      // pending sends a comment line, which Clients ignore (WHATWG event stream) and which keeps proxies and load
+      // balancers from closing a stream that would otherwise stay silent until `done`.
+      const keepAlive = (): void => {
+        queue = queue.then(() => {
+          if (!closed) controller.enqueue(encoder.encode(": keep-alive\n\n"));
+        });
+        queue = queue.catch(finish);
+      };
+      const reread = async (periodic: boolean): Promise<void> => {
         timer = undefined;
         if (closed) return;
         const found = await operations.get(state.id, lookup);
@@ -224,7 +233,8 @@ function eventStream(server: CrudServer, request: Request, state: OperationState
         }
         handle(found.state);
         if (found.state.status === "pending" && !closed) {
-          timer = setTimeout(() => void reread().catch(finish), Math.min(MAX_DELAY, Math.max(1, found.state.pollInterval ?? 1000)));
+          if (periodic) keepAlive();
+          timer = setTimeout(() => void reread(true).catch(finish), Math.min(MAX_DELAY, Math.max(1, found.state.pollInterval ?? 1000)));
         }
       };
       if (request.signal.aborted) return finish();
@@ -233,7 +243,7 @@ function eventStream(server: CrudServer, request: Request, state: OperationState
       if (state.status !== "pending") return;
       unwatch = operations.watch(state.id, handle);
       // The state may have changed between the lookup and `watch`.
-      void reread().catch(finish);
+      void reread(false).catch(finish);
     },
     cancel() {
       release();

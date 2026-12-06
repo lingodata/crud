@@ -436,7 +436,7 @@ async function events(response: Response): Promise<StreamEvent[]> {
   assert.ok(text.endsWith("\n\n") || text === "", JSON.stringify(text));
   return text
     .split("\n\n")
-    .filter((block) => block !== "")
+    .filter((block) => block !== "" && !block.startsWith(":"))
     .map((block) => {
       const lines = block.split("\n");
       const event = lines.find((line) => line.startsWith("event: "))?.slice(7) ?? "message";
@@ -536,6 +536,38 @@ describe("the progress stream (HTTP_ASYNC_SSE, D172)", () => {
     assert.notEqual(otherId, id);
     assert.equal(all.at(-1)?.event, "done");
     assert.equal((all.at(-1)?.data as { status: number }).status, 204);
+  });
+
+  test("while pending, each pollInterval re-read sends a comment line, a keep-alive the Client ignores (D172, amended)", async () => {
+    const s = setup({ async: { pollInterval: 5 } });
+    const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
+    const response = await s.send("GET", `/@operations/${id}`, { headers: SSE });
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    // Bounded wait: without keep-alives the stream would stay silent until settled.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), 2000);
+    });
+    try {
+      while (!text.includes(": keep-alive\n\n")) {
+        const chunk = await Promise.race([reader.read(), deadline]);
+        if (chunk === "timeout") {
+          await reader.cancel();
+          assert.fail(`no keep-alive comment within 2 s: ${JSON.stringify(text)}`);
+        }
+        assert.ok(!chunk.done, "the stream stays open while pending");
+        text += decoder.decode(chunk.value, { stream: true });
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    await s.runner.settle();
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) text += decoder.decode(chunk.value, { stream: true });
+    const blocks = text.split("\n\n").filter((block) => block !== "");
+    assert.ok(blocks.every((block) => block === ": keep-alive" || block.startsWith("event: ")), JSON.stringify(blocks));
+    assert.ok(blocks.at(-1)?.startsWith("event: done"), "done is still the last event");
   });
 
   test("Accept preferring JSON, or accepting anything, gets the ordinary response; HEAD never streams", async () => {
