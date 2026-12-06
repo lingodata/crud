@@ -1,11 +1,11 @@
-// D172 items 3 to 5: the operation URL `/@operations/:id` of a Server with the Async extension (HTTP section 6.3):
-// `425 Too Early` while the operation is pending, the replay of the synchronous response once it completed, `Expires`
-// on both. Internal module, not exported by the package.
+// D172 items 3 to 6: the operation URL `/@operations/:id` of a Server with the Async extension (HTTP sections 6.3 and
+// 6.4): `425 Too Early` while the operation is pending, the replay of the synchronous response once it completed,
+// `Expires` on both, and the progress stream (Server-Sent Events). Internal module, not exported by the package.
 
-import { CrudError, negotiateSpecs } from "@crud-api/core";
-import type { CrudServer, OperationLookupMeta, OperationRequest, OperationState } from "@crud-api/core";
+import { negotiateSpecs } from "@crud-api/core";
+import type { CrudError, CrudServer, OperationLookupMeta, OperationRequest, OperationState } from "@crud-api/core";
 import { mappingOf, pendingBody } from "./async.ts";
-import { correlationIdOf, encodeSpecs, formatHttpDate } from "./headers.ts";
+import { correlationIdOf, encodeSpecs, EVENT_STREAM_TYPE, formatHttpDate, prefersEventStream } from "./headers.ts";
 import { problemResponse } from "./problem.ts";
 import type { HttpOptions, HttpRequestMapping } from "./request.ts";
 import { toResponse } from "./response.ts";
@@ -102,6 +102,135 @@ export async function operationResponse(server: CrudServer, request: Request, id
   const found = await operations.get(id, lookup as OperationLookupMeta);
   if (!found.ok) return lookupFailure(server, request, found.error, errorStatus(found.error));
   const state = found.state;
+  // HTTP_ASYNC_SSE: only `GET` streams; `HEAD` answers the ordinary response's status and header fields.
+  if (request.method === "GET" && prefersEventStream(request.headers.get("accept"))) return eventStream(server, request, state, lookup as OperationLookupMeta, options);
   if (state.status === "pending") return pendingResponse(server, request, state);
   return completedResponse(server, state, options, new URL(request.url));
+}
+
+/**
+ * The completed state as a callback carries it and the `done` event of the stream sends it (D172 item 6, D173 item 3;
+ * HTTP_ASYNC_CALLBACK_PAYLOAD): the Operation ID, then the status, every header field (lowercase names, S91) and the
+ * body (parsed as JSON, null when there is none) of the response the operation URL returns for it.
+ */
+export interface SettledPayload {
+  readonly operationId: string;
+  readonly status: number;
+  readonly headers: Record<string, string>;
+  readonly body: unknown;
+}
+
+/** D172 item 6, D173 item 3: the `SettledPayload` of a completed state, from `completedResponse`. */
+export async function settledPayload(server: CrudServer, state: OperationState, options: HttpOptions, url: URL): Promise<SettledPayload> {
+  const response = completedResponse(server, state, options, url);
+  const headers: Record<string, string> = {};
+  response.headers.forEach((value, name) => {
+    Object.defineProperty(headers, name, { value, writable: true, enumerable: true, configurable: true });
+  });
+  const text = await response.text();
+  return { operationId: state.id, status: response.status, headers, body: text === "" ? null : (JSON.parse(text) as unknown) };
+}
+
+/** The progress of a pending state as a `progress` event sends it (ASYNC_PROGRESS). */
+function progressData(state: OperationState): string | undefined {
+  const progress = state.progress;
+  if (progress === undefined) return undefined;
+  return JSON.stringify(progress.total === undefined ? { done: progress.done } : { done: progress.done, total: progress.total });
+}
+
+/** The longest delay `setTimeout` takes (2^31 - 1 ms); a longer one fires at once on some runtimes. */
+const MAX_DELAY = 2_147_483_647;
+
+/**
+ * D172 item 6 (HTTP_ASYNC_SSE): the state as Server-Sent Events. `200`, `Content-Type: text/event-stream`,
+ * `Cache-Control: no-cache`, `Expires` (HTTP_ASYNC_EXPIRES), `CRUD-Specs` and the Correlation ID as the `425` has them.
+ * While pending: a `progress` event for the current progress and for each change (`server.operations.watch`; the same
+ * progress is never sent twice); on completion one `done` event with the `SettledPayload`, and the stream ends.
+ * Since watchers live in one process and may be dropped (a final write that failed, a runner in another process), the
+ * state is also read again with `operations.get` right after watching and then every polling interval: a completed
+ * state ends the stream with `done`, a lookup that fails (expired, D169) ends it without. An aborted request or a
+ * cancelled body ends it too, and every timer and watcher is released then.
+ */
+function eventStream(server: CrudServer, request: Request, state: OperationState, lookup: OperationLookupMeta, options: HttpOptions): Response {
+  const operations = server.operations as NonNullable<CrudServer["operations"]>;
+  const url = new URL(request.url);
+  const encoder = new TextEncoder();
+  let release = (): void => {};
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      let closed = false;
+      let sent: string | undefined;
+      let queue: Promise<void> = Promise.resolve();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let unwatch: (() => void) | undefined;
+      const finish = (): void => {
+        if (closed) return;
+        closed = true;
+        unwatch?.();
+        if (timer !== undefined) clearTimeout(timer);
+        request.signal.removeEventListener("abort", finish);
+        try {
+          controller.close();
+        } catch {
+          // already closed or cancelled by the Client
+        }
+      };
+      release = finish;
+      const send = (event: string, data: string): void => {
+        if (!closed) controller.enqueue(encoder.encode(`event: ${event}\ndata: ${data}\n\n`));
+      };
+      // One state at a time, in order, so `done` is always the last event.
+      const handle = (current: OperationState): void => {
+        queue = queue.then(async () => {
+          if (closed) return;
+          if (current.status === "pending") {
+            const data = progressData(current);
+            if (data !== undefined && data !== sent) {
+              sent = data;
+              send("progress", data);
+            }
+            return;
+          }
+          try {
+            send("done", JSON.stringify(await settledPayload(server, current, options, url)));
+          } finally {
+            finish();
+          }
+        });
+        queue = queue.catch(finish);
+      };
+      const reread = async (): Promise<void> => {
+        timer = undefined;
+        if (closed) return;
+        const found = await operations.get(state.id, lookup);
+        if (!found.ok) {
+          queue = queue.then(finish);
+          return;
+        }
+        handle(found.state);
+        if (found.state.status === "pending" && !closed) {
+          timer = setTimeout(() => void reread().catch(finish), Math.min(MAX_DELAY, Math.max(1, found.state.pollInterval ?? 1000)));
+        }
+      };
+      if (request.signal.aborted) return finish();
+      request.signal.addEventListener("abort", finish, { once: true });
+      handle(state);
+      if (state.status !== "pending") return;
+      unwatch = operations.watch(state.id, handle);
+      // The state may have changed between the lookup and `watch`.
+      void reread().catch(finish);
+    },
+    cancel() {
+      release();
+    },
+  });
+  const original = originalMeta(state);
+  const headers = new Headers();
+  headers.set("CRUD-Specs", specsOf(server, original.require));
+  const correlationId = correlationIdOf(request.headers) ?? original.correlationId;
+  if (correlationId !== undefined) headers.set("Correlation-ID", correlationId);
+  headers.set("Content-Type", EVENT_STREAM_TYPE);
+  headers.set("Cache-Control", "no-cache");
+  if (state.expiresAt !== undefined) headers.set("Expires", formatHttpDate(state.expiresAt));
+  return new Response(body, { status: 200, headers });
 }

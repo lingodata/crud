@@ -408,3 +408,142 @@ describe("the operation URL (HTTP_ASYNC_POLL_425, HTTP_ASYNC_POLL_DONE, HTTP_ASY
     assert.deepEqual(seen, [["get", id, "alice", CORRELATION]]);
   });
 });
+
+interface StreamEvent {
+  event: string;
+  data: unknown;
+}
+
+/** Reads a whole event stream (until the Server ends it) as its events. */
+async function events(response: Response): Promise<StreamEvent[]> {
+  const text = await response.text();
+  assert.ok(text.endsWith("\n\n") || text === "", JSON.stringify(text));
+  return text
+    .split("\n\n")
+    .filter((block) => block !== "")
+    .map((block) => {
+      const lines = block.split("\n");
+      const event = lines.find((line) => line.startsWith("event: "))?.slice(7) ?? "message";
+      const data = lines.filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("\n");
+      return { event, data: JSON.parse(data) as unknown };
+    });
+}
+
+const SSE = { accept: "text/event-stream" };
+
+describe("the progress stream (HTTP_ASYNC_SSE, D172)", () => {
+  test("a completed operation: 200 text/event-stream with one done event, the state as a callback carries it, then the end", async () => {
+    const s = setup();
+    const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
+    await s.runner.settle();
+    const response = await s.send("GET", `/@operations/${id}`, { headers: SSE });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "text/event-stream");
+    assert.equal(response.headers.get("cache-control"), "no-cache");
+    assert.equal(response.headers.get("expires"), formatHttpDate(NOW + DAY));
+    const replay = await s.send("GET", `/@operations/${id}`);
+    const headers: Record<string, string> = {};
+    replay.headers.forEach((value, name) => {
+      headers[name] = value;
+    });
+    assert.deepEqual(await events(response), [{ event: "done", data: { operationId: id, status: 204, headers, body: null } }]);
+    assert.equal(headers["modified-count"], "3");
+    assert.equal(headers.expires, formatHttpDate(NOW + DAY));
+  });
+
+  test("a failed operation: the done event carries the status and the Problem Details as the body", async () => {
+    const s = setup();
+    const id = operationId(await s.send("POST", "/orders", { headers: { "content-type": "application/json", expect: "202-accepted" }, body: '{"_id":"o1"}' }));
+    await s.runner.settle();
+    const [done] = await events(await s.send("GET", `/@operations/${id}`, { headers: SSE }));
+    const data = done?.data as { status: number; headers: Record<string, string>; body: { code: string } };
+    assert.equal(done?.event, "done");
+    assert.equal(data.status, 409);
+    assert.equal(data.headers["content-type"], "application/problem+json");
+    assert.equal(data.body.code, "CONFLICT");
+  });
+
+  test("a pending operation: the current progress, a progress event per change, then done after settle", async () => {
+    const s = setup();
+    const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
+    const [doc] = s.provider.testing.snapshot(OPERATIONS_COLLECTION) ?? [];
+    s.provider.testing.seed(OPERATIONS_COLLECTION, [{ ...doc, progress: { done: 0, total: 3 } }]);
+    const response = await s.send("GET", `/@operations/${id}`, { headers: SSE });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "text/event-stream");
+    assert.equal(response.headers.get("expires"), formatHttpDate(NOW + DAY));
+    const read = events(response);
+    await s.runner.settle();
+    const all = await read;
+    const progress = all.filter((e) => e.event === "progress").map((e) => e.data);
+    assert.deepEqual(progress[0], { done: 0, total: 3 }, "the current progress first");
+    assert.deepEqual(progress.at(-1), { done: 3, total: 3 });
+    assert.ok(progress.length >= 2, JSON.stringify(progress));
+    assert.equal(new Set(progress.map((p) => JSON.stringify(p))).size, progress.length, "no repeated progress");
+    const last = all.at(-1) as StreamEvent;
+    assert.equal(last.event, "done");
+    assert.equal((last.data as { status: number }).status, 204);
+    assert.equal(all.filter((e) => e.event === "done").length, 1);
+  });
+
+  test("the stream ends without done when the request is aborted", async () => {
+    const s = setup();
+    const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
+    const controller = new AbortController();
+    const response = await s.send("GET", `/@operations/${id}`, { headers: SSE, signal: controller.signal });
+    const read = events(response);
+    controller.abort();
+    assert.deepEqual(await read, []);
+    assert.equal(s.runner.size, 1, "the operation itself goes on");
+  });
+
+  test("the stream ends without done once the state expires (the watchers may never fire)", async () => {
+    const s = setup({ async: { pollInterval: 5 } });
+    const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
+    const response = await s.send("GET", `/@operations/${id}`, { headers: SSE });
+    const read = events(response);
+    s.advance(DAY);
+    assert.deepEqual(await read, []);
+  });
+
+  test("a state completed elsewhere (no watcher fires) still ends the stream with done, by re-reading the state", async () => {
+    const s = setup({ async: { pollInterval: 5 } });
+    const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
+    // Another process completed it: the stored document changes, no in-process watcher is told.
+    const other = setup();
+    const otherId = operationId(await other.send("DELETE", DELETE_OLD, { headers: ASYNC }));
+    await other.runner.settle();
+    const [completed] = other.provider.testing.snapshot(OPERATIONS_COLLECTION) ?? [];
+    const read = events(await s.send("GET", `/@operations/${id}`, { headers: SSE }));
+    s.provider.testing.seed(OPERATIONS_COLLECTION, [{ ...completed, _id: id }]);
+    const all = await read;
+    assert.notEqual(otherId, id);
+    assert.equal(all.at(-1)?.event, "done");
+    assert.equal((all.at(-1)?.data as { status: number }).status, 204);
+  });
+
+  test("Accept preferring JSON, or accepting anything, gets the ordinary response; HEAD never streams", async () => {
+    const s = setup();
+    const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
+    for (const accept of ["application/json, text/event-stream;q=0.5", "*/*", "text/*", "text/event-stream;q=0"]) {
+      const response = await s.send("GET", `/@operations/${id}`, { headers: { accept } });
+      assert.equal(response.status, 425, accept);
+      await response.text();
+    }
+    const tie = await s.send("GET", `/@operations/${id}`, { headers: { accept: "application/json, text/event-stream" } });
+    assert.equal(tie.headers.get("content-type"), "text/event-stream", "a tie goes to the stream the Client named");
+    await tie.body?.cancel();
+    const head = await s.send("HEAD", `/@operations/${id}`, { headers: SSE });
+    assert.equal(head.status, 425);
+  });
+
+  test("an unknown or expired operation is the 404 Problem Details, not a stream", async () => {
+    const s = setup();
+    const unknown = await s.send("GET", "/@operations/0190a5f2-9a00-7c00-8000-00000000abcd", { headers: SSE });
+    assert.equal(unknown.status, 404);
+    assert.equal((await problem(unknown)).target, "operation");
+    const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
+    s.advance(DAY);
+    assert.equal((await s.send("GET", `/@operations/${id}`, { headers: SSE })).status, 404);
+  });
+});
