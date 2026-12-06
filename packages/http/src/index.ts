@@ -10,6 +10,7 @@ export {
   encodeSpecs,
   encodeWarnings,
   formatEntityTag,
+  formatHttpDate,
   formatLinks,
   isEntityTagText,
   formatPreferenceApplied,

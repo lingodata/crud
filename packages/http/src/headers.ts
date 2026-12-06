@@ -184,6 +184,25 @@ export function prefersSchemaJson(text: string | null): boolean {
   return q > 0 && q >= ecson && q >= json;
 }
 
+/** Media type of the progress stream of an operation (HTTP_ASYNC_SSE). */
+export const EVENT_STREAM_TYPE = "text/event-stream";
+
+/**
+ * HTTP_ASYNC_SSE (D172): whether `Accept` asks for the progress stream: a range that names `text/event-stream` (not
+ * `*\/*` or `text/*`, so a Client accepting anything keeps the JSON response), with a weight above 0 and at least the
+ * weight of ECSON and of plain JSON (HTTP_ACCEPT_WEIGHT); on a tie the stream, which the Client named, wins.
+ */
+export function prefersEventStream(text: string | null): boolean {
+  if (blank(text)) return false;
+  const named = mediaRanges(text)
+    .filter((range) => range.type === "text" && range.subtype === "event-stream")
+    .map((range) => range.q);
+  if (named.length === 0) return false;
+  const q = Math.max(...named);
+  const { ecson, json } = representationWeights(text);
+  return q > 0 && q >= ecson && q >= json;
+}
+
 /**
  * The `Accept` field as the Output Representations the core negotiates (META_RES_PREFERENCE): one entry per
  * Representation with its weight (HTTP_ACCEPT_WEIGHT), or nothing declared (no field: META_RES_FALLBACK).
@@ -239,13 +258,42 @@ export function parsePrefer(text: string | null): Preferences {
   return result;
 }
 
-/** The `Preference-Applied` field (HTTP_PREFERENCE_APPLIED): the applied preferences, or null when none. */
-export function formatPreferenceApplied(applied: { return?: string; handling?: string }): string | null {
+/**
+ * The `Preference-Applied` field (HTTP_PREFERENCE_APPLIED): the applied preferences, or null when none.
+ * `respondAsync` is the `respond-async` of an accepted operation (HTTP_ASYNC_PREFER, RFC 7240 section 4.1; D172).
+ */
+export function formatPreferenceApplied(applied: { return?: string; handling?: string; respondAsync?: boolean }): string | null {
   const parts: string[] = [];
   const value = (v: string): string => (TOKEN.test(v) ? v : quote(v));
+  if (applied.respondAsync === true) parts.push("respond-async");
   if (applied.return !== undefined) parts.push(`return=${value(applied.return)}`);
   if (applied.handling !== undefined) parts.push(`handling=${value(applied.handling)}`);
   return parts.length === 0 ? null : parts.join(", ");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Expect and dates (HTTP section 6, D172)
+
+/**
+ * HTTP_ASYNC_EXPECT (D172): whether the `Expect` field holds the expectation `202-accepted`. The field is read as a
+ * comma-separated list of expectations (RFC 9110 section 10.1.1), each compared without its parameters, trimmed and
+ * case-insensitively; other expectations (`100-continue`, unknown ones) are ignored. Never throws.
+ */
+export function expects202Accepted(text: string | null): boolean {
+  if (blank(text)) return false;
+  return split(text, ",").some((element) => (split(element, ";")[0] as string).trim().toLowerCase() === "202-accepted");
+}
+
+/**
+ * An HTTP-date in the IMF-fixdate form (RFC 9110 section 5.6.7, `Sun, 06 Nov 1994 08:49:37 GMT`) of a Unix time in
+ * ms, as `Expires` sends it (HTTP_ASYNC_EXPIRES, D172). Fractions of a second are dropped; a time outside the years
+ * 0000 to 9999, or not finite, is a `RangeError`.
+ */
+export function formatHttpDate(ms: number): string {
+  const date = new Date(ms);
+  const year = date.getUTCFullYear();
+  if (Number.isNaN(date.getTime()) || year < 0 || year > 9999) throw new RangeError(`no IMF-fixdate for the time ${ms}`);
+  return date.toUTCString(); // ECMAScript: "Www, DD Mmm YYYY HH:mm:ss GMT", the IMF-fixdate of the UTC time
 }
 
 const quote = (text: string): string => `"${text.replace(/["\\]/g, (c) => `\\${c}`)}"`;

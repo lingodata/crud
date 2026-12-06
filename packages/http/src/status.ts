@@ -49,6 +49,9 @@ export function errorStatus(error: CrudError, context: ErrorStatusContext = {}):
     case "INVALID_PATCH":
       return context.adapter === true ? 400 : 422;
     case "NEGOTIATION": {
+      // HTTP_ASYNC_417 (D172): the execution mode could not be negotiated (ASYNC_SERVER_MATRIX), also for an async-only
+      // operation the Client declared nothing for (S90).
+      if (error.rule === "ASYNC_SERVER_MATRIX") return 417;
       // META_RES_PREFERENCE on the Output Representation lists Representations in `supported`: 406. On a Search
       // Query format (or a request body format) it is the request's format: 415. Versions and the rest: 400 (S30).
       const supported = error.data.supported;

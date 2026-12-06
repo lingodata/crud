@@ -9,6 +9,7 @@ import type { JsonValue } from "@ecson/core";
 import { parseQueryString, UnQueryError } from "@unquery/core";
 import type { Filter } from "@unquery/core";
 import { correlationIdOf, decodeSpecs, ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, encodeSpecs, JSON_PATCH_TYPE, MERGE_PATCH_TYPE, parseAccept, parseEntityTags, parsePrefer, prefersSchemaJson } from "./headers.ts";
+import { asyncContextOf, asyncDeclarationOf, supportsAsync } from "./async.ts";
 import { problemResponse } from "./problem.ts";
 import { routeOf, viewCandidate } from "./route.ts";
 import type { Route } from "./route.ts";
@@ -54,6 +55,11 @@ export type HttpRequestMapping =
        * comparison is weak. Absent without the field, without Metadata, or when the field is malformed (ignored).
        */
       ifNoneMatch?: "*" | readonly string[];
+      /**
+       * True when `Prefer` holds `respond-async` and the Server supports the Async extension: an accepted operation then
+       * sends `Preference-Applied: respond-async` (HTTP_ASYNC_PREFER, RFC 7240 section 4.1; D172).
+       */
+      respondAsync?: true;
     }
   | { kind: "response"; response: Response; error: CrudError };
 
@@ -590,10 +596,20 @@ export async function toOperationRequest(server: CrudServer, request: Request, o
     if (input !== undefined) meta.input = input;
 
     if (Object.keys(params).length > 0) op.params = params;
+    // D172 item 1: the Client's declaration, read only when the Server supports the Async extension (D100).
+    const declaration = supportsAsync(server) ? asyncDeclarationOf(request.headers) : undefined;
+    if (declaration?.declared !== undefined) meta.async = declaration.declared;
     const merged: Meta = { ...host, ...meta }; // the request's own readings win over the host's
     if (Object.keys(merged).length > 0) op.meta = merged;
     if (warnings.length > 0) op.warnings = warnings;
-    return { kind: "operation", operation: op, route, url, ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }) };
+    const mapped: Extract<HttpRequestMapping, { kind: "operation" }> = { kind: "operation", operation: op, route, url, ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }) };
+    if (declaration !== undefined) {
+      if (declaration.respondAsync) mapped.respondAsync = true;
+      // D172 item 2: what the state keeps to render the completed response again; set for every operation, since an
+      // async-only one runs asynchronously without any declaration (ASYNC_SERVER_MATRIX).
+      op.meta = { ...op.meta, asyncContext: asyncContextOf(request.method, mapped) };
+    }
+    return mapped;
   } catch (error) {
     if (error instanceof Failure) return { kind: "response", response: earlyResponse(server, request, error), error: error.error };
     throw error;

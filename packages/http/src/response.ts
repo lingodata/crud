@@ -2,9 +2,10 @@
 // status (HTTP section 2.6, section 5), the header fields of section 4 and the body.
 
 import { CrudError } from "@crud-api/core";
-import type { CrudServer, OperationName, OperationResult, ResultMeta, Warning } from "@crud-api/core";
+import type { CrudServer, OperationName, OperationResult, OperationState, ResultMeta, Warning } from "@crud-api/core";
 import { serializeList, Token } from "structured-headers";
 import { encodeSpecs, encodeWarnings, formatEntityTag, formatLinks, formatPreferenceApplied, isEntityTagText, SCHEMA_JSON_TYPE } from "./headers.ts";
+import { operationUrl, pendingBody } from "./async.ts";
 import { problemResponse } from "./problem.ts";
 import { HTTP_PROTOCOL } from "./request.ts";
 import type { HttpOptions, HttpRequestMapping } from "./request.ts";
@@ -314,12 +315,33 @@ function notModified(ifNoneMatch: "*" | readonly string[], mirrors: Mirrors): bo
 }
 
 /**
+ * D172 item 2: the `202` of an operation accepted to run asynchronously (HTTP_ASYNC_202, HTTP_ASYNC_OPERATIONS_PATH):
+ * `Operation-ID`, the absolute `Location` of the state, `CRUD-Specs`, `Correlation-ID`, the Warnings found before
+ * acceptance, `Preference-Applied: respond-async` when `Prefer` asked for it (RFC 7240), and the pending body.
+ */
+function acceptedResponse(server: CrudServer, mapping: Mapped, state: OperationState, meta: ResultMeta, options: HttpOptions): Response {
+  const headers = new Headers();
+  headers.set("CRUD-Specs", encodeSpecs(meta.specs)); // HTTP_CRUD_SPECS
+  headers.set("Correlation-ID", meta.correlationId); // HTTP_CORRELATION_ID
+  const warning = encodeWarnings(httpWarnings(server, meta.warnings));
+  if (warning !== "") headers.set("Warning", warning); // HTTP_WARNING
+  headers.set("Operation-ID", state.id);
+  headers.set("Location", operationUrl(mapping.url, state.id, options));
+  const applied = formatPreferenceApplied({ respondAsync: mapping.respondAsync === true });
+  if (applied !== null) headers.set("Preference-Applied", applied);
+  headers.set("Content-Type", JSON_TYPE);
+  return new Response(pendingBody(state), { status: 202, headers });
+}
+
+/**
  * Maps the result of the operation `mapping` asked for to the HTTP response (HTTP sections 2.6, 4 and 5). A mapping
- * that is already a response (an early protocol failure) is returned as it is. Pure: reads nothing but its arguments.
+ * that is already a response (an early protocol failure) is returned as it is; an accepted operation is the `202` of
+ * HTTP section 6 (D172). Pure: reads nothing but its arguments.
  */
 export function toResponse(server: CrudServer, mapping: HttpRequestMapping, result: OperationResult, options: HttpOptions = {}): Response {
   if (mapping.kind === "response") return mapping.response;
   if (!result.ok) return failureResponse(server, mapping, result, options);
+  if (result.accepted !== undefined) return acceptedResponse(server, mapping, result.accepted, result.meta, options);
 
   const name = mapping.operation.operation;
   const { resources, meta } = result;

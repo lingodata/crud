@@ -65,6 +65,7 @@
         "structured-headers": "^2.1.1",
       },
       "devDependencies": {
+        "@crud-api/async": "workspace:^",
         "@crud-api/memory": "workspace:^",
         "@crud-api/metadata": "workspace:^",
         "@crud-api/relationships": "workspace:^",
