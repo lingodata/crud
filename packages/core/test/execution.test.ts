@@ -429,6 +429,44 @@ describe("CrudServer.operations (D167)", () => {
     assert.equal(thrown.error.code, "INTERNAL");
   });
 
+  test("support: the hook's answer for a Base operation or an extension list operation; `sync` for anything else (D175)", () => {
+    const asked: [string, string][] = [];
+    const a = fakeAsync({
+      support: (operation, collection) => {
+        asked.push([operation, collection]);
+        return operation === "deleteByQuery" ? "async" : operation === "get" ? "sync" : "both";
+      },
+    });
+    const listOperation: Extension = { name: "lister", spec: "lister", versions: ["0.1.0"], operations: [{ name: "listByView", resolve: async () => ({ filter: null, sort: [], projection: null }) }] };
+    const s = setup({ server: { extensions: [listOperation, a.extension] } });
+    const operations = s.server.operations;
+    assert.ok(operations !== null);
+    assert.equal(operations.support("deleteByQuery", "items"), "async");
+    assert.equal(operations.support("get", "items"), "sync");
+    assert.equal(operations.support("list", "items"), "both");
+    assert.equal(operations.support("listByView", "items"), "both");
+    assert.deepEqual(asked, [["deleteByQuery", "items"], ["get", "items"], ["list", "items"], ["listByView", "items"]]);
+    // Same guard as the pipeline (360e64b): the hook is never asked about an unknown operation or a non-string argument.
+    for (const [operation, collection] of [["frobnicate", "items"], ["toString", "items"], [1, "items"], ["list", 7], [undefined, undefined]] as const) {
+      assert.equal(operations.support(operation as unknown as string, collection as unknown as string), "sync", String(operation));
+    }
+    assert.equal(asked.length, 4);
+  });
+
+  test("support: a hook that throws or answers something else gives `sync`; a thrown value goes to `onError`", () => {
+    const boom = new Error("secret");
+    const a = fakeAsync({
+      support: (operation) => {
+        if (operation === "get") throw boom;
+        return "maybe" as ExecutionSupport;
+      },
+    });
+    const s = setup({ server: { extensions: [a.extension] } });
+    assert.equal(s.server.operations?.support("get", "items"), "sync");
+    assert.equal(s.server.operations?.support("list", "items"), "sync");
+    assert.deepEqual(s.errors, [boom]);
+  });
+
   test("watch delegates to the hook", () => {
     const a = fakeAsync();
     const s = setup({ server: { extensions: [a.extension] } });

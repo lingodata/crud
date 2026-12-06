@@ -4,12 +4,12 @@ import type { Limits } from "@unquery/core";
 import { CrudError } from "./errors.ts";
 import { ExtensionRegistry, type Extension, type ExecutionHook, type OperationLookupMeta, type OperationState } from "./extensions.ts";
 import { createUuidV7 } from "./ids.ts";
-import { negotiateRepresentation, negotiateSpecs } from "./negotiation.ts";
+import { negotiateRepresentation, negotiateSpecs, type ExecutionSupport } from "./negotiation.ts";
 import { executeOperation, type MetaDefaults, type OperationRequest, type OperationResult } from "./operation.ts";
-import { toCrudError, type ServerState } from "./operations/context.ts";
+import { reportError, toCrudError, type ServerState } from "./operations/context.ts";
 import type { Provider } from "./provider.ts";
 import { UNQUERY_JSON, UNQUERY_SQL } from "./query.ts";
-import type { Representation, ResourceId } from "./types.ts";
+import { OPERATIONS, type OperationName, type Representation, type ResourceId } from "./types.ts";
 import { CodeRegistry } from "./warnings.ts";
 
 export interface CrudServerOptions {
@@ -78,6 +78,13 @@ export interface Operations {
   get(id: string, meta?: OperationLookupMeta): Promise<{ ok: true; state: OperationState } | { ok: false; error: CrudError }>;
   /** Listens to every change of the state of an operation (progress, completion); returns the unsubscribe function. */
   watch(id: string, listener: (state: OperationState) => void): () => void;
+  /**
+   * What the Server supports for an operation on a Collection (ASYNC_SERVER_MATRIX), for a Protocol that must decide
+   * before running it (D175: MCP answers -32021 for an async-only operation). The hook is asked only about a Base
+   * operation or an extension list operation with a string Collection, as the pipeline does (360e64b); anything else is
+   * `sync`, as is a hook that throws (its original goes to `onError`) or answers another value.
+   */
+  support(operation: string, collection: string): ExecutionSupport;
 }
 
 /** The system Collection of operation states (design 6.10), the Collection `authorize` sees for lookups (D167). */
@@ -213,5 +220,16 @@ function operationsOf(state: ServerState, hook: ExecutionHook): Operations {
       }
     },
     watch: (id: string, listener: (state: OperationState) => void) => hook.watch(id, listener),
+    support(operation: string, collection: string): ExecutionSupport {
+      const known = typeof operation === "string" && (OPERATIONS.includes(operation as OperationName) || state.extensions.isListOperation(operation as OperationName));
+      if (!known || typeof collection !== "string") return "sync";
+      try {
+        const support = hook.support(operation as OperationName, collection);
+        return support === "sync" || support === "async" || support === "both" ? support : "sync";
+      } catch (error) {
+        reportError(state, error); // design 6.9: a programming error of the hook, never the Client's
+        return "sync";
+      }
+    },
   });
 }
