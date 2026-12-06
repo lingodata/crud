@@ -1,0 +1,57 @@
+{
+  "name": "@crud-api/async",
+  "version": "0.1.0",
+  "description": "Asynchronous operations extension of the CRUD API reference implementation: operations accepted with an Operation ID, run by a runner, their states kept as Resources of the @operations system Collection until they expire",
+  "keywords": [
+    "crud",
+    "api",
+    "async",
+    "operations",
+    "long-running",
+    "lingodata"
+  ],
+  "homepage": "https://lingodata.3gr.am/crud/",
+  "bugs": {
+    "url": "https://github.com/lingodata/crud/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lingodata/crud.git",
+    "directory": "packages/async"
+  },
+  "license": "Apache-2.0",
+  "author": "Gustavo Gondim",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "@crud-api/source": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@crud-api/core": "workspace:^",
+    "@unquery/core": "^0.2.0"
+  },
+  "peerDependencies": {
+    "@ecson/core": "^0.2.0"
+  },
+  "devDependencies": {
+    "@crud-api/memory": "workspace:^",
+    "@crud-api/metadata": "workspace:^"
+  }
+}
