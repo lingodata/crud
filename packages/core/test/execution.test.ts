@@ -220,6 +220,58 @@ describe("the accepted result (D167)", () => {
     assert.equal(s.snapshot().length, 3);
   });
 
+  test("a failing `accept` with `prefer` on an operation supported both ways runs synchronously (ASYNC_SERVER_MATRIX)", async () => {
+    const boom = new Error("system storage down");
+    const a = fakeAsync({ acceptThrows: boom });
+    const s = setup({ seed: SEED, server: { extensions: [a.extension] } });
+    const r = await s.exec({ operation: "deleteByQuery", collection: "items", query: sql("n > 1"), meta: { async: "prefer", correlationId: "c-3" } });
+    assert.ok(r.ok && r.accepted === undefined, "a synchronous result");
+    assert.equal(r.meta.modifiedCount, 2);
+    assert.equal(r.meta.correlationId, "c-3");
+    assert.deepEqual(s.errors, [boom], "`onError` gets the accept failure");
+    assert.deepEqual(
+      s.snapshot().map((resource) => resource._id),
+      ["r1"],
+      "the operation ran once",
+    );
+  });
+
+  test("a failing `accept` that already started `run` shares that one execution on the fallback", async () => {
+    const boom = new Error("late failure");
+    const a = fakeAsync();
+    const accept = a.hook.accept.bind(a.hook);
+    let runs = 0;
+    a.hook.accept = async (input) => {
+      await accept(input);
+      const wrapped = input.run;
+      runs++;
+      void wrapped(() => {});
+      throw boom;
+    };
+    const s = setup({ seed: SEED, server: { extensions: [a.extension] } });
+    const r = await s.exec({ operation: "create", collection: "items", resources: { _id: "x" }, meta: { async: "prefer" } });
+    assert.ok(r.ok && r.accepted === undefined);
+    const twin = setup({ seed: SEED, server: { extensions: [fakeAsync().extension] } });
+    assert.deepEqual(plain(r), plain(await twin.exec({ operation: "create", collection: "items", resources: { _id: "x" } })), "the synchronous result");
+    assert.equal(runs, 1);
+    assert.equal(s.snapshot().filter((resource) => resource._id === "x").length, 1, "one insert, no CONFLICT from a second run");
+  });
+
+  test("a failing `accept` stays INTERNAL with `require`, and with `prefer` on an async-only operation", async () => {
+    for (const [support, declared] of [
+      ["both", "require"],
+      ["async", "prefer"],
+      ["async", "require"],
+    ] as const) {
+      const boom = new Error("system storage down");
+      const a = fakeAsync({ acceptThrows: boom, support: () => support });
+      const s = setup({ seed: SEED, server: { extensions: [a.extension] } });
+      failed(await s.exec({ operation: "deleteByQuery", collection: "items", query: sql("n > 1"), meta: { async: declared } }), "INTERNAL");
+      assert.deepEqual(s.errors, [boom], `${support} / ${declared}`);
+      assert.equal(s.snapshot().length, 3, `${support} / ${declared}: nothing ran`);
+    }
+  });
+
   test("two extensions declaring an execution hook: construction Error", () => {
     const one = fakeAsync({ name: "one" });
     const two = fakeAsync({ name: "two" });

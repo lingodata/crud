@@ -5,7 +5,7 @@ import { CrudError } from "./errors.ts";
 import type { OperationState } from "./extensions.ts";
 import { parseFieldList } from "./field-list.ts";
 import { assertValidId, isSlug, idOf, setKey, stripKey } from "./ids.ts";
-import { negotiateExecution, negotiateQueryFormat, negotiateRepresentation, negotiateSpecs, type Accepted, type AsyncDeclaration } from "./negotiation.ts";
+import { negotiateExecution, negotiateQueryFormat, negotiateRepresentation, negotiateSpecs, type Accepted, type AsyncDeclaration, type ExecutionSupport } from "./negotiation.ts";
 import { normalizePagination } from "./pagination.ts";
 import { isPlainObject, validateJsonPatch, validateMergePatch } from "./patch.ts";
 import { applyProjection, normalizeProjection } from "./projection.ts";
@@ -537,6 +537,7 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
 
   const hook = server.extensions.execution;
   let mode: "sync" | "async" = "sync";
+  let support: ExecutionSupport = "sync";
   let validated: Validated;
   try {
     // D85: the Protocol adapter's Warnings come first; a malformed one is a programming error (INTERNAL, D19).
@@ -551,7 +552,8 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     // steps below report it (step 5 UNSUPPORTED, step 4 COLLECTION_SLUG).
     const known = typeof operation === "string" && (OPERATIONS.includes(operation) || server.extensions.isListOperation(operation));
     if (hook !== undefined && known && typeof request.collection === "string") {
-      mode = negotiateExecution(hook.support(operation, request.collection), request.meta?.async);
+      support = hook.support(operation, request.collection);
+      mode = negotiateExecution(support, request.meta?.async);
     }
     let provider: Provider = server.provider;
     let caps = provider.capabilities();
@@ -663,6 +665,13 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     const accepted = await hook.accept({ request, operation, collection: validated.collection, run });
     return { ok: true, resources: null, accepted, meta: acceptedMeta };
   } catch (error) {
+    // ASYNC_SERVER_MATRIX: "a preference MUST NOT make an operation fail". When the Server supports both modes and the
+    // Client only prefers async, the failure goes to `onError` and the operation runs synchronously, through the
+    // memoized `run`, so a run the hook already started is shared, never repeated (D167 item 4, amended).
+    if (support === "both" && request.meta?.async === "prefer") {
+      reportError(server, error);
+      return await run(() => {});
+    }
     return internal("the Server could not accept the asynchronous operation", error);
   }
 }
