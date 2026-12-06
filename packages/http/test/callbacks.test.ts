@@ -359,6 +359,32 @@ describe("retries (HTTP_ASYNC_CALLBACK_RETRIES, D173)", () => {
     assert.equal(s.deliveries.length, 2);
   });
 
+  test("a Retry-After longer than the largest scheduled delay waits that delay (D173, amended)", async () => {
+    const s = setup();
+    s.answer(
+      new Response(null, { status: 503, headers: { "retry-after": "99999999" } }),
+      () => new Response(null, { status: 429, headers: { "retry-after": formatHttpDate(s.clock() + 400 * DAY) } }),
+    );
+    await s.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK });
+    await s.runner.settle();
+    assert.deepEqual(s.sleeps, [DAY, DAY]);
+    const custom = setup({ callbacks: { retryDelays: [10, 20] } });
+    custom.answer(new Response(null, { status: 503, headers: { "retry-after": "3600" } }));
+    await custom.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK });
+    await custom.runner.settle();
+    assert.deepEqual(custom.sleeps, [20]);
+  });
+
+  test("a Retry-After that is neither delta-seconds nor an IMF-fixdate is ignored: the scheduled delay applies", async () => {
+    for (const value of ["-1", "1.5", " ", "2030-01-01T00:00", "2030-01-01T00:00:00Z", "Tue, 1 Jan 2030 00:00:00 GMT", "Tuesday, 01-Jan-30 00:00:00 GMT", "Tue Jan  1 00:00:00 2030", "Tue, 01 Jan 2030 00:00:00 UTC", "Xyz, 01 Jan 2030 00:00:00 GMT", "Tue, 01 Jan 2030 25:00:00 GMT"]) {
+      const s = setup({ callbacks: { random: fixedRandom(0x00) } });
+      s.answer(new Response(null, { status: 503, headers: { "retry-after": value } }));
+      await s.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK });
+      await s.runner.settle();
+      assert.deepEqual(s.sleeps, [4_000], JSON.stringify(value));
+    }
+  });
+
   test("every failure: delivery stops after the last delay of the default schedule", async () => {
     const s = setup({ callbacks: { random: fixedRandom(0x00) } });
     s.answer(...Array.from({ length: 20 }, () => new Response(null, { status: 500 })));
@@ -421,6 +447,24 @@ describe("retries (HTTP_ASYNC_CALLBACK_RETRIES, D173)", () => {
     assert.deepEqual(
       s.deliveries.map((d) => d.url),
       [HOOK, ERROR_HOOK],
+    );
+  });
+
+  test("the URLs disabled by 410 are capped at 1000, the oldest dropped first (D173, amended)", async () => {
+    const s = setup();
+    const url = (n: number): string => `${HOOK}?n=${n}`;
+    for (let n = 0; n <= 1000; n++) {
+      s.answer(new Response(null, { status: 410 }));
+      await s.send("DELETE", DELETE_OLD, { ...ASYNC, callback: url(n) });
+    }
+    await s.runner.settle();
+    assert.equal(s.deliveries.length, 1001);
+    // URL 0 was dropped when URL 1000 came in; URL 1 is still disabled.
+    for (const n of [0, 1]) await s.send("DELETE", DELETE_OLD, { ...ASYNC, callback: url(n) });
+    await s.runner.settle();
+    assert.deepEqual(
+      s.deliveries.slice(1001).map((d) => d.url),
+      [url(0)],
     );
   });
 

@@ -26,6 +26,10 @@ const DEFAULT_TIMEOUT = 15_000;
 const MAX_DELAY = 2_147_483_647;
 const PORT_ENTRY = /^(.+):([0-9]+)$/;
 const DELTA_SECONDS = /^[0-9]+$/;
+/** RFC 9110 section 5.6.7: the IMF-fixdate form of an HTTP-date, the only one a sender may generate. */
+const IMF_FIXDATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$/;
+/** The most URLs a fetch handler remembers as disabled by `410`; the oldest is forgotten first (D173). */
+const MAX_GONE = 1000;
 const encoder = new TextEncoder();
 
 /** The port a URL reaches: its own, else the default of its scheme. */
@@ -89,15 +93,18 @@ export async function callbackPayload(server: CrudServer, state: OperationState,
 }
 
 /**
- * HTTP_ASYNC_CALLBACK_RETRIES: the wait a `Retry-After` value asks for, in ms (delta seconds, or an HTTP-date against
- * `now`); undefined when absent or unreadable.
+ * HTTP_ASYNC_CALLBACK_RETRIES: the wait a `Retry-After` value asks for, in ms (delta-seconds, or an IMF-fixdate against
+ * `now`), at most `max` (D173, amended by the final review: a receiver cannot keep a delivery and the operation's
+ * result alive longer than the schedule's own longest delay); undefined when absent or in any other form (`-1`,
+ * `1.5`, an ISO date read in the host's time zone), so the scheduled delay applies.
  */
-function retryAfterOf(value: string | null, now: number): number | undefined {
+function retryAfterOf(value: string | null, now: number, max: number): number | undefined {
   if (value === null) return undefined;
   const text = value.trim();
-  if (DELTA_SECONDS.test(text)) return Number(text) * 1000;
+  if (DELTA_SECONDS.test(text)) return Math.min(max, Number(text) * 1000);
+  if (!IMF_FIXDATE.test(text)) return undefined;
   const date = Date.parse(text);
-  return Number.isNaN(date) ? undefined : Math.max(0, date - now);
+  return Number.isNaN(date) ? undefined : Math.min(max, Math.max(0, date - now));
 }
 
 /** Canonical padded base64, as webhooks.ts decodes it. */
@@ -142,6 +149,7 @@ export function createCallbacks(options: HttpCallbackOptions): Callbacks {
   if (!Array.isArray(retryDelays) || !retryDelays.every(isDelay)) throw new TypeError("callbacks.retryDelays must be a list of non-negative numbers");
   if (!isDelay(timeout) || timeout === 0) throw new TypeError("callbacks.timeout must be a positive number");
   const delays = [...retryDelays];
+  const maxRetryAfter = Math.max(0, ...delays);
   const keys = { ...(secretKey !== undefined ? { secretKey } : {}), ...(secret !== undefined ? { secret } : {}) };
   const send = options.fetch ?? ((input, init) => fetch(input, init));
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.min(MAX_DELAY, ms))));
@@ -195,10 +203,13 @@ export function createCallbacks(options: HttpCallbackOptions): Callbacks {
         }
         if (response.status >= 200 && response.status < 300) return;
         if (response.status === 410) {
-          gone.add(target); // Standard Webhooks: 410 disables the endpoint
+          // Standard Webhooks: 410 disables the endpoint. The set is bounded (D173): a Set keeps insertion order, so
+          // the first entry is the oldest.
+          gone.add(target);
+          if (gone.size > MAX_GONE) gone.delete(gone.values().next().value as string);
           return;
         }
-        wait = retryAfterOf(response.headers.get("retry-after"), clock());
+        wait = retryAfterOf(response.headers.get("retry-after"), clock(), maxRetryAfter);
       } catch {
         // a network failure or a timeout: retried as any failed attempt
       }
