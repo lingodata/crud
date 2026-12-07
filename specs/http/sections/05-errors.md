@@ -28,7 +28,7 @@ text: >
 | `STRICT_WARNINGS` | `422 Unprocessable Content` |
 | `ACCESS_DENIED` | `403 Forbidden`, or `401 Unauthorized`, with the `WWW-Authenticate` header field of the authentication scheme ([RFC 9110, section 15.5.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.2)), when the Client is not authenticated |
 | `INTERNAL` | `500 Internal Server Error`, or `503 Service Unavailable`, with `Retry-After`, when the Data source is unavailable |
-| `PRECONDITION_FAILED` (Metadata) | `412 Precondition Failed` |
+| `PRECONDITION_FAILED` (Metadata, and `HTTP_IF_MATCH_NO_TAGS` without it) | `412 Precondition Failed` |
 | `SCHEMA_INCOMPATIBLE` (Schema) | `409 Conflict` |
 | Codes a Server defines (Base `ERROR_CUSTOM_CODES`) | the status code the Server chooses for each, or `500 Internal Server Error` |
 

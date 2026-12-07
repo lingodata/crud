@@ -288,12 +288,26 @@ describe("toOperationRequest: headers (HTTP section 4)", () => {
     }
   });
 
-  test("If-Match: * on PUT /:collection/:id denies upserts; other uses are ignored (HTTP_DENY_UPSERT)", async () => {
+  test("If-Match: * on PUT /:collection/:id denies upserts; other uses of * are ignored (HTTP_DENY_UPSERT)", async () => {
     const body = { headers: { ...JSON_HEADERS, "if-match": "*" }, body: "{}" };
     assert.equal((await operation(map("PUT", "/orders/a", body))).params?.denyUpsert, true);
     assert.equal((await operation(map("PATCH", "/orders/a", { headers: { ...MERGE, "if-match": "*" }, body: "{}" }))).params, undefined);
-    assert.equal((await operation(map("PUT", "/orders/a", { headers: { ...JSON_HEADERS, "if-match": '"abc"' }, body: "{}" }))).params, undefined);
     assert.equal((await operation(map("PUT", "/orders?x=1", body))).params, undefined);
+  });
+
+  test("without Metadata a write with If-Match other than * is 412 PRECONDITION_FAILED (HTTP_IF_MATCH_NO_TAGS)", async () => {
+    const tag = { ...JSON_HEADERS, "if-match": '"abc"' };
+    await fails(map("PUT", "/orders/a", { headers: tag, body: "{}" }), 412, "PRECONDITION_FAILED", "HTTP_IF_MATCH_NO_TAGS");
+    await fails(map("PUT", "/orders/a", { headers: { ...JSON_HEADERS, "if-match": '*, "abc"' }, body: "{}" }), 412, "PRECONDITION_FAILED", "HTTP_IF_MATCH_NO_TAGS");
+    await fails(map("PUT", "/orders/a", { headers: { ...JSON_HEADERS, "if-match": "" }, body: "{}" }), 412, "PRECONDITION_FAILED", "HTTP_IF_MATCH_NO_TAGS");
+    await fails(map("PATCH", "/orders/a", { headers: { ...MERGE, "if-match": '"abc"' }, body: "{}" }), 412, "PRECONDITION_FAILED", "HTTP_IF_MATCH_NO_TAGS");
+    await fails(map("DELETE", "/orders/a", { headers: { "if-match": 'W/"abc"' } }), 412, "PRECONDITION_FAILED", "HTTP_IF_MATCH_NO_TAGS");
+    await fails(map("DELETE", "/orders?status=x", { headers: { "if-match": '"abc"' } }), 412, "PRECONDITION_FAILED", "HTTP_IF_MATCH_NO_TAGS");
+    // the errors of the request prevail (RFC 9110 section 13.2.1), and reads and creations are not conditional writes
+    await fails(map("PUT", "/orders/a", { headers: { "content-type": "text/plain", "if-match": '"abc"' }, body: "{}" }), 415, "NEGOTIATION");
+    await fails(map("PUT", "/orders/a", { headers: tag, body: "{" }), 400, "INVALID_INPUT");
+    assert.equal((await operation(map("GET", "/orders/a", { headers: { "if-match": '"abc"' } }))).operation, "get");
+    assert.equal((await operation(map("POST", "/orders", { headers: { ...JSON_HEADERS, "if-match": '"abc"' }, body: "{}" }))).operation, "create");
   });
 
   test("hostile headers never throw (review focus 1)", async () => {

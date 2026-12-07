@@ -46,6 +46,6 @@ text: >
 |---|---|
 | `listByView` endpoint, View management and View parameters (sections 2, 2.5 and 3.3) | Views |
 | `@expand` (section 3.1) | Relationships |
-| `ETag`, `Last-Modified`, `If-Match`, `If-None-Match` (section 4.6) | Metadata |
+| `ETag`, `Last-Modified`, `If-Match` with entity tags, `If-None-Match` (section 4.6) | Metadata |
 | Section 6 | Asynchronous operations |
 | `@derive` (section 3.1) and section 7 | Schema |

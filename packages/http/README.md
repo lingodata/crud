@@ -48,7 +48,7 @@ Options: `basePath` (default `""`), `queryMethod` (accept `QUERY /:collection`, 
 
 ### Metadata extension
 
-When `metadata` is among the Server's extensions (`createCrudServer({ extensions: [metadata()] })`, `@crud-api/metadata`), the adapter also maps HTTP section 4.6 (D125); without it nothing below happens, entity tags are ignored and `If-Match: *` keeps its Base meaning.
+When `metadata` is among the Server's extensions (`createCrudServer({ extensions: [metadata()] })`, `@crud-api/metadata`), the adapter also maps HTTP section 4.6 (D125); without it nothing below happens, `If-Match: *` keeps its Base meaning and a `PATCH`, `PUT` or `DELETE` with any other `If-Match` is `412 PRECONDITION_FAILED` (HTTP_IF_MATCH_NO_TAGS: no entity tags, so the list is false), after the other checks of the request.
 
 - `ETag` and `Last-Modified` (HTTP_META_ETAG, META_PROTOCOL_MIRROR): on a successful `get` (and `HEAD`), `clone`, `patchById`, `replaceById` and `create` of one object, `ETag` is the strong entity tag of the stored `_meta.hash` and `Last-Modified` the IMF-fixdate of the `updated` event (of `created` before any update), whatever the Projection and also with `return=minimal`. Lists, writes by query and deletes send neither.
 - `If-Match` (HTTP_META_IF_MATCH, HTTP_IF_MATCH_MISSING): on `PATCH`, `PUT` and `DELETE` of `/:collection/:id` and `/:collection`, the strong entity tags are the expected hashes (`ifMatch`, a list: any of them matches). Weak tags never match (strong comparison), and a Resource that does not exist fails too: `412` `PRECONDITION_FAILED`, nothing written. `If-Match: *` stays `denyUpsert` on `PUT /:collection/:id` (`UPSERT_DENIED`). A field that is neither `*` nor a list of entity tags is `400` `INVALID_INPUT`.

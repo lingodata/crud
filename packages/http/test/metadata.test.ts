@@ -219,11 +219,18 @@ describe("If-Match (HTTP_META_IF_MATCH, HTTP_IF_MATCH_MISSING)", () => {
       assert.equal(request.bodyUsed, false);
     }
   });
-  test("without the extension entity tags are ignored and a malformed field is not read", async () => {
+  test("without the extension a field other than * is 412 PRECONDITION_FAILED, nothing written (HTTP_IF_MATCH_NO_TAGS)", async () => {
     const { send, stored } = await rig(false);
-    assert.equal((await send("PUT", "/orders/a", { "if-match": '"other"' }, { total: 11 })).status, 200);
-    assert.equal(stored("a")?.total, 11);
-    assert.equal((await send("PUT", "/orders/a", { "if-match": "abc" }, { total: 12 })).status, 200);
+    for (const field of ['"other"', "abc", '*, "x"', ""]) {
+      const response = await send("PUT", "/orders/a", { "if-match": field }, { total: 11 });
+      assert.equal(response.status, 412, field);
+      assert.equal((await problem(response)).code, "PRECONDITION_FAILED");
+    }
+    assert.equal((await send("DELETE", "/orders/z", { "if-match": '"other"' })).status, 412);
+    assert.equal(stored("a")?.total, 10);
+    assert.equal((await send("GET", "/orders/a", { "if-match": '"other"' })).status, 200);
+    assert.equal((await send("PUT", "/orders/a", { "if-match": "*" }, { total: 12 })).status, 200);
+    assert.equal(stored("a")?.total, 12);
     assert.equal((await send("PUT", "/orders/z", { "if-match": "*" }, { total: 1 })).status, 412);
   });
 });

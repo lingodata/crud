@@ -404,6 +404,24 @@ text: >
   `412 Precondition Failed` with the `UPSERT_DENIED` code.
 ```
 
+```yaml rule
+code: HTTP_IF_MATCH_NO_TAGS
+requirement: MUST
+text: >
+  A Server that does not support entity tags (it does not support the
+  Metadata extension) MUST fail a write operation (`PATCH`, `PUT` or
+  `DELETE`) whose `If-Match` is other than `*` with
+  `412 Precondition Failed` and the `PRECONDITION_FAILED` code, without
+  writing: a list of entity tags is true only if one of them matches the
+  entity tag of the selected representation, so with none it is false
+  ([RFC 9110, section 13.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-13.1.1)),
+  and a false `If-Match` is a `412` ([RFC 9110, section 13.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-13.2.2)).
+  The condition is evaluated once the request is read (route, method,
+  media types and content), so the errors of those checks prevail
+  ([RFC 9110, section 13.2.1](https://www.rfc-editor.org/rfc/rfc9110#section-13.2.1)).
+  `If-Match: *` stays as `HTTP_DENY_UPSERT` defines.
+```
+
 :::tip[Example]
 ```http
 PUT /customers/0190a5f2-1111-7000-8000-000000000001

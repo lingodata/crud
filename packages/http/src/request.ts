@@ -326,8 +326,9 @@ const CONDITIONAL_WRITES: ReadonlySet<OperationName> = new Set(["patchById", "pa
  * extension, entity tags on the conditional writes are the expected hashes (HTTP_META_IF_MATCH, META_DOC_CONDITIONAL):
  * the opaque values of the strong tags, always a list, since `If-Match` uses the strong comparison (RFC 9110 section
  * 13.1.1) and a weak tag never matches; a list of weak tags only is `[]`, which never matches either, and a missing
- * Resource fails too (HTTP_IF_MATCH_MISSING, checked by the extension). A malformed field is 400. Without Metadata,
- * entity tags are ignored (HTTP_EXTENSION_SECTIONS).
+ * Resource fails too (HTTP_IF_MATCH_MISSING, checked by the extension). A malformed field is 400. Without Metadata
+ * there are no entity tags: the field is not read here, and `toOperationRequest` fails a conditional write whose field
+ * is not `*` once the request is read (HTTP_IF_MATCH_NO_TAGS, S48).
  */
 function readIfMatch(field: string | null, operation: OperationName, params: Params, metadata: boolean): void {
   if (field === null) return;
@@ -638,6 +639,12 @@ export async function toOperationRequest(server: CrudServer, request: Request, o
     readRawSchema(server, request, route, name, params, meta);
     readRawViewSchema(server, request, route, name, params, meta);
     const input = await readBody(server, request, op, filter, options);
+    // HTTP_IF_MATCH_NO_TAGS (S48, RFC 9110 sections 13.1.1, 13.2.1, 13.2.2): no entity tags without Metadata, so a list
+    // is false; evaluated after the checks of the request above, so their errors prevail.
+    const ifMatch = request.headers.get("if-match");
+    if (!metadata && CONDITIONAL_WRITES.has(name) && ifMatch !== null && ifMatch.trim() !== "*") {
+      throw failure(412, "PRECONDITION_FAILED", "the Server has no entity tags, so a list in If-Match is false", "HTTP_IF_MATCH_NO_TAGS");
+    }
     // D151: how the Subject was read, for the extensions (`HookCtx.input`); the engine ignores it where none uses it.
     if (input !== undefined) meta.input = input;
 
