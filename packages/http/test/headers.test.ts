@@ -137,6 +137,13 @@ describe("parsePrefer (HTTP_PREFER, HTTP_PREFER_ALLOW)", () => {
     assert.deepEqual(parsePrefer("return=full, handling=maybe"), { unknown: ["return", "handling"] });
     assert.deepEqual(parsePrefer("Respond-Async"), { unknown: ["respond-async"] });
   });
+  test("async=require: a parameter of respond-async only, value matched exactly (HTTP_ASYNC_EXPECT, S96)", () => {
+    assert.deepEqual(parsePrefer("respond-async; async=require"), { requireAsync: true, unknown: ["respond-async"] });
+    assert.deepEqual(parsePrefer('Respond-Async;ASYNC="require", return=minimal'), { return: "minimal", requireAsync: true, unknown: ["respond-async"] });
+    assert.deepEqual(parsePrefer("respond-async; async=Require"), { unknown: ["respond-async"] });
+    assert.deepEqual(parsePrefer("respond-async, async=require"), { unknown: ["respond-async", "async"] });
+    assert.deepEqual(parsePrefer("return=minimal; async=require"), { return: "minimal", unknown: [] });
+  });
   test("a preference given twice: only the first counts (RFC 7240 section 2)", () => {
     assert.deepEqual(parsePrefer("return=minimal, return=representation"), { return: "minimal", unknown: [] });
     assert.deepEqual(parsePrefer("return=bad, return=minimal"), { unknown: ["return"] });
