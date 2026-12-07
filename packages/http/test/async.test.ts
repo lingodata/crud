@@ -283,6 +283,23 @@ describe("the operation URL (HTTP_ASYNC_POLL_425, HTTP_ASYNC_POLL_DONE, HTTP_ASY
     assert.equal(response.headers.get("correlation-id"), other);
   });
 
+  test("stalled: 500 INTERNAL with the Warnings found before acceptance and the 202's generated Correlation-ID (ASYNC_STALLED, D186)", async () => {
+    const s = setup();
+    const accepted = await s.send("DELETE", `${DELETE_OLD}&@bogus=1`, { headers: { prefer: "respond-async" } });
+    const id = operationId(accepted);
+    const correlation = accepted.headers.get("correlation-id");
+    assert.ok(correlation !== null && correlation !== id);
+    s.advance(DAY);
+    const response = await s.send("GET", `/@operations/${id}`);
+    assert.equal(response.status, 500);
+    assert.equal(response.headers.get("correlation-id"), correlation);
+    assert.deepEqual(decodeSpecs(response.headers.get("crud-specs") as string), { base: "0.2.0", async: "0.1.0" });
+    assert.deepEqual(decodeWarnings([response.headers.get("warning") as string]).map((w) => [w.code, w.parameter]), [["PARAM_IGNORED", "@bogus"]]);
+    const body = await problem(response);
+    assert.equal(body.code, "INTERNAL");
+    assert.equal(s.provider.testing.snapshot("orders")?.length, ORDERS.length, "the operation never ran");
+  });
+
   test("completed: the poll's own Correlation-ID is echoed, else the original request's (META_CORRELATION_ID, S95)", async () => {
     const s = setup();
     const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));

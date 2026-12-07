@@ -207,6 +207,24 @@ describe("tasks/get (MCP_ASYNC_RESULT, MCP_ASYNC_PROGRESS, MCP_ASYNC_EXPIRES)", 
     assert.deepEqual(got.result, sync);
   });
 
+  test("a stalled operation is completed with the INTERNAL tool result and the Warnings found before the task was created (ASYNC_STALLED, D186)", async () => {
+    const s = setup();
+    const requestMeta = meta(true, { traceparent: TRACEPARENT, [K("async")]: "prefer" });
+    const task = taskOf(await s.call("crud.delete", { ...DELETE_OLD, verbose: 1 }, requestMeta));
+    s.advance(DAY);
+    const got = resultOf(await s.send("tasks/get", { _meta: meta(), taskId: task.taskId }));
+    assert.equal(got.status, "completed");
+    const result = got.result as { isError: boolean; structuredContent: Record<string, unknown>; _meta: Record<string, unknown> };
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent.code, "INTERNAL");
+    assert.deepEqual(result._meta, {
+      [K("specs")]: { base: "0.2.0", async: "0.1.0" },
+      [K("warnings")]: [{ code: "PARAM_IGNORED", message: "the argument verbose is neither an argument of crud.delete nor a Custom Parameter and was ignored", parameter: "verbose" }],
+      traceparent: TRACEPARENT,
+    });
+    assert.equal(s.provider.testing.snapshot("orders")?.length, ORDERS.length, "the operation never ran");
+  });
+
   test("a state accepted through another Protocol is rendered as the generic tool of its operation", async () => {
     const s = setup();
     const twin = setup();
