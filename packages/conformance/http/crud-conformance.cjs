@@ -802,11 +802,37 @@ async function seed(run, current, fixtures) {
       if (removed.status >= 300) return `DELETE ${name}/crud-conformance-seed: ${describeFailure(removed)}`;
       continue;
     }
-    const created = await call(run, 'POST', path, { body: resources });
+    // A Resource whose fixture carries `_meta` (version N, Metadata extension) is created with a marker Field and
+    // replaced N - 1 times, the last time with its content, so the Server's version and events are the fixture's
+    // (META_DOC_VERSION); the order of the POST keeps the fixtures' insertion order.
+    const versions = resources.map((r) => (isRecord(r._meta) && Number.isInteger(r._meta.version) ? r._meta.version : 1));
+    const bodies = resources.map((r, i) => {
+      const { _meta, ...content } = r;
+      return versions[i] > 1 ? { ...content, [SEED_FIELD]: 1 } : content;
+    });
+    const created = await call(run, 'POST', path, { body: bodies });
     if (created.status >= 300) return `POST ${name}: ${describeFailure(created)}`;
+    for (const [i, r] of resources.entries()) {
+      if (!isRecord(r._meta)) continue;
+      const { _meta, ...content } = r;
+      const item = `${path}/${encodeURIComponent(String(content._id))}`;
+      for (let version = 2; version <= versions[i]; version++) {
+        const body = version === versions[i] ? content : { ...content, [SEED_FIELD]: version };
+        const replaced = await call(run, 'PUT', item, { body });
+        if (replaced.status >= 300) return `PUT ${name}/${content._id}: ${describeFailure(replaced)}`;
+      }
+      if (typeof _meta.hash === 'string') {
+        const read = await call(run, 'GET', item);
+        const hash = isRecord(read.json) && isRecord(read.json._meta) ? read.json._meta.hash : undefined;
+        if (hash !== _meta.hash) return `${name}/${content._id}: the Server's _meta.hash is ${JSON.stringify(hash)}, the fixture's ${JSON.stringify(_meta.hash)}`;
+      }
+    }
   }
   return undefined;
 }
+
+/** The marker Field that makes each replayed write change the Resource (any name a Server accepts would do). */
+const SEED_FIELD = 'crudConformanceSeed';
 
 /** Remembers an accepted operation (HTTP_ASYNC_202) so it is settled before the state is read or the case ends. */
 function trackAccepted(run, current, response) {

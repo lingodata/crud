@@ -13,6 +13,8 @@ import { pathToFileURL } from "node:url";
 import { createCodec } from "@ecson/core";
 import type { JsonValue } from "@ecson/core";
 import { fromDescription } from "@crud-api/conformance";
+import type { Resource } from "@crud-api/core";
+import { metaHash } from "@crud-api/metadata";
 import type { VectorCase } from "@crud-api/conformance";
 import { loadRules } from "../conformance/runner/rules.ts";
 import type { Rule } from "../conformance/runner/rules.ts";
@@ -40,6 +42,9 @@ const DEFAULT_CLOCK = "2025-12-01T00:00:00.000Z";
 
 /** Runtime file shipped next to the notebooks. */
 export const RUNTIME = "crud-conformance.cjs";
+
+/** The default codec: References and Error type sets, as the reference Server (D82, D111). */
+const codec = createCodec();
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -109,7 +114,9 @@ export function classify(testCase: VectorCase): Classification {
     return no(`option \`${key}\``);
   }
   const fixtures = isRecord(testCase.fixtures) ? testCase.fixtures : {};
-  if (some(fixtures, (v) => isRecord(v) && isRecord(v.value) && Object.hasOwn(v.value, "_meta"))) return no("fixtures with server-managed `_meta`");
+  if (some(fixtures, (v) => isRecord(v) && isRecord(v.value) && Object.hasOwn(v.value, "_meta") && !replayable(v))) {
+    return no("fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)");
+  }
   if (Object.hasOwn(fixtures, "@operations")) return no("fixtures of `@operations`");
   for (const s of steps) {
     if (s.op !== "http" || !isRecord(s.input)) continue;
@@ -137,6 +144,31 @@ export function classify(testCase: VectorCase): Classification {
     }
   }
   return { blackBox: true };
+}
+
+/**
+ * Whether writes through the API reproduce the `_meta` of a fixture Resource (a description; Metadata extension,
+ * D186): a version, the content hash (META_DOC_HASH, as the Server computes it) and the `created` event, plus the `updated` event exactly when the version is above 1 (a create, then one update
+ * per version, META_DOC_VERSION). Timestamps cannot be reproduced; expectations check their form only.
+ */
+export function replayable(resource: Record<string, unknown>): boolean {
+  const meta = isRecord(resource.value) ? resource.value._meta : undefined;
+  if (!isRecord(meta) || meta.type !== "object" || !isRecord(meta.value)) return false;
+  const { version, events, hash, ...rest } = meta.value;
+  if (Object.keys(rest).length > 0) return false;
+  if (hash !== undefined && hash !== metaHash(fromDescription(resource, { codec }) as Resource, codec)) return false;
+  if (version !== undefined && !(typeof version === "number" && Number.isInteger(version) && version >= 1)) return false;
+  const list = isRecord(events) && events.type === "object" && isRecord(events.value) ? events.value : events === undefined ? {} : undefined;
+  if (list === undefined || Object.keys(list).some((k) => k !== "created" && k !== "updated")) return false;
+  for (const event of Object.values(list)) if (!(isRecord(event) && isRecord(event.value) && Object.keys(event.value).every((k) => k === "timestamp"))) return false;
+  return Object.hasOwn(list, "updated") === (typeof version === "number" && version > 1);
+}
+
+/** `value` without the `_meta` members of its Resources (their instants are the Server's, never written by a case). */
+function withoutMeta(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutMeta);
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(Object.entries(value).filter(([k]) => k !== "_meta").map(([k, v]) => [k, withoutMeta(v)]));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -168,8 +200,6 @@ export function notebookOf(testCase: VectorCase, rules: ReadonlyMap<string, Pick
 
 // ---------------------------------------------------------------------------------------------------------------
 // Values
-
-const codec = createCodec();
 
 /** A fixture or state description (conformance/README.md section 4) as ECSON JSON, keeping matchers. */
 export function ecsonOf(description: unknown): unknown {
@@ -489,7 +519,7 @@ function renderCase(generated: GeneratedCase, number: number): string {
   const id = `${notebook}_${String(number).padStart(3, "0")}`;
   const steps = stepsOf(testCase);
   const injected = injectedOf(testCase);
-  const written = stringsOf([testCase.fixtures, steps.map((s) => s.input)]);
+  const written = stringsOf([withoutMeta(testCase.fixtures), steps.map((s) => s.input)]);
   const clocked = steps.some((s) => s.op === "clock");
   const httpSteps = steps.map((s, i) => ({ s, i })).filter(({ s }) => s.op === "http");
   const lastHttp = httpSteps[httpSteps.length - 1]!.i;
