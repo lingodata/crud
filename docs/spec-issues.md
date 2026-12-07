@@ -378,7 +378,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** HTTP_META_ETAG makes `ETag` the strong entity tag of `_meta.hash`, which is computed over the ECSON canonical form whatever the negotiated Representation. RFC 9110 section 8.8.1 says a strong validator changes with any change to the selected representation's data, and different representations of one resource (ECSON and plain JSON, or a response with `@fields`) are different data with the same tag. Caches that compare strong tags across `Accept` values or byte ranges could mix them up.
 - **Interpretation:** as written: the strong tag of the hash for every Representation and Projection of a single-Resource response, with `Vary: Accept` (D125). `If-None-Match` uses the weak comparison, which RFC 9110 allows for it.
 - **Proposal:** either say the tag identifies the Resource content and not the representation bytes (a weak tag, `W/"<hash>"`, would be the HTTP way), or keep it strong and state the deviation in a note.
-- **Status:** open, a choice for the author (2026-12-06 triage).
+- **Status:** resolved in the specs on 2026-12-07 (5dfac48), author's choice: `HTTP_META_ETAG`, one strong entity tag per representation, `"<hash>.<suffix>"` (`e`, `j` or `s`, plus the CRC-32 of `@fields`), none with `@expand`; `HTTP_META_IF_MATCH` and `HTTP_META_IF_NONE_MATCH` ignore the suffix (D180).
 
 ## S48 `If-Match` with entity tags on a Server without Metadata
 
@@ -674,7 +674,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** VIEW_TEMPLATE_ENCODING inserts a value "as a literal for the UnQuery SQL syntax". A list parameter (`statuses: ["paid", "sent"]`) used as `status IN {{statuses}}` is not a literal of the grammar, and Mustache's own way (a section over the list) cannot place the commas between items without a trailing one. Nothing says whether a list can be inserted at all.
 - **Interpretation:** a non-empty list of scalars is written as a parenthesized list of literals, `('paid', 'sent')`, so `IN {{statuses}}` works; an empty list or a list inside a list has no encoding (S82) (D159).
 - **Proposal:** say how a list is encoded for UnQuery SQL, or that lists have no encoding there.
-- **Status:** open, a choice for the author (2026-12-06 triage).
+- **Status:** resolved in the specs on 2026-12-07 (a6637a6), author's choice: `VIEW_TEMPLATE_ENCODING`, a non-empty list of scalars is a parenthesized list of literals only as the operand of `IN` and `NOT IN`; elsewhere, empty or nested it fails with `INVALID_INPUT` (D181).
 
 ## S85 Client filters and sort keys on Fields the View hides
 
@@ -706,7 +706,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** HTTP_ASYNC_STANDARD_WEBHOOKS names Standard Webhooks 1.0 and its asymmetric scheme `v1a` (Ed25519). The Standard Webhooks specification replaced `v1a` by `v2a` on 2026-11-18, so a receiver built on the current libraries may not verify `v1a`, and the rule's "as that specification defines" now points at a text without the scheme it names.
 - **Interpretation:** `v1a` (Ed25519, `whsk_` and `whpk_` keys) and `v1` (HMAC-SHA256, `whsec_`) as the rule names them, verified against the revision of the Standard Webhooks specification that defines `v1a` (commit `ab68441`); `v2a` is not implemented (D171).
 - **Proposal:** pin the Standard Webhooks revision in the rule, or move to `v2a` and say which schemes a Server sends.
-- **Status:** open, a choice for the author (2026-12-06 triage).
+- **Status:** resolved in the specs on 2026-12-07 (4781dec), author's choice: `HTTP_ASYNC_STANDARD_WEBHOOKS` cites the Standard Webhooks revision 3d65b18, signs with `v2a` (one endpoint ID per callback URL) and optionally `v1`, never `v1a` (D182).
 
 ## S89 Progress over MCP: notifications forbidden for tasks
 
@@ -722,7 +722,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** MCP_ASYNC_TASKS makes a Client that prefers or requires asynchronous processing declare both the MCP Tasks capability and the `dev.lingodata/crud.async` key. Nothing says what a request with only one of them means: the capability without the key (MCP Tasks lets a Server create a task for any Client that declared the capability), or the key without the capability (the Server cannot return a task to that Client). MCP_ASYNC_NEGOTIATION gives `-32021` when "the Server can only run the operation asynchronously and the Client did not declare the MCP Tasks extension", which also covers a `require` without the capability. Over HTTP, ASYNC_SERVER_MATRIX makes an async-only operation with nothing declared a failed negotiation, and HTTP_ASYNC_417 answers `417 Expectation Failed` although the request sent no expectation.
 - **Interpretation:** over MCP, the key counts only with the capability on the same request. Without the capability, `prefer` is synchronous, `require` is the tool execution error `NEGOTIATION` (rule MCP_ASYNC_NEGOTIATION), and an async-only operation is `-32021` whatever the key says. With the capability and no key, an async-only operation runs as a task and the others run synchronously. Over HTTP, the failed negotiation is `417` whether or not the Client sent `Expect` (D172, D175).
 - **Proposal:** say in MCP_ASYNC_TASKS how a request with only the capability or only the key is read, and in HTTP_ASYNC_417 whether a failed negotiation without `Expect` is `417` or another status.
-- **Status:** resolved in part in the specs on 2026-12-06 (2009a14): `MCP_ASYNC_TASKS`, the key counts only with the MCP Tasks capability on the same request. The status of a failed negotiation without `Expect` over HTTP (`HTTP_ASYNC_417`) stays open, with S96, as a choice for the author.
+- **Status:** resolved in the specs on 2026-12-06 (2009a14) and 2026-12-07 (e7ffb1f): `MCP_ASYNC_TASKS`, the key counts only with the MCP Tasks capability on the same request; over HTTP, by the author's choice with S96, a failed negotiation is `417` only when the request sent `Expect: 202-accepted`, else `400` (`HTTP_ASYNC_417`, D183).
 
 ## S91 Case of the header field names in a callback
 
@@ -770,7 +770,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** HTTP_ASYNC_EXPECT makes a Client that requires asynchronous processing send `Expect: 202-accepted`. Node's built-in `fetch` (undici) refuses to send any `Expect` header field ("expect header not supported"), and `node:http` servers answer any expectation other than `100-continue` with `417` before the application sees the request (the `checkExpectation` event), so on the most common JavaScript runtime neither side can use the field without extra code; other servers and proxies may behave the same (RFC 9110 lets a server answer an unknown expectation with `417`).
 - **Interpretation:** implemented as specified. The HTTP client sends `Expect` with `async: "require"` and documents that Node needs another `fetch` (or `async: "prefer"`); the README of `@crud-api/http` tells `node:http` hosts to handle `checkExpectation` and pass the request to the handler (D172, D174).
 - **Proposal:** allow a `Prefer`-based requirement (for example a preference parameter) besides `Expect`, or document the limitation in HTTP section 6.
-- **Status:** open, a choice for the author (2026-12-06 triage).
+- **Status:** resolved in the specs on 2026-12-07 (e7ffb1f), author's choice: `HTTP_ASYNC_EXPECT`, a Client requires asynchronous processing with `Prefer: respond-async; async=require` (recommended) or `Expect: 202-accepted`, and Servers accept both; `HTTP_ASYNC_417`, `417` only when the request sent `Expect`, else `400` (D183).
 
 ## S97 An operation that outlives its retention
 
@@ -778,4 +778,4 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** ASYNC_RETENTION says the state is kept until `expiresAt`, that "after that instant, retrieving the state MUST fail with the `NOT_FOUND` error", and that the Server MAY extend the instant while the operation runs. It does not say whether a Server must keep the state of an operation that is still running, or extend it. An operation that runs past `expiresAt` then either comes back after a Client was told it no longer exists, which breaks the MUST, or completes with no state to store. ASYNC_CALLBACK_URL makes the Server send the final state when the operation completes, but that state no longer exists.
 - **Interpretation:** every progress write extends `expiresAt` to `updatedAt + retention`. When an operation completes after `expiresAt`, its final state is not stored (the expired document is removed), the state stays `NOT_FOUND`, and no callback is sent, since the state it would carry no longer exists. Hosts set a retention above the longest run of an operation without progress reports (D169).
 - **Proposal:** say in ASYNC_RETENTION whether a Server must keep a running operation's state until it completes, or extend `expiresAt` while it runs, and what a callback carries for an operation that completes after its state expired.
-- **Status:** open, a choice for the author (2026-12-06 triage).
+- **Status:** resolved in the specs on 2026-12-07 (2abe274), author's choice: `ASYNC_RETENTION`, a running state never expires and the retention counts from the completion; `ASYNC_STALLED` (new), an operation without updates for a limit is ended as failed with `INTERNAL`, its callback sent and a later outcome discarded (D184).
