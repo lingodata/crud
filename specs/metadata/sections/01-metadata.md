@@ -48,9 +48,17 @@ requirement: MUST
 text: >
   The Server MUST manage `_meta`. On write operations, the Server MUST
   ignore values sent by the Client for `_meta`, except for the members
-  this extension declares as writable (`status`, `ancestor`, `origin`,
-  and `reason` and `comments` of the current event), and MUST report each
-  ignored member as a `META_IGNORED` Warning, with its `field`.
+  this extension declares as writable, and MUST report each ignored
+  member as a `META_IGNORED` Warning, with its `field`. A member is sent
+  when its value differs from the stored one (from the source's, for
+  `clone`; `create` has none), or when a patch writes or removes it; a
+  member missing from a Resource is not sent and keeps its stored value.
+  So a Client that sends back the `_meta` it read writes nothing and
+  gets no Warning. The writable members are `status`, on every write
+  that carries a Resource or a patch (`replace` included); `ancestor`
+  and `origin`, on `create` and when a `replace` creates the Resource;
+  and `reason` and `comments`, in `_meta.events.<name>` of each event
+  the write records.
 ```
 
 ```yaml rule
@@ -74,7 +82,9 @@ requirement: MUST
 text: >
   `_meta.version` MUST be an integer that is `1` when the Resource is
   created and is incremented by 1 on every write that changes the
-  Resource.
+  Resource. A write changes the Resource when its content, without the
+  `_id` and `_meta` Fields, is different from the stored one, or when it
+  changes the status.
 ```
 
 ```yaml rule
@@ -101,10 +111,14 @@ The hash is meant to compare contents: two Resources, or two versions of one Res
 code: META_DOC_CONDITIONAL
 requirement: SHOULD
 text: >
-  The Server SHOULD accept an expected hash (`_meta.hash`) in write
-  operations. If it does not match the current Resource, the Server MUST
-  fail the operation with the `PRECONDITION_FAILED` error, without
-  writing.
+  The Server SHOULD accept an expected hash (`_meta.hash`), or a list of
+  them, any of which may match, in write operations. If it does not match
+  the current Resource, the Server MUST fail the operation with the
+  `PRECONDITION_FAILED` error, without writing. In a write by query,
+  every matched Resource MUST have the expected hash, checked before any
+  Resource is written; a query that matches nothing writes nothing. A
+  Resource that does not exist fails with `PRECONDITION_FAILED` in every
+  Protocol.
 ```
 
 ## 1.3 Events
@@ -131,7 +145,9 @@ code: META_EVENT_UPDATED
 requirement: MUST
 text: >
   The Server MUST record an `updated` event on every write that changes
-  the Resource, replacing the previous `updated` event.
+  the Resource (`META_DOC_VERSION`), replacing the previous `updated`
+  event. A write that does not change the Resource leaves `_meta` as it
+  was stored.
 ```
 
 ```yaml rule
@@ -158,7 +174,12 @@ requirement: MAY
 text: >
   A Resource MAY have a status in `_meta.status`: a string whose possible
   values are defined by each application or by other extensions. The
-  Client MAY set it on `create` and change it with `patch`.
+  Client MAY set it on every write that carries a Resource or a patch.
+  A status MUST be a valid Field name (Base `FIELDS_NAMES` and
+  `FIELDS_NO_PREFIXES`) other than `created` and `updated`, since it
+  names an event; otherwise the Server MUST fail the operation with the
+  `INVALID_INPUT` error (`INVALID_PATCH` when the status comes from a
+  patch).
 ```
 
 ```yaml rule
@@ -186,14 +207,19 @@ requirement: MUST
 text: >
   When a Resource is created by the `clone` operation, the Server MUST set
   `_meta.ancestor` to a reference ([ECSON collection object](/ecson/extension-types/#42-references-type-set)) to the source
-  Resource. On `create`, the Client MAY set `_meta.ancestor` itself.
+  Resource. The `_meta` of the copy holds version `1`, its hash, a
+  `created` event and `ancestor`, and a status with its event only if
+  the patch of the Client sets one; nothing else of the source's `_meta`
+  is copied. On `create` (also when a `replace` creates the Resource),
+  the Client MAY set `_meta.ancestor` itself.
 ```
 
 ```yaml rule
 code: META_ORIGIN
 requirement: MAY
 text: >
-  On `create`, the Client MAY set `_meta.origin` to a reference
+  On `create` (also when a `replace` creates the Resource), the Client
+  MAY set `_meta.origin` to a reference
   ([ECSON `$rel`](/ecson/extension-types/#42-references-type-set)) (a URI, Link header or link object) identifying the external source the
   Resource was imported or copied from.
 ```
