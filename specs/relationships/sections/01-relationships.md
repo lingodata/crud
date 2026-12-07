@@ -62,6 +62,13 @@ requirement: MUST
 text: >
   A relationship to Resources in the same Data source MUST use the
   [ECSON collection object](/ecson/extension-types/#42-references-type-set) form, with the Collection Slug in `collection`.
+  A write that introduces a collection object (one absent from the
+  previous state of the Resource, or from the source of a `clone`,
+  compared without `data`) whose `collection` is not a Collection Slug,
+  or whose `id` or `ids` are not valid string Resource IDs (Base
+  `ID_STRING`), makes the reference invalid, and the Server MUST fail the
+  write with the `INVALID_INPUT` error (`INVALID_PATCH` when a patch
+  produced the Resource, Base `PATCH_RESULT`).
 ```
 
 ```yaml rule
@@ -107,8 +114,14 @@ code: REL_VALIDATE
 requirement: MAY
 text: >
   Servers MAY check that internal relationships refer to existing
-  Resources, and fail write operations with the `INVALID_INPUT` error when
-  they do not.
+  Resources, and fail write operations with the `INVALID_INPUT` error
+  (`INVALID_PATCH` when a patch produced the Resource) when they do not.
+  The check applies only to the collection objects a write introduces
+  (`REL_INTERNAL`), so relationships already stored are not checked again.
+  Resources written by the same `create` do not see each other. The Server
+  MUST read each referenced Resource with the Client's permissions, as a
+  `get` of the Client, and MUST fail the whole operation with the
+  `ACCESS_DENIED` error when a read is refused.
 ```
 
 :::note
@@ -124,9 +137,41 @@ code: REL_EXPAND
 requirement: MAY
 text: >
   Servers MAY support an Expand Parameter in read operations: a field list
-  (Base section 3.3.1) of relationship Fields. For each listed Field with
-  an internal relationship, the Server MUST include the referenced
-  Resources in the `data` member of the collection object.
+  (Base section 3.3.1) of relationship Fields, whose items MUST NOT carry
+  the `-` modifier: an item with one MUST fail the operation with the
+  `INVALID_INPUT` error, before anything is read. For each listed Field
+  with an internal relationship, the Server MUST include the referenced
+  Resources in the `data` member of the collection object. The Server MUST
+  read each referenced Resource with the Client's permissions, as a `get`
+  of the Client, and MUST fail the whole operation with the `ACCESS_DENIED`
+  error when a read is refused, never returning a filled or `null` `data`
+  instead.
+```
+
+```yaml rule
+code: REL_EXPAND_REACH
+requirement: MUST
+text: >
+  A listed item that reaches no reference in a Resource (an absent Field,
+  or a value that is not a reference) MUST expand nothing and raise
+  nothing in that Resource, which is decided Resource by Resource. Paths
+  go through plain objects and arrays of objects to the references inside
+  them.
+```
+
+:::note[Rationale]
+Without a schema, a Field can be a relationship in one Resource and not in another (Base section 2.5), so the Server cannot know in advance which Resources hold one.
+:::
+
+```yaml rule
+code: REL_EXPAND_PROJECTION
+requirement: MUST
+text: >
+  The Projection Parameter (Base `PARAM_PROJECTION`) MUST apply to the
+  outer Resource, after expansion. A reference is one value, kept or
+  dropped whole: a Projection path into it, such as `author.name`, drops
+  it. Expanded Resources MUST NOT be projected. A listed relationship that
+  the Projection leaves out MUST be neither expanded nor reported.
 ```
 
 ```yaml rule
@@ -144,7 +189,9 @@ requirement: MUST
 text: >
   External relationships MUST NOT be expanded; listing them in the Expand
   Parameter MUST be reported as an `EXPAND_IGNORED` Warning, with the
-  `field`.
+  `field`. In an array that mixes forms (`REL_EXTERNAL`), each item is
+  read on its own: collection objects are expanded, the other items are
+  left as they are, and the Field is reported once.
 ```
 
 ```yaml rule
@@ -152,8 +199,10 @@ code: REL_EXPAND_NESTED
 requirement: MAY
 text: >
   Servers MAY support nested expansion with field paths through expanded
-  Resources (for example `author.company`), and MAY limit its depth,
-  reporting the `EXPAND_DEPTH_LIMITED` Warning, with the `field`.
+  Resources (for example `author.company`), and MAY limit its depth and
+  the number of Resources it places in one Result. A level that would go
+  beyond a limit MUST NOT be expanded, and MUST be reported with the
+  `EXPAND_DEPTH_LIMITED` Warning, with the `field`.
 ```
 
 :::tip[Example]
@@ -191,4 +240,4 @@ This extension defines the following Warning codes (Base `WARN_EXTENSION_CODES`)
 |---|---|---|
 | `REFERENCE_NOT_FOUND` | An expanded reference points to a Resource that does not exist (`REL_EXPAND_MISSING`) | `field`, `id` |
 | `EXPAND_IGNORED` | An external relationship was listed in the Expand Parameter (`REL_EXPAND_EXTERNAL`) | `field` |
-| `EXPAND_DEPTH_LIMITED` | Nested expansion stopped at the depth limit of the Server (`REL_EXPAND_NESTED`) | `field` |
+| `EXPAND_DEPTH_LIMITED` | A nested level was not expanded because of the depth limit or the size limit of the Server (`REL_EXPAND_NESTED`) | `field` |
