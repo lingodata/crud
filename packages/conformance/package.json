@@ -1,13 +1,14 @@
 {
   "name": "@crud-api/conformance",
-  "version": "0.8.1",
-  "description": "Conformance kit of the CRUD API reference implementation: the host value description language, the vector comparisons and engine case runner, shared by provider conformance tests and Protocol adapter vectors",
+  "version": "0.9.0",
+  "description": "Conformance kit of the CRUD API reference implementation: the host value description language, the vector comparisons and engine case runner, shared by provider conformance tests and Protocol adapter vectors, and the HTTP conformance notebooks (httpyac) that test any running CRUD API server",
   "keywords": [
     "crud",
     "api",
     "conformance",
     "test-vectors",
     "testing",
+    "httpyac",
     "lingodata"
   ],
   "homepage": "https://lingodata.3gr.am/crud/",
@@ -32,8 +33,13 @@
     "./package.json": "./package.json"
   },
   "types": "./dist/index.d.ts",
+  "bin": {
+    "crud-api-conformance": "bin/crud-api-conformance.mjs"
+  },
   "files": [
     "dist",
+    "bin",
+    "http",
     "README.md",
     "LICENSE"
   ],
@@ -53,7 +59,13 @@
     "@unquery/core": "^0.2.0"
   },
   "peerDependencies": {
-    "@ecson/core": "^0.2.0"
+    "@ecson/core": "^0.2.0",
+    "httpyac": "^6.16.7"
+  },
+  "peerDependenciesMeta": {
+    "httpyac": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@crud-api/memory": "workspace:^"
