@@ -66,7 +66,10 @@ requirement: MUST
 text: >
   When the Server runs an operation asynchronously, it MUST respond
   immediately that the operation was accepted, with an Operation ID: a
-  UUIDv7 in `uuid-hex` format that identifies the operation.
+  UUIDv7 in `uuid-hex` format that identifies the operation. Failures
+  the Server detects before accepting the operation, by validating the
+  request as for a synchronous call, MUST be reported synchronously, as
+  for a synchronous call, and no operation is created.
 ```
 
 ```yaml rule
@@ -118,7 +121,9 @@ requirement: MUST
 text: >
   When the operation has failed, retrieving its state MUST return the
   error data (Base section 3.4.4) that a synchronous execution would have
-  returned.
+  returned. The state holds only failures of the execution, since
+  failures detected before accepting are reported synchronously
+  (`ASYNC_OPERATION_ID`).
 ```
 
 ```yaml rule
@@ -147,7 +152,15 @@ requirement: MAY
 text: >
   The Client MAY send a callback URL. When the operation completes, the
   Server MUST send its final state (`ASYNC_POLL_SUCCESS` or
-  `ASYNC_POLL_FAILURE`) to that URL.
+  `ASYNC_POLL_FAILURE`) to that URL. A Server that does not send
+  callbacks ignores the callback fields. A Server that does send them
+  MUST check them whenever the request asks for asynchronous processing,
+  before anything runs: a callback URL that is not an absolute `http` or
+  `https` URL, or whose host the Server does not allow, fails the request
+  with `INVALID_INPUT`. When the operation turns out to run synchronously,
+  the Server sends no callback, since the response is the outcome. A
+  request that does not ask for asynchronous processing has the callback
+  fields ignored.
 ```
 
 ```yaml rule
@@ -156,6 +169,7 @@ requirement: MAY
 text: >
   The Client MAY send a separate callback URL for failures. When it does,
   the Server MUST send failed states to it instead of the callback URL.
+  It is checked as `ASYNC_CALLBACK_URL` defines.
 ```
 
 ```yaml rule
@@ -176,5 +190,5 @@ text: >
 ```
 
 :::caution[Security]
-A callback URL makes the Server send requests to an address chosen by the Client, which can be abused to reach internal networks (server-side request forgery). Servers MAY restrict the hosts accepted as callback URLs.
+A callback URL makes the Server send requests to an address chosen by the Client, which can be abused to reach internal networks (server-side request forgery). Servers MAY restrict the hosts accepted as callback URLs; a refused URL fails the request as `ASYNC_CALLBACK_URL` defines.
 :::

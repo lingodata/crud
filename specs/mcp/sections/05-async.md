@@ -32,7 +32,14 @@ text: >
   `ASYNC_CLIENT_PREFER` and `ASYNC_CLIENT_REQUIRE`) MUST declare the MCP
   Tasks extension in its request capabilities, and MUST declare which one
   it means in the `dev.lingodata/crud.async` key of the request `_meta`,
-  with the value `prefer` or `require`.
+  with the value `prefer` or `require`. The key counts only with the MCP
+  Tasks capability on the same request. Without the capability, `prefer`
+  runs the operation synchronously, `require` fails with the tool
+  execution error `NEGOTIATION` (`MCP_ASYNC_NEGOTIATION`), and an
+  operation the Server can only run asynchronously fails with `-32021`,
+  whatever the key says. With the capability and no key, an operation the
+  Server can only run asynchronously runs as a task, and the others run
+  synchronously.
 ```
 
 ```yaml rule
@@ -84,11 +91,38 @@ text: >
 code: MCP_ASYNC_PROGRESS
 requirement: MAY
 text: >
-  Servers MAY report progress (Async `ASYNC_PROGRESS`) with MCP progress
-  notifications, when the request carries a `progressToken`, and in the
-  `statusMessage` of the task.
+  Servers MAY report progress (Async `ASYNC_PROGRESS`) in the
+  `statusMessage` of the task while it is `working`. MCP Tasks does not
+  support progress notifications on tasks, so progress is not sent with
+  `notifications/progress`.
 ```
 
 :::note
 Callbacks (Async `ASYNC_CALLBACK_URL`) are not mapped to MCP: MCP clients follow tasks by polling `tasks/get` or through MCP notifications.
+:::
+
+## 5.3 Task methods
+
+```yaml rule
+code: MCP_ASYNC_TASKS_GET_ERROR
+requirement: MUST
+text: >
+  When `tasks/get` fails because the task ID is unknown, belongs to
+  another Client, is malformed or has expired, the Server MUST respond
+  with the JSON-RPC error `-32602` (Invalid params), carrying in `data`
+  the CRUD error as Problem Details, without `status`, with the code
+  `NOT_FOUND` and the target `operation` (Async `ASYNC_RETENTION`).
+```
+
+```yaml rule
+code: MCP_ASYNC_TASKS_CANCEL_UPDATE
+requirement: MUST
+text: >
+  `tasks/cancel` and `tasks/update` MUST be checked as `tasks/get` is,
+  failing as `MCP_ASYNC_TASKS_GET_ERROR` defines, and MUST otherwise be
+  acknowledged with an empty result, changing nothing.
+```
+
+:::note[Rationale]
+Cancellation is cooperative in MCP Tasks: a server only has to acknowledge the request, and the task may reach another terminal status, which here is the completion of the operation. The Asynchronous operations extension has no cancellation, and no operation that waits for input.
 :::

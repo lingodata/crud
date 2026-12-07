@@ -76,7 +76,14 @@ text: >
   When the operation has completed, `GET` on the operation URL MUST respond
   with the status code, header fields and body that the synchronous
   response would have had, for both success and failure (Async
-  `ASYNC_POLL_SUCCESS` and `ASYNC_POLL_FAILURE`).
+  `ASYNC_POLL_SUCCESS` and `ASYNC_POLL_FAILURE`). The `Correlation-ID`
+  header field follows Base `META_CORRELATION_ID` for the poll: a
+  completed response (and the `done` event of `HTTP_ASYNC_SSE`) carries
+  the Correlation ID the poll sends, or else the one of the original
+  request. A `425 Too Early` response, an event stream response and a
+  failed lookup carry the Correlation ID the poll sends, or else, when
+  the state is known and the original request sent one, that one. A
+  callback carries the one of the original request.
 ```
 
 ```yaml rule
@@ -158,8 +165,10 @@ text: >
   The callback body MUST be a JSON object with `type`
   (`crud.operation.succeeded` or `crud.operation.failed`), `timestamp`
   (ISO 8601, when the operation completed) and `data`, an object with the
-  `operationId` and the completed state: the `status` code, the relevant
-  `headers` and the `body` of the response that the operation URL returns.
+  `operationId` and the completed state: the `status` code, the `headers`
+  and the `body` of the response that the operation URL returns. The
+  `headers` object holds every header field of that response, with
+  lowercase names.
 ```
 
 ```yaml rule
@@ -195,8 +204,10 @@ webhook-signature: v1a,hnO3f9T8Ytu9HwrXslvumlUpqtNVqkhqw/enGzPCXe5BdqzCInXqYXFym
   "data": {
     "operationId": "0190a5f2-9a00-7c00-8000-00000000abcd",
     "status": 204,
-    "headers": { "Modified-Count": "50000" },
+    "headers": { "modified-count": "50000",
+                 "expires": "Thu, 05 Nov 2026 18:20:00 GMT" },
     "body": null
   } }
 ```
+The `headers` object is shortened here.
 :::
