@@ -24,7 +24,7 @@ function spy(provider: Provider): PrimitiveRequest[] {
 describe("accept (ASYNC_OPERATION_ID, D169)", () => {
   test("a pending state with a UUIDv7 `uuid-hex` ID, `expiresAt = createdAt + retention`, stored in the documented shape", async () => {
     const s = setup({ options: { pollInterval: 250 } });
-    const state = await s.accept({ operation: "list", collection: "items", meta: { asyncContext: { route: "/items", n: [1] } } });
+    const state = await s.accept({ operation: "list", collection: "items", params: { bogus: 1 }, meta: { asyncContext: { route: "/items", n: [1] }, correlationId: "c-1" } });
     assert.match(state.id, UUID_V7);
     assert.equal(parseInt(state.id.slice(0, 8) + state.id.slice(9, 13), 16), NOW, "the Server's UUIDv7 generator over its clock");
     assert.deepEqual(state, {
@@ -49,9 +49,13 @@ describe("accept (ASYNC_OPERATION_ID, D169)", () => {
         expiresAt: NOW + DAY,
         pollInterval: 250,
         context: { route: "/items", n: [1] },
-        // ASYNC_STALLED: the Metadata kept for the failure of a stalled operation (rebuilt; the request sent no
-        // Correlation ID, so it is the Operation ID).
-        meta: JSON.stringify({ representation: "ecson", specs: { base: "0.2.0", async: "0.1.0" }, correlationId: state.id, warnings: [] }),
+        // ASYNC_STALLED: the Metadata of the accepted result, kept for the failure of a stalled operation (D186).
+        meta: JSON.stringify({
+          representation: "ecson",
+          specs: { base: "0.2.0", async: "0.1.0" },
+          correlationId: "c-1",
+          warnings: [{ code: "PARAM_IGNORED", message: "the Parameter bogus is not recognized and was ignored", parameter: "bogus" }],
+        }),
       },
     ]);
     assert.equal(s.runner.size, 1, "the run is scheduled, not started");

@@ -4,7 +4,6 @@
 import {
   BASE_SPEC,
   CrudError,
-  negotiateRepresentation,
   negotiateSpecs,
   OPERATIONS,
   type ExecutionHook,
@@ -13,7 +12,6 @@ import {
   type ExtensionEnv,
   type OperationLookupMeta,
   type OperationName,
-  type OperationRequest,
   type OperationState,
   type ResultMeta,
 } from "@crud-api/core";
@@ -111,7 +109,7 @@ function configure(options: AsyncOptions | undefined): Config {
 /**
  * What `attach` gives the hook: the store over the system storage, the clock, the UUIDv7 generator, the lifetimes of
  * the states and the specifications the Server implements (`BASE_SPEC` and the enabled extensions'), for the rebuilt
- * Metadata of `acceptedMeta`.
+ * Metadata of `rebuiltMeta`.
  */
 interface Attached {
   readonly store: OperationStore;
@@ -122,32 +120,16 @@ interface Attached {
 }
 
 /**
- * The Metadata of an accepted operation, kept with its pending state for the failure written when it stalls
- * (ASYNC_STALLED). REBUILT, not exact: the core does not give the execution hook the Metadata of the accepted result, so
- * `specs` comes from `BASE_SPEC` and the enabled extensions (wrong for a Server created with its own `specs`) and the
- * request's `CRUD-Require`, `representation` from the request's `accept` over ECSON and JSON (wrong for a Server
- * restricted to other `representations`), the Correlation ID is the request's or, when it sent none, the Operation ID
- * (the accepted result had one the core generated), and the Warnings found before the accept are not known (none). A
- * core hook input carrying the accepted Metadata would make all of it exact.
+ * The Metadata of a pending document that kept none (a seeded state), for the failure written when it stalls
+ * (ASYNC_STALLED). An accepted operation keeps the exact Metadata the core gives the hook (D186); this one is REBUILT:
+ * `specs` from `BASE_SPEC` and the enabled extensions (wrong for a Server created with its own `specs`), the ECSON
+ * representation, the Operation ID as Correlation ID and no Warnings.
  */
-function acceptedMeta(specs: Readonly<Record<string, readonly string[]>>, id: string, request?: OperationRequest): ResultMeta {
-  let representation: ResultMeta["representation"];
-  try {
-    representation = negotiateRepresentation(request?.meta?.accept, ["ecson", "json"]);
-  } catch {
-    representation = "ecson";
-  }
-  let negotiated: Record<string, string>;
-  try {
-    negotiated = negotiateSpecs(specs, request?.meta?.require);
-  } catch {
-    negotiated = negotiateSpecs(specs);
-  }
-  const correlationId = typeof request?.meta?.correlationId === "string" ? request.meta.correlationId : id;
-  return { representation, specs: negotiated, correlationId, warnings: [] };
+function rebuiltMeta(specs: Readonly<Record<string, readonly string[]>>, id: string): ResultMeta {
+  return { representation: "ecson", specs: negotiateSpecs(specs), correlationId: id, warnings: [] };
 }
 
-/** The Metadata a pending document keeps (`acceptedMeta`), rebuilt when missing or malformed (a seeded state). */
+/** The Metadata a pending document keeps (the accepted Metadata, D186), rebuilt when missing or malformed (a seeded state). */
 function storedMeta(store: OperationStore, specs: Readonly<Record<string, readonly string[]>>, doc: OperationDocument): ResultMeta {
   if (doc.meta !== undefined) {
     try {
@@ -157,7 +139,7 @@ function storedMeta(store: OperationStore, specs: Readonly<Record<string, readon
       // rebuilt below
     }
   }
-  return acceptedMeta(specs, doc._id);
+  return rebuiltMeta(specs, doc._id);
 }
 
 /**
@@ -220,7 +202,7 @@ export function asyncOperations(options?: AsyncOptions): Extension {
 
     async accept(input) {
       const attached = env();
-      const { store, clock, newUuid, lifetimes, specs } = attached;
+      const { store, clock, newUuid, lifetimes } = attached;
       const now = clock();
       await store.sweep(now, lifetimes); // D169: expired states go first; never fails the accept
       const id = config.generateId === undefined ? newUuid() : config.generateId();
@@ -240,7 +222,7 @@ export function asyncOperations(options?: AsyncOptions): Extension {
         pollInterval: config.pollInterval,
         ...(owner !== undefined ? { owner } : {}),
         ...(meta?.asyncContext !== undefined ? { context: meta.asyncContext } : {}),
-        meta: store.encodeMeta(acceptedMeta(specs, id, input.request)), // ASYNC_STALLED
+        meta: store.encodeMeta(input.meta), // ASYNC_STALLED: the accepted Metadata, Warnings included (D186)
       };
       // ASYNC_POLL_PENDING: the state is stored before the accept resolves, so it is retrievable at once.
       await store.insert(doc);

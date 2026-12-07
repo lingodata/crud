@@ -1,12 +1,12 @@
 // ASYNC_STALLED (S97): an operation whose state has no update for `stallTimeout` (counted from the accept or the last
 // progress write) is ended by the Server as failed with INTERNAL, its callback (`onSettled`) is sent, and a later
 // outcome is discarded. The stall instant is `updatedAt + stallTimeout`, whoever writes the failure.
-import type { ExecCtx, OperationState, PrimitiveRequest, Resource } from "@crud-api/core";
+import type { ExecCtx, OperationRequest, OperationState, PrimitiveRequest, Resource } from "@crud-api/core";
 import { createCrudServer } from "@crud-api/core";
 import { createMemoryProvider } from "@crud-api/memory";
 import { assert, harness } from "../../../test-support/harness.ts";
 import { asyncOperations, manualRunner, OPERATIONS_COLLECTION } from "../src/index.ts";
-import { DAY, failed, NOW, setup, type Setup } from "./helpers.ts";
+import { DAY, failed, NOW, ok, setup, type Setup } from "./helpers.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -174,6 +174,32 @@ describe("stalled operations (ASYNC_STALLED)", () => {
     );
     failed(settled[0]?.result, "INTERNAL", "ASYNC_STALLED");
     release();
+  });
+
+  test("the failure carries the accepted Metadata exactly: the Warnings found before the accept, the representation and the Correlation ID the core generated (D186)", async () => {
+    const request: OperationRequest = { operation: "deleteById", collection: "items", id: "r1", params: { bogus: 1 }, meta: { async: "require", accept: [{ value: "json", q: 1 }] } };
+    const s = setup({ system: {} });
+    const accepted = await s.exec(request);
+    assert.ok(accepted.ok && accepted.accepted !== undefined);
+    assert.deepEqual(
+      accepted.meta.warnings.map((w) => `${w.code}:${w.parameter}`),
+      ["PARAM_IGNORED:bogus"],
+    );
+    s.advance(DAY);
+    const state = await s.state(accepted.accepted.id);
+    const { meta } = failed(state.result, "INTERNAL", "ASYNC_STALLED");
+    assert.deepEqual(meta, accepted.meta);
+    assert.equal(meta.representation, "json");
+    assert.notEqual(meta.correlationId, accepted.accepted.id, "the generated Correlation ID, not the Operation ID");
+    // The normal completion of the same request has the same Metadata, Warnings included.
+    const other = setup({ system: {} });
+    const done = await other.exec(request);
+    assert.ok(done.ok && done.accepted !== undefined);
+    await other.runner.settle();
+    const completed = ok((await other.state(done.accepted.id)).result).meta;
+    assert.equal(meta.representation, completed.representation);
+    assert.deepEqual(meta.specs, completed.specs);
+    assert.deepEqual(meta.warnings, completed.warnings);
   });
 
   test("a seeded pending state without kept Metadata stalls with rebuilt Metadata (its Operation ID as Correlation ID)", async () => {
