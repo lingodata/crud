@@ -21,7 +21,7 @@ reviewed: 2026-11-30
 - [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902) and [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396): JSON Patch and JSON Merge Patch
 - [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent`
 - [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html) (WHATWG HTML)
-- [Standard Webhooks](https://www.standardwebhooks.com/) 1.0
+- [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/3d65b1824b6697f05a5a4584e7062bd23512fc8e/spec/standard-webhooks.md) 1.0, revision of 2026-11-18 (`v2a`)
 - [JSON Schema 2020-12](https://json-schema.org/draft/2020-12/json-schema-core): `describedby` and `application/schema+json` (section 7)
 - [IANA Link Relations](https://www.iana.org/assignments/link-relations/link-relations.xhtml): `describedby`
 - [ESType](https://github.com/lingodata/estype) `^0.1.0`: schema compilation (sections 2 and 7)

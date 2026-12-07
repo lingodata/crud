@@ -6,7 +6,7 @@ import { CrudError } from "@crud-api/core";
 import type { CrudServer, OperationRequest, OperationState } from "@crud-api/core";
 import { settledParts, settledText } from "./operations.ts";
 import type { HttpCallbackOptions, HttpOptions } from "./request.ts";
-import { signWebhook } from "./webhooks.ts";
+import { signWebhook, webhookEndpointId } from "./webhooks.ts";
 
 type OnSettled = NonNullable<NonNullable<OperationRequest["meta"]>["onSettled"]>;
 
@@ -135,6 +135,7 @@ export interface Callbacks {
  */
 export function createCallbacks(options: HttpCallbackOptions): Callbacks {
   const { allowedHosts, secretKey, secret } = options;
+  const endpointIdOf = options.endpointId ?? webhookEndpointId;
   if (!Array.isArray(allowedHosts) || !allowedHosts.every((host) => typeof host === "string")) throw new TypeError("callbacks.allowedHosts must be a list of host names");
   if (secretKey === undefined && secret === undefined) throw new TypeError("callbacks need a secretKey (whsk_) or a secret (whsec_) to sign with");
   if (secretKey !== undefined && keyLength(secretKey, "whsk_") !== 32) throw new TypeError('callbacks.secretKey must be "whsk_" followed by the base64 of a 32-byte Ed25519 seed');
@@ -148,6 +149,7 @@ export function createCallbacks(options: HttpCallbackOptions): Callbacks {
   if (!isDelay(maxBodyBytes)) throw new TypeError("callbacks.maxBodyBytes must be a non-negative number");
   if (!Array.isArray(retryDelays) || !retryDelays.every(isDelay)) throw new TypeError("callbacks.retryDelays must be a list of non-negative numbers");
   if (!isDelay(timeout) || timeout === 0) throw new TypeError("callbacks.timeout must be a positive number");
+  if (typeof endpointIdOf !== "function") throw new TypeError("callbacks.endpointId must be a function of the callback URL");
   const delays = [...retryDelays];
   const maxRetryAfter = Math.max(0, ...delays);
   const keys = { ...(secretKey !== undefined ? { secretKey } : {}), ...(secret !== undefined ? { secret } : {}) };
@@ -186,12 +188,15 @@ export function createCallbacks(options: HttpCallbackOptions): Callbacks {
 
   /** D173 item 4 (HTTP_ASYNC_CALLBACK_RETRIES): the attempts until a `2xx`, a `410` or the end of the schedule. */
   const deliver = async (target: string, id: string, body: string): Promise<void> => {
+    // HTTP_ASYNC_STANDARD_WEBHOOKS (S88): `v2a` signs over the endpoint ID of the callback URL; a function that fails or
+    // returns an ID with a `.` ends the delivery (signWebhook throws), as a malformed key does.
+    const endpointId = secretKey === undefined ? undefined : await endpointIdOf(target);
     for (let n = 0; ; n += 1) {
       if (gone.has(target)) return;
       // HTTP_ASYNC_STANDARD_WEBHOOKS: a timestamp and signature per attempt. A signing failure (a malformed key) ends
       // the delivery: retrying cannot fix it.
       const timestamp = Math.floor(clock() / 1000);
-      const signature = await signWebhook({ id, timestamp, body, ...keys });
+      const signature = await signWebhook({ id, timestamp, body, ...keys, ...(endpointId === undefined ? {} : { endpointId }) });
       const headers = { "Content-Type": "application/json", "webhook-id": id, "webhook-timestamp": String(timestamp), "webhook-signature": signature };
       let wait: number | undefined;
       try {

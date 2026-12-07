@@ -6,7 +6,7 @@ import { createCrudServer, type CrudServer, type Resource } from "@crud-api/core
 import { createMemoryProvider, type MemoryProvider } from "@crud-api/memory";
 import { createFetchHandler } from "../src/handler.ts";
 import type { HttpCallbackOptions } from "../src/request.ts";
-import { createHttpClient, verifyWebhook, WebhookVerificationError, type ClientResult, type HttpClient, type HttpClientOptions } from "../src/client/index.ts";
+import { createHttpClient, verifyWebhook, WebhookVerificationError, webhookEndpointId, type ClientResult, type HttpClient, type HttpClientOptions } from "../src/client/index.ts";
 import { generateWebhookKeys, publicKeyOf } from "../src/webhooks.ts";
 import { assert, harness } from "../../../test-support/harness.ts";
 
@@ -617,7 +617,8 @@ describe("callback receivers (verifyWebhook, WebhookVerificationError, D171, D17
     const [delivery] = s.deliveries as [Delivery];
     assert.equal(delivery.url, HOOK);
     const common = { headers: delivery.headers, body: delivery.body, now: () => delivery.at };
-    const payload = (await verifyWebhook({ ...common, publicKeys: [await publicKeyOf(keys.secretKey)] })) as { type: string; data: Record<string, unknown> };
+    const endpointId = await webhookEndpointId(HOOK);
+    const payload = (await verifyWebhook({ ...common, publicKeys: [await publicKeyOf(keys.secretKey)], endpointId })) as { type: string; data: Record<string, unknown> };
     assert.deepEqual(await verifyWebhook({ ...common, secrets: [SECRET] }), payload);
     assert.equal(payload.type, "crud.operation.succeeded");
     const events: Record<string, unknown>[] = [];
@@ -628,7 +629,7 @@ describe("callback receivers (verifyWebhook, WebhookVerificationError, D171, D17
     assert.equal(payload.data.operationId, id);
     // A receiver that checks the wrong key, or a tampered body, gets a WebhookVerificationError.
     const other = await generateWebhookKeys();
-    await assert.rejects(verifyWebhook({ ...common, publicKeys: [other.publicKey] }), WebhookVerificationError);
+    await assert.rejects(verifyWebhook({ ...common, publicKeys: [other.publicKey], endpointId }), WebhookVerificationError);
     await assert.rejects(verifyWebhook({ ...common, body: delivery.body.replace("succeeded", "failed"), secrets: [SECRET] }), WebhookVerificationError);
   });
 

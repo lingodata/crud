@@ -2,7 +2,11 @@
 // Used by the Server to sign callbacks and by `@crud-api/http/client` to verify them. It imports nothing from the
 // Server modules (D110) and nothing from `node:*` (D10): Web Crypto, TextEncoder and atob/btoa only.
 
-/** Signed content is `${id}.${timestamp}.${body}` in UTF-8; the header names are fixed by the specification. */
+/**
+ * Standard Webhooks (revision 3d65b18, S88): `v1` signs `${id}.${timestamp}.${body}` in UTF-8 with HMAC-SHA256; `v2a`
+ * signs the SHA-256 of `${endpointId}.${id}.${timestamp}.${body}` with pure Ed25519. The header names are fixed by the
+ * specification.
+ */
 const ID_HEADER = "webhook-id";
 const TIMESTAMP_HEADER = "webhook-timestamp";
 const SIGNATURE_HEADER = "webhook-signature";
@@ -10,6 +14,7 @@ const SIGNATURE_HEADER = "webhook-signature";
 const SECRET_KEY_PREFIX = "whsk_";
 const PUBLIC_KEY_PREFIX = "whpk_";
 const SECRET_PREFIX = "whsec_";
+const ENDPOINT_PREFIX = "ep_";
 /** Fixed PKCS#8 prefix of a raw 32-byte Ed25519 seed (RFC 8410). */
 const PKCS8_ED25519_PREFIX = Uint8Array.from([
   0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
@@ -35,7 +40,7 @@ export class WebhookVerificationError extends Error {
   }
 }
 
-/** A key pair for `v1a` signatures: the Server keeps `secretKey`, receivers get `publicKey`. */
+/** A key pair for `v2a` signatures: the Server keeps `secretKey`, receivers get `publicKey`. */
 export interface WebhookKeys {
   /** `whsk_` followed by the base64 of the 32-byte Ed25519 seed. */
   readonly secretKey: string;
@@ -51,8 +56,10 @@ export interface SignWebhookOptions {
   readonly timestamp: string | number;
   /** The exact request body that will be sent. */
   readonly body: string;
-  /** `v1a` signer: `whsk_` + base64 of the 32-byte seed. */
+  /** `v2a` signer: `whsk_` + base64 of the 32-byte seed. Needs `endpointId`. */
   readonly secretKey?: string;
+  /** `v2a`: the endpoint ID of the receiving URL, non-empty and without `.` (`webhookEndpointId` derives one). */
+  readonly endpointId?: string;
   /** `v1` signer: `whsec_` + base64 of 24 to 64 bytes. */
   readonly secret?: string;
 }
@@ -63,8 +70,13 @@ export interface VerifyWebhookOptions {
   readonly headers: Headers | Readonly<Record<string, string | undefined>>;
   /** The exact request body as received, before any parsing. */
   readonly body: string;
-  /** Accepted `v1a` public keys (`whpk_…`). */
+  /** Accepted `v2a` public keys (`whpk_…`). Needs `endpointId`. */
   readonly publicKeys?: readonly string[];
+  /**
+   * `v2a`: the endpoint ID the Server gave for this receiver's URL (for the reference Server, `webhookEndpointId` of the
+   * callback URL as the Client sent it), never one read from the request.
+   */
+  readonly endpointId?: string;
   /** Accepted `v1` secrets (`whsec_…`). */
   readonly secrets?: readonly string[];
   /** Allowed distance in seconds between the timestamp and `now()`; default 300. */
@@ -122,8 +134,32 @@ const importSeed = (seed: Bytes, extractable: boolean, usages: Usages): Promise<
 const contentOf = (id: string, timestamp: string, body: string): Bytes =>
   encoder.encode(`${id}.${timestamp}.${body}`);
 
+/** An endpoint ID of `v2a`: a non-empty string without `.` (Standard Webhooks), else a `TypeError`. */
+const checkEndpointId = (endpointId: string | undefined): string => {
+  if (typeof endpointId !== "string" || endpointId === "" || endpointId.includes(".")) {
+    throw new TypeError("v2a needs an endpointId: a non-empty string without \".\"");
+  }
+  return endpointId;
+};
+
+/** `v2a` (S88): the 32 raw bytes of the SHA-256 of `${endpointId}.${id}.${timestamp}.${body}`, the message Ed25519 signs. */
+const digestOf = async (endpointId: string, id: string, timestamp: string, body: string): Promise<Bytes> =>
+  new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(`${endpointId}.${id}.${timestamp}.${body}`)));
+
 /**
- * Derives the public key (`whpk_…`) of a `v1a` secret key (`whsk_…`): imports the seed as PKCS#8 and reads the `x`
+ * The endpoint ID the reference Server uses for a callback URL (HTTP_ASYNC_STANDARD_WEBHOOKS, S88): `ep_` and the
+ * base64url, without padding, of the SHA-256 of the URL as the WHATWG URL parser serializes it (`new URL(url).href`).
+ * Each URL has its own, so a delivery signed for one URL fails verification at another, and the receiver computes it
+ * from its own URL with this function; it never holds a `.`.
+ */
+export const webhookEndpointId = async (url: string | URL): Promise<string> => {
+  const href = new URL(url).href;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(href)));
+  return ENDPOINT_PREFIX + toBase64(digest).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+};
+
+/**
+ * Derives the public key (`whpk_…`) of a `v2a` secret key (`whsk_…`): imports the seed as PKCS#8 and reads the `x`
  * member of the exported JWK (ASYNC_CALLBACK_SIGNATURE).
  */
 export const publicKeyOf = async (secretKey: string): Promise<string> => {
@@ -135,7 +171,7 @@ export const publicKeyOf = async (secretKey: string): Promise<string> => {
 };
 
 /**
- * Generates a `v1a` key pair from 32 random seed bytes. `random` receives a 32-byte array and returns the bytes to
+ * Generates a `v2a` key pair from 32 random seed bytes. `random` receives a 32-byte array and returns the bytes to
  * use (it may fill and return its argument, as `crypto.getRandomValues` does); the default is
  * `crypto.getRandomValues`, so a fixed `random` gives a fixed pair.
  */
@@ -149,21 +185,24 @@ export const generateWebhookKeys = async (
 };
 
 /**
- * Signs a delivery and returns the `webhook-signature` header value: `v1a,…` for `secretKey`, `v1,…` for `secret`,
- * space separated with `v1a` first when both are given (HTTP_ASYNC_STANDARD_WEBHOOKS, ASYNC_CALLBACK_SIGNATURE).
+ * Signs a delivery and returns the `webhook-signature` header value: `v2a,…` for `secretKey` (with `endpointId`),
+ * `v1,…` for `secret`, space separated with `v2a` first when both are given (HTTP_ASYNC_STANDARD_WEBHOOKS,
+ * ASYNC_CALLBACK_SIGNATURE).
  */
 export const signWebhook = async (options: SignWebhookOptions): Promise<string> => {
   const { id, body, secretKey, secret } = options;
   if (secretKey === undefined && secret === undefined) throw new TypeError("signWebhook needs a secretKey or a secret");
-  const content = contentOf(id, String(options.timestamp), body);
+  const timestamp = String(options.timestamp);
   const signatures: string[] = [];
   if (secretKey !== undefined) {
+    const endpointId = checkEndpointId(options.endpointId);
     const key = await importSeed(decodeSeed(secretKey), false, ["sign"]);
-    signatures.push("v1a," + toBase64(new Uint8Array(await crypto.subtle.sign(ED25519, key, content))));
+    const digest = await digestOf(endpointId, id, timestamp, body);
+    signatures.push("v2a," + toBase64(new Uint8Array(await crypto.subtle.sign(ED25519, key, digest))));
   }
   if (secret !== undefined) {
     const key = await crypto.subtle.importKey("raw", decodeSecret(secret), HMAC, false, ["sign"]);
-    signatures.push("v1," + toBase64(new Uint8Array(await crypto.subtle.sign(HMAC.name, key, content))));
+    signatures.push("v1," + toBase64(new Uint8Array(await crypto.subtle.sign(HMAC.name, key, contentOf(id, timestamp, body)))));
   }
   return signatures.join(" ");
 };
@@ -185,10 +224,11 @@ const required = (headers: VerifyWebhookOptions["headers"], name: string): strin
  * there although the callback body keeps their digits (D173): a receiver that needs them exact parses the raw `body` it
  * passed in, once this resolves. Throws {@link WebhookVerificationError} on a missing header,
  * a timestamp farther than `tolerance` seconds from `now()`, or when no signature matches a configured public key
- * (`v1a`) or secret (`v1`), or when the header holds more than 10 entries. A `tolerance` that is not a finite, non-negative
+ * (`v2a`, over the configured `endpointId`) or secret (`v1`), or when the header holds more than 10 entries. A `tolerance` that is not a finite, non-negative
  * number is a `TypeError` and a `now()` that is not finite a verification failure: neither disables the timestamp check.
- * Unknown signature versions are ignored; HMAC comparison is constant time
- * (`crypto.subtle.verify`). Configured keys that are malformed throw `TypeError`.
+ * Unknown signature versions are ignored, `v1a` (deprecated by Standard Webhooks, S88) included; HMAC comparison is
+ * constant time (`crypto.subtle.verify`). Configured keys that are malformed, and public keys without a valid
+ * `endpointId`, throw `TypeError`.
  */
 export const verifyWebhook = async (options: VerifyWebhookOptions): Promise<unknown> => {
   const { headers, body, publicKeys = [], secrets = [], tolerance = 300, now = Date.now } = options;
@@ -207,9 +247,13 @@ export const verifyWebhook = async (options: VerifyWebhookOptions): Promise<unkn
   const entries = header.split(" ").filter((entry) => entry !== "");
   if (entries.length > MAX_SIGNATURES) throw new WebhookVerificationError(`${SIGNATURE_HEADER} holds more than ${MAX_SIGNATURES} signatures`);
 
-  const content = contentOf(id, timestamp, body);
+  const endpointId = publicKeys.length > 0 ? checkEndpointId(options.endpointId) : undefined;
+  const content = {
+    v2a: endpointId === undefined ? undefined : await digestOf(endpointId, id, timestamp, body),
+    v1: contentOf(id, timestamp, body),
+  };
   const keys = {
-    v1a: await Promise.all(
+    v2a: await Promise.all(
       publicKeys.map((publicKey) => crypto.subtle.importKey("raw", decodePublicKey(publicKey), ED25519, false, ["verify"])),
     ),
     v1: await Promise.all(secrets.map((secret) => crypto.subtle.importKey("raw", decodeSecret(secret), HMAC, false, ["verify"]))),
@@ -219,11 +263,12 @@ export const verifyWebhook = async (options: VerifyWebhookOptions): Promise<unkn
     const comma = entry.indexOf(",");
     if (comma < 0) continue;
     const version = entry.slice(0, comma);
-    if (version !== "v1a" && version !== "v1") continue;
+    if (version !== "v2a" && version !== "v1") continue;
     const signature = fromBase64(entry.slice(comma + 1));
-    if (signature === undefined) continue;
+    const signed = content[version];
+    if (signature === undefined || signed === undefined) continue;
     for (const key of keys[version]) {
-      if (await crypto.subtle.verify(version === "v1a" ? ED25519 : HMAC.name, key, signature, content)) matched = true;
+      if (await crypto.subtle.verify(version === "v2a" ? ED25519 : HMAC.name, key, signature, signed)) matched = true;
     }
     if (matched) break;
   }

@@ -150,13 +150,22 @@ code: HTTP_ASYNC_STANDARD_WEBHOOKS
 requirement: MUST
 text: >
   Callbacks MUST be `POST` requests that conform to
-  [Standard Webhooks](https://www.standardwebhooks.com/) 1.0: the
-  `webhook-id` header field MUST be the Operation ID, and the
-  `webhook-timestamp` and `webhook-signature` header fields MUST be sent
-  and computed as that specification defines. Servers SHOULD prefer the
-  asymmetric signature scheme (`v1a`, Ed25519) and MUST document how
-  Clients obtain the verification keys.
+  [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/3d65b1824b6697f05a5a4584e7062bd23512fc8e/spec/standard-webhooks.md)
+  1.0, as revised on 2026-11-18: the `webhook-id` header field MUST be the
+  Operation ID, and the `webhook-timestamp` and `webhook-signature` header
+  fields MUST be sent and computed as that specification defines. Servers
+  SHOULD sign with the asymmetric scheme `v2a` (Ed25519 over the SHA-256 of
+  `endpoint_id.msg_id.timestamp.payload`, keys `whsk_` and `whpk_`) and
+  MAY also sign with the symmetric scheme `v1` (HMAC-SHA256, secrets
+  `whsec_`). Servers MUST NOT send the deprecated scheme `v1a`. With `v2a`,
+  each callback URL has its own endpoint ID, without `.`, the same for
+  every delivery to that URL; the Server MUST document how Clients obtain
+  the public keys and the endpoint ID of their callback URLs.
 ```
+
+:::note[Endpoint IDs]
+In Standard Webhooks, the producer gives the consumer the endpoint ID together with the public key when the endpoint is created. Here the Client names its callback URL in each request, so the endpoint ID is a function of the URL the Server documents. A Server can, for example, use `ep_` followed by the base64url SHA-256 of the URL, which the receiver computes from its own URL; a delivery signed for one URL then fails verification at another, even when one key pair signs for every URL.
+:::
 
 ```yaml rule
 code: HTTP_ASYNC_CALLBACK_PAYLOAD
@@ -197,7 +206,7 @@ Host: client.example.com
 Content-Type: application/json
 webhook-id: 0190a5f2-9a00-7c00-8000-00000000abcd
 webhook-timestamp: 1793816405
-webhook-signature: v1a,hnO3f9T8Ytu9HwrXslvumlUpqtNVqkhqw/enGzPCXe5BdqzCInXqYXFymVJaA7AZdpXwVLPo3mNl8EM+m7TBAg==
+webhook-signature: v2a,FPox/NNG7upFVVUaOEdEUFG/ZPF8AcE6th4eXvBHy9+p/aSc74c45XKaqPpSK/Ks8ltqKicefYuCvj88SRGKDw==
 
 { "type": "crud.operation.succeeded",
   "timestamp": "2026-11-04T18:20:00.000Z",
@@ -209,5 +218,5 @@ webhook-signature: v1a,hnO3f9T8Ytu9HwrXslvumlUpqtNVqkhqw/enGzPCXe5BdqzCInXqYXFym
     "body": null
   } }
 ```
-The `headers` object is shortened here.
+The `headers` object is shortened here. The `v2a` signature is computed over the body as shown, with the endpoint ID `ep_3fp_Ofga3J5MAowAtqxAgkfKz-0apZD1TxNWceSg5q0` (`ep_` and the base64url SHA-256 of `https://client.example.com/hooks/crud`) and the key pair of [RFC 8032, section 7.1](https://www.rfc-editor.org/rfc/rfc8032#section-7.1), test 1.
 :::

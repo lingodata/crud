@@ -5,6 +5,7 @@ import {
   publicKeyOf,
   signWebhook,
   verifyWebhook,
+  webhookEndpointId,
 } from "@crud-api/http/webhooks";
 import { assert, harness } from "../../../test-support/harness.ts";
 
@@ -17,12 +18,25 @@ const TIMESTAMP = "1614265330";
 const BODY = '{"test": 2432232314}';
 const V1 = "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=";
 
-// RFC 8032 test 1 key pair; the signature of the fixed content was computed with `openssl pkeyutl -sign -rawin`.
+// RFC 8032 test 1 key pair; the v2a signature of the fixed content over ENDPOINT was computed with node:crypto
+// (`crypto.sign(null, sha256(content), key)`, pure Ed25519 over the 32-byte digest).
 const SEED_HEX = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
 const SECRET_KEY = "whsk_nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=";
 const PUBLIC_KEY = "whpk_11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
-const V1A =
-  "v1a,fldxM4gAKugP6nnt1hdz3sgGfZ6d99nzrMFnZOELIxbzEHoVmAb2ADpkJK7zgPePmPsle0zV9jSeGlHFG2NVAw==";
+const ENDPOINT = "ep_test";
+const V2A =
+  "v2a,mmI3tJqhwFVrOElZHmCTzRsYW2KIi6iD5dqJ3/sNji70HZ/qREq0eqFo54FpysA7Wqe1atNK3JZu5b8YHjcRBA==";
+
+// The v2a example of the Standard Webhooks specification (revision 3d65b18), verbatim.
+const SPEC = {
+  id: "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+  timestamp: "1674087231",
+  endpointId: "ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb",
+  body: '{"type":"contact.created","timestamp":"2022-11-03T20:26:10.344522Z","data":{"id":"1f81eb52-5198-4599-803e-771906343485"}}',
+  secretKey: "whsk_4uKPjji/dhB8w6GW3YYDnIMYvXcdHrvH6lidTr4Z+EY=",
+  publicKey: "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=",
+  signature: "v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5gxoWe7cg1kYMiyspdtZXe9w+dAwKeOurAwxfqmlOG/QR4m9s37DzAg==",
+};
 
 const seed = (): Uint8Array => Uint8Array.from(SEED_HEX.match(/../g)!.map((byte) => Number.parseInt(byte, 16)));
 const now = (): number => 1614265330 * 1000 + 60_000;
@@ -47,6 +61,7 @@ describe("Standard Webhooks (HTTP_ASYNC_STANDARD_WEBHOOKS, ASYNC_CALLBACK_SIGNAT
   test("the client subpath re-exports the verification", () => {
     assert.equal(client.verifyWebhook, verifyWebhook);
     assert.equal(client.WebhookVerificationError, WebhookVerificationError);
+    assert.equal(client.webhookEndpointId, webhookEndpointId);
   });
 
   describe("v1 (HMAC-SHA256)", () => {
@@ -102,7 +117,42 @@ describe("Standard Webhooks (HTTP_ASYNC_STANDARD_WEBHOOKS, ASYNC_CALLBACK_SIGNAT
     });
   });
 
-  describe("v1a (Ed25519)", () => {
+  describe("v2a (Ed25519 over SHA-256, S88)", () => {
+    test("signs and verifies the example of the specification", async () => {
+      assert.equal(await publicKeyOf(SPEC.secretKey), SPEC.publicKey);
+      assert.equal(await signWebhook(SPEC), SPEC.signature);
+      const at = (): number => Number(SPEC.timestamp) * 1000;
+      const parsed = await verifyWebhook({ headers: headers(SPEC.signature, SPEC.id, SPEC.timestamp), body: SPEC.body, publicKeys: [SPEC.publicKey], endpointId: SPEC.endpointId, now: at });
+      assert.deepEqual(parsed, JSON.parse(SPEC.body));
+    });
+
+    test("another endpoint ID fails: a delivery signed for one URL does not verify at another", async () => {
+      const at = (): number => Number(SPEC.timestamp) * 1000;
+      await rejects(verifyWebhook({ headers: headers(SPEC.signature, SPEC.id, SPEC.timestamp), body: SPEC.body, publicKeys: [SPEC.publicKey], endpointId: "ep_other", now: at }));
+    });
+
+    test("an endpoint ID is required with a secret key or public keys, non-empty and without a dot", async () => {
+      for (const endpointId of [undefined, "", "ep.1"]) {
+        await assert.rejects(signWebhook({ id: ID, timestamp: TIMESTAMP, body: BODY, secretKey: SECRET_KEY, ...(endpointId === undefined ? {} : { endpointId }) }), TypeError);
+        await assert.rejects(verifyWebhook({ headers: headers(V2A), body: BODY, publicKeys: [PUBLIC_KEY], ...(endpointId === undefined ? {} : { endpointId }), now }), TypeError);
+      }
+      // v1 alone needs none
+      assert.equal(await signWebhook({ id: ID, timestamp: TIMESTAMP, body: BODY, secret: SECRET }), V1);
+    });
+
+    test("v1a, deprecated by Standard Webhooks, is an unknown version", async () => {
+      const v1a = "v1a,fldxM4gAKugP6nnt1hdz3sgGfZ6d99nzrMFnZOELIxbzEHoVmAb2ADpkJK7zgPePmPsle0zV9jSeGlHFG2NVAw==";
+      await rejects(verifyWebhook({ headers: headers(v1a), body: BODY, publicKeys: [PUBLIC_KEY], endpointId: ENDPOINT, now }));
+    });
+
+    test("webhookEndpointId: ep_ and the base64url SHA-256 of the serialized URL", async () => {
+      const id = await webhookEndpointId("https://hooks.example.com/crud");
+      assert.equal(id, "ep_NiN3G-L9VaK5Wc6dzCVWxANrwS78yJ_3uru8I_rK4ko");
+      assert.equal(await webhookEndpointId(new URL("HTTPS://Hooks.Example.com:443/crud")), id);
+      assert.notEqual(await webhookEndpointId("https://hooks.example.com/other"), id);
+      assert.ok(!id.includes("."));
+    });
+
     test("derives the RFC 8032 test 1 public key", async () => {
       assert.equal(await publicKeyOf(SECRET_KEY), PUBLIC_KEY);
       const raw = atob(PUBLIC_KEY.slice("whpk_".length));
@@ -113,17 +163,17 @@ describe("Standard Webhooks (HTTP_ASYNC_STANDARD_WEBHOOKS, ASYNC_CALLBACK_SIGNAT
     });
 
     test("signs the same value on every runtime and verifies it", async () => {
-      const signature = await signWebhook({ id: ID, timestamp: TIMESTAMP, body: BODY, secretKey: SECRET_KEY });
-      assert.equal(signature, V1A);
-      assert.deepEqual(await verifyWebhook({ headers: headers(signature), body: BODY, publicKeys: [PUBLIC_KEY], now }), {
+      const signature = await signWebhook({ id: ID, timestamp: TIMESTAMP, body: BODY, secretKey: SECRET_KEY, endpointId: ENDPOINT });
+      assert.equal(signature, V2A);
+      assert.deepEqual(await verifyWebhook({ headers: headers(signature), body: BODY, publicKeys: [PUBLIC_KEY], endpointId: ENDPOINT, now }), {
         test: 2432232314,
       });
     });
 
     test("rejects a tampered body and a different public key", async () => {
-      await rejects(verifyWebhook({ headers: headers(V1A), body: BODY + " ", publicKeys: [PUBLIC_KEY], now }));
+      await rejects(verifyWebhook({ headers: headers(V2A), body: BODY + " ", publicKeys: [PUBLIC_KEY], endpointId: ENDPOINT, now }));
       const other = await generateWebhookKeys(() => new Uint8Array(32).fill(7));
-      await rejects(verifyWebhook({ headers: headers(V1A), body: BODY, publicKeys: [other.publicKey], now }));
+      await rejects(verifyWebhook({ headers: headers(V2A), body: BODY, publicKeys: [other.publicKey], endpointId: ENDPOINT, now }));
     });
 
     test("rejects a secret key that is not 32 bytes or lacks the prefix", async () => {
@@ -133,38 +183,39 @@ describe("Standard Webhooks (HTTP_ASYNC_STANDARD_WEBHOOKS, ASYNC_CALLBACK_SIGNAT
   });
 
   describe("several signatures", () => {
-    test("signs with both keys: v1a first, separated by one space", async () => {
+    test("signs with both keys: v2a first, separated by one space", async () => {
       const value = await signWebhook({
         id: ID,
         timestamp: TIMESTAMP,
         body: BODY,
         secretKey: SECRET_KEY,
+        endpointId: ENDPOINT,
         secret: SECRET,
       });
-      assert.equal(value, `${V1A} ${V1}`);
+      assert.equal(value, `${V2A} ${V1}`);
     });
 
     test("verifies with either key", async () => {
-      const both = `${V1A} ${V1}`;
+      const both = `${V2A} ${V1}`;
       const expected = { test: 2432232314 };
-      assert.deepEqual(await verifyWebhook({ headers: headers(both), body: BODY, publicKeys: [PUBLIC_KEY], now }), expected);
+      assert.deepEqual(await verifyWebhook({ headers: headers(both), body: BODY, publicKeys: [PUBLIC_KEY], endpointId: ENDPOINT, now }), expected);
       assert.deepEqual(await verifyWebhook({ headers: headers(both), body: BODY, secrets: [SECRET], now }), expected);
       assert.deepEqual(
-        await verifyWebhook({ headers: headers(both), body: BODY, publicKeys: [PUBLIC_KEY], secrets: [SECRET], now }),
+        await verifyWebhook({ headers: headers(both), body: BODY, publicKeys: [PUBLIC_KEY], endpointId: ENDPOINT, secrets: [SECRET], now }),
         expected,
       );
     });
 
     test("a non matching signature before a matching one does not stop the search", async () => {
-      const value = `v1,${btoa("x".repeat(32))} v2,whatever ${V1A}`;
-      assert.deepEqual(await verifyWebhook({ headers: headers(value), body: BODY, publicKeys: [PUBLIC_KEY], now }), {
+      const value = `v1,${btoa("x".repeat(32))} v2,whatever ${V2A}`;
+      assert.deepEqual(await verifyWebhook({ headers: headers(value), body: BODY, publicKeys: [PUBLIC_KEY], endpointId: ENDPOINT, now }), {
         test: 2432232314,
       });
     });
 
     test("an unsigned secret or public key list matches nothing", async () => {
-      await rejects(verifyWebhook({ headers: headers(`${V1A} ${V1}`), body: BODY, now }));
-      await rejects(verifyWebhook({ headers: headers(`${V1A} ${V1}`), body: BODY, publicKeys: [], secrets: [], now }));
+      await rejects(verifyWebhook({ headers: headers(`${V2A} ${V1}`), body: BODY, now }));
+      await rejects(verifyWebhook({ headers: headers(`${V2A} ${V1}`), body: BODY, publicKeys: [], secrets: [], now }));
     });
   });
 
@@ -269,8 +320,8 @@ describe("Standard Webhooks (HTTP_ASYNC_STANDARD_WEBHOOKS, ASYNC_CALLBACK_SIGNAT
       assert.notEqual(first.secretKey, second.secretKey);
       assert.equal(await publicKeyOf(first.secretKey), first.publicKey);
       const timestamp = String(Math.floor(Date.now() / 1000));
-      const signature = await signWebhook({ id: ID, timestamp, body: BODY, secretKey: first.secretKey });
-      await verifyWebhook({ headers: headers(signature, ID, timestamp), body: BODY, publicKeys: [first.publicKey] });
+      const signature = await signWebhook({ id: ID, timestamp, body: BODY, secretKey: first.secretKey, endpointId: ENDPOINT });
+      await verifyWebhook({ headers: headers(signature, ID, timestamp), body: BODY, publicKeys: [first.publicKey], endpointId: ENDPOINT });
     });
   });
 });

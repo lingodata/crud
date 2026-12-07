@@ -56,10 +56,16 @@ export interface HttpCallbackOptions {
    * Any other host is `400 INVALID_INPUT`, rule ASYNC_CALLBACK_URL (S92).
    */
   allowedHosts: readonly string[];
-  /** The `v1a` (Ed25519) signing key, `whsk_…` (HTTP_ASYNC_STANDARD_WEBHOOKS prefers it); at least one of the two keys. */
+  /** The `v2a` (Ed25519) signing key, `whsk_…` (HTTP_ASYNC_STANDARD_WEBHOOKS prefers it); at least one of the two keys. */
   secretKey?: string;
-  /** The `v1` (HMAC-SHA256) secret, `whsec_…`. With both keys every message carries both signatures, `v1a` first. */
+  /** The `v1` (HMAC-SHA256) secret, `whsec_…`. With both keys every message carries both signatures, `v2a` first. */
   secret?: string;
+  /**
+   * The `v2a` endpoint ID of a callback URL (`URL.href`), non-empty and without `.`, the same for every delivery to that
+   * URL (S88). Default `webhookEndpointId` (`@crud-api/http/webhooks`): `ep_` and the base64url SHA-256 of the URL, which
+   * receivers compute from their own URL. A function of your own must be documented to Clients with the public key.
+   */
+  endpointId?: (url: string) => string | Promise<string>;
   /** The largest payload, in UTF-8 bytes, that carries the body; a larger one is sent with `truncated: true` (HTTP_ASYNC_CALLBACK_LARGE). Default 65_536. */
   maxBodyBytes?: number;
   /**

@@ -4,7 +4,7 @@ import { createMemoryProvider, type MemoryProvider } from "@crud-api/memory";
 import { createFetchHandler } from "../src/handler.ts";
 import { formatHttpDate } from "../src/headers.ts";
 import { toOperationRequest, type HttpCallbackOptions, type HttpOptions } from "../src/request.ts";
-import { publicKeyOf, verifyWebhook } from "../src/webhooks.ts";
+import { publicKeyOf, verifyWebhook, webhookEndpointId } from "../src/webhooks.ts";
 import { assert, harness } from "../../../test-support/harness.ts";
 
 const { describe, test } = harness(import.meta.url);
@@ -144,7 +144,7 @@ function headersOf(response: Response): Record<string, string> {
 const parse = (delivery: Delivery | undefined): Record<string, unknown> => JSON.parse((delivery as Delivery).body) as Record<string, unknown>;
 
 describe("callback delivery (HTTP_ASYNC_STANDARD_WEBHOOKS, HTTP_ASYNC_CALLBACK_PAYLOAD, D173)", () => {
-  test("a succeeded operation is POSTed to Callback, signed with v1a then v1, with the exact payload", async () => {
+  test("a succeeded operation is POSTed to Callback, signed with v2a then v1, with the exact payload", async () => {
     const s = setup();
     const accepted = await s.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK });
     const id = operationId(accepted);
@@ -161,9 +161,13 @@ describe("callback delivery (HTTP_ASYNC_STANDARD_WEBHOOKS, HTTP_ASYNC_CALLBACK_P
     assert.equal(delivery.headers.get("webhook-id"), id);
     assert.equal(delivery.headers.get("webhook-timestamp"), String(Math.floor(delivery.at / 1000)));
     const signature = delivery.headers.get("webhook-signature") as string;
-    assert.match(signature, /^v1a,[A-Za-z0-9+/]+=* v1,[A-Za-z0-9+/]+=*$/);
+    assert.match(signature, /^v2a,[A-Za-z0-9+/]+=* v1,[A-Za-z0-9+/]+=*$/);
     const now = (): number => delivery.at;
-    const verified = await verifyWebhook({ headers: delivery.headers, body: delivery.body, publicKeys: [await publicKeyOf(SECRET_KEY)], now });
+    // S88: v2a signs over the endpoint ID of the callback URL, which the receiver derives from its own URL.
+    const endpointId = await webhookEndpointId(HOOK);
+    const verified = await verifyWebhook({ headers: delivery.headers, body: delivery.body, publicKeys: [await publicKeyOf(SECRET_KEY)], endpointId, now });
+    const elsewhere = { headers: delivery.headers, body: delivery.body, publicKeys: [await publicKeyOf(SECRET_KEY)], endpointId: await webhookEndpointId(ERROR_HOOK), now };
+    await assert.rejects(verifyWebhook(elsewhere), /no matching signature/, "a delivery for one URL does not verify at another");
     assert.deepEqual(await verifyWebhook({ headers: delivery.headers, body: delivery.body, secrets: [SECRET], now }), verified);
     // The payload carries the response the operation URL returns (without a Correlation-ID of its own: the original's).
     const replay = await s.send("GET", `/@operations/${id}`);
@@ -179,11 +183,11 @@ describe("callback delivery (HTTP_ASYNC_STANDARD_WEBHOOKS, HTTP_ASYNC_CALLBACK_P
     assert.equal(headers.expires, formatHttpDate(NOW + DAY));
   });
 
-  test("only the configured signature: v1a alone, v1 alone", async () => {
+  test("only the configured signature: v2a alone, v1 alone", async () => {
     const a = setup({ callbacks: { secret: undefined } });
     await a.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK });
     await a.runner.settle();
-    assert.match(a.deliveries[0]?.headers.get("webhook-signature") as string, /^v1a,[^ ]+$/);
+    assert.match(a.deliveries[0]?.headers.get("webhook-signature") as string, /^v2a,[^ ]+$/);
     const b = setup({ callbacks: { secretKey: undefined } });
     await b.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK });
     await b.runner.settle();
