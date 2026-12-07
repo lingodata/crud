@@ -345,24 +345,43 @@ function run(template: Template, data: unknown, partials: Readonly<Record<string
 
 const tooLong = (): RenderLimitError => new RenderLimitError(`the template renders more than ${MAX_RENDER_TEXT} characters`);
 
+const TAIL_LENGTH = 64;
+const isBlank = (code: number): boolean => code === 0x20 || code === 0x09 || code === 0x0d || code === 0x0a;
+
+/**
+ * The last `TAIL_LENGTH` characters of the output so far, with a run of whitespace at its end collapsed to one space (S84:
+ * the SQL grammar reads any run of whitespace as one separator). The tail is complete, not cut, when it is shorter than
+ * `TAIL_LENGTH`. Costs time in the size of the new text only, never of the whole output.
+ */
+function nextTail(tail: string, text: string): string {
+  if (text === "") return tail;
+  const joined = tail + text;
+  let end = joined.length;
+  while (end > 0 && isBlank(joined.charCodeAt(end - 1))) end--;
+  if (end === joined.length) return joined.slice(-TAIL_LENGTH);
+  return joined.slice(Math.max(0, end - (TAIL_LENGTH - 1)), end) + " ";
+}
+
 /**
  * Renders a template to text. Every interpolation that has a value (not missing, not `null`, S73) goes through `encode`,
- * with the tag kind (`escaped` for `{{x}}`, `raw` for `{{{x}}}` and `{{&x}}`); the result is inserted as is. The caller
- * decides the encoding, so no value is ever inserted as raw text (VIEW_TEMPLATE_ENCODING). `partials` maps a partial name
- * to its template text; a missing partial renders empty. Past `MAX_RENDER_TEXT` characters or `MAX_RENDER_NODES` nodes
- * visited it throws `RenderLimitError` (S86).
+ * with the tag kind (`escaped` for `{{x}}`, `raw` for `{{{x}}}` and `{{&x}}`) and the tail of the text rendered before the
+ * tag (`nextTail`, S84); the result is inserted as is. The caller decides the encoding, so no value is ever inserted as raw
+ * text (VIEW_TEMPLATE_ENCODING). `partials` maps a partial name to its template text; a missing partial renders empty. Past
+ * `MAX_RENDER_TEXT` characters or `MAX_RENDER_NODES` nodes visited it throws `RenderLimitError` (S86).
  */
 export function renderText(
   template: Template,
   data: unknown,
-  encode: (value: unknown, tag: "escaped" | "raw") => string,
+  encode: (value: unknown, tag: "escaped" | "raw", tail: string) => string,
   partials?: Readonly<Record<string, string>>,
 ): string {
   let output = "";
+  let tail = "";
   run(template, data, partials, (item) => {
-    const text = "text" in item ? item.text : encode(item.value, item.raw ? "raw" : "escaped");
+    const text = "text" in item ? item.text : encode(item.value, item.raw ? "raw" : "escaped", tail);
     if (output.length + text.length > MAX_RENDER_TEXT) throw tooLong();
     output += text;
+    tail = nextTail(tail, text);
   });
   return output;
 }

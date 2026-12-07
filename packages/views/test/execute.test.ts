@@ -88,6 +88,31 @@ describe("rendering per format (D159)", () => {
     assert.deepEqual(ids(await byView(s, "by-year", { viewParams: { year: 2026, status: "x' OR status = 'paid" } })), []);
   });
 
+  test("S84: a list is a list of literals right after IN or NOT IN, and fails anywhere else (VIEW_TEMPLATE_ENCODING)", async () => {
+    const params = { type: "object", properties: { statuses: { type: "array", items: { type: "string" } }, status: { type: "string" } } };
+    const view = (query: string) => ({ _id: "v", queryFormat: UNQUERY_SQL, query, params });
+    const run = async (query: string, viewParams: Record<string, unknown>) => {
+      const s = await withViews(view(query));
+      return byView(s, "v", { viewParams });
+    };
+    const statuses = ["paid", "x' OR status = 'open"];
+    assert.deepEqual(ids(await run("status IN {{statuses}}", { statuses })), ["o1", "o2", "o4"]);
+    assert.deepEqual(ids(await run("status in {{statuses}}", { statuses: ["open"] })), ["o3", "o5"]);
+    assert.deepEqual(ids(await run("status NOT IN {{{statuses}}}", { statuses: ["paid"] })), ["o3", "o5"]);
+    assert.deepEqual(ids(await run("status not  in\n  {{&statuses}} AND year = 2026", { statuses: ["open"] })), ["o1", "o2"]);
+    assert.deepEqual(ids(await run(`status IN${" ".repeat(500)}\n\t{{statuses}}`, { statuses: ["open"] })), ["o3", "o5"]);
+    assert.deepEqual(ids(await run("status IN {{! a comment }}{{statuses}}", { statuses: ["open"] })), ["o3", "o5"]);
+    assert.deepEqual(ids(await run("{{#status}}status IN {{statuses}}{{/status}}", { statuses: ["open"], status: "x" })), ["o3", "o5"]);
+    failed(await run(`${"x".repeat(100)}IN {{statuses}}`, { statuses: ["open"] }), "INVALID_INPUT", "VIEW_TEMPLATE_ENCODING");
+    for (const query of ["status = {{statuses}}", "status IN ({{statuses}})", "status IN ('paid', {{statuses}})", "year IN (2026, 2025) AND status LIKE {{statuses}}", "status IN {{status}}{{statuses}}"]) {
+      const error = failed(await run(query, { statuses: ["paid"], status: "paid" }), "INVALID_INPUT", "VIEW_TEMPLATE_ENCODING");
+      assert.ok(error.message.length > 0, query);
+    }
+    for (const list of [[], [["paid"]], [{ a: 1 }] as unknown[]]) {
+      failed(await run("status IN {{statuses}}", { statuses: list }), "INVALID_INPUT");
+    }
+  });
+
   test("UnQuery JSON object: exact tags take the value with its type; a missing one is VIEW_TEMPLATE_OBJECT (S72)", async () => {
     const s = await withViews(BY_STATUS, { _id: "year", query: { year: "{{year}}", status: "{{status}} and more" }, params: { type: "object", properties: { year: { type: "integer" } } } });
     assert.deepEqual(ids(await byView(s, "by-status", { viewParams: { status: "paid" } })), ["o1", "o2", "o4"]);

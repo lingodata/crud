@@ -49,16 +49,32 @@ describe("encodeSqlLiteral (D159)", () => {
     if (Temporal !== undefined) assert.equal(encodeSqlLiteral(Temporal.PlainDate.from("2026-12-04")), "DATE '2026-12-04'");
   });
 
-  test("an array is a parenthesized list of scalar literals", () => {
-    assert.equal(encodeSqlLiteral(["a", "b"]), "('a', 'b')");
-    assert.equal(encodeSqlLiteral([1, true, "x'y"]), "(1, TRUE, 'x''y')");
-    assert.equal(encodeSqlLiteral([new Date(0)]), "(TIMESTAMP '1970-01-01T00:00:00.000Z')");
+  test("an array is a parenthesized list of scalar literals right after IN or NOT IN (S84)", () => {
+    assert.equal(encodeSqlLiteral(["a", "b"], "status IN "), "('a', 'b')");
+    assert.equal(encodeSqlLiteral([1, true, "x'y"], "status IN "), "(1, TRUE, 'x''y')");
+    assert.equal(encodeSqlLiteral([new Date(0)], "status IN "), "(TIMESTAMP '1970-01-01T00:00:00.000Z')");
+    assert.equal(encodeSqlLiteral(["a"], "status NOT IN "), "('a')");
+  });
+
+  test("the IN keyword is read as the grammar reads it: any case, any whitespace, a word boundary", () => {
+    for (const before of ["IN ", "in ", "In ", "status in ", "status IN", "status NOT IN ", "status not in ", "a = 1 AND b IN ", "x IN\t", "x IN\r\n", "x IN \n \t ", '"a"IN ', "(a IN "]) {
+      assert.equal(encodeSqlLiteral(["a"], before), "('a')", JSON.stringify(before));
+    }
+    for (const before of ["", "status = ", "status IN (", "status IN ('a', ", "status IN ('a') AND b = ", "domain ", "x.IN_ ", "x-IN ", "x_IN ", "x1IN ", "xIN ", "x INS ", "x IN 'a' ", "x IN ('a') ", "x ININ "]) {
+      const error = failure(() => encodeSqlLiteral(["a"], before));
+      assert.equal(error.code, "INVALID_INPUT", JSON.stringify(before));
+      assert.equal(error.rule, "VIEW_TEMPLATE_ENCODING");
+    }
+  });
+
+  test("a list is refused when the position is unknown (no text before it)", () => {
+    assert.equal(failure(() => encodeSqlLiteral(["a"])).rule, "VIEW_TEMPLATE_ENCODING");
   });
 
   test("what has no literal is INVALID_INPUT, rule VIEW_TEMPLATE_ENCODING", () => {
     const refused: unknown[] = [
       "a\nb", "a\tb", "a\rb", "a\u0000b", "a\u001fb", "a\u007fb",
-      {}, { a: 1 }, [], [[1]], [{}], [null], [undefined], ["a\nb"],
+      {}, { a: 1 },
       10n, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY,
       null, undefined, Symbol("x"), () => 1,
       new Date(Number.NaN), new Date(Date.UTC(10000, 0, 1)), new Date(-62167219200001),
@@ -71,9 +87,18 @@ describe("encodeSqlLiteral (D159)", () => {
     }
   });
 
+  test("what has no literal inside a list, and an empty list, is INVALID_INPUT even after IN (S84)", () => {
+    const refused: unknown[] = [[], [[1]], [[]], [{}], [null], [undefined], ["a\nb"], [10n], [Number.NaN], [new Date(Number.NaN)]];
+    for (const value of refused) {
+      const error = failure(() => encodeSqlLiteral(value, "status IN "));
+      assert.equal(error.code, "INVALID_INPUT", String(value));
+      assert.equal(error.rule, "VIEW_TEMPLATE_ENCODING");
+    }
+  });
+
   test("the UnQuery SQL parser reads back what was encoded (injection cannot leave the literal)", () => {
     const hostile = "x' OR status = 'paid";
-    const text = `name = ${encodeSqlLiteral(hostile)} AND d >= ${encodeSqlLiteral(new Date("2026-11-01T00:00:00.000Z"))} AND p IN ${encodeSqlLiteral(["a", "b'c"])} AND n = ${encodeSqlLiteral(-1.5e-10)} AND ok = ${encodeSqlLiteral(true)} AND pd = ${encodeSqlLiteral(new OpaqueTemporal("PlainDate", "2026-12-04"))}`;
+    const text = `name = ${encodeSqlLiteral(hostile)} AND d >= ${encodeSqlLiteral(new Date("2026-11-01T00:00:00.000Z"))} AND p IN ${encodeSqlLiteral(["a", "b'c"], "p IN ")} AND n = ${encodeSqlLiteral(-1.5e-10)} AND ok = ${encodeSqlLiteral(true)} AND pd = ${encodeSqlLiteral(new OpaqueTemporal("PlainDate", "2026-12-04"))}`;
     const parsed = parseSearchQuery({ format: UNQUERY_SQL, text }, { ecson: codec });
     const json = JSON.stringify(parsed);
     assert.ok(json.includes(JSON.stringify(hostile)));

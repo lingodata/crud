@@ -224,8 +224,16 @@ text: >
   JSON formats (the UnQuery JSON syntax and native JSON formats), every
   plain object is such a value, also inside a list, since the format
   would read it as part of the query; typed values, such as a date, stay
-  values.
+  values. In the UnQuery SQL syntax, a non-empty list of scalars MUST be
+  inserted as a parenthesized list of literals, but only where the
+  grammar accepts a list: as the whole operand right after `IN` or
+  `NOT IN`. A list in any other place, an empty list, a list that has a
+  list or another value that is not a scalar as an item have no encoding.
 ```
+
+:::tip[Example]
+In the UnQuery SQL syntax, with `statuses: ["paid", "sent"]`, the query `status IN {{statuses}}` renders `status IN ('paid', 'sent')`, while `status = {{statuses}}` and `status IN ({{statuses}})` fail with the `INVALID_INPUT` error.
+:::
 
 :::caution[Injection]
 Parameter values come from Clients. Encoding them for the query format, or binding them as parameters of the Data source, is what prevents them from changing the query. Mustache libraries let implementations replace the HTML escape function for non-HTML formats.

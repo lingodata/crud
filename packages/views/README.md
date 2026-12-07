@@ -68,7 +68,7 @@ The Views extension requires Schema and, through it, Metadata (Views section 1),
   - `views` (default none): configuration Views, by Collection Slug, `{ orders: [{ _id: "open", query: { status: "open" } }] }`. They are read like stored Views and cannot be written (below).
   - Other members, a key that is not a Slug or a value that is not a list of objects are a `TypeError`.
 - `parseTemplate(text)`, `renderText(template, data, encode, partials?)`, `renderSegments(template, data, partials?)`, `TemplateError`, `Template`: the Mustache renderer (D158), for other Protocols or providers that render View templates themselves.
-- `encodeJson(value, codec)`, `encodeSqlLiteral(value)`, `exactTag(text)`: the encoders of the query formats (D159).
+- `encodeJson(value, codec)`, `encodeSqlLiteral(value, before?)` (a list only after `IN` or `NOT IN`, S84), `exactTag(text)`: the encoders of the query formats (D159).
 - `VIEWS_VERSION`: `"0.1.0"`; `conformance`: see below.
 
 It declares the reserved Collections `*/@views` (served by a virtual provider of its own), the operation `listByView` and the internal Parameter `compiledViews` (`get`, `list` on `<slug>/@views`; only `true`, set by the Protocols to get the `params` and `schema` of the returned Views compiled by ESType as the annotation `compiledViews`). It uses the hook points of `@crud-api/core` 0.6.0 (D155): extension list operations, native view queries (`find.view`), `nativeCombination` and `ExtensionEnv.extension`; and `checkSchemaDefinition` and `checkValue` of `@crud-api/schema` 0.2.0 (D157).

@@ -72,9 +72,9 @@ function parse(view: Resource, format: string, text: string, codec: Codec): Filt
 /**
  * D159: renders the query of `view` with the converted parameter values. No `query`: no filter (VIEW_QUERY). UnQuery
  * JSON: an object by exact-tag replacement, a string with every value JSON-encoded; UnQuery SQL: every value as a
- * literal; both then parsed with the Server's codec. A native format the data provider declares (`nativeFormats`): a
- * string to text segments and bound values, an object by exact-tag replacement with host values (S74); any other
- * format, also one the provider no longer declares, is NEGOTIATION (VIEW_QUERY_FORMAT). A rendering past the template
+ * literal, a list only after IN or NOT IN (S84); both then parsed with the Server's codec. A native format the data
+ * provider declares (`nativeFormats`): a string to text segments and bound values, an object by exact-tag replacement
+ * with host values (S74); any other format, also one the provider no longer declares, is NEGOTIATION (VIEW_QUERY_FORMAT). A rendering past the template
  * budget is INVALID_INPUT, rule VIEW_TEMPLATE, with `data.view` (S86).
  */
 export function renderQuery(view: Resource, values: Readonly<Record<string, unknown>>, codec: Codec, nativeFormats: readonly string[]): Rendered {
@@ -95,7 +95,7 @@ function renderUnbounded(view: Resource, values: Readonly<Record<string, unknown
     if (isPlainObject(query)) return { filter: parse(view, format, JSON.stringify(jsonTree(replaceTags(query, values), codec)), codec) };
     return { filter: parse(view, format, renderText(stringTemplate(query, format), values, (value) => encodeJson(value, codec)), codec) };
   }
-  if (format === UNQUERY_SQL) return { filter: parse(view, format, renderText(stringTemplate(query, format), values, (value) => encodeSqlLiteral(value)), codec) };
+  if (format === UNQUERY_SQL) return { filter: parse(view, format, renderText(stringTemplate(query, format), values, (value, _tag, tail) => encodeSqlLiteral(value, tail)), codec) };
   if (!nativeFormats.includes(format)) {
     throw new CrudError("NEGOTIATION", `the query format ${format} is not supported`, { rule: "VIEW_QUERY_FORMAT", data: { supported: supportedFormats(nativeFormats) } });
   }

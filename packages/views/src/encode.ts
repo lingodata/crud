@@ -73,14 +73,27 @@ function scalar(value: unknown): string {
 }
 
 /**
+ * S84: the tag is the whole operand of `IN` or `NOT IN`, the only place where the UnQuery SQL grammar accepts a list:
+ * the text before it ends with the keyword `IN` (any case, as the grammar reads keywords) and whitespace. The keyword
+ * needs the boundary of the grammar: not preceded by a letter, a digit, `_` or `-`. `before` is the tail of the
+ * rendered text (`renderText`), whitespace runs collapsed by `renderText`; a `NOT` before `IN` needs no check.
+ */
+function afterIn(before: string): boolean {
+  return /(?:^|[^A-Za-z0-9_-])in[ \t\r\n]*$/i.test(before);
+}
+
+/**
  * The UnQuery SQL literal of a value (the `literal` rule of the SQL grammar): a string as `'...'` with `''` for a quote
  * (control characters U+0000 to U+001F and U+007F are refused), a number, the keywords `TRUE` and `FALSE`, a `Date` as
- * `TIMESTAMP '<ISO instant>'`, a plain date as `DATE '<ISO date>'`, and a non-empty list of those as `('a', 'b')` (for
- * `IN`). Anything else (an object, an empty list, a bigint, NaN, null) is INVALID_INPUT, rule VIEW_TEMPLATE_ENCODING.
- * The renderer never calls it with `null` or a missing value (S73).
+ * `TIMESTAMP '<ISO instant>'`, a plain date as `DATE '<ISO date>'`. A non-empty list of those is written as `('a', 'b')`
+ * only right after `IN` or `NOT IN` (`before`, the rendered text before the tag, S84; VIEW_TEMPLATE_ENCODING); a list
+ * anywhere else is refused, as are an empty list, a nested list and an item that is not a scalar. Anything else (an
+ * object, a bigint, NaN, null) is INVALID_INPUT, rule VIEW_TEMPLATE_ENCODING. The renderer never calls it with `null` or
+ * a missing value (S73).
  */
-export function encodeSqlLiteral(value: unknown): string {
+export function encodeSqlLiteral(value: unknown, before = ""): string {
   if (Array.isArray(value)) {
+    if (!afterIn(before)) refuse("a list can only be inserted as the whole operand right after IN or NOT IN");
     if (value.length === 0) refuse("an empty list has no SQL literal");
     return `(${value.map((element) => scalar(element)).join(", ")})`;
   }
