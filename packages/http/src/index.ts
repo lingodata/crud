@@ -9,6 +9,7 @@ export {
   ECSON_MERGE_PATCH_TYPE,
   encodeSpecs,
   encodeWarnings,
+  entityTagHashes,
   formatEntityTag,
   formatHttpDate,
   formatLinks,
@@ -20,9 +21,10 @@ export {
   parseEntityTags,
   parseLinks,
   parsePrefer,
+  representationTag,
   representationWeights,
 } from "./headers.ts";
-export type { EntityTag, Preferences } from "./headers.ts";
+export type { EntityTag, EntityTagRepresentation, Preferences } from "./headers.ts";
 export { createFetchHandler } from "./handler.ts";
 export { HTTP_PROTOCOL, toOperationRequest } from "./request.ts";
 export type { HttpCallbackOptions, HttpOptions, HttpRequestMapping } from "./request.ts";

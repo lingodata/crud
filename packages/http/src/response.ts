@@ -4,7 +4,8 @@
 import { CrudError } from "@crud-api/core";
 import type { CrudServer, OperationName, OperationResult, OperationState, ResultMeta, Warning } from "@crud-api/core";
 import { serializeList, Token } from "structured-headers";
-import { encodeSpecs, encodeWarnings, formatEntityTag, formatLinks, formatPreferenceApplied, isEntityTagText, SCHEMA_JSON_TYPE } from "./headers.ts";
+import { encodeSpecs, encodeWarnings, formatEntityTag, formatLinks, formatPreferenceApplied, isEntityTagText, representationTag, SCHEMA_JSON_TYPE } from "./headers.ts";
+import type { EntityTagRepresentation } from "./headers.ts";
 import { operationUrl, pendingBody } from "./async.ts";
 import { problemResponse } from "./problem.ts";
 import { HTTP_PROTOCOL } from "./request.ts";
@@ -303,15 +304,34 @@ function mirrorsOf(meta: ResultMeta): Mirrors {
   return mirrors;
 }
 
-function setMirrors(headers: Headers, mirrors: Mirrors): void {
-  if (mirrors.hash !== undefined) headers.set("ETag", formatEntityTag(mirrors.hash)); // HTTP_META_ETAG: strong
+/**
+ * HTTP_META_ETAG (S47): the strong `ETag` of the representation the response carries, `"<hash>.<suffix>"`: `s` for the
+ * compiled schema (`application/schema+json`), else `j` or `e` by the Output Representation, then the CRC-32 of
+ * `@fields` when the request sent it. None when the request expands references (REL_EXPAND, `@expand` read with
+ * Relationships, D134): the content then depends on other Resources, whose changes do not change the hash.
+ */
+function entityTag(server: CrudServer, mapping: Mapped, meta: ResultMeta, mirrors: Mirrors): string | undefined {
+  if (mirrors.hash === undefined) return undefined;
+  const params = mapping.operation.params;
+  if (server.description.extensions.includes("relationships") && typeof params?.expand === "string") return undefined;
+  const schema = mapping.operation.operation === "get" && (params?.compiled === true || params?.compiledViews === true);
+  const representation: EntityTagRepresentation = schema ? "schema" : meta.representation === "json" ? "json" : "ecson";
+  return representationTag(mirrors.hash, representation, typeof params?.fields === "string" ? params.fields : undefined);
+}
+
+function setMirrors(headers: Headers, tag: string | undefined, mirrors: Mirrors): void {
+  if (tag !== undefined) headers.set("ETag", formatEntityTag(tag)); // HTTP_META_ETAG: strong
   if (mirrors.lastModified !== undefined) headers.set("Last-Modified", mirrors.lastModified);
 }
 
-/** HTTP_META_IF_NONE_MATCH: `*` matches the Resource the `get` found; entity tags match the hash by weak comparison. */
-function notModified(ifNoneMatch: "*" | readonly string[], mirrors: Mirrors): boolean {
+/**
+ * HTTP_META_IF_NONE_MATCH: `*` matches the Resource the `get` found; entity tags match the hash by weak comparison,
+ * whatever their suffix (the request read them as the hashes they stand for, S47), and only when the response has an
+ * `ETag`.
+ */
+function notModified(ifNoneMatch: "*" | readonly string[], tag: string | undefined, mirrors: Mirrors): boolean {
   if (ifNoneMatch === "*") return true;
-  return mirrors.hash !== undefined && ifNoneMatch.includes(mirrors.hash);
+  return tag !== undefined && mirrors.hash !== undefined && ifNoneMatch.includes(mirrors.hash);
 }
 
 /**
@@ -355,10 +375,11 @@ export function toResponse(server: CrudServer, mapping: HttpRequestMapping, resu
   // HTTP_META_ETAG, META_PROTOCOL_MIRROR: only when the Server supports the Metadata extension (D125).
   if (server.description.extensions.includes("metadata") && (name === "get" || single)) {
     const mirrors = mirrorsOf(meta);
-    setMirrors(headers, mirrors);
+    const tag = entityTag(server, mapping, meta, mirrors);
+    setMirrors(headers, tag, mirrors);
     // HTTP_META_IF_NONE_MATCH: 304 without content, with the fields a 200 would send that describe the Resource
     // (RFC 9110 section 15.4.5) and those of every operation response (CRUD-Specs, Correlation-ID, Warning).
-    if (name === "get" && mapping.ifNoneMatch !== undefined && notModified(mapping.ifNoneMatch, mirrors)) {
+    if (name === "get" && mapping.ifNoneMatch !== undefined && notModified(mapping.ifNoneMatch, tag, mirrors)) {
       headers.set("Vary", "Accept"); // HTTP_VARY_ACCEPT: the 200 would carry it
       return new Response(null, { status: 304, headers });
     }

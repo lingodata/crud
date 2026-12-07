@@ -228,7 +228,8 @@ export interface ListByViewOptions extends ListOptions {
 /** Options of the writes that take an expected hash: `patchById`, `patchByQuery`, `replaceByQuery`, `deleteById`, `deleteByQuery`. */
 export interface ConditionalOptions extends CallOptions {
   /**
-   * `If-Match` with the expected `_meta.hash` (or several: any of them matches) as strong entity tags, for a Server
+   * `If-Match` with the expected `_meta.hash`, or an `ETag` value of any representation without its quotes (the Server
+   * ignores its suffix, HTTP_META_IF_MATCH), or several: any of them matches, as strong entity tags, for a Server
    * with the Metadata extension: the write fails with `412` `PRECONDITION_FAILED`, writing nothing, when the Resource
    * has another hash or does not exist (HTTP_META_IF_MATCH, HTTP_IF_MATCH_MISSING). An empty list never matches.
    */

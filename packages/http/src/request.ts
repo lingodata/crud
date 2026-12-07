@@ -8,7 +8,7 @@ import { EcsonError, parsePlain } from "@ecson/core";
 import type { JsonValue } from "@ecson/core";
 import { parseQueryString, UnQueryError } from "@unquery/core";
 import type { Filter } from "@unquery/core";
-import { correlationIdOf, decodeSpecs, ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, encodeSpecs, JSON_PATCH_TYPE, MERGE_PATCH_TYPE, parseAccept, parseEntityTags, parsePrefer, prefersSchemaJson } from "./headers.ts";
+import { correlationIdOf, decodeSpecs, ECSON_JSON_PATCH_TYPE, ECSON_MERGE_PATCH_TYPE, encodeSpecs, entityTagHashes, JSON_PATCH_TYPE, MERGE_PATCH_TYPE, parseAccept, parseEntityTags, parsePrefer, prefersSchemaJson } from "./headers.ts";
 import { asyncContextOf, asyncDeclarationOf, supportsAsync } from "./async.ts";
 import { callbackTargetsOf } from "./callbacks.ts";
 import type { CallbackTargets } from "./callbacks.ts";
@@ -324,7 +324,8 @@ const CONDITIONAL_WRITES: ReadonlySet<OperationName> = new Set(["patchById", "pa
 /**
  * `If-Match` (D125). `*` exactly is HTTP_DENY_UPSERT on `PUT /:collection/:id` and ignored elsewhere. With the Metadata
  * extension, entity tags on the conditional writes are the expected hashes (HTTP_META_IF_MATCH, META_DOC_CONDITIONAL):
- * the opaque values of the strong tags, always a list, since `If-Match` uses the strong comparison (RFC 9110 section
+ * the hashes the opaque values of the strong tags stand for (`entityTagHashes`: the suffix of HTTP_META_ETAG is
+ * ignored, S47), always a list, since `If-Match` uses the strong comparison (RFC 9110 section
  * 13.1.1) and a weak tag never matches; a list of weak tags only is `[]`, which never matches either, and a missing
  * Resource fails too (HTTP_IF_MATCH_MISSING, checked by the extension). A malformed field is 400. Without Metadata
  * there are no entity tags: the field is not read here, and `toOperationRequest` fails a conditional write whose field
@@ -342,7 +343,8 @@ function readIfMatch(field: string | null, operation: OperationName, params: Par
     if (operation === "replaceById") params.denyUpsert = true;
     return;
   }
-  params.ifMatch = tags.filter((tag) => !tag.weak).map((tag) => tag.opaque);
+  // HTTP_META_IF_MATCH (S47): a tag with a representation suffix matches the hash whatever the representation.
+  params.ifMatch = tags.filter((tag) => !tag.weak).flatMap((tag) => entityTagHashes(tag.opaque));
 }
 
 /** `If-None-Match` of a `get` by ID with the Metadata extension (HTTP_META_IF_NONE_MATCH); a malformed field is ignored (RFC 9110 section 13.1.2). */
@@ -350,7 +352,7 @@ function readIfNoneMatch(field: string | null): "*" | string[] | undefined {
   if (field === null) return undefined;
   const tags = parseEntityTags(field);
   if (tags === undefined || tags === "*") return tags;
-  return tags.map((tag) => tag.opaque);
+  return tags.flatMap((tag) => entityTagHashes(tag.opaque)); // the suffix is ignored, as for If-Match (S47)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

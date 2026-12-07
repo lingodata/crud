@@ -276,10 +276,28 @@ When the Metadata extension is supported, Resource metadata is also mirrored in 
 code: HTTP_META_ETAG
 requirement: SHOULD
 text: >
-  The `ETag` response header field SHOULD be the strong entity tag of
-  `_meta.hash`, and `Last-Modified` the timestamp of the `updated` event
-  (or of `created`, before any update).
+  The `ETag` response header field SHOULD be a strong entity tag whose
+  opaque value is `_meta.hash`, a `.` and a suffix naming the
+  representation of the response, and `Last-Modified` the timestamp of
+  the `updated` event (or of `created`, before any update). The suffix is
+  `e` for ECSON, `j` for plain JSON and `s` for `application/schema+json`,
+  followed, when the request sends `@fields`, by the CRC-32 of the UTF-8
+  bytes of its value, encoded as `_meta.hash` is (Metadata
+  `META_DOC_HASH`). Each representation of a Resource then has its own
+  strong entity tag
+  ([RFC 9110, section 8.8.1](https://www.rfc-editor.org/rfc/rfc9110#section-8.8.1)).
+  A response with expanded references (Relationships `REL_EXPAND`) MUST
+  NOT carry `ETag`: its content depends on other Resources, whose changes
+  do not change `_meta.hash`.
 ```
+
+:::tip[Example]
+For the Resource whose `_meta.hash` is `5fWJ6A`, `GET /orders/a` answers `ETag: "5fWJ6A.e"` in ECSON and `ETag: "5fWJ6A.j"` in plain JSON. `GET /orders/a?@fields=name` in ECSON answers `ETag: "5fWJ6A.eXiN-Bg"`, where `XiN-Bg` is the CRC-32 of `name`.
+:::
+
+:::note[Content codings]
+A content coding (`Content-Encoding`) also changes the representation data, so the strong entity tag of a content-encoded representation has to differ from the one of the unencoded representation ([RFC 9110, section 8.8.3.3](https://www.rfc-editor.org/rfc/rfc9110#section-8.8.3.3)). A Server or an intermediary that compresses responses can append to the suffix (for example `"5fWJ6A.e-gzip"`); without a `.`, the appended text stays part of the suffix that `If-Match` and `If-None-Match` ignore.
+:::
 
 ```yaml rule
 code: HTTP_META_IF_MATCH
@@ -288,6 +306,11 @@ text: >
   Servers SHOULD support `If-Match` on write operations as the expected
   hash (Metadata `META_DOC_CONDITIONAL`), failing with
   `412 Precondition Failed` (`PRECONDITION_FAILED`) when it does not match.
+  An entity tag matches when its opaque value is `_meta.hash`, or
+  `_meta.hash` followed by a `.` and a suffix without `.`, whatever the
+  representation the suffix names (`HTTP_META_ETAG`): an `ETag` received
+  in plain JSON, or the `_meta.hash` of a body, is a valid condition for
+  any representation.
 ```
 
 ```yaml rule
@@ -306,7 +329,13 @@ code: HTTP_META_IF_NONE_MATCH
 requirement: MAY
 text: >
   Servers MAY support `If-None-Match` on `GET /:collection/:id`,
-  responding `304 Not Modified` without a body when the hash matches.
+  responding `304 Not Modified` without a body when the hash matches, as
+  `HTTP_META_IF_MATCH` matches it, ignoring the suffix, by the weak
+  comparison (a `W/` tag matches too). Entity tags never match a response
+  that carries no `ETag` (`@expand`). The `304` carries
+  the `ETag` of the representation the request selects, so a cache
+  updates only the stored response with that tag
+  ([RFC 9111, section 4.3.4](https://www.rfc-editor.org/rfc/rfc9111#section-4.3.4)).
 ```
 
 ## 4.7 Correlation and Warnings

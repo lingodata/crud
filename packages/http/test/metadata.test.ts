@@ -4,6 +4,7 @@ import { createCrudServer } from "@crud-api/core";
 import type { CrudServer, OperationResult, Resource } from "@crud-api/core";
 import { createMemoryProvider } from "@crud-api/memory";
 import { metadata, metaHash } from "@crud-api/metadata";
+import { relationships } from "@crud-api/relationships";
 import { createFetchHandler } from "../src/handler.ts";
 import { decodeWarnings } from "../src/headers.ts";
 import { toOperationRequest } from "../src/request.ts";
@@ -56,17 +57,17 @@ async function problem(response: Response): Promise<{ code: string }> {
 }
 
 describe("ETag and Last-Modified (HTTP_META_ETAG, META_PROTOCOL_MIRROR)", () => {
-  test("get, HEAD and a single-object create send the strong tag of the hash and the created timestamp", async () => {
+  test("get, HEAD and a single-object create send the strong tag of the hash with the ECSON suffix and the created timestamp", async () => {
     const { send } = await rig();
     for (const method of ["GET", "HEAD"]) {
       const got = await send(method, "/orders/a");
       assert.equal(got.status, 200);
-      assert.equal(got.headers.get("etag"), `"${HASH}"`);
+      assert.equal(got.headers.get("etag"), `"${HASH}.e"`);
       assert.equal(got.headers.get("last-modified"), CREATED_TEXT);
     }
     const created = await send("POST", "/orders", {}, { _id: "b", name: "Bia" });
     assert.equal(created.status, 201);
-    assert.equal(created.headers.get("etag"), `"${metaHash({ name: "Bia" })}"`);
+    assert.equal(created.headers.get("etag"), `"${metaHash({ name: "Bia" })}.e"`);
     assert.equal(created.headers.get("last-modified"), CREATED_TEXT);
   });
   test("writes on one Resource: Last-Modified is the updated event's, also with return=minimal", async () => {
@@ -74,23 +75,48 @@ describe("ETag and Last-Modified (HTTP_META_ETAG, META_PROTOCOL_MIRROR)", () => 
     at(UPDATED);
     const patched = await send("PATCH", "/orders/a", { "content-type": MERGE, prefer: "return=minimal" }, { total: 11 });
     assert.equal(patched.status, 204);
-    assert.equal(patched.headers.get("etag"), `"${metaHash({ name: "Ana", total: 11 })}"`);
+    assert.equal(patched.headers.get("etag"), `"${metaHash({ name: "Ana", total: 11 })}.e"`);
     assert.equal(patched.headers.get("last-modified"), UPDATED_TEXT);
     const replaced = await send("PUT", "/orders/a", {}, { name: "Ana", total: 12 });
     assert.equal(replaced.status, 200);
-    assert.equal(replaced.headers.get("etag"), `"${metaHash({ name: "Ana", total: 12 })}"`);
+    assert.equal(replaced.headers.get("etag"), `"${metaHash({ name: "Ana", total: 12 })}.e"`);
     const upserted = await send("PUT", "/orders/n", {}, { name: "Neo" });
     assert.equal(upserted.status, 201);
     assert.equal(upserted.headers.get("last-modified"), UPDATED_TEXT); // created now, never updated
     const cloned = await send("POST", "/orders/a/clone", { "content-type": MERGE }, {});
     assert.equal(cloned.status, 201);
-    assert.equal(cloned.headers.get("etag"), `"${metaHash({ name: "Ana", total: 12 })}"`);
+    assert.equal(cloned.headers.get("etag"), `"${metaHash({ name: "Ana", total: 12 })}.e"`);
   });
-  test("the mirror does not depend on the Projection", async () => {
+  test("each representation has its own strong tag: ECSON, plain JSON and the Projection (S47)", async () => {
     const { send } = await rig();
     const got = await send("GET", "/orders/a?@fields=name");
     assert.deepEqual(JSON.parse(await got.text()), { _id: "a", name: "Ana" });
-    assert.equal(got.headers.get("etag"), `"${HASH}"`);
+    assert.equal(got.headers.get("etag"), `"${HASH}.eXiN-Bg"`); // XiN-Bg: the CRC-32 of "name"
+    assert.equal(got.headers.get("last-modified"), CREATED_TEXT);
+    const plain = await send("GET", "/orders/a", { accept: "application/json" });
+    assert.equal(plain.headers.get("content-type"), "application/json");
+    assert.equal(plain.headers.get("etag"), `"${HASH}.j"`);
+    const projected = await send("GET", "/orders/a?@fields=name,total", { accept: "application/json" });
+    assert.equal(projected.headers.get("etag"), `"${HASH}.jgb_MdA"`);
+    const written = await send("PATCH", "/orders/a?@fields=name", { "content-type": MERGE, accept: "application/json" }, { total: 11 });
+    assert.equal(written.headers.get("etag"), `"${metaHash({ name: "Ana", total: 11 })}.jXiN-Bg"`);
+  });
+  test("a response that expands references has no ETag, and If-None-Match never matches it (S47)", async () => {
+    const provider = createMemoryProvider({ collections: { users: {}, posts: {} } });
+    const handle = createFetchHandler(createCrudServer({ provider, clock: () => CREATED, extensions: [relationships(), metadata()] }));
+    const send = (target: string, headers: Record<string, string> = {}, body?: unknown): Promise<Response> =>
+      handle(new Request(`${ORIGIN}${target}`, { method: body === undefined ? "GET" : "POST", headers: { "content-type": "application/vnd.ecson+json", ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
+    await send("/users", {}, { _id: "u1", name: "Ana" });
+    await send("/posts", {}, { _id: "p1", author: { $rel: { collection: "users", id: "u1" } } });
+    const plain = await send("/posts/p1");
+    const tag = plain.headers.get("etag");
+    assert.ok(tag?.endsWith('.e"'));
+    const expanded = await send("/posts/p1?@expand=author");
+    assert.equal(expanded.status, 200);
+    assert.equal(expanded.headers.get("etag"), null);
+    assert.equal(expanded.headers.get("last-modified"), CREATED_TEXT);
+    assert.equal((await send("/posts/p1?@expand=author", { "if-none-match": tag ?? "" })).status, 200);
+    assert.equal((await send("/posts/p1", { "if-none-match": tag ?? "" })).status, 304);
   });
   test("no mirror for lists, writes by query, deletes, a list create or failures", async () => {
     const { send } = await rig();
@@ -126,10 +152,10 @@ describe("ETag and Last-Modified (HTTP_META_ETAG, META_PROTOCOL_MIRROR)", () => 
     };
     assert.deepEqual(sent({ hash: 'a"b', events: { created: { timestamp: new Date(NaN) } } }), [null, null]);
     assert.deepEqual(sent({ hash: 7, events: { created: { timestamp: "2026-11-01T10:00:00Z" } } }), [null, null]);
-    assert.deepEqual(sent({ hash: "x", events: { created: { timestamp: new Date(Date.UTC(10000, 0, 1)) } } }), ['"x"', null]);
+    assert.deepEqual(sent({ hash: "x", events: { created: { timestamp: new Date(Date.UTC(10000, 0, 1)) } } }), ['"x.e"', null]);
     // the updated event chooses the timestamp when it exists, even without a valid one
-    assert.deepEqual(sent({ hash: "x", events: { created: { timestamp: new Date(CREATED) }, updated: {} } }), ['"x"', null]);
-    assert.deepEqual(sent({ hash: "x", events: { created: { timestamp: new Date(CREATED) }, updated: { timestamp: new Date(UPDATED) } } }), ['"x"', UPDATED_TEXT]);
+    assert.deepEqual(sent({ hash: "x", events: { created: { timestamp: new Date(CREATED) }, updated: {} } }), ['"x.e"', null]);
+    assert.deepEqual(sent({ hash: "x", events: { created: { timestamp: new Date(CREATED) }, updated: { timestamp: new Date(UPDATED) } } }), ['"x.e"', UPDATED_TEXT]);
     assert.deepEqual(sent("not an object"), [null, null]);
   });
 });
@@ -144,6 +170,20 @@ describe("If-Match (HTTP_META_IF_MATCH, HTTP_IF_MATCH_MISSING)", () => {
     assert.equal(replaced.status, 200);
     const deleted = await send("DELETE", "/orders/a", { "if-match": `"${metaHash({ name: "Ana", total: 12 })}"` });
     assert.equal(deleted.status, 204);
+  });
+  test("the suffix of a representation is ignored: any ETag of the hash matches (S47)", async () => {
+    const { send, stored } = await rig();
+    const plain = await send("GET", "/orders/a?@fields=name", { accept: "application/json" });
+    const tag = plain.headers.get("etag") ?? "";
+    assert.equal(tag, `"${HASH}.jXiN-Bg"`);
+    const patched = await send("PATCH", "/orders/a", { "content-type": MERGE, "if-match": tag }, { total: 11 });
+    assert.equal(patched.status, 200);
+    assert.equal(stored("a")?.total, 11);
+    // more than one suffix is not the hash with a suffix
+    const next = metaHash({ name: "Ana", total: 11 });
+    const failed = await send("PATCH", "/orders/a", { "content-type": MERGE, "if-match": `"${next}.e.j"` }, { total: 12 });
+    assert.equal(failed.status, 412);
+    assert.equal(stored("a")?.total, 11);
   });
   test("a tag that does not match is 412 PRECONDITION_FAILED and writes nothing", async () => {
     const { send, stored } = await rig();
@@ -174,6 +214,8 @@ describe("If-Match (HTTP_META_IF_MATCH, HTTP_IF_MATCH_MISSING)", () => {
       return mapping.kind === "operation" ? mapping.operation.params : undefined;
     };
     assert.deepEqual(await params("DELETE", "/orders/a", '"x"'), { ifMatch: ["x"] });
+    // a tag with a suffix stands for itself and for the text before its last `.` (S47)
+    assert.deepEqual(await params("DELETE", "/orders/a", '"x.e", "a.b.c"'), { ifMatch: ["x.e", "x", "a.b.c", "a.b"] });
     assert.deepEqual(await params("DELETE", "/orders?name=Ana", 'W/"w", "x", "y"'), { ifMatch: ["x", "y"] });
     // `*` keeps HTTP_DENY_UPSERT on replaceById only
     assert.deepEqual(await params("DELETE", "/orders/a", "*"), undefined);
@@ -242,7 +284,7 @@ describe("If-None-Match (HTTP_META_IF_NONE_MATCH)", () => {
       const response = await send(method, "/orders/a?@x=1", { "if-none-match": `"${HASH}"`, "correlation-id": CORRELATION });
       assert.equal(response.status, 304, method);
       assert.equal(await response.text(), "");
-      assert.equal(response.headers.get("etag"), `"${HASH}"`);
+      assert.equal(response.headers.get("etag"), `"${HASH}.e"`);
       assert.equal(response.headers.get("last-modified"), CREATED_TEXT);
       assert.equal(response.headers.get("vary"), "Accept");
       assert.equal(response.headers.get("correlation-id"), CORRELATION);
@@ -255,6 +297,17 @@ describe("If-None-Match (HTTP_META_IF_NONE_MATCH)", () => {
   test("weak comparison: a weak tag matches; * matches; a list matches when any tag does", async () => {
     const { send } = await rig();
     for (const field of [`W/"${HASH}"`, "*", `"x", W/"${HASH}"`]) assert.equal((await send("GET", "/orders/a", { "if-none-match": field })).status, 304, field);
+  });
+  test("the suffix is ignored: the tag of another representation matches, and the 304 carries this one's (S47)", async () => {
+    const { send } = await rig();
+    for (const field of [`"${HASH}.j"`, `W/"${HASH}.eXiN-Bg"`]) {
+      const response = await send("GET", "/orders/a", { "if-none-match": field });
+      assert.equal(response.status, 304, field);
+      assert.equal(response.headers.get("etag"), `"${HASH}.e"`);
+    }
+    const plain = await send("GET", "/orders/a?@fields=name", { "if-none-match": `"${HASH}.e"`, accept: "application/json" });
+    assert.equal(plain.status, 304);
+    assert.equal(plain.headers.get("etag"), `"${HASH}.jXiN-Bg"`);
   });
   test("no match, a malformed field, a missing Resource and lists answer as without the field", async () => {
     const { send } = await rig();

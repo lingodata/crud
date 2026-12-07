@@ -497,6 +497,53 @@ export function formatEntityTag(opaque: string): string {
   return `"${opaque}"`;
 }
 
+// HTTP_META_ETAG: the CRC-32/ISO-HDLC of `@fields` in the suffix, encoded as `_meta.hash` is (Metadata META_DOC_HASH,
+// whose package has the same two functions; this package does not depend on it).
+const CRC_TABLE: Uint32Array = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/** The CRC-32/ISO-HDLC of the UTF-8 bytes of `text`, as 4 big-endian bytes in base64url without padding (6 characters). */
+function crc32Text(text: string): string {
+  let crc = 0xffffffff;
+  for (const byte of new TextEncoder().encode(text)) crc = (CRC_TABLE[(crc ^ byte) & 0xff] as number) ^ (crc >>> 8);
+  crc = (crc ^ 0xffffffff) >>> 0;
+  // 32 bits as six base64url digits: 6 bits each from the top, the last digit holding the 2 low bits shifted left by 4.
+  const digits = [26, 20, 14, 8, 2].map((shift) => BASE64URL[(crc >>> shift) & 63]);
+  return digits.join("") + BASE64URL[(crc & 3) << 4];
+}
+
+/** The representations an `ETag` suffix names (HTTP_META_ETAG): ECSON, plain JSON and `application/schema+json`. */
+export type EntityTagRepresentation = "ecson" | "json" | "schema";
+
+const REPRESENTATION_LETTERS: Readonly<Record<EntityTagRepresentation, string>> = { ecson: "e", json: "j", schema: "s" };
+
+/**
+ * The opaque value of the `ETag` of one representation of a Resource (HTTP_META_ETAG, S47): `_meta.hash`, a `.`, the
+ * letter of the representation (`e`, `j` or `s`) and, when the request sent `@fields`, the CRC-32 of its value encoded
+ * as the hash is. `"5fWJ6A"` in ECSON with `@fields=name` gives `5fWJ6A.eXiN-Bg`.
+ */
+export function representationTag(hash: string, representation: EntityTagRepresentation, fields?: string): string {
+  return `${hash}.${REPRESENTATION_LETTERS[representation]}${fields === undefined ? "" : crc32Text(fields)}`;
+}
+
+/**
+ * The hashes the opaque value of an entity tag can stand for (HTTP_META_IF_MATCH, HTTP_META_IF_NONE_MATCH, S47): the
+ * value itself and, when it holds a `.`, the text before its last `.`, so `"5fWJ6A.e"` and `"5fWJ6A"` both match the
+ * hash `5fWJ6A`, whatever the representation the suffix names.
+ */
+export function entityTagHashes(opaque: string): string[] {
+  const dot = opaque.lastIndexOf(".");
+  return dot < 0 ? [opaque] : [opaque, opaque.slice(0, dot)];
+}
+
 /**
  * An `If-Match` or `If-None-Match` field (RFC 9110 sections 13.1.1, 13.1.2): `"*"` for the field `*`, else the list of
  * entity tags (`#entity-tag`: comma-separated, optional whitespace, empty elements allowed by the list rule of RFC 9110
