@@ -94,7 +94,10 @@ requirement: MUST
 text: >
   View parameter values MUST be read from the query string as UnQuery
   values (UnQuery section 4) and then converted with the `params` schema
-  of the View (Views `VIEW_PARAMS_CONVERT`).
+  of the View (Views `VIEW_PARAMS_CONVERT`). A View parameter given more
+  than once in the query string MUST fail with `400` and the
+  `INVALID_INPUT` error, as a repeated control parameter does
+  (`HTTP_PARAM_VALUES`).
 ```
 
 :::tip[Example]

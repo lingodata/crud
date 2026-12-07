@@ -23,7 +23,10 @@ text: >
   reserved Collection named `@views`, attached to that Collection, whose
   Resource IDs are the View names. Every operation of the Base
   Specification that the Server supports on Views MUST apply to `@views`,
-  as specified in this document.
+  as specified in this document. `listByView` on a name that is not a
+  Collection that can have Views, such as a reserved or system Collection
+  (`orders/@views`, `@schema`), MUST fail with the `NOT_FOUND` error, with
+  the `collection` target.
 ```
 
 :::note
@@ -130,9 +133,10 @@ requirement: MUST
 text: >
   `queryFormat` MUST be the media type of the format of `query`. It MUST be
   present when `query` is a string, and defaults to the UnQuery JSON syntax
-  (`application/vnd.unquery+json`) when `query` is an object. The Server
-  MUST fail with the `NEGOTIATION` error when it does not support the
-  format.
+  (`application/vnd.unquery+json`) when `query` is an object. It MUST NOT
+  be present without `query`: the Server MUST fail with the
+  `INVALID_INPUT` error when a View is written with it. The Server MUST
+  fail with the `NEGOTIATION` error when it does not support the format.
 ```
 
 ```yaml rule
@@ -140,7 +144,11 @@ code: VIEW_SORT_FIELDS
 requirement: MUST
 text: >
   `sort` and `fields` MUST be field lists (Base section 3.3.1), applied as
-  the Sorting and Projection Parameters of `list`.
+  the Sorting and Projection Parameters of `list`. A Server that cannot
+  apply `sort` to the items of the query of the View, such as a native
+  query, MUST fail the execution with the `UNSUPPORTED` error. Without
+  `sort` and without Sorting Parameter sent by the Client, the order of
+  the native query is kept.
 ```
 
 ```yaml rule
@@ -188,8 +196,19 @@ requirement: MUST
 text: >
   When `query` is a string, it MUST be a Mustache template, which the
   Server MUST render with the parameter values as data before executing
-  the query.
+  the query. As the Mustache specification defines, a missing or `null`
+  value interpolates nothing: the encoding of `VIEW_TEMPLATE_ENCODING`
+  applies to the values that are inserted. A template that needs the
+  value MUST guard it with a section. A Server MAY limit the nesting of sections and the size of a rendering
+  (the text produced and the work done to produce it); it MUST then
+  refuse a template over the nesting limit when the View is written, and
+  fail `listByView` with the `INVALID_INPUT` error, before any query
+  runs, when a rendering is over the limits.
 ```
+
+:::note[Rationale]
+A section over a list repeats its content for each item, and sections nested over the same list multiply the output, so a short template and a short list can render a query of unbounded size. For example, four nested sections over a list of 60 items insert 60 x 60 x 60 x 60 values.
+:::
 
 ```yaml rule
 code: VIEW_TEMPLATE_ENCODING
@@ -200,7 +219,12 @@ text: >
   HTML-escaped: as a JSON value for the UnQuery JSON syntax, as a literal
   for the UnQuery SQL syntax, and as a parameter bound by the Data source
   when it supports bound parameters. The Server MUST NOT insert a value as
-  raw text.
+  raw text. A value that has no encoding for the query format MUST fail
+  the execution with the `INVALID_INPUT` error before the query runs. In
+  JSON formats (the UnQuery JSON syntax and native JSON formats), every
+  plain object is such a value, also inside a list, since the format
+  would read it as part of the query; typed values, such as a date, stay
+  values.
 ```
 
 :::caution[Injection]
@@ -211,10 +235,13 @@ Parameter values come from Clients. Encoding them for the query format, or bindi
 code: VIEW_TEMPLATE_OBJECT
 requirement: MUST
 text: >
-  When `query` is an object (UnQuery JSON syntax), each string that is
-  exactly an interpolation tag, such as `"{{year}}"`, MUST be replaced by
-  the parameter value with its type. Other strings MUST NOT be treated as
-  templates.
+  When `query` is an object, in any format (the UnQuery JSON syntax and
+  native JSON formats), each string that is exactly an interpolation tag,
+  such as `"{{year}}"`, MUST be replaced by the parameter value with its
+  type, which the Data source receives as a value. A tag whose parameter
+  has no value MUST fail the execution with the `INVALID_INPUT` error,
+  and the error data MAY include `parameter`; a `null` value is inserted
+  as JSON `null`. Other strings MUST NOT be treated as templates.
 ```
 
 :::tip[Example]
@@ -225,7 +252,7 @@ text: >
 :::
 
 :::note
-Sections (`{{#name}}...{{/name}}`) include their content only when the parameter is set and not false, and repeat it for each item of a list; inverted sections (`{{^name}}...{{/name}}`) include their content only when the parameter is missing or false. Partials have no source in a View: as the Mustache specification defines, a missing partial renders as an empty string.
+Sections (`{{#name}}...{{/name}}`) include their content only when the parameter is set and not false, and repeat it for each item of a list. The false values are the missing parameter, `null`, `false` and the empty list, whatever the host language; `0` and `""` are set, so they render the section; inverted sections (`{{^name}}...{{/name}}`) include their content only when the parameter is missing or false. Partials have no source in a View: as the Mustache specification defines, a missing partial renders as an empty string.
 :::
 
 ## 1.4 Execution: operation `listByView`
@@ -274,7 +301,7 @@ text: >
   `params` schema.
 ```
 
-The Result follows the Base rules for `list` (`RES_RESOURCES_FOUND`, `RES_NO_RESULTS`), and accepts the pagination, projection, sorting and custom Parameters of `list`, combined with the View as follows.
+The Result follows the Base rules for `list` (`RES_RESOURCES_FOUND`, `RES_NO_RESULTS`), and accepts every Parameter of `list`: the pagination, projection, sorting and custom Parameters, and those that extensions add to `list`. The Matched Count counts the items after the combination (after the Search Query sent by the Client and before pagination, aggregated rows included). The Search Query, Projection and Sorting Parameter are combined with the View as follows.
 
 ```yaml rule
 code: VIEW_COMBO_QUERY
@@ -282,7 +309,10 @@ requirement: MAY
 text: >
   A View MAY be combined with a Search Query. When combined, the Server
   MUST apply the Search Query to the items that the View returns, so that
-  it only narrows the Result of the View.
+  it only narrows the Result of the View. The Search Query sees only the
+  Fields of those items: a path that the `fields` of the View do not keep
+  MUST fail with the `UNSUPPORTED` error before reading (see
+  `VIEW_COMBO_UNSUPPORTED`).
 ```
 
 ```yaml rule
@@ -298,7 +328,10 @@ code: VIEW_COMBO_SORT
 requirement: MUST
 text: >
   A Sorting Parameter sent by the Client MUST be applied after the `sort`
-  of the View, to order items that the View considers equal.
+  of the View, to order items that the View considers equal. It sees only
+  the Fields of the items of the View: a path that the `fields` of the
+  View do not keep MUST fail with the `UNSUPPORTED` error before reading
+  (see `VIEW_COMBO_UNSUPPORTED`).
 ```
 
 ```yaml rule
@@ -306,11 +339,15 @@ code: VIEW_COMBO_UNSUPPORTED
 requirement: MUST
 text: >
   A Server that cannot combine a Search Query, a Projection or a Sorting
-  Parameter with a View MUST fail with the `UNSUPPORTED` error.
+  Parameter with a View MUST fail with the `UNSUPPORTED` error. This
+  includes a Search Query or Sorting Parameter on a path that the
+  `fields` of the View do not keep: an include list that names neither
+  the path nor an ancestor of it, or an exclude list that names the path,
+  an ancestor or a descendant of it.
 ```
 
 :::note
-Pagination applies to the items after the combination. When the query of the View aggregates, a Search Query sent by the Client filters the aggregated items, as `HAVING` does in SQL.
+Pagination applies to the items after the combination. When the query of the View aggregates, a Search Query sent by the Client filters the aggregated items, as `HAVING` does in SQL. The filter and the sort of the View itself may use any Field.
 :::
 
 ## 1.5 Aggregated results

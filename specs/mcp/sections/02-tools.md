@@ -179,7 +179,14 @@ text: >
   `orders.sales-by-month`), equivalent to `crud.listByView` for that View,
   whose `inputSchema` has the View parameters as described by `params`,
   besides the optional arguments of `crud.list`. Such tools MUST NOT
-  declare an `outputSchema`.
+  declare an `outputSchema`. A Server that exposes these tools MUST NOT
+  expose one for a View whose name equals the suffix of a Collection tool
+  (`get`, `list`, `listByView`, `create`, `clone`, `patch`, `replace` or
+  `delete`), whose parameter is named like an argument of `crud.list` or
+  of an extension (`expand`, `ifMatch`, `derive`, whether or not the
+  Server enables that extension) or like a Custom Parameter of the
+  Server, or whose tool name would exceed 128 characters. Such a View
+  stays reachable through `crud.listByView`.
 ```
 
 :::note[Rationale]
