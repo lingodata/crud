@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/mcp",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "MCP Protocol adapter of the CRUD API reference implementation: a dependency-free tool layer for any CrudServer (tool definitions, capabilities, calls)",
   "keywords": [
     "crud",
