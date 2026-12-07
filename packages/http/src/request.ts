@@ -107,6 +107,11 @@ export type HttpRequestMapping =
        */
       respondAsync?: true;
       /**
+       * True when `Expect` holds `202-accepted` and the Server supports the Async extension: a failed negotiation is then
+       * `417 Expectation Failed`, else `400` (HTTP_ASYNC_417, S96).
+       */
+      expect?: true;
+      /**
        * The accepted `Callback` and `Callback-Error` URLs (D173 item 1), read when `HttpOptions.callbacks` is set, the
        * Server supports the Async extension and the Client declared asynchronous processing; the fetch handler delivers
        * the completed state there when the operation runs asynchronously.
@@ -665,7 +670,7 @@ export async function toOperationRequest(server: CrudServer, request: Request, o
     if (warnings.length > 0) op.warnings = warnings;
     const mapped: Extract<HttpRequestMapping, { kind: "operation" }> = { kind: "operation", operation: op, route, url, ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }) };
     // D173 item 1 (S92): the callback URLs, checked before anything runs when the operation may run asynchronously: the
-    // Client declared it (an async-only operation without a declaration is 417, S90). On a run that turns out
+    // Client declared it (an async-only operation without a declaration is 400, S90, S96). On a run that turns out
     // synchronous they are ignored; an unacceptable one is still 400, since the mode is known only once it runs.
     if (declaration?.declared !== undefined && options.callbacks !== undefined) {
       const targets = callbackTargetsOf(request.headers, options.callbacks);
@@ -674,6 +679,7 @@ export async function toOperationRequest(server: CrudServer, request: Request, o
     }
     if (declaration !== undefined) {
       if (declaration.respondAsync) mapped.respondAsync = true;
+      if (declaration.expect) mapped.expect = true;
       // D172 item 2: what the state keeps to render the completed response again; set for every operation, since an
       // async-only one runs asynchronously without any declaration (ASYNC_SERVER_MATRIX).
       op.meta = { ...op.meta, asyncContext: asyncContextOf(request.method, mapped) };

@@ -126,12 +126,26 @@ describe("the async declaration and callback URLs on a call (HTTP_ASYNC_PREFER, 
     assert.equal(s.requests[0]?.headers.get("prefer"), "return=minimal, handling=strict, respond-async");
   });
 
-  test("async: require sends Expect: 202-accepted and no Prefer", async () => {
+  test("async: require sends Prefer: respond-async; async=require and no Expect (S96)", async () => {
     const s = setup();
-    const id = accepted(await s.client.deleteByQuery("orders", OLD, { async: "require" }));
+    const id = accepted(await s.client.deleteByQuery("orders", OLD, { async: "require", return: "minimal" }));
+    assert.equal(s.requests[0]?.headers.get("prefer"), "return=minimal, respond-async; async=require");
+    assert.equal(s.requests[0]?.headers.get("expect"), null);
+    assert.match(id, UUID_V7);
+  });
+
+  test("requireAsyncWith: expect sends Expect: 202-accepted and no Prefer; a sync-only operation then answers 417", async () => {
+    const s = setup({ client: { requireAsyncWith: "expect" } });
+    accepted(await s.client.deleteByQuery("orders", OLD, { async: "require" }));
     assert.equal(s.requests[0]?.headers.get("expect"), "202-accepted");
     assert.equal(s.requests[0]?.headers.get("prefer"), null);
-    assert.match(id, UUID_V7);
+    const syncOnly = setup({ async: { operations: ["list"] }, client: { requireAsyncWith: "expect" } });
+    assert.equal((await syncOnly.client.deleteByQuery("orders", OLD, { async: "require" })).status, 417);
+    const byPrefer = setup({ async: { operations: ["list"] } });
+    const failed = await byPrefer.client.deleteByQuery("orders", OLD, { async: "require" });
+    assert.equal(failed.status, 400);
+    assert.equal(failed.error?.code, "NEGOTIATION");
+    assert.throws(() => setup({ client: { requireAsyncWith: "header" as "expect" } }), TypeError);
   });
 
   test("a Server that runs the call synchronously gives the ordinary result, without operation", async () => {
@@ -142,10 +156,10 @@ describe("the async declaration and callback URLs on a call (HTTP_ASYNC_PREFER, 
     assert.equal(result.meta.modifiedCount, 3);
   });
 
-  test("an async-only operation the client did not declare is 417, as for any call", async () => {
+  test("an async-only operation the client did not declare is 400 NEGOTIATION, as for any call (S96)", async () => {
     const s = setup({ async: { operations: ["deleteByQuery"], only: true } });
     const result = await s.client.deleteByQuery("orders", OLD);
-    assert.equal(result.status, 417);
+    assert.equal(result.status, 400);
     assert.equal(result.error?.code, "NEGOTIATION");
   });
 
@@ -185,7 +199,7 @@ describe("the async declaration and callback URLs on a call (HTTP_ASYNC_PREFER, 
       s.requests.map((r) => [r.method, r.headers.get("prefer"), r.headers.get("expect")]),
       [
         ["GET", "respond-async", null],
-        ["GET", null, "202-accepted"],
+        ["GET", "respond-async; async=require", null],
         ["POST", "respond-async", null],
         ["PATCH", "respond-async", null],
       ],

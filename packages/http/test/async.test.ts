@@ -156,11 +156,33 @@ describe("negotiation and the 202 (HTTP_ASYNC_PREFER, HTTP_ASYNC_EXPECT, HTTP_AS
     assert.equal(body.status, 417);
   });
 
-  test("an async-only operation without a declaration is 417 (S90)", async () => {
+  test("an async-only operation without a declaration is 400, not 417: the request sent no Expect (S90, S96)", async () => {
     const s = setup({ async: { operations: ["deleteByQuery"], only: true } });
     const response = await s.send("DELETE", DELETE_OLD);
-    assert.equal(response.status, 417);
-    assert.equal((await problem(response)).code, "NEGOTIATION");
+    assert.equal(response.status, 400);
+    const body = await problem(response);
+    assert.equal(body.code, "NEGOTIATION");
+    assert.equal(body.status, 400);
+  });
+
+  test("Prefer: respond-async; async=require requires asynchronous processing (HTTP_ASYNC_EXPECT, S96)", async () => {
+    const s = setup();
+    const accepted = await s.send("DELETE", DELETE_OLD, { headers: { prefer: "respond-async; async=require" } });
+    operationId(accepted);
+    assert.equal(accepted.headers.get("preference-applied"), "respond-async");
+    // a sync-only operation: NEGOTIATION, 400 since the request sent no Expect
+    const syncOnly = setup({ async: { operations: ["deleteByQuery"] } });
+    const failed = await syncOnly.send("GET", "/orders", { headers: { prefer: "handling=lenient, RESPOND-ASYNC; Async=require" } });
+    assert.equal(failed.status, 400);
+    assert.equal((await problem(failed)).code, "NEGOTIATION");
+    // both mechanisms: Expect decides the status
+    const both = await syncOnly.send("GET", "/orders", { headers: { prefer: "respond-async; async=require", expect: "202-accepted" } });
+    assert.equal(both.status, 417);
+    // values are case-sensitive, and async=require belongs to respond-async only: a preference, run synchronously
+    for (const prefer of ["respond-async; async=Require", "respond-async, async=require", "respond-async; async"]) {
+      const response = await syncOnly.send("GET", "/orders", { headers: { prefer, accept: "application/json" } });
+      assert.equal(response.status, 200, prefer);
+    }
   });
 
   test("Prefer: respond-async on a sync-only operation runs it synchronously (200), without Preference-Applied", async () => {

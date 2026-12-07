@@ -20,15 +20,18 @@ export function supportsAsync(server: CrudServer): boolean {
 }
 
 /**
- * The Client's declaration (D172 item 1): `Expect: 202-accepted` is `require` (HTTP_ASYNC_EXPECT, ASYNC_CLIENT_REQUIRE)
- * and wins over `Prefer: respond-async`, which is `prefer` (HTTP_ASYNC_PREFER, ASYNC_CLIENT_PREFER; `parsePrefer`
- * leaves it in `unknown`). `respondAsync` says whether `Prefer` held `respond-async`, for `Preference-Applied` on the
- * `202` (RFC 7240 section 4.1).
+ * The Client's declaration (D172 item 1, S96): `Prefer: respond-async; async=require` or `Expect: 202-accepted` is
+ * `require` (HTTP_ASYNC_EXPECT, ASYNC_CLIENT_REQUIRE) and wins over `Prefer: respond-async` alone, which is `prefer`
+ * (HTTP_ASYNC_PREFER, ASYNC_CLIENT_PREFER; `parsePrefer` leaves it in `unknown`). `respondAsync` says whether `Prefer`
+ * held `respond-async`, for `Preference-Applied` on the `202` (RFC 7240 section 4.1); `expect` whether `Expect` held
+ * `202-accepted`, which alone makes a failed negotiation `417` (HTTP_ASYNC_417).
  */
-export function asyncDeclarationOf(headers: Headers): { declared?: "prefer" | "require"; respondAsync: boolean } {
-  const respondAsync = parsePrefer(headers.get("prefer")).unknown.includes("respond-async");
-  if (expects202Accepted(headers.get("expect"))) return { declared: "require", respondAsync };
-  return respondAsync ? { declared: "prefer", respondAsync } : { respondAsync };
+export function asyncDeclarationOf(headers: Headers): { declared?: "prefer" | "require"; respondAsync: boolean; expect: boolean } {
+  const prefer = parsePrefer(headers.get("prefer"));
+  const respondAsync = prefer.unknown.includes("respond-async");
+  const expect = expects202Accepted(headers.get("expect"));
+  if (expect || prefer.requireAsync === true) return { declared: "require", respondAsync, expect };
+  return respondAsync ? { declared: "prefer", respondAsync, expect } : { respondAsync, expect };
 }
 
 /**

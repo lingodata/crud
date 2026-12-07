@@ -223,15 +223,20 @@ export interface Preferences {
   return?: "minimal" | "representation";
   handling?: "strict" | "lenient";
   allow?: string[];
+  /**
+   * `respond-async; async=require`: the Client requires asynchronous processing (HTTP_ASYNC_EXPECT, S96). Read on the
+   * `respond-async` preference only, whose name still goes to `unknown`, the parameter value matched exactly.
+   */
+  requireAsync?: true;
   unknown: string[];
 }
 
 /**
  * The `Prefer` field (RFC 7240): comma separated preferences with `;` parameters, case-insensitive names, token or
- * quoted values matched exactly (HTTP_PREFER). `allow` is read only as a parameter of `handling=strict`, codes separated by spaces
- * (HTTP_PREFER_ALLOW). A preference given twice counts only the first time (RFC 7240 section 2). Names of the
- * preferences not understood, unknown ones and known ones with an unknown value, go to `unknown` (D93). Malformed
- * parts are ignored; never throws.
+ * quoted values matched exactly (HTTP_PREFER). `allow` is read only as a parameter of `handling=strict`, codes separated
+ * by spaces (HTTP_PREFER_ALLOW), `async=require` only as a parameter of `respond-async` (HTTP_ASYNC_EXPECT, S96). A
+ * preference given twice counts only the first time (RFC 7240 section 2). Names of the preferences not understood,
+ * unknown ones and known ones with an unknown value, go to `unknown` (D93). Malformed parts are ignored; never throws.
  */
 export function parsePrefer(text: string | null): Preferences {
   const result: Preferences = { unknown: [] };
@@ -253,7 +258,11 @@ export function parsePrefer(text: string | null): Preferences {
         // HTTP_PREFER_ALLOW: a quoted string of codes separated by spaces.
         if (allow?.value !== undefined) result.allow = allow.value.split(/[ \t]+/).filter((code) => code !== "");
       }
-    } else result.unknown.push(preference.name);
+    } else {
+      // HTTP_ASYNC_EXPECT (S96): parameter names are case-insensitive, values case-sensitive, as for the preferences.
+      if (preference.name === "respond-async" && rest.map(pair).some((param) => param?.name === "async" && param.value === "require")) result.requireAsync = true;
+      result.unknown.push(preference.name);
+    }
   }
   return result;
 }

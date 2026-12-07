@@ -83,7 +83,7 @@ function handlingOf(mapped: Mapped): string | undefined {
 
 function failureResponse(server: CrudServer, mapped: Mapped, result: Extract<OperationResult, { ok: false }>, options: HttpOptions): Response {
   let error = result.error;
-  const status = errorStatus(error); // HTTP_ERROR_STATUS
+  const status = errorStatus(error, { expect: mapped.expect === true }); // HTTP_ERROR_STATUS, HTTP_ASYNC_417
   // HTTP_STRICT_WARNINGS: the failing Warnings travel in the body's `warnings`, with HTTP names; the engine already
   // left them out of `meta.warnings`, which keeps only the Warnings the Client allowed (D98).
   const strict = error.code === "STRICT_WARNINGS";

@@ -27,7 +27,12 @@ code: HTTP_ASYNC_EXPECT
 requirement: MUST
 text: >
   A Client that requires asynchronous processing (Async
-  `ASYNC_CLIENT_REQUIRE`) MUST send `Expect: 202-accepted`.
+  `ASYNC_CLIENT_REQUIRE`) MUST send either the `async=require` parameter
+  of the `respond-async` preference
+  (`Prefer: respond-async; async=require`, a preference parameter of
+  [RFC 7240, section 2](https://www.rfc-editor.org/rfc/rfc7240#section-2))
+  or `Expect: 202-accepted`. Servers MUST accept both. Clients SHOULD send
+  the preference parameter.
 ```
 
 ```yaml rule
@@ -35,8 +40,24 @@ code: HTTP_ASYNC_417
 requirement: MUST
 text: >
   When the negotiation fails (Async `ASYNC_SERVER_MATRIX`), the Server MUST
-  respond `417 Expectation Failed` with the `NEGOTIATION` code.
+  respond with the `NEGOTIATION` code and the status
+  `417 Expectation Failed` when the request sent `Expect: 202-accepted`
+  ([RFC 9110, section 15.5.18](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.18)),
+  or `400 Bad Request` otherwise, including an operation that runs only
+  asynchronously when the Client declared nothing.
 ```
+
+:::note[Rationale]
+Some HTTP implementations refuse to send `Expect` with any value other than `100-continue`, and some servers and intermediaries answer such an expectation with `417` before the application reads the request, as RFC 9110 (section 10.1.1) allows. The preference parameter travels in `Prefer`, which they pass through unchanged. `417` describes an expectation that failed, so it is used only when the request carried one.
+:::
+
+:::tip[Example]
+```http
+DELETE /orders?status=old HTTP/1.1
+Prefer: respond-async; async=require
+```
+A Server that can run the `deleteByQuery` only synchronously responds `400 Bad Request` with the `NEGOTIATION` code; the same request with `Expect: 202-accepted` instead receives `417 Expectation Failed`.
+:::
 
 ## 6.2 Accepting an operation
 

@@ -9,6 +9,11 @@ export interface ErrorStatusContext {
    * a malformed patch is caught by the adapter (400), a patch that cannot be applied by the engine (422; D96).
    */
   adapter?: boolean;
+  /**
+   * True when the request sent `Expect: 202-accepted`: a failed negotiation of the execution mode is then `417`, else
+   * `400` (HTTP_ASYNC_417, S96).
+   */
+  expect?: boolean;
 }
 
 // HTTP_ERROR_STATUS: the codes whose status depends on nothing else. PRECONDITION_FAILED (Metadata) and
@@ -49,9 +54,10 @@ export function errorStatus(error: CrudError, context: ErrorStatusContext = {}):
     case "INVALID_PATCH":
       return context.adapter === true ? 400 : 422;
     case "NEGOTIATION": {
-      // HTTP_ASYNC_417 (D172): the execution mode could not be negotiated (ASYNC_SERVER_MATRIX), also for an async-only
-      // operation the Client declared nothing for (S90).
-      if (error.rule === "ASYNC_SERVER_MATRIX") return 417;
+      // HTTP_ASYNC_417 (D172, S96): the execution mode could not be negotiated (ASYNC_SERVER_MATRIX): `417` when the
+      // request sent `Expect: 202-accepted`, else `400`, also for an async-only operation the Client declared nothing
+      // for (S90).
+      if (error.rule === "ASYNC_SERVER_MATRIX") return context.expect === true ? 417 : 400;
       // META_RES_PREFERENCE on the Output Representation lists Representations in `supported`: 406. On a Search
       // Query format (or a request body format) it is the request's format: 415. Versions and the rest: 400 (S30).
       const supported = error.data.supported;

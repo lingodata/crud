@@ -46,6 +46,12 @@ export interface HttpClientOptions {
   strict?: StrictOption;
   /** How patches are sent (HTTP_PATCH_ECSON): plain JSON (default) or ECSON. */
   patchRepresentation?: PatchRepresentation;
+  /**
+   * How `async: "require"` is sent (HTTP_ASYNC_EXPECT, S96): `"prefer"` (default), `Prefer: respond-async;
+   * async=require`, which every runtime's `fetch` sends; `"expect"`, `Expect: 202-accepted`, which Node's built-in
+   * `fetch` (undici) refuses to send ("expect header not supported").
+   */
+  requireAsyncWith?: "prefer" | "expect";
   /** New Correlation ID of a request (HTTP_CORRELATION_ID); default a UUIDv7 from `Date.now` and `crypto.getRandomValues`. */
   correlationId?: () => string;
 }
@@ -128,9 +134,10 @@ export interface CallOptions extends AsyncCallOptions {
 export interface AsyncCallOptions {
   /**
    * `"prefer"` sends `Prefer: respond-async` (HTTP_ASYNC_PREFER, ASYNC_CLIENT_PREFER): the Server may answer `202`.
-   * `"require"` sends `Expect: 202-accepted` (HTTP_ASYNC_EXPECT, ASYNC_CLIENT_REQUIRE): a Server that cannot run the
-   * operation asynchronously answers `417`. Node's built-in `fetch` (undici) refuses to send `Expect` ("expect header not
-   * supported"); on Node give `fetch` a transport that sends it, or use `"prefer"`. A `202` is a `ClientResult` with `status: 202`, `resources: null` and `operation`.
+   * `"require"` sends `Prefer: respond-async; async=require` (HTTP_ASYNC_EXPECT, ASYNC_CLIENT_REQUIRE; or
+   * `Expect: 202-accepted` with the client's `requireAsyncWith: "expect"`): a Server that cannot run the operation
+   * asynchronously answers `400` with `NEGOTIATION` (`417` to `Expect`, HTTP_ASYNC_417). A `202` is a `ClientResult` with
+   * `status: 202`, `resources: null` and `operation`.
    */
   async?: "prefer" | "require";
   /**
@@ -488,6 +495,9 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
   const codec = options.codec ?? createCodec();
   const newCorrelationId = options.correlationId ?? defaultCorrelationId();
   const accept = options.accept === "json" ? JSON_TYPE : ECSON_TYPE; // HTTP_ACCEPT, HTTP_ACCEPT_ECSON_DEFAULT
+  if (options.requireAsyncWith !== undefined && options.requireAsyncWith !== "prefer" && options.requireAsyncWith !== "expect") {
+    throw new TypeError(`requireAsyncWith must be "prefer" or "expect", got ${JSON.stringify(options.requireAsyncWith)}`);
+  }
 
   const patchBody = (patch: ClientPatch, opts: CallOptions = {}): Body => {
     if ((opts.patchRepresentation ?? options.patchRepresentation) !== "ecson") {
@@ -536,11 +546,14 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     if (opts.return !== undefined) prefer.push(`return=${opts.return}`);
     const handling = handlingPreference(opts.strict ?? options.strict);
     if (handling !== undefined) prefer.push(handling);
-    // D174: `prefer` is `Prefer: respond-async` (HTTP_ASYNC_PREFER), `require` is `Expect: 202-accepted` (HTTP_ASYNC_EXPECT).
+    // D174, S96: `prefer` is `Prefer: respond-async` (HTTP_ASYNC_PREFER); `require` is the preference parameter
+    // `respond-async; async=require` (HTTP_ASYNC_EXPECT), or `Expect: 202-accepted` with `requireAsyncWith: "expect"`.
     if (opts.async !== undefined && opts.async !== "prefer" && opts.async !== "require") throw new TypeError(`async must be "prefer" or "require", got ${JSON.stringify(opts.async)}`);
+    const expect = opts.async === "require" && options.requireAsyncWith === "expect";
     if (opts.async === "prefer") prefer.push("respond-async");
+    else if (opts.async === "require" && !expect) prefer.push("respond-async; async=require");
     if (prefer.length > 0) headers.set("Prefer", prefer.join(", ")); // HTTP_PREFER
-    if (opts.async === "require") headers.set("Expect", "202-accepted");
+    if (expect) headers.set("Expect", "202-accepted");
     if (opts.callback !== undefined) {
       // HTTP_ASYNC_CALLBACK_HEADERS: the Server checks the URLs (host, scheme); only text that can be a field value is checked here.
       const { url: callback, errorUrl } = opts.callback;
