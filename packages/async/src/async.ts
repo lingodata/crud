@@ -1,9 +1,24 @@
 // D168: the Asynchronous operations extension (`specs/async`, design 6.10 and 7.3) as an extension with the core's
 // execution hook (D167): which operations may run asynchronously (ASYNC_SERVER_MATRIX), how one is accepted (its state
 // stored in `@operations`, its run handed to the runner) and how its state is looked up.
-import { CrudError, OPERATIONS, type ExecutionHook, type ExecutionSupport, type Extension, type ExtensionEnv, type OperationLookupMeta, type OperationName, type OperationState } from "@crud-api/core";
+import {
+  BASE_SPEC,
+  CrudError,
+  negotiateRepresentation,
+  negotiateSpecs,
+  OPERATIONS,
+  type ExecutionHook,
+  type ExecutionSupport,
+  type Extension,
+  type ExtensionEnv,
+  type OperationLookupMeta,
+  type OperationName,
+  type OperationRequest,
+  type OperationState,
+  type ResultMeta,
+} from "@crud-api/core";
 import { inProcessRunner, type AsyncRunner } from "./runner.ts";
-import { isOperationId, OperationStore, StateWriter, type OperationDocument } from "./store.ts";
+import { isOperationId, OperationStore, pendingExpiresAt, stallsAt, StateWriter, type Lifetimes, type OperationDocument } from "./store.ts";
 
 /** The version of the Asynchronous operations specification this package implements. */
 export const ASYNC_VERSION = "0.1.0";
@@ -16,8 +31,16 @@ export interface AsyncOptions {
    * both modes ("Server supports both").
    */
   readonly only?: boolean;
-  /** How long a state is kept, in ms, after the accept and again after the completion (ASYNC_RETENTION); default one day. */
+  /**
+   * How long a state is kept after the operation completes, in ms (ASYNC_RETENTION); default one day. A running state
+   * never expires.
+   */
   readonly retention?: number;
+  /**
+   * How long an operation may run without an update of its state (the accept or the last progress write), in ms,
+   * before the Server ends it as failed with INTERNAL (ASYNC_STALLED); default one day.
+   */
+  readonly stallTimeout?: number;
   /** The polling interval suggested in every state, in ms; default 1000. */
   readonly pollInterval?: number;
   /** Runs the accepted operations; default `inProcessRunner()` (D170). */
@@ -32,6 +55,7 @@ export interface AsyncOptions {
 }
 
 const DEFAULT_RETENTION = 86_400_000;
+const DEFAULT_STALL_TIMEOUT = 86_400_000;
 const DEFAULT_POLL_INTERVAL = 1000;
 /** Every operation the execution hook can be asked about: the Base ones and `listByView` (D155). */
 const KNOWN_OPERATIONS: readonly OperationName[] = Object.freeze([...OPERATIONS, "listByView"]);
@@ -48,6 +72,7 @@ interface Config {
   readonly operations: ReadonlySet<OperationName>;
   readonly only: boolean;
   readonly retention: number;
+  readonly stallTimeout: number;
   readonly pollInterval: number;
   readonly runner: AsyncRunner;
   readonly generateId: (() => string) | undefined;
@@ -58,26 +83,96 @@ interface Config {
 function configure(options: AsyncOptions | undefined): Config {
   if (options === undefined) options = {};
   if (typeof options !== "object" || options === null) throw new TypeError("asyncOperations: the options must be an object");
-  const { operations = KNOWN_OPERATIONS, only = false, retention = DEFAULT_RETENTION, pollInterval = DEFAULT_POLL_INTERVAL, runner, generateId, owner } = options;
+  const {
+    operations = KNOWN_OPERATIONS,
+    only = false,
+    retention = DEFAULT_RETENTION,
+    stallTimeout = DEFAULT_STALL_TIMEOUT,
+    pollInterval = DEFAULT_POLL_INTERVAL,
+    runner,
+    generateId,
+    owner,
+  } = options;
   if (!Array.isArray(operations) || !operations.every((operation) => KNOWN_OPERATIONS.includes(operation))) {
     throw new TypeError(`asyncOperations: operations must be a list of ${KNOWN_OPERATIONS.join(", ")}`);
   }
   if (typeof only !== "boolean") throw new TypeError("asyncOperations: only must be a boolean");
   if (!isDuration(retention)) throw new TypeError(`asyncOperations: retention must be a positive integer (ms) up to ${MAX_DURATION}`);
+  if (!isDuration(stallTimeout)) throw new TypeError(`asyncOperations: stallTimeout must be a positive integer (ms) up to ${MAX_DURATION}`);
   if (!isDuration(pollInterval)) throw new TypeError(`asyncOperations: pollInterval must be a positive integer (ms) up to ${MAX_DURATION}`);
   if (runner !== undefined && (typeof runner !== "object" || runner === null || typeof runner.run !== "function")) {
     throw new TypeError("asyncOperations: runner must have a run function");
   }
   if (generateId !== undefined && typeof generateId !== "function") throw new TypeError("asyncOperations: generateId must be a function");
   if (owner !== undefined && typeof owner !== "function") throw new TypeError("asyncOperations: owner must be a function");
-  return { operations: new Set(operations), only, retention, pollInterval, runner: runner ?? inProcessRunner(), generateId, owner };
+  return { operations: new Set(operations), only, retention, stallTimeout, pollInterval, runner: runner ?? inProcessRunner(), generateId, owner };
 }
 
-/** What `attach` gives the hook: the store over the system storage, the clock and the UUIDv7 generator. */
+/**
+ * What `attach` gives the hook: the store over the system storage, the clock, the UUIDv7 generator, the lifetimes of
+ * the states and the specifications the Server implements (`BASE_SPEC` and the enabled extensions'), for the rebuilt
+ * Metadata of `acceptedMeta`.
+ */
 interface Attached {
   readonly store: OperationStore;
   readonly clock: () => number;
   readonly newUuid: () => string;
+  readonly lifetimes: Lifetimes;
+  readonly specs: Readonly<Record<string, readonly string[]>>;
+}
+
+/**
+ * The Metadata of an accepted operation, kept with its pending state for the failure written when it stalls
+ * (ASYNC_STALLED). REBUILT, not exact: the core does not give the execution hook the Metadata of the accepted result, so
+ * `specs` comes from `BASE_SPEC` and the enabled extensions (wrong for a Server created with its own `specs`) and the
+ * request's `CRUD-Require`, `representation` from the request's `accept` over ECSON and JSON (wrong for a Server
+ * restricted to other `representations`), the Correlation ID is the request's or, when it sent none, the Operation ID
+ * (the accepted result had one the core generated), and the Warnings found before the accept are not known (none). A
+ * core hook input carrying the accepted Metadata would make all of it exact.
+ */
+function acceptedMeta(specs: Readonly<Record<string, readonly string[]>>, id: string, request?: OperationRequest): ResultMeta {
+  let representation: ResultMeta["representation"];
+  try {
+    representation = negotiateRepresentation(request?.meta?.accept, ["ecson", "json"]);
+  } catch {
+    representation = "ecson";
+  }
+  let negotiated: Record<string, string>;
+  try {
+    negotiated = negotiateSpecs(specs, request?.meta?.require);
+  } catch {
+    negotiated = negotiateSpecs(specs);
+  }
+  const correlationId = typeof request?.meta?.correlationId === "string" ? request.meta.correlationId : id;
+  return { representation, specs: negotiated, correlationId, warnings: [] };
+}
+
+/** The Metadata a pending document keeps (`acceptedMeta`), rebuilt when missing or malformed (a seeded state). */
+function storedMeta(store: OperationStore, specs: Readonly<Record<string, readonly string[]>>, doc: OperationDocument): ResultMeta {
+  if (doc.meta !== undefined) {
+    try {
+      const meta = store.decodeMeta(doc.meta);
+      if (meta !== undefined) return meta;
+    } catch {
+      // rebuilt below
+    }
+  }
+  return acceptedMeta(specs, doc._id);
+}
+
+/**
+ * ASYNC_STALLED: the failed document of a pending state that stalled, completed at `updatedAt + stallTimeout` (the same
+ * instant whoever writes it: the running task, a lookup, any process) and kept for the retention from then
+ * (ASYNC_RETENTION). Its result is INTERNAL, rule ASYNC_STALLED, with the Metadata the pending state kept; a write
+ * reports no Modified Count, since what it changed is unknown.
+ */
+function stalledDocument(attached: Attached, doc: OperationDocument): OperationDocument {
+  const { store, lifetimes, specs } = attached;
+  const completedAt = stallsAt(doc, lifetimes);
+  const error = new CrudError("INTERNAL", `the operation had no update for ${lifetimes.stallTimeout} ms and was ended by the Server`, { rule: "ASYNC_STALLED" });
+  const output = store.encode({ ok: false, error, meta: storedMeta(store, specs, doc) });
+  const { meta: _pending, ...kept } = doc;
+  return { ...kept, status: "failed", updatedAt: completedAt, completedAt, expiresAt: completedAt + lifetimes.retention, output };
 }
 
 /** The lookup failure of D169: unknown, malformed, foreign and expired IDs fail alike (NOT_FOUND, target `operation`). */
@@ -94,6 +189,8 @@ export function asyncOperations(options?: AsyncOptions): Extension {
   let attached: Attached | undefined;
   /** In-process listeners by Operation ID (D172); dropped once the operation completes. */
   const watchers = new Map<string, Set<(state: OperationState) => void>>();
+  /** The writers of the operations running in this process, by Operation ID, so a lookup ends a stalled one. */
+  const running = new Map<string, StateWriter>();
 
   const env = (): Attached => {
     if (attached === undefined) throw new Error("the async extension is not attached to a Server; pass it to createCrudServer");
@@ -122,9 +219,10 @@ export function asyncOperations(options?: AsyncOptions): Extension {
     },
 
     async accept(input) {
-      const { store, clock, newUuid } = env();
+      const attached = env();
+      const { store, clock, newUuid, lifetimes, specs } = attached;
       const now = clock();
-      await store.sweep(now); // D169: expired states go first; never fails the accept
+      await store.sweep(now, lifetimes); // D169: expired states go first; never fails the accept
       const id = config.generateId === undefined ? newUuid() : config.generateId();
       // ASYNC_OPERATION_ID; the core turns the throw into INTERNAL (D19).
       if (!isOperationId(id)) throw new Error("generateId did not return a UUIDv7 in uuid-hex");
@@ -137,22 +235,34 @@ export function asyncOperations(options?: AsyncOptions): Extension {
         collection: input.collection,
         createdAt: now,
         updatedAt: now,
-        expiresAt: now + config.retention, // ASYNC_RETENTION
+        // ASYNC_RETENTION: reported until it passes, then moved forward while the operation runs (`pendingExpiresAt`).
+        expiresAt: now + config.retention,
         pollInterval: config.pollInterval,
         ...(owner !== undefined ? { owner } : {}),
         ...(meta?.asyncContext !== undefined ? { context: meta.asyncContext } : {}),
+        meta: store.encodeMeta(acceptedMeta(specs, id, input.request)), // ASYNC_STALLED
       };
       // ASYNC_POLL_PENDING: the state is stored before the accept resolves, so it is retrievable at once.
       await store.insert(doc);
       // D170 (amended by the final review, D7): run the closure, store the final state, notify the watchers and drop
       // them, then `onSettled` (its failure ignored), so a slow callback delivery never delays an SSE `done`.
+      // ASYNC_STALLED: the run races the stall limit; an operation that stalled before its task started never runs,
+      // and one that stalls while running ends as failed, its later outcome discarded. Either way `onSettled` gets the
+      // failure, so the callback is sent.
       const task = async (): Promise<void> => {
+        const writer = new StateWriter(store, doc, lifetimes, (pending) => stalledDocument(attached, pending), notify);
+        running.set(id, writer);
         try {
-          const writer = new StateWriter(store, doc, clock, config.retention, notify);
-          const result = await input.run((done, total) => writer.progress(done, total));
-          const final = await writer.complete(result);
-          // Not stored: the write failed (the state stays pending until it expires, D169), or the operation outlived
-          // its retention (the state stays NOT_FOUND, so no callback carries it and watchers get nothing more, S97).
+          let final: OperationState | undefined;
+          if (writer.isStalled(clock())) {
+            final = await writer.fail();
+          } else {
+            writer.arm();
+            const outcome = await Promise.race([input.run((done, total) => writer.progress(done, total)).then((result) => ({ result })), writer.ended.then(() => undefined)]);
+            final = outcome === undefined ? await writer.fail() : await writer.complete(outcome.result);
+          }
+          running.delete(id);
+          // Not stored: the final write failed; the state stays pending until it stalls (ASYNC_STALLED).
           if (final === undefined) return;
           notify(final);
           watchers.delete(id);
@@ -162,23 +272,52 @@ export function asyncOperations(options?: AsyncOptions): Extension {
             // ignored (D170): a callback failure never changes the stored state
           }
         } finally {
+          writer.disarm();
+          if (running.get(id) === writer) running.delete(id);
           watchers.delete(id);
         }
       };
       const waitUntil = meta?.waitUntil;
       config.runner.run(task, typeof waitUntil === "function" ? { waitUntil } : {});
-      return store.toState(doc);
+      return store.toState(doc, pendingExpiresAt(doc, now, lifetimes));
     },
 
     async get(id: string, meta: OperationLookupMeta): Promise<OperationState> {
-      const { store, clock } = env();
+      const attached = env();
+      const { store, clock, lifetimes } = attached;
       if (!isOperationId(id)) throw notFound(id, "ASYNC_PROTOCOL_LOOKUP");
       const doc = await store.read(id);
       if (doc === null) throw notFound(id, "ASYNC_PROTOCOL_LOOKUP");
       // D169: a foreign state is as unknown as a missing one.
       if (doc.owner !== undefined && doc.owner !== ownerOf(meta.principal)) throw notFound(id, "ASYNC_PROTOCOL_LOOKUP");
+      const now = clock();
+      if (doc.status === "pending") {
+        // ASYNC_RETENTION: a running state never expires. ASYNC_STALLED: a stalled one is its failure, which the
+        // writer running it in this process writes (so its callback goes out), else this lookup.
+        const writer = running.get(id);
+        let state: OperationState | undefined;
+        if (writer !== undefined) {
+          // The writer knows the last update even when this read raced a progress write.
+          if (!writer.isStalled(now)) return store.toState(doc, pendingExpiresAt(doc, now, lifetimes));
+          state = await writer.fail(); // undefined: a completion won the race and its final write failed
+        }
+        if (state === undefined) {
+          if (stallsAt(doc, lifetimes) > now) return store.toState(doc, pendingExpiresAt(doc, now, lifetimes));
+          const failed = stalledDocument(attached, doc);
+          if (failed.expiresAt > now) {
+            try {
+              await store.replace(failed);
+            } catch {
+              // ignored: the next lookup reads the stalled state the same way
+            }
+          }
+          state = store.toState(failed);
+        }
+        if (state.expiresAt !== undefined && state.expiresAt <= now) throw notFound(id, "ASYNC_RETENTION");
+        return state;
+      }
       // ASYNC_RETENTION: at `expiresAt` the state is gone, whether or not the sweep removed it yet.
-      if (doc.expiresAt <= clock()) throw notFound(id, "ASYNC_RETENTION");
+      if (doc.expiresAt <= now) throw notFound(id, "ASYNC_RETENTION");
       return store.toState(doc);
     },
 
@@ -208,7 +347,18 @@ export function asyncOperations(options?: AsyncOptions): Extension {
       if (attached !== undefined) throw new Error("the async extension is already attached to a Server: create one instance per Server");
       // D6: the core refuses to start without system storage; this guards a direct call.
       if (e.system === null) throw new Error("the async extension needs system storage (design 6.10)");
-      attached = { store: new OperationStore(e.system, e.codec), clock: e.clock, newUuid: () => e.newUuid() };
+      const specs: Record<string, readonly string[]> = { ...BASE_SPEC };
+      for (const name of e.extensions) {
+        const extension = e.extension(name);
+        if (extension !== undefined) specs[extension.spec] = extension.versions;
+      }
+      attached = {
+        store: new OperationStore(e.system, e.codec),
+        clock: e.clock,
+        newUuid: () => e.newUuid(),
+        lifetimes: { retention: config.retention, stallTimeout: config.stallTimeout, clock: e.clock },
+        specs,
+      };
     },
     execution: Object.freeze(hook),
   });

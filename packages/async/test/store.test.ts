@@ -39,7 +39,20 @@ describe("accept (ASYNC_OPERATION_ID, D169)", () => {
       context: { route: "/items", n: [1] },
     });
     assert.deepEqual(s.docs(), [
-      { _id: state.id, status: "pending", operation: "list", collection: "items", createdAt: NOW, updatedAt: NOW, expiresAt: NOW + DAY, pollInterval: 250, context: { route: "/items", n: [1] } },
+      {
+        _id: state.id,
+        status: "pending",
+        operation: "list",
+        collection: "items",
+        createdAt: NOW,
+        updatedAt: NOW,
+        expiresAt: NOW + DAY,
+        pollInterval: 250,
+        context: { route: "/items", n: [1] },
+        // ASYNC_STALLED: the Metadata kept for the failure of a stalled operation (rebuilt; the request sent no
+        // Correlation ID, so it is the Operation ID).
+        meta: JSON.stringify({ representation: "ecson", specs: { base: "0.2.0", async: "0.1.0" }, correlationId: state.id, warnings: [] }),
+      },
     ]);
     assert.equal(s.runner.size, 1, "the run is scheduled, not started");
   });
@@ -135,7 +148,7 @@ describe("lookups (ASYNC_POLL_PENDING, ASYNC_POLL_SUCCESS, ASYNC_POLL_FAILURE)",
 });
 
 describe("retention (ASYNC_RETENTION)", () => {
-  test("`expiresAt` is extended to `completedAt + retention` at completion", async () => {
+  test("`expiresAt` counts from the completion: `completedAt + retention`", async () => {
     const s = setup({ options: { retention: 60_000 } });
     const accepted = await s.accept({ operation: "list", collection: "items" });
     assert.equal(accepted.expiresAt, NOW + 60_000);
@@ -148,22 +161,32 @@ describe("retention (ASYNC_RETENTION)", () => {
     assert.equal(s.docs()[0]?.expiresAt, NOW + 90_000);
   });
 
-  test("a lookup at `expiresAt` is NOT_FOUND, rule ASYNC_RETENTION, even before the sweep removed the document", async () => {
+  test("a running state never expires: past the accept's `expiresAt` it is pending, `expiresAt` moved to the lookup plus retention (S97)", async () => {
     const s = setup({ options: { retention: 1000 } });
     const accepted = await s.accept({ operation: "list", collection: "items" });
     s.advance(999);
-    assert.equal((await s.state(accepted.id)).status, "pending");
+    assert.equal((await s.state(accepted.id)).expiresAt, NOW + 1000, "the stored instant while it has not passed");
     s.advance(1);
+    const late = await s.state(accepted.id);
+    assert.equal(late.status, "pending");
+    assert.equal(late.expiresAt, NOW + 2000, "never in the past");
+    s.advance(5000);
+    assert.equal((await s.state(accepted.id)).expiresAt, NOW + 7000);
+    assert.equal(s.docs()[0]?.expiresAt, NOW + 1000, "lookups write nothing");
+    await s.runner.settle();
+    const done = await s.state(accepted.id);
+    assert.equal(done.expiresAt, NOW + 7000, "the final one is not earlier than any reported before");
+    s.advance(1000);
     assert.equal(await s.missing(accepted.id), "ASYNC_RETENTION");
-    assert.equal(s.docs().length, 1, "still stored");
+    assert.equal(s.docs().length, 1, "still stored until the next sweep");
   });
 
-  test("the sweep removes the expired documents on the next accept, with one `find` then one `remove`", async () => {
+  test("the sweep removes the expired documents on the next accept, with one `find` then one `remove`, never a running one", async () => {
     const s = setup({ system: {}, options: { retention: 1000 } });
     const a = await s.accept({ operation: "list", collection: "items" });
-    s.advance(500);
-    const b = await s.accept({ operation: "list", collection: "items" });
-    s.advance(500); // a expires now, b in 500 ms
+    await s.runner.settle(); // a completes now and expires in 1000 ms
+    const b = await s.accept({ operation: "list", collection: "items" }); // b runs, its stored `expiresAt` passes too
+    s.advance(1000);
     const seen = spy(s.system);
     const c = await s.accept({ operation: "list", collection: "items" });
     assert.deepEqual(
@@ -187,49 +210,56 @@ describe("retention (ASYNC_RETENTION)", () => {
     );
   });
 
-  test("an operation that completes after `expiresAt` never comes back: no final state stored, no `onSettled` (S97)", async () => {
+  test("the sweep removes a pending state once the failure it gets on stalling has expired (ASYNC_STALLED)", async () => {
+    const s = setup({ options: { retention: 1000, stallTimeout: 2000 } });
+    const stuck = await s.accept({ operation: "list", collection: "items" });
+    s.advance(2999); // stalls at 2000, its failure expires at 3000
+    await s.accept({ operation: "list", collection: "items" });
+    assert.ok(s.docs().some((d) => d._id === stuck.id));
+    s.advance(1);
+    const last = await s.accept({ operation: "list", collection: "items" });
+    assert.ok(!s.docs().some((d) => d._id === stuck.id));
+    assert.ok(s.docs().some((d) => d._id === last.id));
+  });
+
+  test("an operation that completes long after the accept's `expiresAt` stores its final state and calls `onSettled` (S97)", async () => {
     const s = setup({ options: { retention: 1000 } });
     const settled: OperationState[] = [];
     const accepted = await s.accept({ operation: "deleteById", collection: "items", id: "r1", meta: { onSettled: (state) => void settled.push(state) } });
     const seen: OperationState[] = [];
     s.server.operations?.watch(accepted.id, (state) => void seen.push(state));
     s.advance(5000);
-    assert.equal(await s.missing(accepted.id), "ASYNC_RETENTION");
+    const second = await s.accept({ operation: "list", collection: "items" }); // its sweep leaves the running state
+    assert.equal(s.docs().length, 2);
     await s.runner.settle();
     assert.deepEqual(
       s.data().map((r) => r._id),
       ["r2", "r3"],
-      "the data change was applied",
     );
-    assert.equal(await s.missing(accepted.id), "ASYNC_PROTOCOL_LOOKUP", "the expired document is removed, not revived");
-    assert.equal(s.docs().length, 0);
-    assert.deepEqual(settled, [], "no callback for a state that no longer exists");
-    assert.deepEqual(seen, [], "watchers get nothing more");
-  });
-
-  test("an operation swept before it completes stays NOT_FOUND, without `onSettled` (S97)", async () => {
-    const s = setup({ options: { retention: 1000 } });
-    const settled: OperationState[] = [];
-    const first = await s.accept({ operation: "deleteById", collection: "items", id: "r1", meta: { onSettled: (state) => void settled.push(state) } });
-    s.advance(5000);
-    const second = await s.accept({ operation: "list", collection: "items" }); // sweeps the first
+    const done = await s.state(accepted.id);
+    assert.equal(done.status, "succeeded");
+    assert.equal(done.expiresAt, NOW + 6000);
     assert.deepEqual(
-      s.docs().map((d) => d._id),
-      [second.id],
+      settled.map((state) => state.status),
+      ["succeeded"],
+      "the callback is sent",
     );
-    await s.runner.settle();
-    assert.equal(await s.missing(first.id), "ASYNC_PROTOCOL_LOOKUP");
-    assert.deepEqual(settled, []);
+    assert.deepEqual(
+      seen.map((state) => state.status),
+      ["succeeded"],
+    );
     assert.equal((await s.state(second.id)).status, "succeeded");
   });
 
-  test("a progress write extends `expiresAt` to `updatedAt + retention`, so an operation that reports progress stays retrievable", async () => {
+  test("progress writes leave the stored `expiresAt`; the states they report never carry a past one", async () => {
     const s = setup({ system: {}, options: { retention: 1000 }, seed: { items: [1, 2, 3, 4].map((n) => ({ _id: `r${n}`, n })) } });
     const settled: OperationState[] = [];
     const accepted = await s.accept({ operation: "deleteByQuery", collection: "items", query: { filter: { type: "condition", path: ["n"], op: "gte", operand: 1 } }, meta: { onSettled: (state) => void settled.push(state) } });
     const seen: OperationState[] = [];
+    const stored: unknown[] = [];
     s.server.operations?.watch(accepted.id, (state) => {
       seen.push(state);
+      stored.push(s.docs()[0]?.expiresAt);
       if (seen.length === 1) s.advance(600); // the run goes on past the accept's `expiresAt`
     });
     s.advance(900);
@@ -237,11 +267,12 @@ describe("retention (ASYNC_RETENTION)", () => {
     assert.deepEqual(
       seen.map((state) => [state.status, state.updatedAt - NOW, (state.expiresAt ?? 0) - NOW]),
       [
-        ["pending", 900, 1900],
+        ["pending", 900, 1000],
         ["pending", 1500, 2500],
         ["succeeded", 1500, 2500],
       ],
     );
+    assert.deepEqual(stored, [NOW + 1000, NOW + 1000, NOW + 2500]);
     const done = await s.state(accepted.id);
     assert.equal(done.status, "succeeded");
     assert.equal(done.expiresAt, NOW + 2500);
@@ -251,6 +282,7 @@ describe("retention (ASYNC_RETENTION)", () => {
   test("a failing sweep never fails the accept", async () => {
     const s = setup({ system: {}, options: { retention: 1000 } });
     await s.accept({ operation: "list", collection: "items" });
+    await s.runner.settle();
     s.advance(2000);
     const execute = s.system.execute.bind(s.system);
     s.system.execute = async (prepared, ctx) => {
@@ -356,9 +388,10 @@ describe("progress (ASYNC_PROGRESS, D169)", () => {
     assert.deepEqual(done.progress, { done: 2, total: 2 });
   });
 
-  test("a final write that fails leaves the state pending until it expires (D169)", async () => {
+  test("a final write that fails leaves the state pending until it stalls, then it reads as the stall failure (D169, ASYNC_STALLED)", async () => {
     const s = setup({ system: {} });
-    const accepted = await s.accept({ operation: "list", collection: "items" });
+    const settled: OperationState[] = [];
+    const accepted = await s.accept({ operation: "list", collection: "items", meta: { onSettled: (state) => void settled.push(state) } });
     const execute = s.system.execute.bind(s.system);
     s.system.execute = async (prepared, ctx) => {
       if (prepared.request.kind === "replace") throw new CrudError("UNAVAILABLE", "down");
@@ -366,5 +399,11 @@ describe("progress (ASYNC_PROGRESS, D169)", () => {
     };
     await s.runner.settle();
     assert.equal((await s.state(accepted.id)).status, "pending");
+    assert.deepEqual(settled, []);
+    s.advance(DAY);
+    const stalled = await s.state(accepted.id);
+    assert.equal(stalled.status, "failed");
+    failed(stalled.result, "INTERNAL", "ASYNC_STALLED");
+    assert.equal(s.docs()[0]?.status, "pending", "the lookup's write failed too; every lookup reads it the same way");
   });
 });

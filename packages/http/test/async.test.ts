@@ -379,7 +379,7 @@ describe("the operation URL (HTTP_ASYNC_POLL_425, HTTP_ASYNC_POLL_DONE, HTTP_ASY
   test("expired: 404 NOT_FOUND with target operation (ASYNC_RETENTION)", async () => {
     const s = setup();
     const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
-    s.advance(DAY);
+    s.advance(2 * DAY); // the stall failure at DAY (ASYNC_STALLED) expires a retention later (S97)
     const response = await s.send("GET", `/@operations/${id}`);
     assert.equal(response.status, 404);
     const body = await problem(response);
@@ -540,7 +540,7 @@ describe("the progress stream (HTTP_ASYNC_SSE, D172)", () => {
     const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
     const response = await s.send("GET", `/@operations/${id}`, { headers: SSE });
     const read = events(response);
-    s.advance(DAY);
+    s.advance(2 * DAY); // past the stall failure and its retention (ASYNC_STALLED, S97)
     assert.deepEqual(await read, []);
   });
 
@@ -613,7 +613,7 @@ describe("the progress stream (HTTP_ASYNC_SSE, D172)", () => {
     assert.equal(unknown.status, 404);
     assert.equal((await problem(unknown)).target, "operation");
     const id = operationId(await s.send("DELETE", DELETE_OLD, { headers: ASYNC }));
-    s.advance(DAY);
+    s.advance(2 * DAY); // past the stall failure and its retention (ASYNC_STALLED, S97)
     assert.equal((await s.send("GET", `/@operations/${id}`, { headers: SSE })).status, 404);
   });
 });

@@ -121,8 +121,9 @@ requirement: MUST
 text: >
   When the operation has failed, retrieving its state MUST return the
   error data (Base section 3.4.4) that a synchronous execution would have
-  returned. The state holds only failures of the execution, since
-  failures detected before accepting are reported synchronously
+  returned, or the failure of an operation the Server ended
+  (`ASYNC_STALLED`). The state holds only failures of the execution,
+  since failures detected before accepting are reported synchronously
   (`ASYNC_OPERATION_ID`).
 ```
 
@@ -131,9 +132,14 @@ code: ASYNC_RETENTION
 requirement: SHOULD
 text: >
   The state of an operation SHOULD include `expiresAt`, the instant until
-  which the Server keeps it, which the Server MAY extend while the
-  operation runs. After that instant, retrieving the state MUST fail with
-  the `NOT_FOUND` error, with the `operation` target.
+  which the Server keeps it. While the operation runs, its state MUST NOT
+  expire: the Server keeps it until the operation completes, and counts
+  the retention from the completion. An `expiresAt` reported while the
+  operation runs MUST NOT have passed, so the Server moves it forward as
+  time passes, and the final `expiresAt` MUST NOT be earlier than any
+  `expiresAt` reported before. After the final `expiresAt`, retrieving
+  the state MUST fail with the `NOT_FOUND` error, with the `operation`
+  target.
 ```
 
 :::tip[Example]
@@ -141,7 +147,28 @@ A `deleteByQuery` that matches 50,000 Resources is accepted with the Operation I
 :::
 
 :::note[Rationale]
-Servers do not declare retention outside their responses: each state says until when it is kept, so a Client knows when to stop polling from the state itself.
+Servers do not declare retention outside their responses: each state says until when it is kept, so a Client knows when to stop polling from the state itself. A running state never expires, so an operation that completes late always has a final state to return and to send in a callback.
+:::
+
+```yaml rule
+code: ASYNC_STALLED
+requirement: SHOULD
+text: >
+  The Server SHOULD limit how long an operation may run without an update
+  of its state, counted from the last update: the accept or the last
+  progress. An operation that reaches the limit MUST be ended by the
+  Server as failed, with the `INTERNAL` error, and that final state is
+  sent as for any other completion (`ASYNC_CALLBACK_URL`). When the
+  operation completes after that, its outcome MUST be discarded: the
+  state keeps the failure.
+```
+
+:::note[Rationale]
+The limit counts from the last update, not from the accept, so a long operation that reports progress keeps running, while one that is stuck, or whose process stopped, still ends with a final state.
+:::
+
+:::caution
+Ending an operation does not undo what it already did. A write that is ended may have changed Resources before the limit, or may change them later, and its failed state does not tell which. A Client that gets this failure for a write should read the data before it sends the write again.
 :::
 
 ## 1.4 Callbacks

@@ -235,7 +235,7 @@ describe("tasks/get (MCP_ASYNC_RESULT, MCP_ASYNC_PROGRESS, MCP_ASYNC_EXPIRES)", 
       assert.equal(data.detail, `operation ${taskId} not found`);
       assert.ok(!("status" in data), "no HTTP status");
     }
-    s.advance(DAY);
+    s.advance(2 * DAY); // the stall failure at DAY (ASYNC_STALLED) expires a retention later (S97)
     const expired = errorOf(await s.send("tasks/get", { _meta: meta(), taskId: task.taskId }), -32602);
     assert.equal((expired.data as Record<string, unknown>).code, "NOT_FOUND");
     assert.match(expired.message, /expired/);
