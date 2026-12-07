@@ -14,7 +14,7 @@
     },
     "packages/async": {
       "name": "@crud-api/async",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@unquery/core": "^0.2.0",
@@ -29,7 +29,7 @@
     },
     "packages/conformance": {
       "name": "@crud-api/conformance",
-      "version": "0.7.1",
+      "version": "0.8.0",
       "dependencies": {
         "@crud-api/async": "workspace:^",
         "@crud-api/core": "workspace:^",
@@ -59,7 +59,7 @@
     },
     "packages/http": {
       "name": "@crud-api/http",
-      "version": "0.7.1",
+      "version": "0.8.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@unquery/core": "^0.2.0",
@@ -161,7 +161,7 @@
     },
     "packages/views": {
       "name": "@crud-api/views",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@crud-api/schema": "workspace:^",
