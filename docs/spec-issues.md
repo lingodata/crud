@@ -370,7 +370,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** a status change records "an event named after the new status, replacing any previous event of that name". Nothing restricts the status values: a status `created` or `updated` would replace events that META_EVENT_CREATED says "MUST NOT change afterwards", and a status that is not a valid Field name (`""`, `$x`, `@x`) would create a member `_meta.events` cannot hold under FIELDS_NAMES and FIELDS_NO_PREFIXES.
 - **Interpretation:** a status must be a valid Field name other than `created` and `updated`, else `INVALID_INPUT` (`INVALID_PATCH` from a patch), rule META_STATUS (D123).
 - **Proposal:** add to META_STATUS that a status is a valid Field name and is neither `created` nor `updated`, failing with `INVALID_INPUT` otherwise.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (3a44ec8): `META_STATUS`, a status is a valid Field name other than `created` and `updated` (`INVALID_INPUT`, `INVALID_PATCH` from a patch), set on every write that carries a Resource or a patch.
 
 ## S47 One strong `ETag` for every Representation and Projection
 
@@ -378,7 +378,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** HTTP_META_ETAG makes `ETag` the strong entity tag of `_meta.hash`, which is computed over the ECSON canonical form whatever the negotiated Representation. RFC 9110 section 8.8.1 says a strong validator changes with any change to the selected representation's data, and different representations of one resource (ECSON and plain JSON, or a response with `@fields`) are different data with the same tag. Caches that compare strong tags across `Accept` values or byte ranges could mix them up.
 - **Interpretation:** as written: the strong tag of the hash for every Representation and Projection of a single-Resource response, with `Vary: Accept` (D125). `If-None-Match` uses the weak comparison, which RFC 9110 allows for it.
 - **Proposal:** either say the tag identifies the Resource content and not the representation bytes (a weak tag, `W/"<hash>"`, would be the HTTP way), or keep it strong and state the deviation in a note.
-- **Status:** open.
+- **Status:** open, a choice for the author (2026-12-06 triage).
 
 ## S48 `If-Match` with entity tags on a Server without Metadata
 
@@ -386,7 +386,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** without the Metadata extension a Server has no entity tags, but a Client may still send `If-Match: "abc"`. RFC 9110 section 13.1.1 says an origin server MUST NOT perform the method when no current representation matches; HTTP section 4.6 only applies with Metadata, so the specification does not say whether such a Server ignores the field (and writes) or fails with 412.
 - **Interpretation:** ignored, as before (D95): section 4.6 applies only with Metadata, and the Base defines no condition on entity tags. HTTP_IF_MATCH_MISSING ("an `If-Match` with an entity tag on a Resource that does not exist") is applied only with Metadata too.
 - **Proposal:** state in section 4.8 what a Server without Metadata does with `If-Match` other than `*`; failing with 412 is the RFC 9110 reading and safer for Clients that expect the condition to hold.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (5314656): `HTTP_IF_MATCH_NO_TAGS` (new), without entity tags a write whose `If-Match` is not `*` fails with `412` `PRECONDITION_FAILED` (RFC 9110 sections 13.1.1 and 13.2.2); the adapter changed: the tag was ignored before.
 
 ## S49 Which `_meta` members each operation may write
 
@@ -394,7 +394,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** META_SERVER_MANAGED lists the writable members (`status`, `ancestor`, `origin`, and `reason` and `comments` "of the current event") but other rules narrow them per operation: META_STATUS says set on `create`, change with `patch` (not `replace`); META_ANCESTOR and META_ORIGIN say "on `create`". "The current event" is not defined (for a status change two events are recorded), nor where the Client sends `reason` and `comments`, nor whether a Client that sends back the stored `_meta` (a read followed by a replacement) "sent values".
 - **Interpretation:** D118: a member is sent when it differs from the stored (or source) value; `status` writable on every write with a Resource or patch, `replace` included; provenance on `create` and upserts; `reason` and `comments` in `_meta.events.<name>` of each event the write records.
 - **Proposal:** define "sent" (a value different from the stored one), name the place of `reason` and `comments` (`_meta.events.<name>`), and list per operation the writable members.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (3a44ec8): `META_SERVER_MANAGED` defines a sent member and lists the writable ones (`status` on every write with a Resource or a patch, `ancestor` and `origin` on `create` and upserts, `reason` and `comments` in `_meta.events.<name>`); `META_STATUS`, `META_ANCESTOR` and `META_ORIGIN` follow.
 
 ## S50 An expected hash on writes by query
 
@@ -402,7 +402,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** META_DOC_CONDITIONAL speaks of "the current Resource"; HTTP_META_IF_MATCH says "write operations" and MCP declares `ifMatch` on `crud.patch`, `crud.replace` and `crud.delete`, which also take a `query`. Nothing says what an expected hash means for a write that matches several Resources, nor whether a missing Resource fails outside HTTP.
 - **Interpretation:** every matched Resource must have the expected hash (or one of a list), checked before any write; nothing matched writes nothing; a missing Resource fails with `PRECONDITION_FAILED` in every Protocol (D120).
 - **Proposal:** state the ByQuery meaning in META_DOC_CONDITIONAL, or restrict the expected hash to operations by ID.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (3a44ec8): `META_DOC_CONDITIONAL`, in a write by query every matched Resource must have the expected hash, checked before any write; a missing Resource fails with `PRECONDITION_FAILED` in every Protocol.
 
 ## S51 What a write that changes the Resource is, and the `_meta` of a clone
 
@@ -410,7 +410,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the version and the `updated` event follow "every write that changes the Resource", but a patch or replacement may leave the content as it was (Base counts it as modified, D74 d), and a status change changes only `_meta`. For `clone`, Base copies the Resource and META_ANCESTOR sets `ancestor`, but nothing says whether the copy keeps the source's version, events, status and origin.
 - **Interpretation:** a change is a different content (without `_id` and `_meta`) or status; an unchanged write keeps `_meta` (D121). A clone gets a new `_meta`: version 1, a `created` event, `ancestor`, nothing else of the source's (D122).
 - **Proposal:** define the change in META_DOC_VERSION and list what the copy's `_meta` holds in META_ANCESTOR.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (3a44ec8): `META_DOC_VERSION` defines a change, `META_EVENT_UPDATED` keeps `_meta` on an unchanged write, `META_ANCESTOR` lists what the `_meta` of a clone holds.
 
 ## S52 An Expand Parameter item that names no relationship
 
@@ -418,7 +418,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** REL_EXPAND speaks of "a field list of relationship Fields", and REL_EXPAND_EXTERNAL gives a Warning for external relationships, but nothing says what a listed Field that is absent, or that holds something other than a reference (a string, a plain object), means. Without a schema a Field can be a relationship in one Resource and not in another (Base section 2.5), so the Server cannot know it in advance.
 - **Interpretation:** such an item expands nothing and raises nothing, Resource by Resource (D132). A path through plain objects (`shipping.address`) and arrays of objects (`lines.product`) reaches the references inside them.
 - **Proposal:** say it in REL_EXPAND, or define a Warning (`EXPAND_IGNORED` with a reason) for items that reach no relationship in any Resource of the Result.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (fff42cc): `REL_EXPAND_REACH` (new), an item that reaches no reference in a Resource expands nothing and raises nothing, Resource by Resource.
 
 ## S53 Expansion of an array with internal and external references
 
@@ -426,7 +426,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** REL_EXTERNAL allows arrays that combine forms, and the specification's example has one (`related`). REL_EXPAND expands internal relationships and REL_EXPAND_EXTERNAL forbids expanding external ones, but a Field that holds both is neither.
 - **Interpretation:** the collection objects of the array are expanded, the other items are left as they are, and the Field is reported once with `EXPAND_IGNORED` (D132).
 - **Proposal:** state the per-item reading in REL_EXPAND_EXTERNAL.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (fff42cc): `REL_EXPAND_EXTERNAL`, arrays that mix forms are read item by item and the Field is reported once.
 
 ## S54 The `-` modifier in the Expand Parameter
 
@@ -434,7 +434,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the Expand Parameter is a field list (Base section 3.3.1), whose items may carry the `-` modifier (omit, for projection; descending, for sorting). Nothing gives it a meaning for expansion.
 - **Interpretation:** an item with the modifier fails with `INVALID_INPUT`, rule REL_EXPAND, before anything is read (principle 5: fail rather than guess; D130).
 - **Proposal:** say in REL_EXPAND that items have no modifier and that one fails with `INVALID_INPUT`.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (fff42cc): `REL_EXPAND`, an item with the `-` modifier fails with `INVALID_INPUT` before anything is read.
 
 ## S55 Access to the Collections read by expansion and validation
 
@@ -442,7 +442,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** expanding a relationship, or validating one on a write, reads Resources of another Collection that the Client did not ask for. Nothing says whether the Server must check that the Client may read them, nor what happens when it may not; a `data` filled anyway would leak them, and a `null` would claim they do not exist.
 - **Interpretation:** each referenced Resource is authorized as a `get` of the Client; a refusal fails the whole operation with `ACCESS_DENIED` (D129).
 - **Proposal:** require in REL_EXPAND and REL_VALIDATE that referenced Resources be read with the Client's permissions, and choose the outcome of a refusal (failure, or `data: null` with a dedicated Warning).
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (fff42cc): `REL_EXPAND` and `REL_VALIDATE`, referenced Resources are read with the Client's permissions, as a `get`; a refusal fails the whole operation with `ACCESS_DENIED`.
 
 ## S56 Expansion and the Projection Parameter
 
@@ -450,7 +450,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** nothing says how the Expand Parameter and the Projection Parameter combine: whether a Projection path can reach into `data` (`author.name`), whether expanded Resources are projected, and what happens to a listed relationship the Projection leaves out.
 - **Interpretation:** the Projection applies to the outer Resource, after expansion; a reference is a value, so it is kept or dropped whole (a path into it, `author.name`, drops it), and expanded Resources are not projected; a relationship the Projection leaves out is neither expanded nor reported (D132).
 - **Proposal:** state the order and say whether Projection paths reach into `data`.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (fff42cc): `REL_EXPAND_PROJECTION` (new), Projection applies to the outer Resource after expansion, a reference is kept or dropped whole, expanded Resources are not projected.
 
 ## S57 What the integrity check covers
 
@@ -458,7 +458,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** REL_VALIDATE lets the Server check "that internal relationships refer to existing Resources" on writes, but a patch or a clone carries every relationship of the stored Resource, some of which may point to Resources deleted since (the extension defines nothing on deletion). Checking them all would make unrelated writes fail. REL_INTERNAL also leaves open what the Server checks of a collection object besides its form.
 - **Interpretation:** only the collection objects a write introduces (absent from the previous state and from the clone source, compared without `data`) are checked: their `collection` must be a Collection Slug and their IDs valid string Resource IDs (Base `ID_STRING`), and, with the check on, the Resources must exist. Resources of the same `create` do not see each other (D131).
 - **Proposal:** say in REL_VALIDATE that it applies to the relationships a write introduces, and in REL_INTERNAL what makes a collection object invalid.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (fff42cc): `REL_INTERNAL` (a collection object a write introduces must name a Collection Slug with valid string IDs) and `REL_VALIDATE` (only introduced references are checked; Resources of one `create` do not see each other).
 
 ## S58 A size limit for nested expansion
 
@@ -466,7 +466,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** REL_EXPAND_NESTED lets the Server limit the depth of nested expansion, but depth alone does not bound the Result: each expanded Resource can hold many references (`ids`), so a few levels multiply (a list of 80 IDs expanded three levels deep places 512000 Resources). Nothing lets the Server bound the size, nor says how to report it.
 - **Interpretation:** the Server bounds the Resources nested expansion places in one Result (`maxExpanded`); a level that would go beyond is not expanded and is reported with `EXPAND_DEPTH_LIMITED`, `field` (D137).
 - **Proposal:** let REL_EXPAND_NESTED limit the size too, with the same Warning or a dedicated code (`EXPAND_SIZE_LIMITED`).
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (fff42cc): `REL_EXPAND_NESTED` and the `EXPAND_DEPTH_LIMITED` row, a Server may also bound the Resources of a nested expansion; a level beyond a depth or size limit is reported with `EXPAND_DEPTH_LIMITED`.
 
 ## S59 Boolean schemas and SCHEMA_ID_FIELD
 
@@ -474,7 +474,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** SCHEMA_RESOURCE_FIELDS lets `schema` be "an object or a boolean", but SCHEMA_ID_FIELD requires every written schema to describe `_id` with an explicit type and to fail with `INVALID_INPUT` when it does not. A boolean schema (`true`, `false`) describes no Field, so it can never be written.
 - **Interpretation:** a boolean schema is refused with `INVALID_INPUT`, rule SCHEMA_ID_FIELD (D142); `schema: null` stays the Server's placeholder, never a written value (D141).
 - **Proposal:** remove the boolean from SCHEMA_RESOURCE_FIELDS, or exempt boolean schemas from SCHEMA_ID_FIELD and say what `true` and `false` mean for the Collection (`false` would refuse every write).
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (61d083f): `SCHEMA_RESOURCE_FIELDS`, `schema` is an object, since `SCHEMA_ID_FIELD` makes a boolean schema impossible to write; `null` is only the `SCHEMA_NULL` placeholder.
 
 ## S60 What "describe `_id` with an explicit type" checks
 
@@ -482,7 +482,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** JSON Schema can describe `_id` in many places (`properties`, `patternProperties`, `allOf`, `$ref`, `if`/`then`) and constrain it without `type` (`const`, `enum`, `estype`). The rule does not say where the description must be, nor which keywords count as an explicit type, so two Servers can accept different schemas.
 - **Interpretation:** the top-level `properties._id` must be an object with a `type` keyword; nothing else is followed (D142).
 - **Proposal:** state the check in the rule: for example "the top-level `properties` MUST describe `_id` with `type`".
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (61d083f): `SCHEMA_ID_FIELD`, the top-level `properties._id` must be an object with `type`; nothing else is followed.
 
 ## S61 Operations on a SCHEMA_NULL Resource
 
@@ -490,7 +490,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the placeholder `{ _id, schema: null }` is a Resource the Client reads but the Server stores nothing for. SCHEMA_CREATE_NULL says only that `create` over it is accepted. Nothing says whether `clone` onto it is a conflict, whether `replace` and `patch` of it are upserts (`upserted`) and which version and events the first stored schema gets, nor whether deleting it succeeds (it exists for the Client) or is `NOT_FOUND` (nothing is stored).
 - **Interpretation:** `create` and `clone` onto a placeholder are not conflicts; `replaceById` and `patchById` of it write the first version, `upserted` false, `_meta.version` 1 and the `created` event; `deleteById` of it succeeds, stores nothing and counts one removal; it still reads as the placeholder afterwards (D138, D145).
 - **Proposal:** state in SCHEMA_NULL that the placeholder behaves as a Resource for reads, `replace`, `patch` and `delete`, and that writing over it creates the first version.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (61d083f): `SCHEMA_NULL`, the placeholder behaves as a Resource for reads, `create`, `clone`, `replace`, `patch` and `delete`; writing over it creates the first version.
 
 ## S62 Which Collections `list` on `@schema` returns
 
@@ -498,7 +498,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** SCHEMA_LIST_ALL asks for a schema Resource "for every Collection of the API". A Data source also holds Collections that are not Collections of the API (system Collections such as `@schema` itself, when it is the system storage), and a stored schema can outlive its Collection when the Collection is dropped outside the API. Nothing says whether either is listed.
 - **Interpretation:** names of the Data source that are not Slugs are left out, so `@schema` never lists itself; a stored schema is listed even when its Collection no longer exists, since it is a stored Resource (D140, D150).
 - **Proposal:** say that only Slugs are listed, and either list stored schemas of missing Collections or require that they be removed with the Collection.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (61d083f): `SCHEMA_LIST_ALL`, only Slugs are listed, and stored schemas of missing Collections are listed.
 
 ## S63 The "Derive" Parameter on another Collection in HTTP
 
@@ -506,7 +506,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** MCP_SCHEMA_DERIVE requires `INVALID_INPUT` when `derive` is sent with a Collection other than `@schema`. HTTP_SCHEMA_DERIVE says only how `@derive` is sent, so on another Collection the Base rule for an unknown Parameter applies (`PARAM_IGNORED`). The same request fails over MCP and succeeds with a Warning over HTTP.
 - **Interpretation:** the engine and HTTP report `PARAM_IGNORED` (named `@derive` in HTTP); MCP fails with `INVALID_INPUT`, also for `derive: false`, since the rule says "sent" (D146, D151, D152).
 - **Proposal:** choose one behaviour for both Protocols, in the Schema extension (for example in SCHEMA_DERIVE).
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (61d083f): `SCHEMA_DERIVE_COLLECTION` (new), `derive` with another Collection fails with `INVALID_INPUT` in every Protocol, `false` included; `HTTP_SCHEMA_DERIVE` and `MCP_SCHEMA_DERIVE` refer to it; the engine changed: HTTP reported `PARAM_IGNORED` before.
 
 ## S64 What a lenient write stores for a value it cannot convert
 
@@ -514,7 +514,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** SCHEMA_VALUE_CONVERSION treats a value that cannot be converted as not conforming, and SCHEMA_LENIENT writes a non-conforming Resource. Nothing says what is stored for that value (as received, `null`, or nothing), nor whether the other values of the Resource are still converted.
 - **Interpretation:** each value that cannot be converted is stored as received, the others converted (D147); the Field names of what is stored are then checked as usual, so an unconverted `{ "$date": "bad" }` from a plain JSON body is still `FIELDS_NO_PREFIXES`.
 - **Proposal:** state it in SCHEMA_LENIENT.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (61d083f): `SCHEMA_LENIENT`, a value that cannot be converted is stored as received, the others converted.
 
 ## S65 `refCollection` and the ECSON form of a reference
 
@@ -522,7 +522,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** SCHEMA_REF_COLLECTION requires that every internal reference in the Field point to the Collection of `refCollection`. Validation runs on the compiled schema, where the declared keywords, `refCollection` among them, sit in the plain branch only; a reference sent in ECSON form (`{ "$rel": ... }`) matches the ECSON branch, so the validator never checks its Collection.
 - **Interpretation:** after conversion, a second pass validates the plain form of every reference against the compiled schema and adds the `refCollection` units the first pass missed (D147).
 - **Proposal:** say in SCHEMA_REF_COLLECTION that the check applies to the converted value, or have ESType compile `refCollection` into both branches.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (61d083f): `SCHEMA_REF_COLLECTION` and `SCHEMA_ESTYPE_VALIDATE`, a reference in either form must point to `refCollection`.
 
 ## S66 `keywordLocation` of a conversion failure
 
@@ -530,7 +530,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** SCHEMA_VIOLATION_DETAILS describes violations as output units whose `keywordLocation` refers to the compiled schema. A value that passes validation but cannot be converted fails no keyword of the compiled schema, so it has no natural `keywordLocation`.
 - **Interpretation:** the location of the subschema with `estype` reached from the instance path, plus `/estype` (`/dbType` for a `dbType` conversion); when the path goes through `$ref` or `anyOf`, the last subschema reached (D147).
 - **Proposal:** define the `keywordLocation` of a conversion failure in SCHEMA_VIOLATION_DETAILS.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (61d083f): `SCHEMA_VIOLATION_DETAILS`, the `keywordLocation` of a conversion failure.
 
 ## S67 What "each violation" counts
 
@@ -538,7 +538,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** SCHEMA_LENIENT asks for a `SCHEMA_VIOLATION` Warning "for each violation", and SCHEMA_VIOLATION_DETAILS describes violations as units of the `basic` output format. That format also lists the units of applicators (`/oneOf`, `/allOf`) above the failing keyword, and the compiled form of a Field with `estype` adds the units of both of its branches, so one wrong value gives several units. Nothing says whether each unit is a violation.
 - **Interpretation:** one Warning per unit, as the validator reports it, duplicates removed (D143, D147).
 - **Proposal:** say which units are violations (all of them, or the leaf units only).
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (61d083f): `SCHEMA_VIOLATION_DETAILS` and `SCHEMA_LENIENT`, each `basic` output unit is a violation, one Warning per unit, duplicates removed.
 
 ## S68 SCHEMA_ESTYPE_TYPE's rationale and SCHEMA_VALUE_CONVERSION
 
@@ -546,7 +546,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the rationale of SCHEMA_ESTYPE_TYPE says that `{ "estype": "rel", "refCollection": "companies" }` without `type` "accepts any plain JSON value, such as `123`". The validator does accept it, but SCHEMA_VALUE_CONVERSION then requires converting the value to a reference and treating a value that cannot be converted as not conforming; `123` cannot be converted, so the Field does not accept it after all.
 - **Interpretation:** `123` passes validation and fails conversion: a violation at `.../estype`, refused by a strict schema and reported by a lenient one (D147, D150).
 - **Proposal:** reword the rationale: without `type`, any plain JSON value passes validation, and the values that cannot be converted are caught only by the conversion.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (61d083f): the rationale of `SCHEMA_ESTYPE_TYPE` now agrees with `SCHEMA_VALUE_CONVERSION`.
 
 ## S69 `-0`, `NaN` and `Infinity` against `type: "number"`
 
@@ -554,7 +554,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** values are validated "as received" in their JSON form. `NaN`, `Infinity` and `-Infinity` have no JSON number, and ECSON writes them, and `-0`, as `{ "$number": ... }`, an object. A schema with `type: "number"` therefore refuses them, although they are JavaScript numbers; nothing says whether that is intended.
 - **Interpretation:** they are validated in their ECSON form, so they fail `type: "number"`; a `-0` in a plain JSON body, read as the number `-0`, is validated in its ECSON form too (D147).
 - **Proposal:** say how numbers without a JSON form are validated (in ESType or in SCHEMA_ESTYPE_VALIDATE).
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (61d083f): `SCHEMA_ESTYPE_VALIDATE`, values are validated in their ECSON form, so `NaN`, `Infinity`, `-Infinity` and `-0` fail `type: "number"`.
 
 ## S70 JSON Schema keywords that start with `$` in ECSON
 
@@ -562,7 +562,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the keywords `$schema`, `$id`, `$ref`, `$defs`, `$anchor` and `$dynamicRef` start with `$`. In an ECSON body such keys must be escaped (`$$ref`), and an unescaped single-member object such as `{ "$ref": "#/x" }` or `{ "$defs": { ... } }` decodes to an unknown tag, not to an object; a schema read as ECSON comes back with `$$` keys. Base FIELDS_NO_PREFIXES would also refuse those names inside a Resource. Nothing in the Schema extension says how the `schema` Field travels in ECSON, so a schema written as ECSON may not be "stored as sent".
 - **Interpretation:** the `schema` value is exempt from FIELDS_NO_PREFIXES and normalized to a JSON tree: an unknown tag becomes its single-member object, plain objects keep their keys, and ECSON responses escape them as ECSON requires; a schema sent as plain JSON or as ECSON is stored and returned as sent (D141).
 - **Proposal:** state that `schema` holds a JSON value whose keys follow the ECSON escape convention in ECSON bodies, and that FIELDS_NO_PREFIXES does not apply inside it.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (61d083f): `SCHEMA_JSON_TREE` (new), the `schema` value is a JSON tree exempt from `FIELDS_NO_PREFIXES`, stored and returned as sent.
 
 ## S71 SCHEMA_COLLECTION_MISSING for `patch` and `delete`
 
@@ -570,7 +570,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** SCHEMA_COLLECTION_MISSING requires `NOT_FOUND` with target `collection` for any schema write for a Collection that does not exist. `patchById` and `deleteById` of `@schema/<x>` need an existing Resource (RES_MATCHING_REQUIRED), and for a Collection that does not exist there is none, not even the SCHEMA_NULL placeholder, so they fail as for any missing Resource, with target `resource`.
 - **Interpretation:** `create`, `clone` and `replace` fail with target `collection` (SCHEMA_COLLECTION_MISSING); `patchById` and `deleteById` with target `resource` (RES_MATCHING_REQUIRED) (D145).
 - **Proposal:** say which operations SCHEMA_COLLECTION_MISSING covers, or which target `patch` and `delete` give.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (61d083f): `SCHEMA_COLLECTION_MISSING` covers `create`, `clone` and `replace`; `patchById` and `deleteById` fail as for any missing Resource.
 
 ## S72 VIEW_TEMPLATE_OBJECT with a parameter that has no value
 
@@ -578,7 +578,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** VIEW_TEMPLATE_OBJECT replaces each string that is exactly an interpolation tag with "the parameter value with its type". An optional parameter without `default` that the Client omits has no value, and an object query has no sections to leave the member out, so nothing says what replaces the tag: the string itself, `null`, a missing member, or a failure.
 - **Interpretation:** a tag whose value is missing fails the execution with `INVALID_INPUT`, rule VIEW_TEMPLATE_OBJECT, `data.parameter`; a `null` value is inserted as JSON `null`, since it is a value with a type (D159).
 - **Proposal:** say in VIEW_TEMPLATE_OBJECT what a tag without a value gives (for example, the member is removed, or the execution fails), or require a `default` for every optional parameter used in an object query.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (83f329b): `VIEW_TEMPLATE_OBJECT`, a tag without a value fails with `INVALID_INPUT`; `null` is inserted as JSON `null`.
 
 ## S73 `null` and missing values in interpolations
 
@@ -586,7 +586,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** VIEW_TEMPLATE_ENCODING requires every interpolation tag to insert the value encoded for the query format, and `null` has an encoding in every format (`null` in JSON, `NULL` in SQL). Mustache inserts nothing for a missing or `null` value. The two readings give different queries (`year = ` against `year = NULL`), and the rule does not say which applies.
 - **Interpretation:** as Mustache: a missing or `null` value interpolates nothing, and the encoder is never called with it (D158); a template that needs the value guards it with a section.
 - **Proposal:** say in VIEW_TEMPLATE that a missing or `null` value inserts nothing, as the Mustache specification defines, or that `null` is encoded like any value.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (83f329b): `VIEW_TEMPLATE`, a missing or `null` value interpolates nothing, as Mustache defines.
 
 ## S74 Object queries in a native format
 
@@ -594,7 +594,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** VIEW_QUERY lets `query` be a native query of the Data source, and a native format can be JSON (a MongoDB aggregation pipeline), so `query` can be an object in a native format. VIEW_TEMPLATE_OBJECT is written for the UnQuery JSON syntax only, and VIEW_TEMPLATE applies only to strings, so nothing says how parameters reach an object query in a native format.
 - **Interpretation:** the exact-tag rule of VIEW_TEMPLATE_OBJECT applies to object queries in any format: each string that is exactly a tag is replaced by the value with its type, which the Data source receives as a value, never as text (D159).
 - **Proposal:** extend VIEW_TEMPLATE_OBJECT to object queries in any format.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (83f329b): `VIEW_TEMPLATE_OBJECT` applies to object queries in any format.
 
 ## S75 The View's own `sort` over a native query the Data source cannot sort
 
@@ -602,7 +602,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** VIEW_COMBO_UNSUPPORTED covers a Sorting Parameter the Client sends that the Server cannot combine with the View. A View may have its own `sort` over a native query whose items the Data source cannot sort (the native query fixes its own order). That is not a combination with a Client Parameter, and VIEW_SORT_FIELDS only says `sort` is applied as the Sorting Parameter of `list`.
 - **Interpretation:** the execution fails with `UNSUPPORTED`, rule VIEW_SORT_FIELDS (the Client's keys in the same situation are VIEW_COMBO_UNSUPPORTED); a View without `sort` and a Client without keys keep the native order (D155).
 - **Proposal:** say in VIEW_SORT_FIELDS that a `sort` the Server cannot apply to the items of the query fails with `UNSUPPORTED`.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (83f329b): `VIEW_SORT_FIELDS`, a `sort` the Server cannot apply to the items of the query fails with `UNSUPPORTED`.
 
 ## S76 `queryFormat` without `query`
 
@@ -610,7 +610,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** VIEW_QUERY_FORMAT says `queryFormat` is the media type of the format of `query`, required with a string `query` and defaulting for an object one. A View without `query` (it matches every Resource, VIEW_QUERY) may still carry `queryFormat`; nothing says whether that is invalid or ignored.
 - **Interpretation:** `queryFormat` without `query` is `INVALID_INPUT`, rule VIEW_QUERY_FORMAT: it describes nothing, and a View that keeps it would be read as having a query (D160).
 - **Proposal:** say in VIEW_QUERY_FORMAT that `queryFormat` MUST NOT be present without `query`, or that it is then ignored.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (83f329b): `VIEW_QUERY_FORMAT`, `queryFormat` must not be present without `query`.
 
 ## S77 Name and argument collisions of MCP_VIEW_TOOLS
 
@@ -618,7 +618,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** MCP_VIEW_TOOLS gives an example tool name `<collection>.<view>` and an `inputSchema` with the View parameters besides the optional arguments of `crud.list`. A View named like a Collection tool suffix (`orders.list`, `orders.delete`) takes the name of that tool, a parameter named like a `crud.list` argument (`limit`, `query`, `fields`) cannot be told from it, and a long View name can exceed the 128 characters MCP allows for tool names. Nothing says what the Server does then.
 - **Interpretation:** no tool for such a View: a name equal to a Collection tool suffix (`get`, `list`, `listByView`, `create`, `clone`, `patch`, `replace`, `delete`), a parameter named like an argument of `crud.list` or like `expand`, `ifMatch` or `derive` (whatever the enabled extensions), or a tool name over 128 characters; the View stays reachable through `crud.listByView` (D164).
 - **Proposal:** say in MCP_VIEW_TOOLS how such Views are named or left out, or forbid the colliding names in VIEW_PARAMS and VIEW_SLUG.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (83f329b): `MCP_VIEW_TOOLS`, no tool for a View whose name or parameters collide or whose tool name exceeds 128 characters; it stays reachable through `crud.listByView`.
 
 ## S78 Section truthiness of `0`, `""` and `null`
 
@@ -626,7 +626,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the note says a section includes its content "only when the parameter is set and not false", and Views follow the Mustache specification, which leaves falsy values to the host language: in JavaScript `0` and `""` are falsy, in other languages they are not. The same View would then render differently across implementations, for example `{{#max}} AND total <= {{max}}{{/max}}` with `max: 0`.
 - **Interpretation:** "set and not false" is read literally: missing, `null`, `false` and the empty list are false; `0` and `""` are set and render the section (D158).
 - **Proposal:** list the false values in the note (or in VIEW_TEMPLATE), independently of the host language.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (83f329b): the note of section 1.3 lists the false values (missing, `null`, `false`, the empty list), whatever the host language.
 
 ## S79 `listByView` on reserved Collections
 
@@ -634,7 +634,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** `listByView` runs a View of a Collection, and Views exist only for Collections whose names are Slugs. Nothing says what `listByView` on a reserved or system Collection (`orders/@views`, `@schema`) gives: `UNSUPPORTED` (the operation does not apply), `NOT_FOUND` for the View, or `NOT_FOUND` for the Collection.
 - **Interpretation:** `NOT_FOUND`, target `collection`, rule VIEW_COLLECTION: such a name is not a Collection that can have Views (D155).
 - **Proposal:** say in VIEW_COLLECTION or SUB_VIEW which Collections `listByView` accepts and what it gives for the others.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (83f329b): `VIEW_COLLECTION`, `listByView` on a reserved or system Collection fails with `NOT_FOUND`, target `collection`.
 
 ## S80 A View parameter repeated in the HTTP query string
 
@@ -642,7 +642,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** HTTP_VIEW_PARAMS makes keys equal to declared parameters View parameters, and HTTP_VIEW_PARAM_VALUES reads each value as an UnQuery value. A key repeated in the query string (`?year=2025&year=2026`) gives two values; UnQuery reads repeated condition keys as a conjunction, which has no meaning for a parameter, and nothing says which value applies or whether the request fails.
 - **Interpretation:** 400 `INVALID_INPUT`, rule HTTP_VIEW_PARAM_VALUES, like a repeated control parameter (HTTP_PARAM_VALUES); the client refuses to send a parameter also given among the conditions (D163).
 - **Proposal:** say in HTTP_VIEW_PARAM_VALUES that a View parameter given more than once is invalid.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (83f329b): `HTTP_VIEW_PARAM_VALUES`, a repeated View parameter is `400` `INVALID_INPUT`.
 
 ## S81 Parameters of extensions on `listByView`
 
@@ -650,7 +650,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the Result of `listByView` "accepts the pagination, projection, sorting and custom Parameters of `list`". Extensions add Parameters to `list` by name (Relationships `expand` on `get` and `list`); nothing says whether those count among the Parameters of `list` that `listByView` accepts, so `expand` on a View may be ignored with `PARAM_IGNORED` or applied.
 - **Interpretation:** a Parameter an extension declares for `list` is recognized by `listByView` too, and its hooks receive it as for `list` (D155).
 - **Proposal:** say that `listByView` accepts every Parameter of `list`, those of extensions included.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (83f329b): section 1.4, `listByView` accepts every Parameter of `list`, those of extensions included.
 
 ## S82 A parameter value with no encoding for the query format
 
@@ -658,7 +658,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** VIEW_TEMPLATE_ENCODING requires every value to be inserted encoded for the query format and forbids raw text, but some values have no encoding in some formats: an object has no UnQuery SQL literal, nor has a non-finite number or a string with control characters. In a JSON query (UnQuery JSON, or a native JSON format), an object has a JSON encoding, but not as one value: UnQuery JSON reads an object whose keys start with `@` as operators (`{"status": {"@ne": "x"}}`), and a native JSON query reads any object as its own structure, so an object given as a parameter changes the query, which the rule's caution says encoding must prevent. The rule names no error for them.
 - **Interpretation:** such a value fails the execution with `INVALID_INPUT`, rule VIEW_TEMPLATE_ENCODING (section 1.6 reports invalid parameters with `INVALID_INPUT`), before the query runs (D159). In JSON queries this covers every plain object, also inside a list, whether the template is a string or an object and whatever the format (UnQuery JSON, and native JSON queries such as the memory pipeline, D162); typed values (a date) stay values. Wrapping an object as `{"@eq": object}` was not chosen: it does not work at operand positions (`{"@in": "{{s}}"}`) nor in native formats.
 - **Proposal:** say in VIEW_TEMPLATE_ENCODING that a value with no encoding for the format fails with `INVALID_INPUT`, and that in JSON formats an object or a list holding one is such a value (or define an escape for literal objects).
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (83f329b): `VIEW_TEMPLATE_ENCODING`, a value with no encoding for the format fails with `INVALID_INPUT` before the query runs; in JSON formats every plain object is such a value (lists in UnQuery SQL stay with S84).
 
 ## S83 Matched Count of `listByView`
 
@@ -666,7 +666,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** META_MATCHED_COUNT counts "the Resources matched by the Search Query". For `listByView` the items are those of the View combined with the Client's Search Query, and an aggregated View returns rows that are not Resources (VIEW_AGGREGATED). Nothing says whether the Matched Count counts the View's items, the combination, or only Resources.
 - **Interpretation:** the Matched Count counts the items of the combination, after the Client's Search Query and before pagination, aggregated rows included, as pagination does (D155).
 - **Proposal:** say in section 1.4 that the Matched Count of `listByView` counts the items after the combination.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (83f329b): section 1.4, the Matched Count of `listByView` counts the items after the combination.
 
 ## S84 A list in an UnQuery SQL template
 
@@ -674,7 +674,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** VIEW_TEMPLATE_ENCODING inserts a value "as a literal for the UnQuery SQL syntax". A list parameter (`statuses: ["paid", "sent"]`) used as `status IN {{statuses}}` is not a literal of the grammar, and Mustache's own way (a section over the list) cannot place the commas between items without a trailing one. Nothing says whether a list can be inserted at all.
 - **Interpretation:** a non-empty list of scalars is written as a parenthesized list of literals, `('paid', 'sent')`, so `IN {{statuses}}` works; an empty list or a list inside a list has no encoding (S82) (D159).
 - **Proposal:** say how a list is encoded for UnQuery SQL, or that lists have no encoding there.
-- **Status:** open.
+- **Status:** open, a choice for the author (2026-12-06 triage).
 
 ## S85 Client filters and sort keys on Fields the View hides
 
@@ -682,7 +682,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** VIEW_COMBO_QUERY applies the Client's Search Query "to the items the View returns", and VIEW_COMBO_SORT orders "the items the View considers equal". A View with `fields` returns items without the Fields it leaves out, but the combination can be built over whole Resources (a filter and-ed with the View's, as the reference does for UnQuery Views) or over native rows before the projection. Then a Client filtering or sorting by a hidden Field (`secret >= x`) learns its values or their order, through a View whose purpose may be to hide them. Nothing says whether such a filter applies to the hidden values, sees them as missing, or fails.
 - **Interpretation:** a Client filter or sort path the View's `fields` do not keep (an include list that lists neither the path nor an ancestor of it; an exclude list that omits the path, an ancestor or a descendant of it) is `UNSUPPORTED`, rule VIEW_COMBO_UNSUPPORTED, before reading, with UnQuery and native Views alike; the View's own filter and sort may use any Field (D155). Rewriting the filter so hidden paths read as missing was not chosen: more code for no use to the Client, who cannot see those Fields anyway.
 - **Proposal:** say in VIEW_COMBO_QUERY and VIEW_COMBO_SORT that the Client's Search Query and Sorting Parameter see only the Fields of the View's items, and whether a path outside them is missing or a failure.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (83f329b): `VIEW_COMBO_QUERY`, `VIEW_COMBO_SORT` and `VIEW_COMBO_UNSUPPORTED`, the Client sees only the Fields the View keeps; a path outside them fails with `UNSUPPORTED`.
 
 ## S86 Limits of template rendering
 
@@ -690,7 +690,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** Mustache sections repeat their content once per list item, and a section nested in a section over the same list finds that list again, so a short template and a short list multiply the rendered query without bound (`{{#l}}{{#l}}{{#l}}{{#l}}{{.}}{{/l}}{{/l}}{{/l}}{{/l}}` with 60 items gives 12,960,000 values); sections can also nest without bound. The Search Query limits apply to the parsed filter, after rendering, so they never stop it, and nothing in the specification bounds a template or its rendering. In the reference a 500-byte request crashed the process with an out-of-memory error.
 - **Interpretation:** sections nest at most 64 deep (deeper is `INVALID_INPUT`, rule VIEW_TEMPLATE, at write), and one rendering is bounded to 1 MiB of text and 1,048,576 visited template nodes, every inserted or bound value counting its size against the text budget (characters of strings and keys, one per other scalar, element or member), also the exact-tag values of object queries; past them `listByView` fails with `INVALID_INPUT`, rule VIEW_TEMPLATE, `data.view`, before any query runs (D158, D159). The core has no error of its own for exceeded Search Query limits (UnQuery limit errors map to SUB_SEARCH_QUERY, which names the Client's Search Query), so VIEW_TEMPLATE is cited.
 - **Proposal:** say in VIEW_TEMPLATE that a Server MAY limit template nesting and the size of a rendered query, and which error it reports when a rendering exceeds them.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (83f329b): `VIEW_TEMPLATE`, a Server MAY limit section nesting and the size of a rendering, refusing a template at write or failing `listByView` with `INVALID_INPUT`.
 
 ## S87 Failures of an operation the Client asked to run asynchronously
 
@@ -698,7 +698,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** ASYNC_OPERATION_ID makes the Server answer "immediately" with an Operation ID when it runs an operation asynchronously, and ASYNC_POLL_FAILURE puts the error of a failed operation in its state. Nothing says which failures may still be reported synchronously: a request that names an unknown Collection, has a malformed Subject or Search Query, or is refused by authorization could be accepted and fail in its state, or fail at once. Accepting everything delays obvious errors and stores a state for each of them; refusing some at once makes the same request answer `202` or `400` depending on the kind of error.
 - **Interpretation:** the steps that validate the request (versions and representation, the execution mode, authorization, the Collection, the operation, Parameters, the Subject and the Search Query, steps 1 to 8 of the design) run before the accept and their failures are synchronous, as for a synchronous call; only the execution (hooks, the write policy, the primitives) runs in the state, whose failures follow ASYNC_POLL_FAILURE. Under the strict preference, Warnings found before the accept travel in the accepted response and the final state fails `STRICT_WARNINGS` as the synchronous run does, while Warnings a Protocol adapter passes in fail synchronously (D167).
 - **Proposal:** say in section 1.2 that a Server MAY report failures it detects before accepting synchronously, as for a synchronous call, and that a state holds only failures of the execution.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (2009a14): `ASYNC_OPERATION_ID` (failures found before accepting are synchronous) and `ASYNC_POLL_FAILURE` (the state holds only failures of the execution).
 
 ## S88 Standard Webhooks replaced `v1a` by `v2a`
 
@@ -706,7 +706,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** HTTP_ASYNC_STANDARD_WEBHOOKS names Standard Webhooks 1.0 and its asymmetric scheme `v1a` (Ed25519). The Standard Webhooks specification replaced `v1a` by `v2a` on 2026-11-18, so a receiver built on the current libraries may not verify `v1a`, and the rule's "as that specification defines" now points at a text without the scheme it names.
 - **Interpretation:** `v1a` (Ed25519, `whsk_` and `whpk_` keys) and `v1` (HMAC-SHA256, `whsec_`) as the rule names them, verified against the revision of the Standard Webhooks specification that defines `v1a` (commit `ab68441`); `v2a` is not implemented (D171).
 - **Proposal:** pin the Standard Webhooks revision in the rule, or move to `v2a` and say which schemes a Server sends.
-- **Status:** open.
+- **Status:** open, a choice for the author (2026-12-06 triage).
 
 ## S89 Progress over MCP: notifications forbidden for tasks
 
@@ -714,7 +714,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** MCP_ASYNC_PROGRESS lets the Server report progress "with MCP progress notifications, when the request carries a `progressToken`, and in the `statusMessage` of the task". MCP Tasks forbids `notifications/progress` for a request answered with a task, so the first channel cannot be used when the operation runs as a task, which is the only case with progress.
 - **Interpretation:** progress goes only in the `statusMessage` of a working task (`"<done> of <total> items done"`, or `"<done> items done"` without a total); no progress notification is sent (D175).
 - **Proposal:** drop progress notifications from MCP_ASYNC_PROGRESS, or limit them to what MCP Tasks allows.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (2009a14): `MCP_ASYNC_PROGRESS`, progress goes only in the `statusMessage` of the working task, since MCP Tasks does not support progress notifications on tasks.
 
 ## S90 Partial declarations of asynchronous processing over MCP, and HTTP_ASYNC_417 without a declaration
 
@@ -722,7 +722,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** MCP_ASYNC_TASKS makes a Client that prefers or requires asynchronous processing declare both the MCP Tasks capability and the `dev.lingodata/crud.async` key. Nothing says what a request with only one of them means: the capability without the key (MCP Tasks lets a Server create a task for any Client that declared the capability), or the key without the capability (the Server cannot return a task to that Client). MCP_ASYNC_NEGOTIATION gives `-32021` when "the Server can only run the operation asynchronously and the Client did not declare the MCP Tasks extension", which also covers a `require` without the capability. Over HTTP, ASYNC_SERVER_MATRIX makes an async-only operation with nothing declared a failed negotiation, and HTTP_ASYNC_417 answers `417 Expectation Failed` although the request sent no expectation.
 - **Interpretation:** over MCP, the key counts only with the capability on the same request. Without the capability, `prefer` is synchronous, `require` is the tool execution error `NEGOTIATION` (rule MCP_ASYNC_NEGOTIATION), and an async-only operation is `-32021` whatever the key says. With the capability and no key, an async-only operation runs as a task and the others run synchronously. Over HTTP, the failed negotiation is `417` whether or not the Client sent `Expect` (D172, D175).
 - **Proposal:** say in MCP_ASYNC_TASKS how a request with only the capability or only the key is read, and in HTTP_ASYNC_417 whether a failed negotiation without `Expect` is `417` or another status.
-- **Status:** open.
+- **Status:** resolved in part in the specs on 2026-12-06 (2009a14): `MCP_ASYNC_TASKS`, the key counts only with the MCP Tasks capability on the same request. The status of a failed negotiation without `Expect` over HTTP (`HTTP_ASYNC_417`) stays open, with S96, as a choice for the author.
 
 ## S91 Case of the header field names in a callback
 
@@ -730,7 +730,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the callback's `data.headers` holds "the relevant `headers`" of the response the operation URL returns, as a JSON object. HTTP field names are case-insensitive, but JSON member names are not, so a receiver cannot read `data.headers["Location"]` reliably unless the case is fixed; "relevant" does not say which fields either.
 - **Interpretation:** every field of the completed response the operation URL returns (`Expires` included), with lowercase names, as the Fetch API's `Headers` gives them (D173).
 - **Proposal:** say that `data.headers` names are lowercase, and which fields are relevant (or all of them).
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (2009a14): `HTTP_ASYNC_CALLBACK_PAYLOAD`, `data.headers` holds every field of the completed response, with lowercase names.
 
 ## S92 Refused callback URLs, Servers without callbacks and synchronous runs
 
@@ -738,7 +738,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** the Security caution lets Servers restrict the hosts accepted as callback URLs, but names no error for a refused URL nor says when it is refused (before accepting, or by not sending the callback). Nothing says what a Server that does not send callbacks does with a callback URL (ASYNC_CALLBACK_URL makes sending a MUST once the Client sent one), nor what happens to a callback URL on an operation that runs synchronously.
 - **Interpretation:** a callback URL that is not an absolute `http` or `https` URL, or whose host is not allowed, fails the request with `INVALID_INPUT`, rule ASYNC_CALLBACK_URL, before anything runs (HTTP `400`); a Server without callbacks configured ignores the fields as any unknown header field; with callbacks configured they are checked whenever the request asks for asynchronous processing, even when the operation then runs synchronously (the mode is known only once it runs), and a run that turns out synchronous sends no callback, the response itself being the outcome (D173); a request that asks for nothing has them ignored.
 - **Proposal:** say which error refuses a callback URL and that it is reported before accepting; say that a Server MAY ignore callback URLs when it does not support callbacks, and that they are ignored when the operation runs synchronously.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (2009a14): `ASYNC_CALLBACK_URL` and `ASYNC_CALLBACK_ERROR_URL`, a refused callback URL is `INVALID_INPUT` before anything runs; Servers without callbacks ignore the fields; no callback on a synchronous run.
 
 ## S93 An expired or unknown operation over MCP
 
@@ -746,7 +746,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** ASYNC_RETENTION makes the lookup of an expired state fail with `NOT_FOUND`, target `operation`, a CRUD error. MCP Tasks answers `tasks/get` for an unknown or expired task with the JSON-RPC error `-32602`, and a JSON-RPC error is not a tool result, so the CRUD error has no place to travel as Base section 3.4.4 describes it.
 - **Interpretation:** `-32602` (MCP Tasks) with the CRUD error as Problem Details, without `status`, in `data` (`code: "NOT_FOUND"`, `target: "operation"`), for unknown, foreign, malformed and expired task IDs alike; the message follows the MCP Tasks examples (`Task not found`, `Task has expired`) (D175).
 - **Proposal:** say in MCP section 5 that a failed `tasks/get` is `-32602` with the CRUD error data in `data`.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (2009a14): `MCP_ASYNC_TASKS_GET_ERROR` (new), a failed `tasks/get` is `-32602` with the CRUD error in `data`.
 
 ## S94 `tasks/cancel` and `tasks/update` without CRUD counterparts
 
@@ -754,7 +754,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** MCP Tasks defines `tasks/cancel` (cooperative cancellation) and `tasks/update` (input to a task that waits for it). The Async extension has no cancellation and no operation that waits for input, and MCP section 5 does not mention either method, so a Server must choose between refusing them and acknowledging them.
 - **Interpretation:** both are checked as `tasks/get` (capability, task ID, lookup) and acknowledged with an empty result, changing nothing: MCP Tasks makes cancellation cooperative and lets the task reach another terminal status, which here is the operation's own completion (D175).
 - **Proposal:** say in MCP section 5 how a Server answers `tasks/cancel` and `tasks/update`, or add cancellation to the Async extension.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (2009a14): `MCP_ASYNC_TASKS_CANCEL_UPDATE` (new), `tasks/cancel` and `tasks/update` are checked as `tasks/get` and acknowledged with an empty result.
 
 ## S95 Correlation ID of a completed operation
 
@@ -762,7 +762,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** HTTP_ASYNC_POLL_DONE makes the operation URL answer a completed operation with "the status code, header fields and body that the synchronous response would have had", whose `Correlation-ID` is the original request's. META_CORRELATION_ID says that if the Client sends a Correlation ID, the Server MUST return the same value; a poll that sends its own ID would then get two different required answers. The rules also do not say which ID a pending state's response or a failed lookup carries when the poll sent none.
 - **Interpretation:** a completed replay (and the SSE `done` event) carries the poll's own Correlation ID when the poll sends one, else the original request's; the `425`, the SSE response and lookup failures carry the poll's when sent, else the original request's when that request sent one, else none; a callback carries the original request's (D172).
 - **Proposal:** say in HTTP_ASYNC_POLL_DONE that `Correlation-ID` follows META_CORRELATION_ID for the poll, or name it as the exception.
-- **Status:** open.
+- **Status:** resolved in the specs on 2026-12-06 (2009a14): `HTTP_ASYNC_POLL_DONE`, `Correlation-ID` follows `META_CORRELATION_ID` for the poll; a lookup failure carries the original request's only when the state is known.
 
 ## S96 `Expect: 202-accepted` in common runtimes
 
@@ -770,7 +770,7 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** HTTP_ASYNC_EXPECT makes a Client that requires asynchronous processing send `Expect: 202-accepted`. Node's built-in `fetch` (undici) refuses to send any `Expect` header field ("expect header not supported"), and `node:http` servers answer any expectation other than `100-continue` with `417` before the application sees the request (the `checkExpectation` event), so on the most common JavaScript runtime neither side can use the field without extra code; other servers and proxies may behave the same (RFC 9110 lets a server answer an unknown expectation with `417`).
 - **Interpretation:** implemented as specified. The HTTP client sends `Expect` with `async: "require"` and documents that Node needs another `fetch` (or `async: "prefer"`); the README of `@crud-api/http` tells `node:http` hosts to handle `checkExpectation` and pass the request to the handler (D172, D174).
 - **Proposal:** allow a `Prefer`-based requirement (for example a preference parameter) besides `Expect`, or document the limitation in HTTP section 6.
-- **Status:** open.
+- **Status:** open, a choice for the author (2026-12-06 triage).
 
 ## S97 An operation that outlives its retention
 
@@ -778,4 +778,4 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Problem:** ASYNC_RETENTION says the state is kept until `expiresAt`, that "after that instant, retrieving the state MUST fail with the `NOT_FOUND` error", and that the Server MAY extend the instant while the operation runs. It does not say whether a Server must keep the state of an operation that is still running, or extend it. An operation that runs past `expiresAt` then either comes back after a Client was told it no longer exists, which breaks the MUST, or completes with no state to store. ASYNC_CALLBACK_URL makes the Server send the final state when the operation completes, but that state no longer exists.
 - **Interpretation:** every progress write extends `expiresAt` to `updatedAt + retention`. When an operation completes after `expiresAt`, its final state is not stored (the expired document is removed), the state stays `NOT_FOUND`, and no callback is sent, since the state it would carry no longer exists. Hosts set a retention above the longest run of an operation without progress reports (D169).
 - **Proposal:** say in ASYNC_RETENTION whether a Server must keep a running operation's state until it completes, or extend `expiresAt` while it runs, and what a callback carries for an operation that completes after its state expired.
-- **Status:** open.
+- **Status:** open, a choice for the author (2026-12-06 triage).
