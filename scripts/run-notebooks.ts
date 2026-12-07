@@ -1,5 +1,5 @@
 // Runs the HTTP conformance notebooks (conformance/http/*.http) with httpyac against the reference Server
-// (scripts/notebooks-server.ts) on a free port, and fails unless every request passes or is skipped (D186). Node only:
+// (scripts/notebooks-server.ts) on a free port, and fails unless every request passes or is skipped (D188). Node only:
 // httpyac is a Node program.
 //
 //   node --conditions=@crud-api/source scripts/run-notebooks.ts [--clock] [--junit <file>] [notebook.http ...]

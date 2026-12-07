@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // crud-api-conformance: runs the HTTP conformance notebooks this package ships (http/*.http) with httpyac against a
-// live CRUD API Server (D186). httpyac is an optional peer dependency: install it next to this package
+// live CRUD API Server (D188). httpyac is an optional peer dependency: install it next to this package
 // (`npm install -D httpyac`), or run the notebooks with `npx httpyac` yourself (see README.md).
 //
 //   crud-api-conformance <baseUrl> --confirm-writes [--clock] [--collection <slug>] [--junit] [notebook ...]
