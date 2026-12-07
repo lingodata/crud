@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/http",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "HTTP Protocol of the CRUD API reference implementation: a fetch handler for any CrudServer, an HTTP client on top of fetch (@crud-api/http/client) and the header codecs they share",
   "keywords": [
     "crud",

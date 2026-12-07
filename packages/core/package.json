@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/core",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "CRUD API reference implementation: data model, engine, provider contract, field lists, projection, sorting, pagination, patch engines, negotiation",
   "keywords": [
     "crud",
