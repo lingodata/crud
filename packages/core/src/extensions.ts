@@ -84,7 +84,7 @@ export interface ExtensionParameter {
   readonly name: string;
   readonly operations: readonly OperationName[];
   /** Checks the value in step 6 of design 6.3, before anything is read; throws a CrudError when it is invalid. */
-  check?(value: unknown): void;
+  check?(value: unknown, collection: string): void;
   /**
    * Whether the Parameter exists for the Collection (D138): when false it is not recognized there (PARAM_IGNORED,
    * PARAM_CUSTOM_UNKNOWN), `check` does not run and hooks do not receive it. Absent: every Collection.

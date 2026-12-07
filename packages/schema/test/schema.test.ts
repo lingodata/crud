@@ -25,7 +25,9 @@ describe("the extension (D139)", () => {
       ["derive", ["create", "replaceById", "replaceByQuery"]],
       ["compiled", ["get", "list"]],
     ]);
-    assert.ok(extension.parameters?.every((p) => p.appliesTo?.("@schema") === true && p.appliesTo("orders") === false));
+    const [derive, compiled] = extension.parameters ?? [];
+    assert.equal(derive?.appliesTo, undefined); // recognized on every Collection, refused outside @schema (S63)
+    assert.ok(compiled?.appliesTo?.("@schema") === true && compiled.appliesTo("orders") === false);
     assert.equal(typeof extension.validator.checkSchema, "function");
   });
 
@@ -211,11 +213,14 @@ describe("reads (D144)", () => {
     failed(await s.exec({ operation: "get", collection: "@schema", id: "orders", params: { compiled: false } }), "INVALID_INPUT");
   });
 
-  test("derive and compiled on a data Collection are PARAM_IGNORED (D146, D138)", async () => {
+  test("compiled on a data Collection is PARAM_IGNORED (D138); derive on one is INVALID_INPUT, also false (SCHEMA_DERIVE_COLLECTION, S63)", async () => {
     const s = setup({ seed: { orders: [{ _id: "o1" }] } });
     const read = one(await s.exec({ operation: "get", collection: "orders", id: "o1", params: { compiled: true } }));
     assert.deepEqual(warnings(read.meta), [{ code: "PARAM_IGNORED", parameter: "compiled" }]);
-    const written = one(await s.exec({ operation: "create", collection: "orders", resources: { _id: "o2" }, params: { derive: true } }));
-    assert.deepEqual(warnings(written.meta), [{ code: "PARAM_IGNORED", parameter: "derive" }]);
+    for (const value of [true, false]) {
+      failed(await s.exec({ operation: "create", collection: "orders", resources: { _id: "o2" }, params: { derive: value } }), "INVALID_INPUT", "SCHEMA_DERIVE_COLLECTION");
+    }
+    failed(await s.exec({ operation: "replaceByQuery", collection: "orders", query: { text: "{}" }, resource: { name: "x" }, params: { derive: true } }), "INVALID_INPUT", "SCHEMA_DERIVE_COLLECTION");
+    assert.equal((await s.exec({ operation: "get", collection: "orders", id: "o2" })).ok, false);
   });
 });

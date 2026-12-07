@@ -109,8 +109,8 @@ export interface CallOptions extends AsyncCallOptions {
   expand?: string | string[];
   /**
    * Derivation of a schema by the data source (Schema `SCHEMA_DERIVE`, sent as `@derive`), on `create`, `replaceById` and
-   * `replaceByQuery` of the `@schema` Collection (HTTP_SCHEMA_DERIVE). A Server without the Schema extension, or another
-   * Collection, answers with a `PARAM_IGNORED` Warning.
+   * `replaceByQuery` of the `@schema` Collection (HTTP_SCHEMA_DERIVE). A Server without the Schema extension answers
+   * with a `PARAM_IGNORED` Warning; with it, another Collection is `INVALID_INPUT` (SCHEMA_DERIVE_COLLECTION).
    */
   derive?: boolean;
   /** Custom Parameters, written `@name` (HTTP_CUSTOM_PARAMS). */

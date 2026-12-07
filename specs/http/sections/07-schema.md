@@ -60,7 +60,9 @@ code: HTTP_SCHEMA_DERIVE
 requirement: MUST
 text: >
   The "Derive" Parameter (Schema `SCHEMA_DERIVE`) MUST be sent as the
-  control parameter `@derive=true`.
+  control parameter `@derive=true`. On a Collection other than `@schema`
+  the request fails as specified by Schema `SCHEMA_DERIVE_COLLECTION`,
+  with `400 Bad Request`.
 ```
 
 :::tip[Example]

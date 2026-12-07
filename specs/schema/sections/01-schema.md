@@ -40,7 +40,9 @@ requirement: MUST
 text: >
   `list` on `@schema` MUST return a schema Resource for every Collection
   of the API, including the Collections without a registered schema
-  (`SCHEMA_NULL`).
+  (`SCHEMA_NULL`), and for every stored schema, even when its Collection
+  no longer exists. Names that are not Slugs, such as `@schema`, are not
+  Collections of the API and MUST NOT be listed.
 ```
 
 ```yaml rule
@@ -82,8 +84,24 @@ requirement: MUST
 text: >
   A schema Resource MUST have the Fields `_id`, with the Slug of the
   described Collection; `validation`, with `strict` or `lenient`
-  (section 1.6); and `schema`, with a JSON Schema (an object or a boolean)
-  that describes each Resource of the Collection.
+  (section 1.6); and `schema`, with a JSON Schema, an object, that
+  describes each Resource of the Collection. A written `schema` MUST be an
+  object, and the Server MUST fail with the `INVALID_INPUT` error when it
+  is not. `null` is only how `SCHEMA_NULL` shows a Collection without a
+  schema, never a written value.
+```
+
+```yaml rule
+code: SCHEMA_JSON_TREE
+requirement: MUST
+text: >
+  The value of `schema` is a JSON tree: Base `FIELDS_NO_PREFIXES` does not
+  apply inside it, so it may have keys that start with `$`, such as
+  `$schema`, `$id`, `$ref` and `$defs`. In an ECSON body, an unknown
+  ECSON tag, a single-member object such as `{ "$ref": "#/x" }`, MUST be
+  read as that object. Plain objects keep their keys, and ECSON responses
+  MUST escape keys as ECSON requires. A `schema` sent as plain JSON or as
+  ECSON MUST be stored and returned as sent.
 ```
 
 ```yaml rule
@@ -100,7 +118,14 @@ requirement: MUST
 text: >
   A Collection without a registered schema MUST be represented by a schema
   Resource with `_id` and `schema: null`, without `validation` and
-  `_meta`. The Server MUST NOT store anything for it.
+  `_meta`. The Server MUST NOT store anything for it. This Resource
+  behaves as an existing Resource: reads return it, and `create` and
+  `clone` onto it are not conflicts (Base `RES_CONFLICT`). `replaceById`
+  and `patchById` on it write the first version of the schema, reported
+  as not upserted (Base `META_UPSERTED`), with `_meta.version` 1 and, with
+  Metadata, the `created` event (Metadata `META_EVENT_CREATED`).
+  `deleteById` on it succeeds, stores nothing and counts one removal, and
+  the Collection is still represented by this Resource afterwards.
 ```
 
 ```yaml rule
@@ -149,9 +174,12 @@ text: >
 code: SCHEMA_COLLECTION_MISSING
 requirement: MUST
 text: >
-  Writing a schema for a Collection that does not exist MUST fail with the
-  `NOT_FOUND` error, with target `collection`, unless the Server creates
-  the Collection as allowed by `SCHEMA_COLLECTION_CREATE`.
+  `create`, `clone` and `replace` on `@schema` for a Collection that does
+  not exist MUST fail with the `NOT_FOUND` error, with target
+  `collection`, unless the Server creates the Collection as allowed by
+  `SCHEMA_COLLECTION_CREATE`. `patchById` and `deleteById` for it fail as
+  for any Resource that does not exist, with target `resource` (Base
+  `RES_MATCHING_REQUIRED`).
 ```
 
 ```yaml rule
@@ -202,8 +230,11 @@ requirement: MUST
 text: >
   A `schema` MUST describe the `_id` Field with an explicit type, even
   when the Resource IDs follow the defaults of the Base Specification
-  (Base section 3.1.3). The Server MUST fail with the `INVALID_INPUT`
-  error when a written `schema` does not describe `_id`.
+  (Base section 3.1.3): its top-level `properties` MUST have `_id`, an
+  object with the `type` keyword. Nothing else is followed to find it
+  (`allOf`, `$ref`, `if` and `then`, `patternProperties`). The Server MUST
+  fail with the `INVALID_INPUT` error when a written `schema` does not
+  describe `_id` this way.
 ```
 
 ```yaml rule
@@ -245,6 +276,19 @@ text: >
   include `validation`. The Server MUST fail with the `INVALID_INPUT`
   error when it includes `schema`.
 ```
+
+```yaml rule
+code: SCHEMA_DERIVE_COLLECTION
+requirement: MUST
+text: >
+  The "Derive" Parameter is defined for `@schema` only. When it is sent
+  in `create` or `replace` with another Collection, with any value,
+  `false` included, the Server MUST fail with the `INVALID_INPUT` error.
+```
+
+:::note[Rationale]
+The Parameter is recognized, it is only misapplied, so the Base rule for unrecognized Parameters (`PARAM_CUSTOM_UNKNOWN`) does not apply. When in doubt, the request fails explicitly, so the result is the same in every Protocol.
+:::
 
 ```yaml rule
 code: SCHEMA_DERIVE_UNSUPPORTED
@@ -289,7 +333,10 @@ requirement: MUST
 text: >
   When a Field has `estype`, the Server MUST validate its written values,
   as received, against the schema compiled as specified by ESType
-  (ESType section 2).
+  (ESType section 2). Values are validated in their ECSON form: `NaN`,
+  `Infinity`, `-Infinity` and `-0`, also when they come from a plain JSON
+  body, are ECSON objects and fail `type: "number"`. A reference is
+  checked against `refCollection` in either form (`SCHEMA_REF_COLLECTION`).
 ```
 
 ```yaml rule
@@ -301,7 +348,7 @@ text: >
 ```
 
 :::note[Rationale]
-For ESType, `refCollection` and `dbType` are declared keywords like any other, so the plain branch of the compiled schema holds the declared schema instead of the default plain schema of the type (ESType `COMPILE_PLAIN_BRANCH`). Without `type`, `{ "estype": "rel", "refCollection": "companies" }` accepts any plain JSON value, such as `123`. For an application type, which has no default plain schema, these keywords also keep compilation from failing (ESType `COMPILE_NO_DEFAULT`), and the Field accepts any plain JSON value.
+For ESType, `refCollection` and `dbType` are declared keywords like any other, so the plain branch of the compiled schema holds the declared schema instead of the default plain schema of the type (ESType `COMPILE_PLAIN_BRANCH`). Without `type`, `{ "estype": "rel", "refCollection": "companies" }` passes validation for any plain JSON value, such as `123`, and only the conversion catches the values that cannot be converted: `123` cannot become a reference, so it does not conform (`SCHEMA_VALUE_CONVERSION`). For an application type, which has no default plain schema, these keywords also keep compilation from failing (ESType `COMPILE_NO_DEFAULT`), and any plain JSON value passes validation.
 :::
 
 ```yaml rule
@@ -340,7 +387,8 @@ requirement: MUST
 text: >
   `refCollection` MUST be used only with `estype: rel`. The Server MUST
   validate that every internal reference (ECSON collection object) in the
-  Field points to that Collection. Checking that the referenced Resource
+  Field points to that Collection, whether it was sent in its plain JSON
+  form or in its ECSON form. Checking that the referenced Resource
   exists is out of the scope of this keyword.
 ```
 
@@ -451,7 +499,11 @@ requirement: MUST
 text: >
   With `validation: lenient`, a Resource that does not conform to the
   schema MUST be written, and the Server MUST report a
-  `SCHEMA_VIOLATION` Warning for each violation.
+  `SCHEMA_VIOLATION` Warning for each violation, one per output unit
+  (`SCHEMA_VIOLATION_DETAILS`), without repeating units. Each value that
+  cannot be converted (`SCHEMA_VALUE_CONVERSION`) MUST be stored as
+  received, and the other values MUST be converted. The Field names of
+  what is stored are then checked as usual (Base `FIELDS_NO_PREFIXES`).
 ```
 
 :::note
@@ -467,7 +519,14 @@ text: >
   [`basic` output format](https://json-schema.org/draft/2020-12/json-schema-core#section-12.4.2)
   of JSON Schema, with `instanceLocation`, `keywordLocation` and
   `error`. `keywordLocation` refers to the schema used for validation,
-  compiled as specified by ESType (`SCHEMA_ESTYPE_VALIDATE`).
+  compiled as specified by ESType (`SCHEMA_ESTYPE_VALIDATE`). Each output
+  unit that the validator reports in the `basic` format is a violation,
+  whether it comes from a keyword or from an applicator above it. The
+  `keywordLocation` of a value that cannot be converted is the location
+  of the subschema with `estype` reached from its `instanceLocation`,
+  followed by `/estype` (`/dbType` for the conversion of
+  `SCHEMA_VALUE_NO_ESTYPE`); when the path goes through `$ref` or
+  `anyOf`, it is the last subschema reached.
 ```
 
 :::note

@@ -252,7 +252,7 @@ function parseParams(
   for (const parameter of own) {
     const value = input[parameter.name];
     if (value === undefined) continue;
-    parameter.check?.(value);
+    parameter.check?.(value, ctx.collection);
     extension[parameter.name] = value;
   }
   return { projection, sort, sortItems, page, expectMatch, denyUpsert, extension };

@@ -163,7 +163,7 @@ export async function writeSchema(env: SchemaEnv, validator: SchemaValidator, in
   // writes; deleting is how a schema is removed. The value becomes a JSON tree without escaping (D141).
   const schema = present ? jsonTree(value, ctx.codec) : undefined;
   if (typeof schema !== "boolean" && !isPlainObject(schema)) {
-    throw new CrudError(code, "schema must be a JSON Schema: an object or a boolean", { rule: "SCHEMA_RESOURCE_FIELDS" });
+    throw new CrudError(code, "schema must be a JSON Schema object", { rule: "SCHEMA_RESOURCE_FIELDS" });
   }
   const sent = Object.hasOwn(next, "validation") ? next.validation : undefined;
   if (sent !== undefined && sent !== "strict" && sent !== "lenient") {

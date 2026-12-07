@@ -171,7 +171,7 @@ describe("@derive (HTTP_SCHEMA_DERIVE, HTTP_PARAM_VALUES, D151)", () => {
     assert.deepEqual([result.response.status, result.error.rule], [400, "HTTP_PARAM_VALUES"]);
   });
 
-  test("on another Collection or operation it is passed through, for the engine to ignore with PARAM_IGNORED", async () => {
+  test("on another Collection or operation it is passed through, for the engine: INVALID_INPUT on a write, PARAM_IGNORED on a read (S63)", async () => {
     const server = makeServer(true);
     assert.deepEqual((await mapped(server, "POST", "/orders?@derive=true", {}, { _id: "a" })).params, { derive: true });
     assert.deepEqual((await mapped(server, "GET", "/orders?@derive=false")).params, { derive: false });

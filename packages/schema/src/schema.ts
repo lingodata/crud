@@ -36,14 +36,17 @@ function checkOptions(options: unknown): asserts options is SchemaOptions {
 
 const onSchema = (collection: string): boolean => collection === SCHEMA_COLLECTION;
 
-/** D146: the "Derive" Parameter of `create` and `replace` on `@schema` (SCHEMA_DERIVE). */
+/**
+ * D146: the "Derive" Parameter of `create` and `replace` (SCHEMA_DERIVE, SCHEMA_DERIVE_COLLECTION). It is recognized on every Collection, and
+ * sent (`false` included) with a Collection other than `@schema` it fails with `INVALID_INPUT` (S63).
+ */
 const DERIVE: ExtensionParameter = Object.freeze({
   name: "derive",
   operations: Object.freeze(["create", "replaceById", "replaceByQuery"] as const),
-  check(value: unknown): void {
+  check(value: unknown, collection: string): void {
+    if (!onSchema(collection)) throw new CrudError("INVALID_INPUT", `derive applies only to the ${SCHEMA_COLLECTION} Collection, not ${collection}`, { rule: "SCHEMA_DERIVE_COLLECTION" });
     if (typeof value !== "boolean") throw new CrudError("INVALID_INPUT", "derive must be a boolean", { rule: "SCHEMA_DERIVE" });
   },
-  appliesTo: onSchema,
 });
 
 /** D144: the compiled schemas of a read on `@schema`, as an annotation; set by Protocols (HTTP_SCHEMA_RAW, MCP_SCHEMA_INPUT). */

@@ -53,7 +53,7 @@ text: >
   boolean argument `derive` of `crud.create` and `crud.replace` (and of
   `crud.schema.create` and `crud.schema.replace`). The Server MUST fail
   with the `INVALID_INPUT` code when `derive` is sent with a Collection
-  other than `@schema`.
+  other than `@schema` (Schema `SCHEMA_DERIVE_COLLECTION`).
 ```
 
 :::tip[Example]
