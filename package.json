@@ -34,6 +34,7 @@
     "@types/node": "^24",
     "@types/semver": "^7.8.0",
     "@unquery/core": "^0.2.0",
+    "httpyac": "6.16.7",
     "structured-headers": "^2.1.1",
     "typescript": "^7.0.2"
   },
