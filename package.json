@@ -26,6 +26,9 @@
     "coverage:check": "node --conditions=@crud-api/source conformance/runner/coverage.ts --check",
     "vectors": "node --conditions=@crud-api/source scripts/bundle-vectors.ts",
     "vectors:check": "node --conditions=@crud-api/source scripts/bundle-vectors.ts --check",
+    "notebooks": "node --conditions=@crud-api/source scripts/http-notebooks.ts",
+    "notebooks:check": "node --conditions=@crud-api/source scripts/http-notebooks.ts --check",
+    "notebooks:run": "node --conditions=@crud-api/source scripts/run-notebooks.ts",
     "link-local": "sh scripts/link-local.sh",
     "verify": "bun scripts/release.ts verify --all"
   },
@@ -46,6 +49,8 @@
       "test:bun",
       "test:deno",
       "vectors:check",
+      "notebooks:check",
+      "notebooks:run",
       "coverage:check"
     ]
   }

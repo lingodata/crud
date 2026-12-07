@@ -39,5 +39,12 @@ jobs:
         run: bun run test:deno
       - name: Bundled vectors
         run: bun run vectors:check
+      - name: HTTP notebooks are up to date (Node, Bun, Deno)
+        run: |
+          bun run notebooks:check
+          bun --conditions=@crud-api/source scripts/http-notebooks.ts --check
+          deno run -A --conditions=@crud-api/source scripts/http-notebooks.ts --check
+      - name: HTTP notebooks against the reference server (httpyac, Node)
+        run: bun run notebooks:run
       - name: Conformance coverage
         run: bun run coverage:check
