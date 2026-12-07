@@ -1,0 +1,188 @@
+import { createRequire } from "node:module";
+import { assert, harness } from "../test-support/harness.ts";
+
+const { describe, test } = harness(import.meta.url);
+
+// The runtime is CommonJS (httpyac's script sandbox cannot import ES modules), so it is loaded with `require`.
+const runtime = createRequire(import.meta.url)("../conformance/http/crud-conformance.cjs");
+const { parseList, parseDictionary, decodeSpecs, decodeLinks, decodeAcceptQuery, matchesJson, warningsMatch, restore, variablesOf } = runtime;
+
+const ID = "0190a5f2-9a00-7c00-8000-00000000abcd";
+const INSTANT = "2025-12-01T00:00:00.000Z";
+const match = (kind: string, rest: Record<string, unknown> = {}) => ({ type: "match", kind, ...rest });
+
+describe("http-notebooks runtime Structured Fields", () => {
+  test("parseList reads Strings with parameters", () => {
+    assert.deepEqual(parseList('"WARN_A";message="m";field="a", "WARN_B";message="n"'), [
+      ["WARN_A", new Map([["message", "m"], ["field", "a"]])],
+      ["WARN_B", new Map([["message", "n"]])],
+    ]);
+  });
+
+  test("parseList reads Tokens, numbers, booleans and inner lists", () => {
+    assert.deepEqual(parseList("application/json;q=0.5, ?1, 42"), [
+      [{ token: "application/json" }, new Map([["q", 0.5]])],
+      [true, new Map()],
+      [42, new Map()],
+    ]);
+    assert.deepEqual(parseList("(a b);p, c"), [
+      [[[{ token: "a" }, new Map()], [{ token: "b" }, new Map()]], new Map([["p", true]])],
+      [{ token: "c" }, new Map()],
+    ]);
+  });
+
+  test("parseList of an empty text is empty and a trailing comma fails", () => {
+    assert.deepEqual(parseList("  "), []);
+    assert.throws(() => parseList('"a",'), /trailing comma/);
+    assert.throws(() => parseList('"a", '), /trailing comma/);
+    assert.throws(() => parseList('"a" "b"'), /expected ","/);
+    assert.throws(() => parseList('"open'), /unterminated string/);
+  });
+
+  test("parseDictionary reads members, bare keys and parameters", () => {
+    assert.deepEqual(parseDictionary('a=1, b;x, c="s";y=?0'), new Map<string, unknown>([
+      ["a", [1, new Map()]],
+      ["b", [true, new Map([["x", true]])]],
+      ["c", ["s", new Map([["y", false]])]],
+    ]));
+    assert.throws(() => parseDictionary("a=1,"), /trailing comma/);
+  });
+
+  test("decodeSpecs", () => {
+    assert.deepEqual(decodeSpecs('base="0.2.0", async="0.1.0"'), { base: "0.2.0", async: "0.1.0" });
+    assert.throws(() => decodeSpecs("base=0.2"), /not a String/);
+  });
+
+  test("decodeLinks keeps the first link of each relation type", () => {
+    assert.deepEqual(decodeLinks('<http://x/a?p=2>; rel="next", <http://x/a>; rel="first prev", <http://x/b>; rel=next'), {
+      next: "http://x/a?p=2",
+      first: "http://x/a",
+      prev: "http://x/a",
+    });
+    assert.deepEqual(decodeLinks("<http://x/a>"), {});
+  });
+
+  test("decodeAcceptQuery", () => {
+    assert.deepEqual(decodeAcceptQuery('application/json, "application/ecson+json"'), ["application/json", "application/ecson+json"]);
+  });
+});
+
+describe("http-notebooks runtime matchesJson", () => {
+  test("plain values and structures compare exactly", () => {
+    assert.equal(matchesJson({ a: 1, b: ["x", null] }, { a: 1, b: ["x", null] }), true);
+    assert.equal(matchesJson({ a: 1, b: 2 }, { a: 1 }), false, "extra member");
+    assert.equal(matchesJson({ a: 1 }, { a: 1, b: 2 }), false, "missing member");
+    assert.equal(matchesJson([1, 2], [1, 2, 3]), false, "length");
+    assert.equal(matchesJson({ a: 1 }, { a: "1" }), false, "type");
+    assert.equal(matchesJson(null, {}), false);
+  });
+
+  test("any, uuidv7, uuid-base64url and crc32-base64url", () => {
+    assert.equal(matchesJson({ a: 1 }, match("any")), true);
+    assert.equal(matchesJson(undefined, match("any")), false);
+    assert.equal(matchesJson(ID, match("uuidv7")), true);
+    assert.equal(matchesJson("0190a5f2-9a00-4c00-8000-00000000abcd", match("uuidv7")), false, "version 4");
+    assert.equal(matchesJson(Buffer.from(ID.replaceAll("-", ""), "hex").toString("base64url"), match("uuid-base64url")), true);
+    assert.equal(matchesJson(ID, match("uuid-base64url")), false);
+    assert.equal(matchesJson(Buffer.from([1, 2, 3, 4]).toString("base64url"), match("crc32-base64url")), true);
+    assert.equal(matchesJson("AQID", match("crc32-base64url")), false);
+  });
+
+  test("instant and http-date check the form and remember the first value under bind", () => {
+    const bindings = new Map();
+    assert.equal(matchesJson(INSTANT, match("instant", { bind: `instant:${INSTANT}` }), bindings), true);
+    assert.equal(matchesJson("2025-12-01T00:00:09.000Z", match("instant", { bind: `instant:${INSTANT}` }), bindings), true);
+    assert.deepEqual([...bindings], [[`instant:${INSTANT}`, INSTANT]], "the first one stays");
+    assert.equal(matchesJson("2025-12-01", match("instant")), false);
+    assert.equal(matchesJson(5, match("instant")), false);
+    assert.equal(matchesJson("Mon, 01 Dec 2025 00:00:00 GMT", match("http-date")), true);
+    assert.equal(matchesJson(INSTANT, match("http-date")), false);
+    assert.equal(matchesJson("Mon, 01 Dec 2025 00:00:00 GMT", match("instant")), false);
+  });
+
+  test("bind takes the first value and then requires equality", () => {
+    const bindings = new Map();
+    const expected = { a: match("bind", { name: "id1" }), b: match("bind", { name: "id1" }) };
+    assert.equal(matchesJson({ a: ID, b: ID }, expected, bindings), true);
+    assert.equal(bindings.get("id1"), ID);
+    assert.equal(matchesJson({ a: ID, b: "other" }, expected, bindings), false);
+    assert.equal(matchesJson({ a: "other", b: "other" }, expected, new Map()), true, "a new map binds again");
+    assert.equal(matchesJson({ a: "other", b: "other" }, expected, bindings), false, "id1 is already the first value");
+    assert.equal(matchesJson(7, match("bind", { name: "n" }), new Map()), false, "only strings");
+  });
+
+  test("template holds bound values between the literal parts", () => {
+    const expected = match("template", { parts: ["http://crud.test/@operations/", { bind: "op1" }] });
+    const bindings = new Map();
+    assert.equal(matchesJson(`http://crud.test/@operations/${ID}`, expected, bindings), true);
+    assert.equal(bindings.get("op1"), ID);
+    assert.equal(matchesJson(`http://crud.test/@operations/${ID}`, expected, bindings), true);
+    assert.equal(matchesJson("http://crud.test/@operations/0190a5f2-9a00-7c00-8000-00000000abce", expected, bindings), false, "another value");
+    assert.equal(matchesJson(`http://crud.test/@operations/${ID}/more`, expected, new Map()), false, "a slash ends the value");
+    assert.equal(matchesJson(`http://other.test/@operations/${ID}`, expected, new Map()), false);
+    assert.equal(matchesJson(1, expected, new Map()), false);
+  });
+
+  test("an unknown matcher kind throws", () => {
+    assert.throws(() => matchesJson("x", match("nope")), /unknown matcher kind nope/);
+  });
+
+  test("ignoreMeta ignores an unlisted _meta member only", () => {
+    const actual = { _id: "a", _meta: { version: 1 } };
+    assert.equal(matchesJson(actual, { _id: "a" }), false);
+    assert.equal(matchesJson(actual, { _id: "a" }, undefined, { ignoreMeta: true }), true);
+    assert.equal(matchesJson(actual, { _id: "a", _meta: { version: 1 } }, undefined, { ignoreMeta: true }), true, "listed");
+    assert.equal(matchesJson(actual, { _id: "a", _meta: { version: 2 } }, undefined, { ignoreMeta: true }), false, "listed and different");
+    assert.equal(matchesJson({ ...actual, extra: 1 }, { _id: "a" }, undefined, { ignoreMeta: true }), false, "another extra member");
+    assert.equal(matchesJson([actual], [{ _id: "a" }], undefined, { ignoreMeta: true }), true, "inside lists");
+  });
+});
+
+describe("http-notebooks runtime warnings, restore and variables", () => {
+  test("warningsMatch compares multisets and ignores the message", () => {
+    const actual = [
+      { code: "WARN_A", message: "first", field: "x" },
+      { code: "WARN_B", message: "second" },
+    ];
+    assert.equal(warningsMatch(actual, [{ code: "WARN_B", message: "other" }, { code: "WARN_A", field: "x" }], new Map()), true);
+    assert.equal(warningsMatch(actual, [{ code: "WARN_A", field: "y" }, { code: "WARN_B" }], new Map()), false, "member differs");
+    assert.equal(warningsMatch(actual, [{ code: "WARN_A" }], new Map()), false, "count differs");
+    assert.equal(warningsMatch(actual, [{ code: "WARN_A" }, { code: "WARN_A" }], new Map()), false, "multiplicity");
+    assert.equal(warningsMatch([], [], new Map()), true);
+  });
+
+  test("warningsMatch binds values across warnings", () => {
+    const actual = [{ code: "A", field: ID }, { code: "B", field: ID }];
+    const bound = (name: string) => match("bind", { name });
+    assert.equal(warningsMatch(actual, [{ code: "A", field: bound("id1") }, { code: "B", field: bound("id1") }], new Map()), true);
+    assert.equal(warningsMatch([{ code: "A", field: ID }, { code: "B", field: "x" }], [{ code: "A", field: bound("id1") }, { code: "B", field: bound("id1") }], new Map()), false);
+  });
+
+  test("restore puts the vectors' origin and Collection names back", () => {
+    const run = { baseUrl: "http://127.0.0.1:1234", prefix: "ctX" };
+    const current = { prefix: "ctX1_", names: { orders: "ctX1_orders" } };
+    assert.equal(restore(run, current, '{"self":"http://127.0.0.1:1234/ctX1_orders/a"}'), '{"self":"http://crud.test/orders/a"}');
+    assert.equal(restore(run, current, "no change"), "no change");
+  });
+
+  test("restore renames the shared Collection of the collection variable", () => {
+    const run = { baseUrl: "http://127.0.0.1:1234", prefix: "ctX", collection: "shared" };
+    const current = { prefix: "ctX1_", names: { orders: "shared" } };
+    assert.equal(restore(run, current, '"shared" http://127.0.0.1:1234/shared/a /shared?x /shared-more'), '"orders" http://crud.test/orders/a /orders?x /shared-more');
+  });
+
+  test("variablesOf reads the notebook variables as text", () => {
+    assert.deepEqual(variablesOf({ variables: { baseUrl: "u", confirmWrites: true } }), {
+      baseUrl: "u",
+      confirmWrites: "true",
+      collection: undefined,
+      clockTests: undefined,
+      prefix: undefined,
+      settleTimeout: undefined,
+      maxClockWait: undefined,
+    });
+    assert.equal(variablesOf({ variables: { settleTimeout: 500, prefix: null } }).settleTimeout, "500");
+    assert.equal(variablesOf({ variables: { prefix: null } }).prefix, undefined);
+    assert.equal(variablesOf(undefined).baseUrl, undefined);
+  });
+});
