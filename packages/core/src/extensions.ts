@@ -4,7 +4,7 @@ import type { Filter } from "@unquery/core";
 import type { FieldListItem } from "./field-list.ts";
 import { isSlug } from "./ids.ts";
 import type { ExecutionSupport } from "./negotiation.ts";
-import type { OperationRequest, OperationResult } from "./operation.ts";
+import type { OperationRequest, OperationResult, ResultMeta } from "./operation.ts";
 import type { CollectionInfo, Provider, ProviderCapabilities, RenderedQuery } from "./provider.ts";
 import { OPERATIONS, type OperationName, type Projection, type Representation, type Resource, type ResourceId, type SortPath } from "./types.ts";
 import { CodeRegistry, type Warning } from "./warnings.ts";
@@ -222,11 +222,15 @@ export interface ExecutionHook {
    * (ASYNC_OPERATION_ID, ASYNC_POLL_PENDING). A failure here is INTERNAL for the Client (D19). `run` executes steps 9
    * to 11 once (a later call resolves the same result) and resolves with exactly the result a synchronous execution
    * gives, failures included; it never rejects. `progress` receives what the provider reports (ASYNC_PROGRESS).
+   * `meta` is a copy of the Metadata of the accepted result: the negotiated specifications and representation, the
+   * Correlation ID and the Warnings found before the accept, which a failure the hook writes itself (ASYNC_STALLED)
+   * carries as the run's result would (D186).
    */
   accept(input: {
     readonly request: OperationRequest;
     readonly operation: OperationName;
     readonly collection: string;
+    readonly meta: ResultMeta;
     run(progress: (done: number, total?: number) => void): Promise<OperationResult>;
   }): Promise<OperationState>;
   /** The state of an operation; throws CrudError NOT_FOUND target `operation` when unknown, foreign or expired (ASYNC_RETENTION). */

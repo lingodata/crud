@@ -645,9 +645,10 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
   // D167: an asynchronous run. The accepted result has the Warnings found so far; `run` resolves, once, exactly the
   // result the synchronous path would (same sink, counters and meta), and never rejects.
   const acceptedMeta: ResultMeta = { representation: meta.representation, specs: { ...meta.specs }, correlationId: meta.correlationId, warnings: [...sink.list] };
+  const copyAccepted = (): ResultMeta => ({ ...acceptedMeta, specs: { ...acceptedMeta.specs }, warnings: [...acceptedMeta.warnings] });
   const internal = (message: string, error: unknown): OperationResult => {
     reportError(server, error); // design 6.9: the original never reaches the Client (D19)
-    const failed: ResultMeta = { ...acceptedMeta, specs: { ...acceptedMeta.specs }, warnings: [...acceptedMeta.warnings] };
+    const failed = copyAccepted();
     if (isWrite) failed.modifiedCount = counters.modifiedCount ?? 0;
     return { ok: false, error: new CrudError("INTERNAL", message, { cause: error }), meta: failed };
   };
@@ -662,7 +663,8 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
       }
     })().catch((error: unknown) => internal("the Server or the Data source failed", error)));
   try {
-    const accepted = await hook.accept({ request, operation, collection: validated.collection, run });
+    // D186: the hook gets the accepted Metadata, so a failure it writes itself (ASYNC_STALLED) carries it exactly.
+    const accepted = await hook.accept({ request, operation, collection: validated.collection, meta: copyAccepted(), run });
     return { ok: true, resources: null, accepted, meta: acceptedMeta };
   } catch (error) {
     // ASYNC_SERVER_MATRIX: "a preference MUST NOT make an operation fail". When the Server supports both modes and the

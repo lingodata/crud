@@ -149,6 +149,25 @@ describe("the accepted result (D167)", () => {
     assert.equal(s.snapshot().length, 4);
   });
 
+  test("the hook gets a copy of the accepted Metadata, Warnings found before the accept included (D186)", async () => {
+    const a = fakeAsync();
+    const s = setup({ seed: SEED, server: { extensions: [a.extension] } });
+    const result = await s.exec({ operation: "list", collection: "items", params: { bogus: 1 }, meta: { async: "require", correlationId: "c-2", accept: [{ value: "json", q: 1 }] } });
+    const r = ok(result);
+    const given = a.accepted[0]?.input.meta;
+    assert.ok(given !== undefined);
+    assert.deepEqual(given, r.meta);
+    assert.equal(given.representation, "json");
+    assert.deepEqual(codes(given.warnings), ["PARAM_IGNORED:bogus"]);
+    assert.notEqual(given, r.meta, "a copy, not the accepted result's own object");
+    assert.notEqual(given.warnings, r.meta.warnings);
+    assert.notEqual(given.specs, r.meta.specs);
+    given.warnings.length = 0;
+    given.specs.base = "x";
+    assert.deepEqual(codes(r.meta.warnings), ["PARAM_IGNORED:bogus"], "what the hook changes never reaches the Client");
+    assert.equal(r.meta.specs.base, "0.2.0");
+  });
+
   test("a sync-only operation with `require` is NEGOTIATION, before anything else", async () => {
     const a = fakeAsync({ support: (operation) => (operation === "get" ? "sync" : "both") });
     let authorized = 0;
