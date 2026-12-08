@@ -1,7 +1,8 @@
 import { assert, harness } from "../../../test-support/harness.ts";
 import { CrudError, ID_KEY, type ExecCtx, type PrimitiveRequest, type PrimitiveResult, type ProviderTx, type Resource } from "@crud-api/core";
-import type { MongoClient } from "mongodb";
+import { MongoError, type ClientSession, type Db, type MongoClient } from "mongodb";
 import { createMongoProvider, type MongoProvider, type MongoProviderOptions } from "../src/index.ts";
+import { transactionOf as transactionWith, type TransactionDeps, type TxState } from "../src/transaction.ts";
 import { cleanup, close, connect, freshDatabase, skipReason } from "./support.ts";
 
 const { test } = harness(import.meta.url);
@@ -74,6 +75,119 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   const promise = new Promise<void>((done) => (resolve = done));
   return { promise, resolve };
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Pure: the session lifecycle of `transactionOf`, with a stub session (no server).
+
+/** A driver error carrying `label`. */
+function labelled(label: string, code?: number): MongoError {
+  const error = new MongoError(label);
+  error.addErrorLabel(label);
+  if (code !== undefined) error.code = code;
+  return error;
+}
+
+interface Stub {
+  readonly calls: string[];
+  readonly deps: TransactionDeps;
+  /** The state `execute` saw last. */
+  state?: TxState;
+}
+
+/** `transactionOf`'s dependencies over a stub session: `commits` are thrown by successive commits, then commits succeed. */
+function stub(commits: unknown[], extra: Partial<TransactionDeps> = {}, execute?: (scope: { state: TxState }) => void): Stub {
+  const calls: string[] = [];
+  let inTransaction = false;
+  const session = {
+    startTransaction: () => void (calls.push("start"), (inTransaction = true)),
+    commitTransaction: async () => {
+      calls.push("commit");
+      const error = commits.shift();
+      if (error !== undefined) throw error;
+      inTransaction = false;
+    },
+    abortTransaction: async () => void (calls.push("abort"), (inTransaction = false)),
+    endSession: async () => void calls.push("end"),
+    inTransaction: () => inTransaction,
+  } as unknown as ClientSession;
+  const result: Stub = {
+    calls,
+    deps: {
+      client: { startSession: () => session } as unknown as MongoClient,
+      db: {} as Db,
+      prepare: (request) => ({ request }),
+      execute: async (prepared, _ctx, scope) => {
+        result.state = scope.state;
+        execute?.(scope);
+        return { kind: "insert", resources: [] };
+      },
+      exists: async () => true,
+      info: (slug) => ({ slug, key: ID_KEY }) as never,
+      ...extra,
+    },
+  };
+  return result;
+}
+
+const INSERT = { request: { kind: "insert", collection: "items", key: ID_KEY, resources: [] } } as const;
+
+test("transaction (stub): an unknown commit result is committed again, at most 3 attempts", async () => {
+  const unknown = (): MongoError => labelled("UnknownTransactionCommitResult");
+  const twice = stub([unknown(), unknown()]);
+  assert.equal(await transactionWith(twice.deps)(async () => "value", {}), "value");
+  assert.deepEqual(twice.calls, ["start", "commit", "commit", "commit", "end"]);
+
+  const last = unknown();
+  const thrice = stub([unknown(), unknown(), last]);
+  assert.equal(await caught(transactionWith(thrice.deps)(async () => "value", {})), last);
+  assert.deepEqual(thrice.calls, ["start", "commit", "commit", "commit", "end"]); // no abort after a commit attempt
+
+  const other = labelled("TransientTransactionError", 251);
+  const once = stub([other]);
+  assert.equal(await caught(transactionWith(once.deps)(async () => "value", {})), other); // not code 112: as it is
+  assert.deepEqual(once.calls, ["start", "commit", "end"]);
+
+  const conflict = stub([labelled("TransientTransactionError", 112)]);
+  const error = await caught(transactionWith(conflict.deps)(async () => "value", {}));
+  assert.ok(error instanceof Error && !(error instanceof MongoError));
+  assert.equal(error.message, CHANGED);
+});
+
+test("transaction (stub): a pending schema write aborts without commitSchema, and a failing commitSchema aborts", async () => {
+  const pending = ({ state }: { state: TxState }): void => void state.pendingSchema.set("items", {});
+  const without = stub([], {}, pending);
+  const error = await caught(transactionWith(without.deps)(async (tx) => void (await tx.execute(INSERT, ctx())), {}));
+  assert.equal((error as Error).message, "own schema: Task 10");
+  assert.deepEqual(without.calls, ["start", "abort", "end"]);
+
+  const failure = new Error("collMod failed");
+  const failing = stub([], { commitSchema: async () => Promise.reject(failure) }, pending);
+  assert.equal(await caught(transactionWith(failing.deps)(async (tx) => void (await tx.execute(INSERT, ctx())), {})), failure);
+  assert.deepEqual(failing.calls, ["start", "abort", "end"]);
+
+  let applied: TxState | undefined;
+  const applying = stub([], { commitSchema: async (state) => void (applied = state) }, pending);
+  await transactionWith(applying.deps)(async (tx) => void (await tx.execute(INSERT, ctx())), {});
+  assert.equal(applied?.pendingSchema.size, 1);
+  assert.deepEqual(applying.calls, ["start", "commit", "end"]);
+});
+
+test("transaction (stub): wrote is set only once a write succeeded", async () => {
+  const failure = new Error("write failed");
+  let fail = true;
+  const s = stub([], {}, () => {
+    if (fail) throw failure;
+  });
+  await transactionWith(s.deps)(async (tx) => {
+    assert.equal(await caught(tx.execute(INSERT, ctx())), failure);
+    assert.equal(s.state?.wrote, false);
+    fail = false;
+    await tx.execute({ request: { kind: "findByIds", collection: "items", key: ID_KEY, ids: [], projection: null } }, ctx());
+    assert.equal(s.state?.wrote, false); // a read
+    await tx.execute(INSERT, ctx());
+    assert.equal(s.state?.wrote, true);
+  }, {});
+});
 
 onReplicaSet(`transaction: writes are invisible outside until the commit, visible to the transaction${rs}`, async () => {
   const { client, provider } = await fresh();

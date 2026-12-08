@@ -11,7 +11,7 @@ export type PendingSchema = Readonly<Record<string, unknown>>;
 export interface TxState {
   /** The schema writes `fn` made, by Collection: MongoDB runs no `collMod` inside a transaction (D198, D199). */
   readonly pendingSchema: Map<string, PendingSchema>;
-  /** Whether `fn` wrote data or created a Collection. */
+  /** Whether a write of `fn`, or a creation of a Collection, succeeded. */
   wrote: boolean;
 }
 
@@ -70,11 +70,12 @@ export function transactionOf(deps: TransactionDeps): <T>(fn: (tx: ProviderTx) =
    */
   async function create(slug: string, ctx: Ctx, { session, state }: TxScope, created: Set<string>): Promise<CollectionInfo> {
     if (!created.has(slug) && !(await deps.exists(slug, ctx))) {
-      state.wrote = true;
       const collection = db.collection(slug);
       const _id = new ObjectId();
-      await collection.insertOne({ _id }, { session });
-      await collection.deleteOne({ _id }, { session });
+      const options = ctx.signal === undefined ? { session } : { session, signal: ctx.signal };
+      await collection.insertOne({ _id }, options);
+      await collection.deleteOne({ _id }, options);
+      state.wrote = true;
     }
     created.add(slug);
     return deps.info(slug);
@@ -97,9 +98,10 @@ export function transactionOf(deps: TransactionDeps): <T>(fn: (tx: ProviderTx) =
       },
       execute: async (prepared, execCtx) => {
         guard();
-        if (WRITES.has(prepared.request.kind)) state.wrote = true;
         try {
-          return await deps.execute(prepared, execCtx, { session, state });
+          const result = await deps.execute(prepared, execCtx, { session, state });
+          if (WRITES.has(prepared.request.kind)) state.wrote = true; // only once the write succeeded
+          return result;
         } catch (error) {
           throw transactionError(error);
         }
