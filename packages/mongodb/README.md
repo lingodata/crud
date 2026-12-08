@@ -217,7 +217,7 @@ CRUD_MONGODB_URL=mongodb://localhost:27017 node --conditions=@crud-api/source --
 
 - Standalone servers have no transactions: no atomic writes of several Resources, no own-schema changes, and a `create` that fails after creating its Collection implicitly leaves it empty.
 - On a standalone server a `find` reads several times (guards, statistics, page) without a snapshot, so writes made between the reads can make the Matched Count disagree with the page or let a guard miss a value. Replica sets read one snapshot.
-- A `list` sorted only by `_id` trusts that `_id`s are strings; documents another tool wrote (an `ObjectId` `_id`, a DBRef with `$db`) are counted in the Matched Count but fail only when they fall on the returned page.
+- A `list` sorted only by `_id` trusts that `_id`s are strings (MongoDB sorts an `ObjectId` `_id` another tool wrote after every string). Documents another tool wrote that the provider cannot read (an `ObjectId` `_id`, a DBRef with `$db`) are counted in the Matched Count, and fail the `list` only when they fall on the returned page.
 - The in-memory sort fallback is bounded by `sortInMemoryLimit`.
 - `bigint` values outside int64 are `UNSUPPORTED` (S98).
 - Filters: equality with `null` on multi-segment paths is `UNSUPPORTED`; the guards may scan the Collection.
