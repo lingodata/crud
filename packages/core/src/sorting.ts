@@ -154,16 +154,31 @@ function compareWithUnorderable(
 
 type Exact = { readonly infinite: -1 | 1 } | { readonly num: bigint; readonly den: bigint };
 
+// The decimal text of a `$numberDecimal` value: an UnknownTag, or a host value (`Decimal128` of `@ecson/bson`)
+// the codec encodes to the typed tree `{ "$numberDecimal": "<string>" }`. Core does not depend on the BSON type
+// set: the codec reads it.
+function decimalTextOf(value: unknown, codec: Codec): string | undefined {
+  if (value instanceof UnknownTag) return value.tag === "$numberDecimal" && typeof value.value === "string" ? value.value : undefined;
+  if (typeof value !== "object" || value === null) return undefined;
+  try {
+    const tree = codec.encode(value);
+    if (!isTypedValue(tree) || Object.keys(tree)[0] !== "$numberDecimal") return undefined;
+    const text = (tree as Record<string, unknown>)["$numberDecimal"];
+    return typeof text === "string" ? text : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // The value of an orderable number of any numeric type, or undefined for NaN and invalid decimals
 // (ORDER_UNORDERABLE, EQUALITY_DECIMAL).
-function numericOf(value: unknown): number | bigint | Decimal | undefined {
+function numericOf(value: unknown, codec: Codec): number | bigint | Decimal | undefined {
   if (typeof value === "number") return Number.isNaN(value) ? undefined : value;
   if (typeof value === "bigint") return value;
-  if (value instanceof UnknownTag && value.tag === "$numberDecimal" && typeof value.value === "string") {
-    const decimal = parseDecimal(value.value);
-    return decimal === undefined || decimal.kind === "nan" ? undefined : decimal;
-  }
-  return undefined; // an UnknownTag `$number` or `$bigint` (outside an allowlist): no numeric value known
+  const text = decimalTextOf(value, codec);
+  if (text === undefined) return undefined; // an UnknownTag `$number` or `$bigint` (outside an allowlist): no numeric value known
+  const decimal = parseDecimal(text);
+  return decimal === undefined || decimal.kind === "nan" ? undefined : decimal;
 }
 
 const TEN = 10n;
@@ -203,8 +218,8 @@ function compareExact(a: Exact, b: Exact): number {
 // `1.0` decimal and `-0` vs `0`). A double is compared by its exact binary value: `0.1` is greater than the
 // decimal `0.1`.
 function compareNumbers(a: unknown, b: unknown, codec: Codec): number {
-  const x = numericOf(a);
-  const y = numericOf(b);
+  const x = numericOf(a, codec);
+  const y = numericOf(b, codec);
   if (x === undefined || y === undefined) {
     if (x === undefined && y === undefined) return compareCanonical(a, b, codec);
     return x === undefined ? -1 : 1; // SORTING_SAME_TYPE: NaN and invalid decimals first

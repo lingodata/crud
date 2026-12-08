@@ -4,6 +4,7 @@ const { describe, test } = harness(import.meta.url);
 import { OpaqueTemporal, UnknownTag } from "@ecson/core";
 import { MISSING } from "@unquery/core";
 import { createCodec, references, Rel } from "@ecson/core";
+import { bson, Decimal128 } from "@ecson/bson";
 import { parseFieldList } from "../src/field-list.ts";
 import { compareResources, compareSortValues, crossesArray, getPath, sortArrayPathWarning, sortArrayPathWarnings, sortKeys } from "../src/sorting.ts";
 import type { KeySpec, Resource } from "../src/types.ts";
@@ -559,5 +560,81 @@ describe("SORTING_TYPES, SORTING_SAME_TYPE with the Server's ECSON codec (design
     assert.deepEqual([...docs].sort(compare).map((r) => r._id), ["z", "x", "y"]);
     assert.deepEqual([...docs].sort(compareResources(sortKeys(parseFieldList("owner"), ID))).map((r) => r._id), ["z", "x", "y"]);
     assert.deepEqual([...docs].sort(compareResources(sortKeys(parseFieldList("owner"), ID), { codec: core })).map((r) => r._id), ["y", "z", "x"]);
+  });
+});
+
+describe("numbers with Decimal128 host values (SORTING_TYPES, SORTING_SAME_TYPE; BSON type set)", () => {
+  const codec = createCodec({ types: [bson] });
+  const d = (text: string): Decimal128 => new Decimal128(text);
+  const options = { codec };
+
+  function ascending(values: readonly unknown[], opts: { codec?: typeof codec } = options): void {
+    for (let i = 0; i < values.length; i++) {
+      assert.equal(compareSortValues(values[i], values[i], opts), 0, `${i} equals itself`);
+      for (let j = i + 1; j < values.length; j++) {
+        assert.equal(compareSortValues(values[i], values[j], opts), -1, `${i} < ${j}`);
+        assert.equal(compareSortValues(values[j], values[i], opts), 1, `${j} > ${i}`);
+      }
+    }
+  }
+
+  test("a Decimal128, numbers and bigints are ordered together by numeric value, not by canonical text", () => {
+    ascending([1, 5, d("9"), 10n, d("10.5"), 11]);
+    ascending([-Infinity, d("-2.5"), -2n, d("0.1"), 0.1, d("1E+3"), Infinity]);
+    const docs: Resource[] = [5, d("10"), d("9"), 1].map((v, i) => ({ _id: String(i), v }));
+    const sorted = [...docs].sort(compareResources([{ path: ["v"], direction: "asc" }], options)).map((r) => r.v);
+    assert.deepEqual(sorted, [1, 5, d("9"), d("10")]);
+    const desc = [...docs].sort(compareResources([{ path: ["v"], direction: "desc" }], options)).map((r) => r.v);
+    assert.deepEqual(desc, [d("10"), d("9"), 5, 1]);
+  });
+
+  test("equal values of different numeric types are equal for sorting", () => {
+    for (const [x, y] of [
+      [d("1.0"), d("1.00")],
+      [d("5"), 5],
+      [d("5.0"), 5n],
+      [d("-0"), 0],
+      [d("1E+21"), 10n ** 21n],
+    ] as const) {
+      assert.equal(compareSortValues(x, y, options), 0, `${String(x)} = ${String(y)}`);
+      assert.equal(compareSortValues(y, x, options), 0, `${String(y)} = ${String(x)}`);
+    }
+    // a Decimal128 and the UnknownTag read without the extension are the same number
+    assert.equal(compareSortValues(d("2.50"), dec("2.5"), options), 0);
+  });
+
+  test("a double is compared with a Decimal128 by its exact binary value", () => {
+    assert.equal(compareSortValues(0.1, d("0.1"), options), 1);
+    assert.equal(compareSortValues(0.5, d("0.5"), options), 0);
+  });
+
+  test("NaN decimals come first and Infinity decimals last among numbers", () => {
+    ascending([d("NaN"), -Infinity, -1, d("0"), 1, Infinity]);
+    assert.equal(compareSortValues(d("NaN"), -Infinity, options), -1);
+    assert.equal(compareSortValues(d("NaN"), d("-Infinity"), options), -1);
+    assert.equal(compareSortValues(d("NaN"), d("NaN"), options), 0);
+    assert.equal(compareSortValues(Number.NaN, d("NaN"), options), -1); // `$number` < `$numberDecimal` by canonical text
+    assert.equal(compareSortValues(d("Infinity"), 1e300, options), 1);
+    assert.equal(compareSortValues(d("Infinity"), 10n ** 400n, options), 1);
+    assert.equal(compareSortValues(d("-Infinity"), -(10n ** 400n), options), -1);
+    assert.equal(compareSortValues(d("Infinity"), Infinity, options), 0);
+    assert.equal(compareSortValues(d("-Infinity"), -Infinity, options), 0);
+  });
+
+  test("a Decimal128 ranks as a number: after null and before strings", () => {
+    assert.equal(compareSortValues(null, d("1"), options), -1);
+    assert.equal(compareSortValues(d("1E+9"), "a", options), -1);
+  });
+
+  test("default codec (UnknownTag path): decimals of the same cases are ordered by value", () => {
+    const none = {};
+    ascending([dec("NaN"), 1, 5, dec("9"), 10n, dec("10.5"), dec("Infinity")], none);
+    assert.equal(compareSortValues(dec("1.0"), dec("1.00")), 0);
+    assert.equal(compareSortValues(dec("5"), 5), 0);
+    assert.equal(compareSortValues(dec("NaN"), -Infinity), -1);
+    assert.equal(compareSortValues(dec("Infinity"), 1e300), 1);
+    const docs: Resource[] = [5, dec("10"), dec("9"), 1].map((v, i) => ({ _id: String(i), v }));
+    const sorted = [...docs].sort(compareResources([{ path: ["v"], direction: "asc" }])).map((r) => r.v);
+    assert.deepEqual(sorted, [1, 5, dec("9"), dec("10")]);
   });
 });
