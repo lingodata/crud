@@ -1,7 +1,7 @@
 // The `testing` harness (options.testing: true): seeding, state snapshots and native storage inspection for the
 // conformance kit (design 10.4), as `testing` of `@crud-api/memory` but over MongoDB, so every member is async.
 
-import { ID_KEY, idOf, isPlainObject, setKey, tagOf, type CollectionInfo, type KeySpec, type Resource, type ResourceId, type TestHarness } from "@crud-api/core";
+import { CrudError, ID_KEY, idOf, isPlainObject, setKey, tagOf, type CollectionInfo, type KeySpec, type Resource, type ResourceId, type TestHarness } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
 import { ObjectId, type AnyBulkWriteOperation, type Db, type Document } from "mongodb";
 import { keyProblem, readId, toResource } from "./keys.ts";
@@ -25,7 +25,11 @@ export interface TestingDeps {
   readonly systemCollections: boolean;
   /** The in-process Collection options (declared ones, and the `info` of `seed`): the provider reads its keys from it too. */
   readonly registry: Map<string, CollectionInfo>;
-  /** The Server's codec, from the last executed primitive (design 6.4), or the harness' own before any. */
+  /**
+   * The Server's codec, from the last executed primitive (design 6.4). Decision: before any primitive ran the provider
+   * passes a default codec with the BSON types (memory uses the plain default), so that fixtures with BSON values seed
+   * and read back; IDs of composite keys seeded before and after the first primitive may thus be formatted by different codecs.
+   */
   readonly codec: () => Codec;
   /** The MongoDB document of a Resource under its key (the provider's `storedRow`), without Warnings. */
   readonly documentOf: (resource: Resource, key: KeySpec, codec: Codec) => Document;
@@ -78,6 +82,11 @@ export function createTestHarness(deps: TestingDeps): MongoTestHarness {
   return {
     async seed(collection, resources, info) {
       const next = merged(collection, info ?? {});
+      const before = registry.get(collection);
+      // Documents stored under another key would no longer read as Resources of this one: refused, not re-indexed.
+      if (before !== undefined && JSON.stringify(before.key) !== JSON.stringify(next.key) && (await db.collection(collection).countDocuments({}, { limit: 1 })) > 0) {
+        throw new TypeError(`seed: ${collection} holds documents under another key`);
+      }
       registry.set(collection, next);
       const { key } = next;
       const codec = deps.codec();
@@ -110,7 +119,15 @@ export function createTestHarness(deps: TestingDeps): MongoTestHarness {
       const info = registry.get(collection);
       const key = (info ?? { key: ID_KEY }).key;
       const codec = deps.codec();
-      const candidates = await db.collection(collection).find(deps.filterOf(id, key, codec), { ...READ_OPTIONS, collation: SIMPLE }).toArray();
+      let filter: Document;
+      try {
+        filter = deps.filterOf(id, key, codec);
+      } catch (error) {
+        // An ID the key rejects names no stored Resource.
+        if (error instanceof CrudError) throw new Error(`inspectNative: no Resource ${id} in ${collection}`, { cause: error });
+        throw error;
+      }
+      const candidates = await db.collection(collection).find(filter, { ...READ_OPTIONS, collation: SIMPLE }).toArray();
       const document = candidates.find((candidate) => readId(candidate, key, codec) === id);
       if (document === undefined) throw new Error(`inspectNative: no Resource ${id} in ${collection}`);
       const { value, steps } = walk(document, path);
@@ -122,9 +139,10 @@ export function createTestHarness(deps: TestingDeps): MongoTestHarness {
         .collection(collection)
         .aggregate([{ $match: { _id: document._id } }, { $project: { _id: 0, type: { $type: expression } } }], { collation: SIMPLE })
         .toArray();
+      if (typed === undefined) throw new Error(`inspectNative: the Resource ${id} of ${collection} was removed while it was inspected`);
       const tag = tagOf(fromBson(value, codec), codec);
       const downgraded = tag === "$bigint" && !deps.nativeTypes.has(tag);
-      return { ecsonTag: tag === undefined || downgraded ? null : tag, nativeType: String(typed?.type) };
+      return { ecsonTag: tag === undefined || downgraded ? null : tag, nativeType: String(typed.type) };
     },
   };
 }

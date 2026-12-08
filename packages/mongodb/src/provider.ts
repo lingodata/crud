@@ -52,7 +52,7 @@ const SIMPLE = Object.freeze({ locale: "simple" });
 /** The default codec of `@ecson/core`, when the primitive's context has none (design 6.4). */
 const DEFAULT_CODEC: Codec = createCodec();
 
-/** The codec of `testing` before any primitive ran (so no Server codec is known): the default one with the BSON types. */
+/** The codec of `testing` before any primitive ran (so no Server codec is known): the default one with the BSON types (Decision, see `TestingDeps.codec`). */
 const SEED_CODEC: Codec = createCodec({ types: [bson] });
 
 /** The length of a generated ID (ObjectId hex), so that `prepare` checks the size of a document before its `_id` exists. */

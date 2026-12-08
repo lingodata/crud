@@ -1,5 +1,5 @@
 import { assert, harness } from "../../../test-support/harness.ts";
-import { CrudError, type ExecCtx, type KeySpec, type PrimitiveRequest, type PrimitiveResult, type Resource, type Warning } from "@crud-api/core";
+import { CrudError, ID_KEY, type ExecCtx, type KeySpec, type PrimitiveRequest, type PrimitiveResult, type Resource, type Warning } from "@crud-api/core";
 import * as ecson from "@ecson/bson";
 import { createCodec, Rel, type Codec } from "@ecson/core";
 import { MongoClient } from "mongodb";
@@ -170,6 +170,38 @@ integration(`testing.inspectNative: $bigint native, composite key, and the Serve
     // After a primitive ran, the Server's codec reads the tags.
     await run(provider, { kind: "findByIds", collection: "shops", key: IN_ID, ids: ["_id.store=1&_id.number=2"], projection: null });
     assert.deepEqual(await provider.testing.inspectNative("shops", "_id.store=1&_id.number=2", ["at"]), { ecsonTag: "$date", nativeType: "date" });
+  } finally {
+    await cleanup(client);
+  }
+});
+
+integration(`testing.seed: a key change on a populated Collection is refused${suffix}`, async () => {
+  const { client, provider } = await fresh();
+  try {
+    await provider.testing.seed("shops", [{ _id: "a" }]);
+    await assert.rejects(provider.testing.seed("shops", [], { key: IN_ID }), TypeError);
+    assert.deepEqual((await provider.collection("shops", {}))?.key, ID_KEY);
+    // Empty: the key may change.
+    await provider.testing.seed("fresh", [], { key: TOP });
+    await provider.testing.seed("fresh", [], { key: IN_ID });
+    assert.deepEqual((await provider.collection("fresh", {}))?.key, IN_ID);
+  } finally {
+    await cleanup(client);
+  }
+});
+
+integration(`testing.inspectNative: an ID the key rejects, and a seed registers in its own instance only${suffix}`, async () => {
+  const client = await connect();
+  const database = freshDatabase(client);
+  try {
+    const one = await createMongoProvider({ client, database, testing: true });
+    const other = await createMongoProvider({ client, database, testing: true });
+    await one.testing.seed("shops", [{ _id: { store: 1, number: 2 }, n: 1 }], { key: IN_ID });
+    await assert.rejects(one.testing.inspectNative("shops", "not-a-composite-id", ["n"]), /no Resource/);
+    // The other instance shares the database, not the in-process options: the default key, and the document's
+    // `_id` object is no string Resource ID of it.
+    assert.deepEqual((await other.collection("shops", {}))?.key, ID_KEY);
+    assert.equal((await one.collection("shops", {}))?.key, IN_ID);
   } finally {
     await cleanup(client);
   }
