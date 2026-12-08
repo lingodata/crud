@@ -309,7 +309,7 @@ async function exchange(handle: (request: Request) => Promise<Response>, input: 
   compareHeaders(response, want.headers, request.url);
   compareWarnings(response, want.warnings);
   compareBody(response, text, want);
-  prepared.compareState(want.state, want.ordered === true, "expect.state");
+  await prepared.compareState(want.state, want.ordered === true, "expect.state");
 }
 
 async function runHttpCase(testCase: VectorCase, file: VectorFile): Promise<void> {

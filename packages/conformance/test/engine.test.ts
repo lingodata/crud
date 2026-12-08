@@ -274,34 +274,34 @@ describe("prepareEngineCase", () => {
   test("a $rel fixture is a Rel with options.server.codec references or none, an UnknownTag with core (D88, D111)", async () => {
     const fixtures = { items: [item("a", { owner: relOf("u1") })] };
     const withCodec = await prepareEngineCase(caseOf({ fixtures, options: { server: { codec: "references" } } }), file, createMemoryProvider());
-    assert.ok(withCodec.provider.testing?.snapshot("items")?.[0]?.owner instanceof Rel);
+    assert.ok((await withCodec.provider.testing?.snapshot("items"))?.[0]?.owner instanceof Rel);
     assert.ok(withCodec.descriptionOptions.codec !== undefined);
     assert.equal(withCodec.server.codec, withCodec.descriptionOptions.codec);
-    withCodec.compareState({ items: [item("a", { owner: relOf("u1") })] }, false);
-    assert.throws(() => withCodec.compareState({ items: [item("a", { owner: relOf("u2") })] }, false, "error.state"), mismatch(/^error\.state\.items: expected .*\n {3}got .*"tag":"\$rel","value":\{"collection":"users","id":"u1"\}/s));
+    await withCodec.compareState({ items: [item("a", { owner: relOf("u1") })] }, false);
+    await assert.rejects(withCodec.compareState({ items: [item("a", { owner: relOf("u2") })] }, false, "error.state"), mismatch(/^error\.state\.items: expected .*\n {3}got .*"tag":"\$rel","value":\{"collection":"users","id":"u1"\}/s));
 
     // without a name, the default codec, which reads `$rel` since @ecson/core 0.2.0
     const without = await prepareEngineCase(caseOf({ fixtures }), file, createMemoryProvider());
-    assert.ok(without.provider.testing?.snapshot("items")?.[0]?.owner instanceof Rel);
+    assert.ok((await without.provider.testing?.snapshot("items"))?.[0]?.owner instanceof Rel);
     assert.equal(without.server.codec, without.descriptionOptions.codec);
-    without.compareState({ items: [item("a", { owner: relOf("u1") })] }, false);
+    await without.compareState({ items: [item("a", { owner: relOf("u1") })] }, false);
 
     // `core` leaves the References type set out: `$rel` is an unknown tag
     const core = await prepareEngineCase(caseOf({ fixtures, options: { server: { codec: "core" } } }), file, createMemoryProvider());
-    assert.ok(core.provider.testing?.snapshot("items")?.[0]?.owner instanceof UnknownTag);
+    assert.ok((await core.provider.testing?.snapshot("items"))?.[0]?.owner instanceof UnknownTag);
     assert.ok(!core.server.codec.tags.includes("$rel"));
-    core.compareState({ items: [item("a", { owner: relOf("u1") })] }, false);
+    await core.compareState({ items: [item("a", { owner: relOf("u1") })] }, false);
     await assert.rejects(prepareEngineCase(caseOf({ options: { server: { codec: "bson" } } }), file, createMemoryProvider()), /"references" or "core"/);
   });
 
   test("compareState: ordered and multiset comparison", async () => {
     const prepared = await prepareEngineCase(caseOf({ fixtures: { items: [item("a"), item("b")] } }), file, createMemoryProvider());
-    prepared.compareState({ items: [item("b"), item("a")] }, false);
-    prepared.compareState({ items: [item("a"), item("b")] }, true);
-    assert.throws(() => prepared.compareState({ items: [item("b"), item("a")] }, true), mismatch(/\(ordered\)/));
-    assert.throws(() => prepared.compareState({ items: [item("a")] }, false), mismatch(/^expect\.state\.items/));
-    assert.throws(() => prepared.compareState([], false), /must be an object of Collections/);
-    prepared.compareState(undefined, false);
+    await prepared.compareState({ items: [item("b"), item("a")] }, false);
+    await prepared.compareState({ items: [item("a"), item("b")] }, true);
+    await assert.rejects(prepared.compareState({ items: [item("b"), item("a")] }, true), mismatch(/\(ordered\)/));
+    await assert.rejects(prepared.compareState({ items: [item("a")] }, false), mismatch(/^expect\.state\.items/));
+    await assert.rejects(prepared.compareState([], false), /must be an object of Collections/);
+    await prepared.compareState(undefined, false);
   });
 
   test("extensions reach the server; internal errors are collected", async () => {

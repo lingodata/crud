@@ -55,7 +55,7 @@ const STATE_MEMBERS: ReadonlySet<string> = new Set(["status", "progress", "resul
  * meaning absent. `result` is an `execute` expectation: `{ result, meta }` for a success (ASYNC_POLL_SUCCESS), `{ error }`
  * for a failure (ASYNC_POLL_FAILURE).
  */
-function compareState(state: OperationState, expected: unknown, prepared: PreparedEngineCase): void {
+async function compareState(state: OperationState, expected: unknown, prepared: PreparedEngineCase): Promise<void> {
   if (!isRecord(expected) || typeof expected.status !== "string") throw new Error("lookup: expect.state must be an object with status");
   for (const key of Object.keys(expected)) {
     if (!STATE_MEMBERS.has(key)) throw new Error(`lookup: expect.state.${key} is not compared (one of ${[...STATE_MEMBERS].join(", ")})`);
@@ -81,7 +81,7 @@ function compareState(state: OperationState, expected: unknown, prepared: Prepar
   }
   check(state.result !== undefined, `state.result: expected ${JSON.stringify(want)}, got none (status ${state.status})`);
   try {
-    compareExecution(state.result, "error" in want ? { error: want.error as VectorError } : { expect: want }, prepared);
+    await compareExecution(state.result, "error" in want ? { error: want.error as VectorError } : { expect: want }, prepared);
   } catch (mismatch) {
     if (!(mismatch instanceof ConformanceMismatch)) throw mismatch;
     throw new ConformanceMismatch(`state.result: ${mismatch.message}`);
@@ -104,7 +104,7 @@ function lookupMetaOf(value: unknown): OperationLookupMeta {
 export const ENGINE_STEPS: Readonly<Record<"execute" | "lookup" | "settle" | "clock", SequenceStepRunner>> = Object.freeze({
   async execute(step: SequenceStep, { prepared }: SequenceContext): Promise<void> {
     const result = await executeRequest(prepared, step.input);
-    compareExecution(result, step, prepared);
+    await compareExecution(result, step, prepared);
   },
 
   async lookup(step: SequenceStep, { prepared }: SequenceContext): Promise<void> {
@@ -121,7 +121,7 @@ export const ENGINE_STEPS: Readonly<Record<"execute" | "lookup" | "settle" | "cl
     }
     check(step.error === undefined, `expected error ${step.error?.code}, got the state ${show({ ...outcome.state, result: undefined }, prepared.descriptionOptions)}`);
     const want = isRecord(step.expect) ? step.expect : {};
-    compareState(outcome.state, want.state, prepared);
+    await compareState(outcome.state, want.state, prepared);
   },
 
   async settle(step: SequenceStep, { prepared }: SequenceContext): Promise<void> {
@@ -191,5 +191,5 @@ export async function runSequenceCase(testCase: VectorCase, file: VectorFile, pr
       throw error;
     }
   }
-  prepared.compareState(want.state, want.ordered === true, "expect.state");
+  await prepared.compareState(want.state, want.ordered === true, "expect.state");
 }

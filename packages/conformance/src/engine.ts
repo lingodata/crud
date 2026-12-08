@@ -57,7 +57,7 @@ export interface PreparedEngineCase {
    * `ordered`); `null` means the Collection does not exist. Read through `provider.testing.snapshot`; `where` names
    * the member in failure messages (default `"expect.state"`). Throws `ConformanceMismatch`.
    */
-  compareState(expectedState: unknown, ordered: boolean, where?: string): void;
+  compareState(expectedState: unknown, ordered: boolean, where?: string): Promise<void>;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -337,8 +337,8 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
   for (const slug of new Set([...infos.keys(), ...Object.keys(fixtures)])) {
     const resources = (fixtures[slug] ?? []).map((r) => fromDescription(r, descriptionOptions) as Resource);
     const info = infos.get(slug);
-    if (info === undefined) harnessFor(slug).seed(slug, resources);
-    else harnessFor(slug).seed(slug, resources, info);
+    if (info === undefined) await harnessFor(slug).seed(slug, resources);
+    else await harnessFor(slug).seed(slug, resources, info);
   }
 
   // D176: one mutable instant per case; the Server and its extensions read it at every call.
@@ -363,11 +363,11 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
   if (generateId !== undefined) serverOptions.generateId = generateId;
   const server = createCrudServer(serverOptions);
 
-  const compareState = (expected: unknown, ordered: boolean, where = "expect.state"): void => {
+  const compareState = async (expected: unknown, ordered: boolean, where = "expect.state"): Promise<void> => {
     if (expected === undefined) return;
     if (!isRecord(expected)) throw new Error(`${where} must be an object of Collections`);
     for (const [slug, want] of Object.entries(expected)) {
-      const got = harnessFor(slug).snapshot(slug);
+      const got = await harnessFor(slug).snapshot(slug);
       if (want === null) {
         check(got === undefined, `${where}.${slug}: expected no Collection, got ${show(got, descriptionOptions)}`);
         continue;
@@ -391,7 +391,7 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
 export async function runEngineCase(testCase: VectorCase, file: VectorFile, provider: Provider, options: EngineCaseOptions = {}): Promise<void> {
   const prepared = await prepareEngineCase(testCase, file, provider, options);
   const result = await executeRequest(prepared, testCase.input);
-  compareExecution(result, testCase, prepared);
+  await compareExecution(result, testCase, prepared);
 }
 
 /** Runs the request of an `execute` case or step (`input`, as JSON) on the prepared server; a throw is a mismatch. */
@@ -432,7 +432,7 @@ function compareAccepted(state: OperationState, expected: unknown): void {
  * `{ accepted, meta, state? }` for an operation accepted to run asynchronously, D176) or `error` (`{ rule, code,
  * target?, data?, state?, meta?, ordered? }`). Throws `ConformanceMismatch` when it does not match.
  */
-export function compareExecution(result: OperationResult, expectation: Pick<VectorCase, "expect" | "error">, prepared: PreparedEngineCase): void {
+export async function compareExecution(result: OperationResult, expectation: Pick<VectorCase, "expect" | "error">, prepared: PreparedEngineCase): Promise<void> {
   const { internalErrors, descriptionOptions } = prepared;
   if (!result.ok) {
     const failure = result.error;
@@ -442,7 +442,7 @@ export function compareExecution(result: OperationResult, expectation: Pick<Vect
       throw new ConformanceMismatch(`expected success, got ${failure.code} (rule ${String(failure.rule)}): ${failure.message}${cause}; meta ${JSON.stringify(result.meta)}`);
     }
     try {
-      prepared.compareState(expected.state, expected.ordered === true, "error.state");
+      await prepared.compareState(expected.state, expected.ordered === true, "error.state");
       if (expected.meta !== undefined) compareMeta(result.meta, expected.meta);
     } catch (mismatch) {
       throw new ConformanceMismatch(`${failure.code} (rule ${String(failure.rule)}) as expected, but ${mismatch instanceof Error ? mismatch.message : String(mismatch)}`);
@@ -453,7 +453,7 @@ export function compareExecution(result: OperationResult, expectation: Pick<Vect
   const actual = result.accepted === undefined ? { resources: result.resources, meta: result.meta } : { accepted: result.accepted, meta: result.meta };
   check(expectation.error === undefined, `expected error ${expectation.error?.code}, got ${show(actual, descriptionOptions)}`);
   const want = isRecord(expectation.expect) ? expectation.expect : {};
-  prepared.compareState(want.state, want.ordered === true, "expect.state");
+  await prepared.compareState(want.state, want.ordered === true, "expect.state");
   if (result.accepted !== undefined) {
     check("accepted" in want, `expected a synchronous result, got an operation accepted to run asynchronously: ${show(actual, descriptionOptions)}`);
     compareAccepted(result.accepted, want.accepted);

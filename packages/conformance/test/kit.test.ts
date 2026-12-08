@@ -1,5 +1,5 @@
 import { assert, harness } from "../../../test-support/harness.ts";
-import { ConformanceMismatch, defineProviderConformance, runProviderConformance, vectorFiles } from "@crud-api/conformance";
+import { checkInsertOrder, checkPreparePurity, ConformanceMismatch, defineProviderConformance, runProviderConformance, vectorFiles } from "@crud-api/conformance";
 import type { BundledVectorFile, ProviderConfig, VectorCase } from "@crud-api/conformance";
 import type { Extension, Provider } from "@crud-api/core";
 import { createMemoryProvider } from "@crud-api/memory";
@@ -244,6 +244,35 @@ describe("runProviderConformance", () => {
     // D176: sequences are offered too, only those whose steps are all engine steps (see "sequences of engine steps run").
     assert.deepEqual([...ops].filter((op) => op !== "sequence").sort(), ["check", "execute", "inspectNative"]);
     assert.deepEqual([report.passed, report.failed, report.skipped, report.outcomes.length], [0, 0, 0, 0]);
+  });
+});
+
+/** The memory provider with a harness whose `seed` and `snapshot` do I/O: they answer through a Promise, after a microtask. */
+function asynchronousHarness(inner: MemoryProvider): Provider {
+  const { seed, snapshot } = inner.testing;
+  return {
+    ...inner,
+    testing: {
+      ...inner.testing,
+      seed: (collection, resources, info) => Promise.resolve().then(() => seed(collection, resources, info)),
+      snapshot: (collection) => Promise.resolve().then(() => snapshot(collection)),
+    },
+  } as Provider;
+}
+
+describe("an asynchronous harness", () => {
+  test("an asynchronous harness (seed and snapshot returning promises) passes the kit", async () => {
+    const plain = await runProviderConformance({ createProvider: (config) => memoryProviderFor(config) });
+    const wrapped = await runProviderConformance({ createProvider: (config) => asynchronousHarness(memoryProviderFor(config)) });
+    assert.ok(plain.passed > 0);
+    assert.equal(wrapped.failed, 0, wrapped.outcomes.filter((o) => o.status === "failed").map((o) => `${o.name}: ${o.reason}`).join("\n"));
+    assert.equal(wrapped.passed, plain.passed);
+    assert.equal(wrapped.skipped, plain.skipped);
+  });
+
+  test("the harness checks await an asynchronous harness", async () => {
+    await checkPreparePurity(asynchronousHarness(createMemoryProvider()));
+    await checkInsertOrder(asynchronousHarness(createMemoryProvider({ generator: "provider" })));
   });
 });
 

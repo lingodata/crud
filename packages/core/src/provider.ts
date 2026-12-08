@@ -161,10 +161,13 @@ export interface ProviderTx {
   createCollection?(slug: string, ctx: Ctx): Promise<CollectionInfo>;
 }
 
-/** Seeding and inspection used only by tests and the conformance kit (design 10.4). */
+/**
+ * Seeding and inspection used only by tests and the conformance kit (design 10.4). `seed` and `snapshot` may return a
+ * Promise: a Data source that does I/O seeds and reads through it, and the kit awaits both.
+ */
 export interface TestHarness {
-  seed(collection: string, resources: readonly Resource[], info?: Partial<Omit<CollectionInfo, "slug">>): void;
-  snapshot(collection: string): Resource[] | undefined;
+  seed(collection: string, resources: readonly Resource[], info?: Partial<Omit<CollectionInfo, "slug">>): void | Promise<void>;
+  snapshot(collection: string): Resource[] | undefined | Promise<Resource[] | undefined>;
   /**
    * How the value at `path` of a stored Resource is kept by the Data source (REPR_NATIVE_STORAGE): `ecsonTag` is the
    * ECSON tag the stored value reads back as without decoding (`null` when stored in plain JSON form, REPR_DOWNGRADE),

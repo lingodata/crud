@@ -124,10 +124,16 @@ export interface MemoryOptions {
 /** The capabilities, with the addition `lateWarnings` (WRITE_STRICT_LATE_WARNINGS). */
 export type MemoryCapabilities = ProviderCapabilities & { readonly lateWarnings: boolean };
 
+/** The testing harness of the memory provider: `seed` and `snapshot` are synchronous, `inspectNative` is present (REPR_NATIVE_STORAGE). */
+export interface MemoryTestHarness extends TestHarness {
+  seed(collection: string, resources: readonly Resource[], info?: Partial<Omit<CollectionInfo, "slug">>): void;
+  snapshot(collection: string): Resource[] | undefined;
+  inspectNative: NonNullable<TestHarness["inspectNative"]>;
+}
+
 export interface MemoryProvider extends Provider {
   capabilities(): MemoryCapabilities;
-  /** The testing harness, `inspectNative` included (REPR_NATIVE_STORAGE). */
-  readonly testing: TestHarness & Required<Pick<TestHarness, "inspectNative">>;
+  readonly testing: MemoryTestHarness;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

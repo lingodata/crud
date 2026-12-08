@@ -274,7 +274,7 @@ async function exchange(mcp: McpTools, input: unknown, want: unknown, prepared: 
     if (error instanceof ConformanceMismatch && cause !== "") throw new ConformanceMismatch(`${error.message}${cause}`);
     throw error;
   }
-  prepared.compareState(want.state, want.ordered === true, "expect.state");
+  await prepared.compareState(want.state, want.ordered === true, "expect.state");
 }
 
 async function runMcpCase(testCase: VectorCase, file: VectorFile): Promise<void> {

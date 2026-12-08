@@ -95,7 +95,7 @@ function prepareOnce(provider: Provider, request: PrimitiveRequest): PrepareOutc
  */
 export async function checkPreparePurity(provider: Provider): Promise<void> {
   const testing = harnessOf(provider, "prepare purity");
-  testing.seed(SCRATCH, [{ _id: "a", n: 1 }, { _id: "b", n: 2 }], { key: ID_KEY });
+  await testing.seed(SCRATCH, [{ _id: "a", n: 1 }, { _id: "b", n: 2 }], { key: ID_KEY });
   const base = { collection: SCRATCH, key: ID_KEY } as const;
   const requests: PrimitiveRequest[] = [
     { kind: "find", ...base, filter: null, sort: [{ path: ["_id"], direction: "asc" }], projection: null, page: { kind: "offset", offset: 0, limit: null }, count: false },
@@ -105,10 +105,10 @@ export async function checkPreparePurity(provider: Provider): Promise<void> {
     { kind: "remove", ...base, ids: ["b"] },
   ];
   for (const request of requests) {
-    const before = testing.snapshot(SCRATCH);
+    const before = await testing.snapshot(SCRATCH);
     const first = prepareOnce(provider, request);
     const second = prepareOnce(provider, request);
-    const after = testing.snapshot(SCRATCH);
+    const after = await testing.snapshot(SCRATCH);
     check(hostEquals(before, after), `prepare of ${request.kind} changed the Collection ${SCRATCH}: before ${show(before)}\n   after ${show(after)}`);
     const same = first.threw ? second.threw && first.error === second.error : !second.threw && hostEquals(first.prepared, second.prepared);
     check(same, `prepare of ${request.kind} gave different results on two calls: ${show(first.threw ? first.error : first.prepared)}\n   then ${show(second.threw ? second.error : second.prepared)}`);
@@ -124,7 +124,7 @@ export async function checkPreparePurity(provider: Provider): Promise<void> {
  */
 export async function checkInsertOrder(provider: Provider): Promise<void> {
   const testing = harnessOf(provider, "insert order");
-  testing.seed(SCRATCH, [], { key: ID_KEY });
+  await testing.seed(SCRATCH, [], { key: ID_KEY });
   const resources: Resource[] = [{ n: 1 }, { n: 2 }, { n: 3 }];
   const ctx = { warn: () => {}, codec: DEFAULT_CODEC };
   const result = await provider.execute(provider.prepare({ kind: "insert", collection: SCRATCH, key: ID_KEY, resources }, ctx), ctx);
