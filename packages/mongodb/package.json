@@ -50,6 +50,7 @@
     "mongodb": "^7.10.0"
   },
   "devDependencies": {
+    "@crud-api/conformance": "workspace:^",
     "@crud-api/metadata": "workspace:^",
     "@crud-api/schema": "workspace:^",
     "@crud-api/views": "workspace:^"
