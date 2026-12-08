@@ -2,10 +2,11 @@
 // (scripts/notebooks-server.ts) on a free port, and fails unless every request passes or is skipped (D188). Node only:
 // httpyac is a Node program.
 //
-//   node --conditions=@crud-api/source scripts/run-notebooks.ts [--clock] [--junit <file>] [notebook.http ...]
+//   node --conditions=@crud-api/source scripts/run-notebooks.ts [--clock] [--provider memory|mongodb] [--junit <file>] [notebook.http ...]
 //
 // --clock also runs the cases that wait for the Server's clock (clockTests=true; the reference Server keeps
-// operation states RETENTION_MS). Without notebook names, every notebook runs.
+// operation states RETENTION_MS). --provider mongodb runs the reference Server on a fresh database of the MongoDB
+// server at CRUD_MONGODB_URL, dropped at the end (default: memory). Without notebook names, every notebook runs.
 import { spawn } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +14,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { repoRoot } from "../conformance/runner/vectors.ts";
-import { startReferenceServer } from "./notebooks-server.ts";
+import { REFERENCE_PROVIDERS, startReferenceServer, type ReferenceProvider } from "./notebooks-server.ts";
 
 export interface NotebookRun {
   readonly exitCode: number;
@@ -30,9 +31,9 @@ function httpyacBin(): string {
 const count = (junit: string, attribute: string): number => Number(new RegExp(`<testsuites[^>]* ${attribute}="(\\d+)"`).exec(junit)?.[1] ?? NaN);
 
 /** Runs `notebooks` (file names under conformance/http/) against a fresh reference Server. */
-export async function runNotebooks(notebooks: readonly string[], options: { clock?: boolean } = {}): Promise<NotebookRun> {
+export async function runNotebooks(notebooks: readonly string[], options: { clock?: boolean; provider?: ReferenceProvider } = {}): Promise<NotebookRun> {
   const dir = join(repoRoot, "conformance", "http");
-  const server = await startReferenceServer();
+  const server = await startReferenceServer(0, { provider: options.provider ?? "memory" });
   try {
     const args = [httpyacBin(), "send", ...notebooks, "--all", "--junit", "--var", `baseUrl=${server.url}`, "--var", "confirmWrites=true"];
     if (options.clock === true) args.push("--var", "clockTests=true");
@@ -85,22 +86,53 @@ export function unexpectedSkipsOf(junit: string): string[] {
   });
 }
 
+export interface RunOptions {
+  readonly clock: boolean;
+  readonly provider: ReferenceProvider;
+  readonly junitFile: string | undefined;
+  /** The notebooks named on the command line (none: every notebook). */
+  readonly notebooks: readonly string[];
+}
+
+/** The options of a command line (`argv` without the program); fails on a `--provider` it does not know. */
+export function parseArgs(argv: readonly string[]): RunOptions {
+  const valueOf = (flag: string): { at: number; value: string | undefined } => {
+    const at = argv.indexOf(flag);
+    return { at, value: at >= 0 ? argv[at + 1] : undefined };
+  };
+  const junit = valueOf("--junit");
+  const provider = valueOf("--provider");
+  if (provider.at >= 0 && !REFERENCE_PROVIDERS.includes(provider.value as ReferenceProvider)) throw new Error(`run-notebooks: --provider takes ${REFERENCE_PROVIDERS.join(" or ")}, not ${provider.value ?? "nothing"}`);
+  const values = new Set([junit.at, provider.at].filter((at) => at >= 0).map((at) => at + 1));
+  return {
+    clock: argv.includes("--clock"),
+    provider: (provider.value as ReferenceProvider | undefined) ?? "memory",
+    junitFile: junit.value,
+    notebooks: argv.filter((a, i) => a.endsWith(".http") && !values.has(i)),
+  };
+}
+
 export async function main(argv: readonly string[]): Promise<number> {
-  const clock = argv.includes("--clock");
-  const at = argv.indexOf("--junit");
-  const junitFile = at >= 0 ? argv[at + 1] : undefined;
-  const named = argv.filter((a, i) => a.endsWith(".http") && i !== at + 1);
+  const { clock, provider, junitFile, notebooks: named } = parseArgs(argv);
   const notebooks = named.length > 0 ? named : readdirSync(join(repoRoot, "conformance", "http")).filter((f) => f.endsWith(".http")).sort();
-  const run = await runNotebooks(notebooks, { clock });
+  const run = await runNotebooks(notebooks, { clock, provider });
   if (junitFile !== undefined) writeFileSync(junitFile, run.junit);
   const { tests, failures, errors, skipped } = run.summary;
   const failed = failuresOf(run.junit);
   for (const line of failed) console.error(`FAILED ${line}`);
   const unexpected = unexpectedSkipsOf(run.junit);
   for (const line of unexpected) console.error(`UNEXPECTED SKIP ${line}`);
-  console.log(`httpyac: ${notebooks.join(", ")}: ${tests} tests, ${failures} failures, ${errors} errors, ${skipped} skipped, ${unexpected.length} unexpected skips (exit ${run.exitCode}).`);
+  console.log(`httpyac (${provider}): ${notebooks.join(", ")}: ${tests} tests, ${failures} failures, ${errors} errors, ${skipped} skipped, ${unexpected.length} unexpected skips (exit ${run.exitCode}).`);
   return run.exitCode === 0 && failures === 0 && errors === 0 && unexpected.length === 0 && Number.isFinite(tests) ? 0 : 1;
 }
 
 const isEntry = import.meta.main ?? (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href);
-if (isEntry) process.exit(await main(process.argv.slice(2)));
+if (isEntry) {
+  try {
+    process.exit(await main(process.argv.slice(2)));
+  } catch (error) {
+    // A missing CRUD_MONGODB_URL or an unknown --provider: the message says what to do, a stack trace would bury it.
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+}

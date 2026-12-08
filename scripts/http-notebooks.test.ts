@@ -5,7 +5,8 @@ import type { VectorCase } from "@crud-api/conformance";
 import { repoRoot } from "../conformance/runner/vectors.ts";
 import { assert, harness } from "../test-support/harness.ts";
 import { absentOf, classify, collectionOfTarget, collectionsOf, listsAll, main, notebookOf, renderNotebook, rewriteExpected, staleNotebooks, usedCollectionsOf, writeNotebooks } from "./http-notebooks.ts";
-import { failuresOf, unexpectedSkipsOf } from "./run-notebooks.ts";
+import { mongoUrl, startReferenceServer } from "./notebooks-server.ts";
+import { failuresOf, parseArgs, unexpectedSkipsOf } from "./run-notebooks.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -343,3 +344,55 @@ describe("run-notebooks reports", () => {
     assert.deepEqual(unexpectedSkipsOf(junit(bad)), ["base_001: skipped: the fixtures cannot be created: POST orders: 405"]);
   });
 });
+
+describe("run-notebooks command line", () => {
+  test("parseArgs defaults to the memory provider, every notebook, no clock", () => {
+    assert.deepEqual(parseArgs([]), { clock: false, provider: "memory", junitFile: undefined, notebooks: [] });
+  });
+
+  test("parseArgs reads --provider, --clock, --junit and notebook names, flag values are not notebooks", () => {
+    const options = parseArgs(["--provider", "mongodb", "--clock", "--junit", "out.http", "base.http", "views.http"]);
+    assert.deepEqual(options, { clock: true, provider: "mongodb", junitFile: "out.http", notebooks: ["base.http", "views.http"] });
+    assert.equal(parseArgs(["--provider", "memory"]).provider, "memory");
+  });
+
+  test("parseArgs fails on an unknown or missing --provider", () => {
+    assert.throws(() => parseArgs(["--provider", "postgres"]), /--provider takes memory or mongodb, not postgres/);
+    assert.throws(() => parseArgs(["--provider"]), /not nothing/);
+  });
+
+  test("the mongodb provider needs CRUD_MONGODB_URL", () => {
+    assert.throws(() => mongoUrl({}), /needs CRUD_MONGODB_URL/);
+    assert.throws(() => mongoUrl({ CRUD_MONGODB_URL: "" }), /needs CRUD_MONGODB_URL/);
+    assert.equal(mongoUrl({ CRUD_MONGODB_URL: "mongodb://localhost:27017" }), "mongodb://localhost:27017");
+  });
+
+  const integration = process.env.CRUD_MONGODB_URL ? test : test.skip;
+  integration(`the reference Server on MongoDB writes and reads a Resource, then drops its database${process.env.CRUD_MONGODB_URL ? "" : " (CRUD_MONGODB_URL not set)"}`, async () => {
+    const before = await notebookDatabases();
+    const server = await startReferenceServer(0, { provider: "mongodb" });
+    try {
+      const created = await fetch(`${server.url}/orders`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ _id: "a", total: 1 }) });
+      assert.equal(created.status, 201);
+      const read = await fetch(`${server.url}/orders/a`);
+      assert.equal(read.status, 200);
+      assert.equal(((await read.json()) as { total: number }).total, 1);
+      assert.equal((await notebookDatabases()).length, before.length + 1);
+    } finally {
+      await server.close();
+    }
+    assert.deepEqual(await notebookDatabases(), before);
+  });
+});
+
+/** The `crud_notebooks_` databases of the MongoDB server at CRUD_MONGODB_URL. */
+async function notebookDatabases(): Promise<string[]> {
+  const { MongoClient } = await import("mongodb");
+  const client = await MongoClient.connect(mongoUrl());
+  try {
+    const { databases } = await client.db().admin().listDatabases();
+    return databases.map((d) => d.name).filter((name) => name.startsWith("crud_notebooks_")).sort();
+  } finally {
+    await client.close();
+  }
+}
