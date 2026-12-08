@@ -585,6 +585,43 @@ onReplicaSet(`the union read of @schema pages, counts and projects across both s
   }
 });
 
+onReplicaSet(`testing: snapshot of @schema without a seed, after a first own-schema write on a fresh database${rs}`, async () => {
+  const s = await rig({ testing: true });
+  try {
+    const testing = s.provider.testing;
+    assert.ok(testing !== undefined);
+    assert.deepEqual(await testing.snapshot("@schema"), []);
+    const created = one(await createSchema(s, { _id: "accounts", schema: SENT }));
+    const names = (await s.client.db(s.database).listCollections({}, { nameOnly: true }).toArray()).map((entry) => entry.name);
+    assert.ok(!names.includes("@schema"), "the first own-schema write creates only the validator");
+    const listed = await s.exec({ operation: "list", collection: "@schema" });
+    assert.ok(listed.ok);
+    assert.deepEqual(listed.resources, [created]);
+    assert.deepEqual(await testing.snapshot("@schema"), [created]);
+  } finally {
+    await cleanup(s.client);
+  }
+});
+
+onReplicaSet(`the union read of @schema orders ties by _id, whichever source holds each Resource${rs}`, async () => {
+  const s = await rig({ ownSchema: ["beta"] });
+  try {
+    const id = { type: "object", properties: { _id: { type: "string" } } };
+    // `zeta` and `alpha` in the collection, `beta` in its validator; `zeta` and `beta` tie on `validation`.
+    one(await createSchema(s, { _id: "zeta", validation: "strict", schema: id }));
+    one(await createSchema(s, { _id: "alpha", schema: id }));
+    one(await createSchema(s, { _id: "beta", schema: id }));
+    const base = { kind: "find", collection: "@schema", key: ID_KEY, filter: null, sort: [{ path: ["validation"], direction: "asc" }], projection: null, count: false } as const;
+    const page = async (offset: number) => {
+      const result = await s.provider.execute(s.provider.prepare({ ...base, page: { kind: "offset", offset, limit: 1 } }, ctx()), ctx());
+      return result.kind === "find" ? result.resources.map((resource) => resource._id) : [];
+    };
+    assert.deepEqual([...(await page(0)), ...(await page(1)), ...(await page(2))], ["alpha", "beta", "zeta"]);
+  } finally {
+    await cleanup(s.client);
+  }
+});
+
 onStandalone(`on a standalone server the schema write of an own-schema Collection fails UNSUPPORTED, changing nothing${sa}`, async () => {
   const s = await rig();
   try {

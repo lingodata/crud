@@ -116,15 +116,19 @@ export function createTestHarness(deps: TestingDeps): MongoTestHarness {
 
     async snapshot(collection) {
       const info = registry.get(collection);
-      if (info === undefined && !(await deps.exists(collection))) return deps.systemCollections && isSystemCollection(collection) ? [] : undefined;
+      const absent = info === undefined && !(await deps.exists(collection));
+      const none = (): Resource[] | undefined => (deps.systemCollections && isSystemCollection(collection) ? [] : undefined);
+      if (absent && collection !== SCHEMA_COLLECTION) return none();
       const key = (info ?? { key: ID_KEY }).key;
       const codec = deps.codec();
-      const documents = await db.collection(collection).find({}, { ...READ_OPTIONS, collation: SIMPLE, sort: { _id: 1 } }).toArray();
+      const documents = absent ? [] : await db.collection(collection).find({}, { ...READ_OPTIONS, collation: SIMPLE, sort: { _id: 1 } }).toArray();
       const resources = documents.map((document) => toResource(document, key, codec));
       if (collection !== SCHEMA_COLLECTION) return resources;
-      // D199: as a `find` on `@schema` reads it, the Resources kept in validators over the documents, in `_id` order.
+      // D199: as a `find` on `@schema` reads it, the Resources kept in validators over the documents, in `_id` order;
+      // they exist without the `@schema` MongoDB collection (a first own-schema write creates only the validator).
       const all = new Map(resources.map((resource) => [resource._id as ResourceId, resource]));
       for (const [id, resource] of await deps.schema.resources(codec)) all.set(id, resource);
+      if (absent && all.size === 0) return none();
       return [...all.values()].sort(compareResources([{ path: ["_id"], direction: "asc" }], { codec }));
     },
 

@@ -273,11 +273,14 @@ function pageResult(plan: FindPlan, resources: Resource[], total: number | undef
 /**
  * `find` over Resources already read, for the union read of `@schema` (D199: the Resources of Collections with their
  * own schema are kept in validators, not in the collection): sorted with `compareResources` (SORTING_ARRAY_PATH
- * Warnings as `@crud-api/memory`), paginated and counted as `executeFind`. The plan has no filter and no View.
+ * Warnings as `@crud-api/memory`), ties in `_id` order, paginated and counted as `executeFind`. The plan has no filter
+ * and no View.
  */
 export function findAmong(plan: FindPlan, resources: readonly Resource[], ctx: ExecCtx): PrimitiveResult {
   const { request, offset, limit } = plan;
-  const sorted = [...resources].sort(compareResources(request.sort, { codec: ctx.codec ?? DEFAULT_CODEC }));
+  const codec = ctx.codec ?? DEFAULT_CODEC;
+  // Ties in `_id` order, as `executeFind`'s `tieOrder`, whichever source each Resource came from (a stable sort).
+  const sorted = [...resources].sort(compareResources([{ path: ["_id"], direction: "asc" }], { codec })).sort(compareResources(request.sort, { codec }));
   for (const warning of sortArrayPathWarnings(sorted, request.sort)) ctx.warn(warning);
   const n = sorted.length;
   const end = limit === null ? n : Math.min(n, offset + limit);
