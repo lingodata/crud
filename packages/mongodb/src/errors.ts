@@ -7,6 +7,7 @@ import { MongoBulkWriteError, MongoError, MongoServerError } from "mongodb";
 export const NAMESPACE_EXISTS = 48;
 export const IMMUTABLE_FIELD = 66;
 export const DUPLICATE_KEY = 11000;
+export const DOCUMENT_VALIDATION_FAILURE = 121;
 export const WRITE_CONFLICT = 112;
 
 /** The driver's labels on transaction errors (D197). */
@@ -45,21 +46,21 @@ function onId(keyPattern: unknown, message: string | undefined): boolean {
 /**
  * The error of a write of `ids` (one per document, in write order): a duplicate `_id` is RES_CONFLICT for the
  * document that hit it (the index of a bulk write error, else the only one); a replacement changing a stored `_id`
- * that does not follow the key is D194's UNSUPPORTED. Any other error, such as a duplicate on a unique index another
- * tool created, is returned as it is (INTERNAL for the core): the Resource ID does not exist yet.
+ * that does not follow the key is D194's UNSUPPORTED; a document the collection's validator refuses is INVALID_INPUT
+ * for the document that hit it (the Data source enforces its own schema, D199). Any other error, such as a duplicate
+ * on a unique index another tool created, is returned as it is (INTERNAL for the core): the Resource ID does not exist
+ * yet.
  */
 export function writeError(error: unknown, ids: readonly ResourceId[]): unknown {
-  const code = serverCode(error);
+  const first = error instanceof MongoBulkWriteError ? [error.writeErrors].flat()[0] : undefined;
+  const code = first?.code ?? serverCode(error);
+  const id = ids[first?.index ?? 0];
   if (code === DUPLICATE_KEY) {
-    let index = 0;
-    let duplicateOnId: boolean;
-    if (error instanceof MongoBulkWriteError) {
-      const first = [error.writeErrors].flat()[0];
-      if (first !== undefined) index = first.index;
-      duplicateOnId = onId(undefined, first?.errmsg ?? error.message);
-    } else duplicateOnId = onId((error as { keyPattern?: unknown }).keyPattern, (error as Error).message);
-    const id = ids[index];
+    const duplicateOnId = error instanceof MongoBulkWriteError ? onId(undefined, first?.errmsg ?? error.message) : onId((error as { keyPattern?: unknown }).keyPattern, (error as Error).message);
     if (duplicateOnId && id !== undefined) return conflict(id, error);
+  }
+  if (code === DOCUMENT_VALIDATION_FAILURE && id !== undefined) {
+    return new CrudError("INVALID_INPUT", `the Resource ${id} does not fit the schema its Data source enforces (the $jsonSchema validator of its collection)`, { data: { id }, cause: error });
   }
   if (code === IMMUTABLE_FIELD) return foreignId("its `_id` differs from the one of the key", error);
   return error;

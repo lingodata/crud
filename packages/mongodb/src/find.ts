@@ -8,6 +8,7 @@ import {
   keyPaths,
   samePath,
   sortArrayPathWarning,
+  sortArrayPathWarnings,
   type ExecCtx,
   type PrepareCtx,
   type PrimitiveRequest,
@@ -260,6 +261,29 @@ export async function executeFind(plan: FindPlan, db: Db, session: ClientSession
   }
 }
 
+/** A page of `plan`, the Projection applied; `next`: the offset of the next page when more Resources remain, else null. */
+function pageResult(plan: FindPlan, resources: Resource[], total: number | undefined, next: number | null): PrimitiveResult {
+  const out = (resource: Resource): Resource => (plan.projection === null ? resource : applyProjection(resource, plan.projection));
+  const found: { kind: "find"; resources: Resource[]; matchedCount?: number; nextCursor?: string | null } = { kind: "find", resources: resources.map(out) };
+  if (plan.count && total !== undefined) found.matchedCount = total; // META_MATCHED_COUNT
+  if (plan.request.page.kind === "cursor") found.nextCursor = next === null ? null : encodeCursor(next); // PAGINATION_CURSOR
+  return found;
+}
+
+/**
+ * `find` over Resources already read, for the union read of `@schema` (D199: the Resources of Collections with their
+ * own schema are kept in validators, not in the collection): sorted with `compareResources` (SORTING_ARRAY_PATH
+ * Warnings as `@crud-api/memory`), paginated and counted as `executeFind`. The plan has no filter and no View.
+ */
+export function findAmong(plan: FindPlan, resources: readonly Resource[], ctx: ExecCtx): PrimitiveResult {
+  const { request, offset, limit } = plan;
+  const sorted = [...resources].sort(compareResources(request.sort, { codec: ctx.codec ?? DEFAULT_CODEC }));
+  for (const warning of sortArrayPathWarnings(sorted, request.sort)) ctx.warn(warning);
+  const n = sorted.length;
+  const end = limit === null ? n : Math.min(n, offset + limit);
+  return pageResult(plan, end <= offset ? [] : sorted.slice(offset, end), n, end < n ? end : null);
+}
+
 async function executeIn(plan: FindPlan, db: Db, session: ClientSession | undefined, ctx: ExecCtx): Promise<PrimitiveResult> {
   const { request, offset, limit } = plan;
   const codec = ctx.codec ?? DEFAULT_CODEC;
@@ -290,17 +314,10 @@ async function executeIn(plan: FindPlan, db: Db, session: ClientSession | undefi
       throw viewPipelineError(error);
     }
   }
-  const out = (resource: Resource): Resource => (plan.projection === null ? resource : applyProjection(resource, plan.projection));
   // VIEW_AGGREGATED: a View's items are returned as they are, without Resource ID checks (D194 applies to Resources).
   const read = (documents: readonly Document[]): Resource[] =>
     documents.map((document) => (plan.view ? (fromBson(document, codec) as Resource) : toResource(document, request.key, codec)));
-  /** `next`: the offset of the next page when more Resources remain, else null. */
-  const result = (resources: Resource[], total: number | undefined, next: number | null): PrimitiveResult => {
-    const found: { kind: "find"; resources: Resource[]; matchedCount?: number; nextCursor?: string | null } = { kind: "find", resources: resources.map(out) };
-    if (plan.count && total !== undefined) found.matchedCount = total; // META_MATCHED_COUNT
-    if (request.page.kind === "cursor") found.nextCursor = next === null ? null : encodeCursor(next); // PAGINATION_CURSOR
-    return found;
-  };
+  const result = (resources: Resource[], total: number | undefined, next: number | null): PrimitiveResult => pageResult(plan, resources, total, next);
 
   // R10: a guard's first match means MongoDB would compare across types; over every document (`ne` and `nin` match
   // the others too), before any read of the data. One query for all guards; on a hit, one per guard names the Field.

@@ -30,10 +30,11 @@ import { bson } from "@ecson/bson";
 import { createCodec, type Codec } from "@ecson/core";
 import { BSON, ObjectId, type Collection, type Db, type Document, type MongoClient } from "mongodb";
 import { conflict, NAMESPACE_EXISTS, serverCode, writeError } from "./errors.ts";
-import { executeFind, prepareFind, type FindDeps, type FindPlan } from "./find.ts";
+import { executeFind, findAmong, prepareFind, type FindDeps, type FindPlan } from "./find.ts";
 import { idFilter, idValue, keyShape, readId, storedId, toResource } from "./keys.ts";
 import { isMongoSystemName, isDataCollectionName, isSystemCollection } from "./names.ts";
 import { capabilitiesOf, collectionInfo, resolveOptions, type MongoProviderOptions, type WriteRequest } from "./options.ts";
+import { createSchemaSource, SCHEMA_COLLECTION, validatorSchema } from "./schema.ts";
 import { createTestHarness, type MongoTestHarness } from "./testing.ts";
 import { transactionOf, type TxScope } from "./transaction.ts";
 import { MAX_BSON_SIZE, prepareDocument, READ_OPTIONS } from "./values.ts";
@@ -78,6 +79,8 @@ interface MongoPrepared extends Prepared {
   readonly document?: Document;
   /** find: its pipelines and page. */
   readonly find?: FindPlan;
+  /** applySchema: the `$jsonSchema` of the validator (D199). */
+  readonly jsonSchema?: Document;
 }
 
 const codecOf = (ctx: PrepareCtx | ExecCtx): Codec => ctx.codec ?? DEFAULT_CODEC;
@@ -147,11 +150,15 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
   const project = (resource: Resource, request: Extract<PrimitiveRequest, { kind: "findByIds" }>): Resource =>
     settings.projection && request.projection !== null ? applyProjection(resource, request.projection) : resource;
 
+  const infoOf = (slug: string): CollectionInfo => registry.get(slug) ?? collectionInfo(slug);
+
   /** Whether a regular MongoDB collection of that name exists (views and time series collections are not Collections). */
   async function exists(slug: string, ctx: Ctx): Promise<boolean> {
     const found = await db.listCollections({ name: slug, type: "collection" }, { nameOnly: true, ...signalOf(ctx) }).toArray();
     return found.length > 0;
   }
+
+  const schemaSource = createSchemaSource({ db, ownSchema: settings.ownSchema, exists, keyOf: (slug) => infoOf(slug).key });
 
   // ---- prepare: pure, synchronous, no I/O ----
 
@@ -179,13 +186,16 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
   function prepare(request: PrimitiveRequest, ctx: PrepareCtx): Prepared {
     const base = { [BRAND]: true as const, request };
     const codec = codecOf(ctx);
-    if (request.kind === "applySchema") {
-      // Own schemas come with D199; until then no Collection has one (as `@crud-api/memory` without `schema`).
-      throw new CrudError("UNSUPPORTED", `the Collection ${request.collection} has no schema of its own`, { rule: "SCHEMA_SOURCE_APPLY" });
-    }
+    // D199, SCHEMA_SOURCE_APPLY: the dry run, every dbType one of the vocabulary (SCHEMA_DB_TYPE_CLIENT).
+    if (request.kind === "applySchema") return Object.freeze({ ...base, jsonSchema: validatorSchema(request.schema) });
     keyShape(request.key); // D194: a key MongoDB cannot keep exactly fails before anything else
     switch (request.kind) {
       case "find":
+        // D199: `@schema` is read whole, with the Resources kept in validators, so it takes no filter (the Schema
+        // extension, its one reader, sends none) and no View.
+        if (request.collection === SCHEMA_COLLECTION && (request.filter !== null || request.view !== undefined)) {
+          throw new CrudError("UNSUPPORTED", `a find on ${SCHEMA_COLLECTION} takes no filter and no View (D199)`);
+        }
         return Object.freeze({ ...base, find: prepareFind(request, ctx, findDeps) });
       case "findByIds": {
         const { ids } = lookup(request.ids, request.key, codec);
@@ -228,6 +238,41 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
 
   const signalOf = (ctx: Ctx): { signal?: AbortSignal } => (ctx.signal === undefined ? {} : { signal: ctx.signal });
 
+  /**
+   * D199: a write on `@schema` of the Resource of a Collection with its own schema is kept for the end of the
+   * transaction, the validator's `$comment`, in the `applySchema` of the same transaction (`TxState.pendingSchema`);
+   * outside one, or with other Resources, it fails UNSUPPORTED (SCHEMA_SOURCE_APPLY). Removing it fails UNSUPPORTED
+   * (SCHEMA_SOURCE_DELETE): the provider never drops a validator. `undefined` for any other write, which runs as usual.
+   */
+  async function keepSchemaWrite(p: MongoPrepared, request: WriteRequest, codec: Codec, ctx: ExecCtx, scope: TxScope | undefined): Promise<PrimitiveResult | undefined> {
+    if (request.kind === "remove") {
+      for (const id of p.ids as readonly ResourceId[]) {
+        if (await schemaSource.ownSchema(id, ctx)) {
+          throw new CrudError("UNSUPPORTED", `the Data source of ${id} enforces its own schema, so its schema cannot be deleted`, { rule: "SCHEMA_SOURCE_DELETE" });
+        }
+      }
+      return undefined;
+    }
+    const rows: readonly Row[] = request.kind === "insert" ? (p.rows as readonly Row[]) : [{ id: (p.ids as readonly ResourceId[])[0], document: p.document as Document }];
+    const own: Row[] = [];
+    for (const row of rows) if (row.id !== undefined && (await schemaSource.ownSchema(row.id, ctx))) own.push(row);
+    if (own.length === 0) return undefined;
+    const refuse = (reason: string): CrudError => new CrudError("UNSUPPORTED", `the schema of a Collection with its own schema ${reason} (D199)`, { rule: "SCHEMA_SOURCE_APPLY" });
+    if (scope === undefined) throw refuse("changes only inside a transaction");
+    if (rows.length > 1) throw refuse("is written alone");
+    const { id, document } = own[0] as Row & { id: ResourceId };
+    const pending = scope.state.pendingSchema.get(id);
+    if (pending === undefined) throw refuse("changes only with its Data source (applySchema in the same transaction)");
+    const stored = (await schemaSource.resources(codec, ctx, scope, [id])).has(id);
+    if (request.kind === "insert" && stored) throw conflict(id); // RES_CONFLICT
+    if (request.kind === "replace" && !stored) throw notFound(request.id); // RES_MATCHING_REQUIRED
+    const resource = toResource(document, request.key, codec);
+    fail(request, resource);
+    pending.resource = document;
+    scope.deferred = true;
+    return request.kind === "insert" ? { kind: "insert", resources: [resource] } : { kind: "replace", resource };
+  }
+
   /** Executes `prepared`; inside a transaction, every driver call passes its session (D197). */
   async function executeOn(prepared: Prepared, ctx: ExecCtx, scope?: TxScope): Promise<PrimitiveResult> {
     if (!(prepared as Partial<MongoPrepared>)[BRAND]) throw new TypeError("execute: the prepared request does not come from this provider");
@@ -252,9 +297,26 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
       return found;
     };
 
+    if (request.collection === SCHEMA_COLLECTION && (request.kind === "insert" || request.kind === "replace" || request.kind === "remove")) {
+      const kept = await keepSchemaWrite(p, request, codec, ctx, scope);
+      if (kept !== undefined) return kept;
+    }
+
     switch (request.kind) {
-      case "find":
-        return executeFind(p.find as FindPlan, db, session, ctx, capabilities.transactions); // R14: snapshot reads where transactions are
+      case "applySchema":
+        await schemaSource.apply(request, p.jsonSchema as Document, codec, ctx, scope);
+        return { kind: "applySchema" };
+      case "find": {
+        if (request.collection !== SCHEMA_COLLECTION) return executeFind(p.find as FindPlan, db, session, ctx, capabilities.transactions); // R14: snapshot reads where transactions are
+        // D199: the union of the `@schema` collection and the Resources kept in validators, these over those.
+        const all = new Map<ResourceId, Resource>();
+        for (const document of await collection.find({}, read).toArray()) {
+          const resource = toResource(document, request.key, codec);
+          all.set(idOf(resource, request.key, { codec }) as ResourceId, resource);
+        }
+        for (const [id, resource] of await schemaSource.resources(codec, ctx, scope)) all.set(id, resource);
+        return findAmong(p.find as FindPlan, [...all.values()], ctx);
+      }
       case "findByIds": {
         const ids = p.ids as readonly ResourceId[];
         if (ids.length === 0) return { kind: "findByIds", resources: [] };
@@ -268,6 +330,8 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
           const resource = toResource(document, request.key, codec);
           if (!found.has(id)) found.set(id, resource);
         }
+        // D199: the `@schema` Resources kept in validators.
+        if (request.collection === SCHEMA_COLLECTION) for (const [id, resource] of await schemaSource.resources(codec, ctx, scope, ids)) found.set(id, resource);
         const resources = ids.flatMap((id) => {
           const resource = found.get(id);
           return resource === undefined ? [] : [project(resource, request)];
@@ -362,11 +426,9 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
         return { kind: "remove", removed };
       }
       default:
-        throw new TypeError(`execute: the primitive ${request.kind} is not supported`);
+        throw new TypeError(`execute: the primitive ${String((request as { kind?: unknown }).kind)} is not supported`);
     }
   }
-
-  const infoOf = (slug: string): CollectionInfo => registry.get(slug) ?? collectionInfo(slug);
 
   const provider: MongoProvider = {
     name: settings.name,
@@ -403,6 +465,8 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
     prepare,
 
     execute: (prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult> => executeOn(prepared, ctx),
+
+    schema: schemaSource.hooks, // D199
   };
   // WRITE_ATOMIC_TRANSACTIONAL, only where MongoDB runs transactions (D197).
   if (options.testing === true) {
@@ -419,6 +483,8 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
       filterOf: (id, key, codec) => idFilter([id], key, codec),
     });
   }
-  if (transactions) provider.transaction = transactionOf({ client: options.client, db, prepare, execute: executeOn, exists, info: infoOf });
+  if (transactions) {
+    provider.transaction = transactionOf({ client: options.client, db, prepare, execute: executeOn, exists, info: infoOf, commitSchema: (state, ctx) => schemaSource.commit(state, ctx) });
+  }
   return provider;
 }

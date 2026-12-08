@@ -3,7 +3,7 @@ import { CrudError, ID_KEY, type ExecCtx, type PrimitiveRequest, type PrimitiveR
 import { condition } from "@unquery/core";
 import { MongoError, type ClientSession, type Db, type MongoClient } from "mongodb";
 import { createMongoProvider, type MongoProvider, type MongoProviderOptions } from "../src/index.ts";
-import { transactionOf as transactionWith, type TransactionDeps, type TxState } from "../src/transaction.ts";
+import { transactionOf as transactionWith, type TransactionDeps, type TxScope, type TxState } from "../src/transaction.ts";
 import { cleanup, close, connect, freshDatabase, skipReason } from "./support.ts";
 
 const { test } = harness(import.meta.url);
@@ -96,7 +96,7 @@ interface Stub {
 }
 
 /** `transactionOf`'s dependencies over a stub session: `commits` are thrown by successive commits, then commits succeed. */
-function stub(commits: unknown[], extra: Partial<TransactionDeps> = {}, execute?: (scope: { state: TxState }) => void): Stub {
+function stub(commits: unknown[], extra: Partial<TransactionDeps> = {}, execute?: (scope: TxScope) => void): Stub {
   const calls: string[] = [];
   let inTransaction = false;
   const session = {
@@ -154,23 +154,73 @@ test("transaction (stub): an unknown commit result is committed again, at most 3
   assert.equal(error.message, CHANGED);
 });
 
-test("transaction (stub): a pending schema write aborts without commitSchema, and a failing commitSchema aborts", async () => {
-  const pending = ({ state }: { state: TxState }): void => void state.pendingSchema.set("items", {});
+test("transaction (stub): a pending schema write aborts the transaction, then commitSchema runs (D199)", async () => {
+  const READ = { request: { kind: "findByIds", collection: "items", key: ID_KEY, ids: [], projection: null } } as const;
+  const entry = (resource = true) => ({ existed: true, jsonSchema: {}, ...(resource ? { resource: { _id: "items" } } : {}) });
+  const pending = ({ state }: { state: TxState }): void => void state.pendingSchema.set("items", entry());
+
   const without = stub([], {}, pending);
-  const error = await caught(transactionWith(without.deps)(async (tx) => void (await tx.execute(INSERT, ctx())), {}));
-  assert.equal((error as Error).message, "own schema: Task 10");
+  const error = await caught(transactionWith(without.deps)(async (tx) => void (await tx.execute(READ, ctx())), {}));
+  assert.equal((error as Error).message, "own schema: no commitSchema");
   assert.deepEqual(without.calls, ["start", "abort", "end"]);
 
   const failure = new Error("collMod failed");
   const failing = stub([], { commitSchema: async () => Promise.reject(failure) }, pending);
-  assert.equal(await caught(transactionWith(failing.deps)(async (tx) => void (await tx.execute(INSERT, ctx())), {})), failure);
-  assert.deepEqual(failing.calls, ["start", "abort", "end"]);
+  assert.equal(await caught(transactionWith(failing.deps)(async (tx) => void (await tx.execute(READ, ctx())), {})), failure);
+  assert.deepEqual(failing.calls, ["start", "abort", "end"]); // aborted once, before the command
 
   let applied: TxState | undefined;
   const applying = stub([], { commitSchema: async (state) => void (applied = state) }, pending);
-  await transactionWith(applying.deps)(async (tx) => void (await tx.execute(INSERT, ctx())), {});
+  assert.equal(await transactionWith(applying.deps)(async (tx) => (await tx.execute(READ, ctx()), "value"), {}), "value");
   assert.equal(applied?.pendingSchema.size, 1);
-  assert.deepEqual(applying.calls, ["start", "commit", "end"]);
+  assert.deepEqual(applying.calls, ["start", "abort", "end"]); // never committed: the transaction holds nothing to keep
+});
+
+test("transaction (stub): a pending schema write with any other change is UNSUPPORTED (SCHEMA_SOURCE_APPLY)", async () => {
+  const READ = { request: { kind: "findByIds", collection: "items", key: ID_KEY, ids: [], projection: null } } as const;
+  const entry = { existed: true, jsonSchema: {}, resource: { _id: "items" } };
+  const refused = async (s: Stub, fn: (tx: ProviderTx) => Promise<void>): Promise<void> => {
+    const error = await caught(transactionWith(s.deps)(fn, {}));
+    assert.ok(error instanceof CrudError, String(error));
+    assert.equal(error.code, "UNSUPPORTED");
+    assert.equal(error.rule, "SCHEMA_SOURCE_APPLY");
+    assert.deepEqual(s.calls, ["start", "abort", "end"]);
+  };
+  const applied: string[] = [];
+  const commitSchema = async (): Promise<void> => void applied.push("applied");
+  // Another write.
+  await refused(stub([], { commitSchema }, ({ state }) => void state.pendingSchema.set("items", { ...entry })), async (tx) => void (await tx.execute(INSERT, ctx())));
+  // Two Collections.
+  const two = ({ state }: { state: TxState }): void => {
+    state.pendingSchema.set("items", { ...entry });
+    state.pendingSchema.set("others", { ...entry, resource: { _id: "others" } });
+  };
+  await refused(stub([], { commitSchema }, two), async (tx) => void (await tx.execute(READ, ctx())));
+  // The validator without its `@schema` Resource.
+  await refused(stub([], { commitSchema }, ({ state }) => void state.pendingSchema.set("items", { existed: true, jsonSchema: {} })), async (tx) => void (await tx.execute(READ, ctx())));
+  // The creation of another collection (the one of the schema is allowed: the command creates it).
+  const db = { collection: () => ({ insertOne: async () => ({}), deleteOne: async () => ({}) }) } as unknown as Db;
+  const creating = (): Stub => stub([], { commitSchema, db, exists: async () => false }, ({ state }) => void state.pendingSchema.set("items", { ...entry, existed: false }));
+  await refused(creating(), async (tx) => {
+    await tx.createCollection?.("others", {});
+    await tx.execute(READ, ctx());
+  });
+  assert.deepEqual(applied, []);
+  const own = creating();
+  await transactionWith(own.deps)(async (tx) => {
+    await tx.createCollection?.("items", {});
+    await tx.execute(READ, ctx());
+  }, {});
+  assert.deepEqual(applied, ["applied"]);
+  assert.deepEqual(own.calls, ["start", "abort", "end"]);
+});
+
+test("transaction (stub): a write execute kept for the end (deferred) is not a write", async () => {
+  const s = stub([], {}, (scope) => void ((scope as TxScope).deferred = true));
+  await transactionWith(s.deps)(async (tx) => {
+    await tx.execute(INSERT, ctx());
+    assert.equal(s.state?.wrote, false);
+  }, {});
 });
 
 test("transaction (stub): wrote is set only once a write succeeded", async () => {

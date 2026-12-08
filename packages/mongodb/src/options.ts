@@ -1,6 +1,6 @@
 // The options of the MongoDB provider, their defaults and validation, and the capabilities they declare.
 
-import { ID_KEY, type CollectionInfo, type CrudError, type IdKind, type KeySpec, type PrimitiveRequest, type ProviderCapabilities, type Resource } from "@crud-api/core";
+import { ID_KEY, isSlug, type CollectionInfo, type CrudError, type IdKind, type KeySpec, type PrimitiveRequest, type ProviderCapabilities, type Resource } from "@crud-api/core";
 import type { Operator } from "@unquery/core";
 import { supportedOperators } from "@unquery/mongodb";
 import type { MongoClient } from "mongodb";
@@ -93,6 +93,8 @@ export interface Settings {
   /** D200: the stages a View may use. */
   readonly viewStages: ReadonlySet<string>;
   readonly failWrites: MongoProviderOptions["failWrites"];
+  /** D199: the Collections with a schema of their own even without a `$jsonSchema` validator yet. */
+  readonly ownSchema: ReadonlySet<string>;
 }
 
 const DEFAULT_KINDS: readonly IdKind[] = Object.freeze(["uuid-hex", "uuid-base64url", "slug", "string"] as IdKind[]);
@@ -136,6 +138,10 @@ export function resolveOptions(options: MongoProviderOptions): Settings {
     if (typeof stage !== "string" || !/^\$[A-Za-z]+$/.test(stage)) throw new RangeError(`viewStages: ${JSON.stringify(stage)} is not a stage name`);
     if (WRITING_STAGES.has(stage)) throw new RangeError(`viewStages: ${stage} writes, and a View only reads (D200)`);
   }
+  const ownSchema = new Set(options.ownSchema ?? []);
+  for (const slug of ownSchema) {
+    if (typeof slug !== "string" || !isSlug(slug)) throw new RangeError(`ownSchema: ${JSON.stringify(slug)} is not the Slug of a Collection (D199)`);
+  }
   const collections = new Map<string, CollectionInfo>();
   for (const [slug, collection] of Object.entries(options.collections ?? {})) {
     const info = collectionInfo(slug, collection);
@@ -155,6 +161,7 @@ export function resolveOptions(options: MongoProviderOptions): Settings {
     collections,
     viewStages: Object.freeze(viewStages),
     failWrites: options.failWrites,
+    ownSchema: Object.freeze(ownSchema),
   });
 }
 
