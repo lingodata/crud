@@ -351,12 +351,13 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
     name: settings.name,
     capabilities: () => capabilities,
 
-    // A declared Collection, a system Collection (D198: it exists before its first write, empty), or an existing
-    // MongoDB collection (key `_id`).
+    // A declared Collection, a system Collection when `systemCollections` (D198: it exists before its first write,
+    // empty), or an existing MongoDB collection (key `_id`).
     async collection(slug: string, ctx: Ctx): Promise<CollectionInfo | null> {
       const declared = settings.collections.get(slug);
       if (declared !== undefined) return declared;
-      if (systemCollections && isSystemCollection(slug)) return collectionInfo(slug);
+      // D198: a system name is a system Collection or none, also when a MongoDB collection has it.
+      if (isSystemCollection(slug)) return systemCollections ? collectionInfo(slug) : null;
       if (isMongoSystemName(slug)) return null;
       return (await exists(slug, ctx)) ? infoOf(slug) : null;
     },

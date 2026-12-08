@@ -24,20 +24,32 @@ export function foreignId(message: string, cause?: unknown): CrudError {
 }
 
 /**
- * The error of a write of `ids` (one per document, in write order): a duplicate key is RES_CONFLICT for the document
- * that hit it (the index of a bulk write error, else the only one); a replacement changing a stored `_id` that does not
- * follow the key is D194's UNSUPPORTED. Any other error is returned as it is.
+ * Whether a duplicate key error is on `_id`, the Resource ID: the error's `keyPattern` when it has one (single
+ * writes), else the index the message names (bulk write errors carry only `errmsg`; `_id`'s index is always `_id_`).
+ */
+function onId(keyPattern: unknown, message: string | undefined): boolean {
+  if (typeof keyPattern === "object" && keyPattern !== null) return Object.hasOwn(keyPattern, "_id");
+  return / index: _id_ dup key/.test(message ?? "");
+}
+
+/**
+ * The error of a write of `ids` (one per document, in write order): a duplicate `_id` is RES_CONFLICT for the
+ * document that hit it (the index of a bulk write error, else the only one); a replacement changing a stored `_id`
+ * that does not follow the key is D194's UNSUPPORTED. Any other error, such as a duplicate on a unique index another
+ * tool created, is returned as it is (INTERNAL for the core): the Resource ID does not exist yet.
  */
 export function writeError(error: unknown, ids: readonly ResourceId[]): unknown {
   const code = serverCode(error);
   if (code === DUPLICATE_KEY) {
     let index = 0;
+    let duplicateOnId: boolean;
     if (error instanceof MongoBulkWriteError) {
       const first = [error.writeErrors].flat()[0];
       if (first !== undefined) index = first.index;
-    }
+      duplicateOnId = onId(undefined, first?.errmsg ?? error.message);
+    } else duplicateOnId = onId((error as { keyPattern?: unknown }).keyPattern, (error as Error).message);
     const id = ids[index];
-    if (id !== undefined) return conflict(id, error);
+    if (duplicateOnId && id !== undefined) return conflict(id, error);
   }
   if (code === IMMUTABLE_FIELD) return foreignId("its `_id` differs from the one of the key", error);
   return error;

@@ -2,7 +2,7 @@ import { assert, harness } from "../../../test-support/harness.ts";
 import { CrudError, ID_KEY, type ExecCtx, type KeySpec, type PrimitiveRequest, type PrimitiveResult, type Resource, type Warning } from "@crud-api/core";
 import * as ecson from "@ecson/bson";
 import { createCodec, type Codec } from "@ecson/core";
-import { BSON, MongoClient } from "mongodb";
+import { BSON, Code, MongoBulkWriteError, MongoClient, MongoServerError } from "mongodb";
 import { createMongoProvider, type MongoProvider, type MongoProviderOptions } from "../src/index.ts";
 import { MAX_BSON_SIZE } from "../src/values.ts";
 import { cleanup, connect, freshDatabase, skipReason } from "./support.ts";
@@ -234,6 +234,12 @@ integration(`a composite key inside _id is stored in key order and read by its R
       assert.equal(error.code, "UNSUPPORTED");
       assert.equal(error.rule, "ID_KEY");
     });
+    // An `_id` matched by the key's equalities but without a host value fails too, never skipped.
+    await client.db(database).collection("orders").insertOne({ _id: { store: 5, number: 6, code: new Code("x") } as never });
+    await rejects(ids(provider, "orders", IN_ID, ["_id.store=5&_id.number=6"]), (error) => {
+      assert.equal(error.code, "UNSUPPORTED");
+      assert.equal(error.rule, "ID_KEY");
+    });
   } finally {
     await cleanup(client);
   }
@@ -283,6 +289,28 @@ integration(`conflicts: an existing ID or one twice in the request, before writi
   }
 });
 
+integration(`a duplicate on another unique index is not RES_CONFLICT; one on _id is, single or bulk${suffix}`, async () => {
+  const { client, database, provider } = await fresh();
+  try {
+    await client.db(database).collection("users").createIndex({ email: 1 }, { unique: true });
+    await run(provider, { kind: "insert", collection: "users", key: ID_KEY, resources: [{ _id: "a", email: "e" }] });
+    await assert.rejects(
+      run(provider, { kind: "insert", collection: "users", key: ID_KEY, resources: [{ _id: "b", email: "e" }] }),
+      (error) => error instanceof MongoBulkWriteError && error.code === 11000,
+    );
+    const progress = ctxOf({ progress: () => {} });
+    await assert.rejects(
+      run(provider, { kind: "insert", collection: "users", key: ID_KEY, resources: [{ _id: "c", email: "e" }] }, progress),
+      (error) => error instanceof MongoServerError && !(error instanceof MongoBulkWriteError) && error.code === 11000,
+    );
+    // insertOne (keyPattern) and insertMany (index name) both report a duplicate `_id` as RES_CONFLICT.
+    await rejects(run(provider, { kind: "insert", collection: "users", key: ID_KEY, resources: [{ _id: "a" }] }, progress), (error) => assert.deepEqual(error.data, { id: "a" }));
+    await rejects(run(provider, { kind: "insert", collection: "users", key: ID_KEY, resources: [{ _id: "a" }] }), (error) => assert.deepEqual(error.data, { id: "a" }));
+  } finally {
+    await cleanup(client);
+  }
+});
+
 integration(`replace of a missing Resource is NOT_FOUND${suffix}`, async () => {
   const { client, provider } = await fresh();
   try {
@@ -312,6 +340,7 @@ integration(`system Collections: readable empty before creation, left out of lis
 
     const without = await createMongoProvider({ client, database, transactions: false, systemCollections: false });
     assert.equal(await without.collection("@operations", {}), null);
+    assert.equal(await without.collection("@schema", {}), null); // exists in MongoDB, still no Collection
     assert.equal(without.capabilities().systemCollections, false);
   } finally {
     await cleanup(client);

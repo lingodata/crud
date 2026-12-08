@@ -195,16 +195,26 @@ export function idFilter(ids: readonly ResourceId[], key: KeySpec, codec: Codec)
 
 /**
  * The Resource ID a stored document claims, read from its `_id` alone (canonical), or `undefined` when its `_id`
- * cannot be one: whether the document follows the key is `toResource`'s check.
+ * cannot be one; an `_id` without a host value fails (UNSUPPORTED, rule ID_KEY). Whether the document follows the
+ * key is `toResource`'s check.
  */
 export function readId(document: Document, key: KeySpec, codec: Codec): ResourceId | undefined {
   const shape = keyShape(key);
   const id: unknown = document._id;
   if (shape !== "inside") return typeof id === "string" ? id : undefined;
+  let host: unknown;
   try {
-    return idOf({ _id: fromBson(id, codec) }, key, { codec });
-  } catch {
-    return undefined; // an `_id` without a host value, or a key value without an ID text: no Resource ID
+    host = fromBson(id, codec);
+  } catch (error) {
+    // Matched by the key's equalities, so it claims the requested values: reported, never skipped (D194).
+    if (error instanceof CrudError) throw foreignId("its `_id` has no host value", error);
+    throw error;
+  }
+  try {
+    return idOf({ _id: host }, key, { codec });
+  } catch (error) {
+    if (error instanceof CrudError) return undefined; // a key value without an ID text is no requested Resource ID
+    throw error;
   }
 }
 
@@ -229,8 +239,9 @@ export function toResource(document: Document, key: KeySpec, codec: Codec): Reso
   let id: ResourceId | undefined;
   try {
     id = idOf(resource, key, { codec });
-  } catch {
-    id = undefined;
+  } catch (error) {
+    if (!(error instanceof CrudError)) throw error;
+    id = undefined; // key Fields without an ID text: the stored `_id` cannot be their ID
   }
   if (typeof stored !== "string" || id !== stored) throw foreignId("its `_id` is not the Resource ID of its key Fields");
   return resource;
