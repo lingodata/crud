@@ -1,5 +1,5 @@
 import { assert, harness } from "../../../test-support/harness.ts";
-import { ConformanceMismatch, prepareEngineCase, providerConfigOf, runEngineCase, separateSystem, toDescription } from "@crud-api/conformance";
+import { ConformanceMismatch, failWritesOf, prepareEngineCase, providerConfigOf, runEngineCase, separateSystem, toDescription } from "@crud-api/conformance";
 import type { VectorCase, VectorFile } from "@crud-api/conformance";
 import { createMemoryProvider } from "@crud-api/memory";
 import { metadata } from "@crud-api/metadata";
@@ -330,5 +330,32 @@ describe("providerConfigOf", () => {
     assert.deepEqual(providerConfigOf({}), {});
     assert.deepEqual(providerConfigOf({ options: { provider: { count: false } } }), { count: false });
     assert.throws(() => providerConfigOf({ options: { provider: [] } }), /options\.provider must be an object/);
+  });
+});
+
+describe("failWritesOf", () => {
+  const key = { kind: "id" } as const;
+  const insert = { kind: "insert", collection: "items", key, resources: [] } as never;
+  const replace = { kind: "replace", collection: "items", key, id: "a", resource: { _id: "a" } } as never;
+
+  test("undefined stays undefined; a malformed list is a bug of the case", () => {
+    assert.equal(failWritesOf(undefined), undefined);
+    assert.throws(() => failWritesOf({ id: "a" }), /must be a list/);
+    assert.throws(() => failWritesOf([{ id: "a" }]), /entries are/);
+    assert.throws(() => failWritesOf([{ id: "a", code: "CONFLICT", data: 1 }]), /entries are/);
+  });
+
+  test("the listed Resource fails with code, rule and a copy of data; others and other kinds pass", () => {
+    const data = { retryAfter: 30 };
+    const fail = failWritesOf([{ id: "a", code: "INTERNAL", rule: "R", data }, { id: "b", code: "CONFLICT", on: "replace" }]);
+    assert.ok(fail !== undefined);
+    const error = fail(insert, { _id: "a" });
+    assert.equal(error?.code, "INTERNAL");
+    assert.equal(error?.rule, "R");
+    assert.deepEqual(error?.data, { retryAfter: 30 });
+    assert.notEqual(error?.data, data);
+    assert.equal(fail(insert, { _id: "c" }), undefined);
+    assert.equal(fail(insert, { _id: "b" }), undefined);
+    assert.equal(fail(replace, { _id: "b" })?.code, "CONFLICT");
   });
 });

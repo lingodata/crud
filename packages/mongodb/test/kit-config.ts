@@ -1,12 +1,11 @@
 // `options.provider` of a vector case (conformance README, section 6) as the options of `createMongoProvider`: the
 // MongoDB half of the provider conformance kit, as `conformance/runner/memory-config.ts` is for `@crud-api/memory`.
 // D201: a configuration MongoDB cannot honour returns null (the kit skips the case), each with its reason below.
-import { CrudError, idOf } from "@crud-api/core";
-import { keySpecOf } from "@crud-api/conformance";
+import { failWritesOf, keySpecOf } from "@crud-api/conformance";
 import type { ProviderConfig } from "@crud-api/conformance";
 import type { MongoClient } from "mongodb";
 import { createMongoProvider, MONGO_NATIVE_TAGS } from "../src/index.ts";
-import type { MongoCollectionOptions, MongoProvider, MongoProviderOptions, WriteRequest } from "../src/index.ts";
+import type { MongoCollectionOptions, MongoProvider, MongoProviderOptions } from "../src/index.ts";
 import { freshDatabase } from "./support.ts";
 
 /** What every provider of a run shares: the client, and whether its deployment has transactions (D197). */
@@ -45,31 +44,6 @@ export function skipReasonOf(config: ProviderConfig, env: Pick<KitEnv, "transact
   if (!transactions && isRecord(config.collections) && Object.values(config.collections).some((c) => isRecord(c) && c.atomic === true)) return "atomic";
   if (!transactions && config.implicitCollections === true && config.failWrites !== undefined) return "dropEmptyCollection";
   return undefined;
-}
-
-/**
- * `options.provider.failWrites`, declarative (copied from `memory-config.ts`): a list of `{ id, code, rule?, data?, on? }`.
- * A write of the Resource whose ID text is `id` (in a primitive of kind `on`, any kind when omitted) fails with
- * `CrudError(code, { rule, data })`.
- */
-function failWritesOf(value: unknown): MongoProviderOptions["failWrites"] {
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value)) throw new Error("options.provider.failWrites must be a list of { id, code, rule?, data?, on? }");
-  const entries = value.map((entry) => {
-    if (!isRecord(entry) || typeof entry.id !== "string" || typeof entry.code !== "string" || (entry.data !== undefined && !isRecord(entry.data))) {
-      throw new Error("options.provider.failWrites entries are { id, code, rule?, data?, on? }");
-    }
-    return entry as { id: string; code: string; rule?: string; data?: Record<string, unknown>; on?: WriteRequest["kind"] };
-  });
-  return (request, resource) => {
-    const id = idOf(resource, request.key);
-    const entry = entries.find((e) => e.id === id && (e.on === undefined || e.on === request.kind));
-    if (entry === undefined) return undefined;
-    return new CrudError(entry.code, `simulated failure writing ${entry.id}`, {
-      ...(entry.rule === undefined ? {} : { rule: entry.rule }),
-      ...(entry.data === undefined ? {} : { data: { ...entry.data } }),
-    });
-  };
 }
 
 /** `options.provider.collections`: `key` written like the `key` of the pure operations; `atomic` is passed by the kit to `testing.seed`. */

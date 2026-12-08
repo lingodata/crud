@@ -4,8 +4,8 @@
 // Moved from the repository runner; the translation of `options.provider` into a provider stays with whoever creates
 // the provider (the repository runner for `@crud-api/memory`, D88).
 import { asyncOperations, manualRunner, type AsyncOptions, type AsyncRunner } from "@crud-api/async";
-import { createCrudServer } from "@crud-api/core";
-import type { CollectionInfo, CrudServer, CrudServerOptions, Extension, KeySpec, OperationRequest, OperationResult, OperationState, Path, Provider, Resource, TestHarness } from "@crud-api/core";
+import { createCrudServer, CrudError, idOf } from "@crud-api/core";
+import type { CollectionInfo, CrudServer, CrudServerOptions, Extension, KeySpec, OperationRequest, OperationResult, OperationState, Path, PrimitiveRequest, Provider, Resource, TestHarness } from "@crud-api/core";
 import { metadata } from "@crud-api/metadata";
 import { relationships, type RelationshipsOptions } from "@crud-api/relationships";
 import { schema, type SchemaOptions } from "@crud-api/schema";
@@ -72,6 +72,38 @@ export function keySpecOf(key: unknown): KeySpec {
     throw new Error('key must be "_id" or a non-empty list of field path texts');
   }
   return { kind: "composite", paths: key.map((text: string): Path => parsePath(text).map(String)) };
+}
+
+/** A write primitive request, as a provider's `failWrites` option receives it. */
+export type FailedWriteRequest = Extract<PrimitiveRequest, { kind: "insert" | "replace" | "remove" }>;
+
+/** The function form of `options.provider.failWrites`: the error a write of `resource` fails with, if any (WRITE_PARTIAL). */
+export type FailWrites = (request: FailedWriteRequest, resource: Resource) => CrudError | undefined;
+
+/**
+ * `options.provider.failWrites`, declarative (conformance README, section 6): a list of `{ id, code, rule?, data?, on? }`.
+ * A write of the Resource whose ID text is `id` (in a primitive of kind `on`, any kind when omitted) fails with
+ * `CrudError(code, { rule, data })` (`data` such as `{ "retryAfter": 30 }`, a Data source unavailable for a known time:
+ * HTTP_ERROR_STATUS, D96). Undefined when `value` is; throws an `Error` when it is malformed (a bug of the case).
+ */
+export function failWritesOf(value: unknown): FailWrites | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new Error("options.provider.failWrites must be a list of { id, code, rule?, data?, on? }");
+  const entries = value.map((entry) => {
+    if (!isRecord(entry) || typeof entry.id !== "string" || typeof entry.code !== "string" || (entry.data !== undefined && !isRecord(entry.data))) {
+      throw new Error("options.provider.failWrites entries are { id, code, rule?, data?, on? }");
+    }
+    return entry as { id: string; code: string; rule?: string; data?: Record<string, unknown>; on?: FailedWriteRequest["kind"] };
+  });
+  return (request, resource) => {
+    const id = idOf(resource, request.key);
+    const entry = entries.find((e) => e.id === id && (e.on === undefined || e.on === request.kind));
+    if (entry === undefined) return undefined;
+    return new CrudError(entry.code, `simulated failure writing ${entry.id}`, {
+      ...(entry.rule === undefined ? {} : { rule: entry.rule }),
+      ...(entry.data === undefined ? {} : { data: { ...entry.data } }),
+    });
+  };
 }
 
 /** `options.provider` of a case (`{}` when omitted); throws when it is not an object (a bug of the case). */
