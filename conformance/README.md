@@ -179,6 +179,7 @@ conformance/
     views/*.json                   @crud-api/views
     http/*.json                    @crud-api/http (headers.json: pure codecs; the others: op http, end to end)
     mcp/*.json                     @crud-api/mcp
+  http/                            httpyac notebooks generated from vectors/http (section 10), their runtime, REPORT.md
   runner/                          loaders, registry of operations, memory provider options, tests
   third-party/                     vendored suites, never read as vectors
 ```
@@ -209,3 +210,73 @@ defineProviderConformance({ createProvider: (config) => createMyProvider(config)
 ```
 
 The runner validates every vector file (format, spec id, unique case names, rule codes that exist in `specs/`), runs each case through the registered operation and reports skipped cases (operation not registered, missing capability) with their reason. Commit `COVERAGE.md` together with the vectors that change it.
+
+## 10. HTTP notebooks (black box)
+
+`conformance/http/` holds a second way to run the HTTP vectors: [httpyac](https://httpyac.github.io) notebooks that test **any running CRUD API Server** over the network, with no access to its code, and read as documentation of every endpoint and scenario (D186). They are generated from `conformance/vectors/http/*.json` by `scripts/http-notebooks.ts`; the vectors stay the source of truth, and `bun run notebooks:check` fails when a notebook is stale.
+
+**The suite creates, changes and deletes data. Run it only against a test Server.**
+
+```sh
+bun run notebooks          # regenerate conformance/http/ (and the copy in packages/conformance/http/)
+bun run notebooks:check    # fail when they are stale
+bun run notebooks:run      # run them with httpyac against the reference Server (Node)
+```
+
+Against your own Server, from this directory (or from `node_modules/@crud-api/conformance/http/`, or with the package's `crud-api-conformance` bin, see its README):
+
+```sh
+cd conformance/http
+npx httpyac@6 send "*.http" --all --var baseUrl=http://localhost:3000 --var confirmWrites=true
+npx httpyac@6 send views.http --all --var baseUrl=http://localhost:3000 --var confirmWrites=true --junit > views.xml
+```
+
+Files: one notebook per CRUD spec (`base.http`, `metadata.http`, `relationships.http`, `schema.http`, `views.http`, `async.http`), the runtime they `require` (`crud-conformance.cjs`, CommonJS without dependencies: httpyac scripts cannot `import()`), and `REPORT.md`, the generation report (cases per notebook, and every case left out with its reason). A case goes to the notebook of the extension among the specs of the rules it cites (first of async, views, schema, relationships, metadata; an HTTP rule counts for the extension its section serves, such as HTTP section 6 for async), else of the extension it enables, else `base`.
+
+Each request is one vector case (a `sequence` gives one request per `http` step):
+
+```http
+###
+# Case: GET /:collection/:id is get
+# Rules: HTTP_ENDPOINTS, HTTP_SUCCESS_STATUS
+# Vector: http/endpoints.json, case 0
+# @name base_001_get_collection_id_is_get
+{{
+  await crud.begin({ exports, $global, httpRegion }, {
+    "id": "base_001",
+    "extensions": [],
+    "absent": [],
+    "collections": ["orders"],
+    "clock": false,
+    "clockOrigin": "2025-12-01T00:00:00.000Z",
+    "fixtures": {"orders":[{"_id":"a","status":"paid","total":10},{"_id":"b","status":"pending","total":20},{"_id":"c","status":"paid","total":30}]}
+  });
+}}
+GET {{baseUrl}}/{{c.orders}}/a
+
+{{
+  await crud.verify({ response, exports, $global, httpRegion }, {
+    "status": 200,
+    "headers": {"content-type":"application/vnd.ecson+json"},
+    "body": {"_id":"a","status":"paid","total":10}
+  });
+}}
+```
+
+Variables (`--var name=value`, or an httpyac environment):
+
+- `baseUrl` (required): the URL the CRUD API endpoints hang from, without a trailing `/`.
+- `confirmWrites=true` (required): without it, or when the Server cannot be reached, every request fails at once and nothing is written.
+- `collection`: one existing Collection for a Server that does not create Collections implicitly (Base `COLLECTION_CREATE_IMPLICIT`). Every case's Collection maps onto it; cases with more than one Collection are skipped. Each case empties it with `DELETE /<collection>?@q={}`.
+- `clockTests=true`: also runs the cases whose vector moves the clock (a `clock` step: operation expiry); they wait for the Server's own clock, up to `maxClockWait` ms (default 60000) per step, so they suit Servers with a short retention.
+- `settleTimeout` (ms, default 30000): how long to poll an accepted operation (`425`) before giving up.
+- `prefix`: the Collection name prefix (default `ct<time><random>`, unique per run).
+
+What a black box changes, against the in-process runner (`runner/ops/http.ts`, section 7):
+
+- **Data.** Each case gets its own Collections, `<prefix><case number>_<name>` (`{{c.orders}}` in the request), and `crud.begin` seeds its fixtures with `POST` (ECSON bodies; `@schema` first, then data, then `<collection>/@views`). A fixture with `_meta` is replayed: created with a marker Field, then replaced once per version, the last time with its content, so the Server computes the fixture's version, hash and events (only fixtures whose `_meta` holds a version, a hash and the `created` and `updated` events can be replayed). At the end of the case, accepted operations are settled and the Collections, their Views and schemas are emptied. Base has no endpoint that deletes a Collection, so a run leaves empty Collections behind. Responses are compared after the base URL is replaced by `http://crud.test` and the case prefix is removed, so the vectors' names and URLs apply.
+- **Capabilities** come from responses only. A probe `GET` reads `CRUD-Specs`: a case that enables an extension the Server does not announce is skipped, and a case that uses an extension's surface without enabling it (a path under `/@schema`, `/@views` or `/@operations`, `@expand`, `@derive`, `$rel` values, `_meta`, `If-Match` with tags, `Prefer: respond-async`, `Expect: 202-accepted`, `CRUD-Require` naming the extension) checks how a Server without it answers, so it is skipped when the Server announces the extension. A case whose fixtures cannot be created, or that the Server answers with `UNSUPPORTED` or `NEGOTIATION` instead of the expected status, is skipped with the reason. A skipped case is an httpyac `SKIPPED` result (`<skipped/>` in JUnit), never a failure.
+- **Extensions the case does not enable.** On a Server with the Metadata extension, a `_meta` member the expectation does not list is not compared, and `ETag` and `Last-Modified` (and `Expires` for Async) expected absent are not checked; `CRUD-Specs` is compared without the members of extensions the case does not enable.
+- **Injected values.** The reference runner injects a clock, Resource IDs (`options.ids`) and Operation IDs (async `operationIds`). In expectations, an instant the case did not write is checked for form only (matcher kinds `instant` and `http-date`); an injected ID is bound to the actual value the first time it appears (matcher `bind`, or `template` inside a longer text such as a `Location` URL) and must be equal later; later requests use the bound value (`{{op1}}`). These matchers exist only in the notebooks.
+- **Asynchronous operations.** A `settle` step polls every accepted operation until it no longer answers `425`; after a `202`, `state` is read only once settled.
+- **Left out** (listed in `REPORT.md` with their reason): pure operations (`parseAccept`, `parsePrefer`, `encodeWarnings`, `decodeSpecs`), cases that configure the Server, the provider or the adapter (`options.server.limits`, `options.provider.failWrites`, `options.http.basePath`, extension options other than `operationIds`, ...), callbacks recorded by an injected `fetch`, fixtures whose `_meta` writes cannot reproduce, fixtures of `@operations`, a request or a clock move while an accepted operation waits for `settle` (only the reference runner holds operations), an exact body text holding injected values, and targets with a malformed percent escape, which httpyac's HTTP client refuses to send.

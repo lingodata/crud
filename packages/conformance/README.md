@@ -98,6 +98,27 @@ Members absent from `options.provider` are not required: the provider runs the c
 import { conformance } from "@crud-api/conformance";
 ```
 
+## HTTP notebooks (any running Server)
+
+The package also ships the HTTP conformance notebooks (`http/*.http`, [httpyac](https://httpyac.github.io)), generated from the HTTP vectors: a black-box suite that tests any running CRUD API Server over the network, and documents each endpoint and scenario with the rules it checks (D186). httpyac is an optional peer dependency: the kit above never needs it.
+
+**The suite creates, changes and deletes data. Run it only against a test Server.**
+
+```sh
+npm install -D @crud-api/conformance httpyac
+npx crud-api-conformance http://localhost:3000 --confirm-writes                  # every notebook
+npx crud-api-conformance http://localhost:3000 --confirm-writes views async --junit > report.xml
+```
+
+Options: `--collection <slug>` (one existing Collection, for Servers that do not create Collections implicitly), `--clock` (also the cases that wait for the Server's clock), `--junit`, `--var name=value` (`prefix`, `settleTimeout`, `maxClockWait`). The exit code is httpyac's: 0 when every request passed or was skipped. Without the bin, run httpyac in the notebooks' directory:
+
+```sh
+cd node_modules/@crud-api/conformance/http
+npx httpyac@6 send "*.http" --all --var baseUrl=http://localhost:3000 --var confirmWrites=true
+```
+
+Each run uses Collections of its own (a unique prefix), seeds them through the API and empties them at the end; capabilities come from the Server's responses (`CRUD-Specs`, `UNSUPPORTED`, `NEGOTIATION`), and a case the Server cannot run is skipped, not failed. `http/REPORT.md` lists the vector cases left out (those only an in-process runner can reproduce) with their reason; the repository's `conformance/README.md` section 10 describes the rules.
+
 ## Limits
 
 - The kit runs engine cases, native storage cases, sequences of engine steps and the harness checks only. Protocol cases (`http`, `mcp`), and sequences with an `http` or `mcp` step, run in the repository runner against `@crud-api/memory` and are never offered to `filter`, because they need the adapters (D100, D106, D176).

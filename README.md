@@ -36,13 +36,21 @@ TypeScript packages in `packages/` (Bun workspaces, ESM, Node 24, Bun and Deno),
 - `@crud-api/http`: the HTTP Protocol, both sides (with the Metadata mappings: `ETag`, `Last-Modified`, `If-Match`, `If-None-Match`; `@expand` of Relationships; and the Schema mappings: `/@schema`, `@derive`, `application/schema+json`, the `describedby` link, 422 for strict schemas; and the Views mappings: Views on `/:collection/:view`, View parameters in the query string, `/:collection/@views`, the client's `listByView`; and the Async mappings: `Prefer: respond-async`, `Expect: 202-accepted`, `202` with `Operation-ID`, `/@operations/:id` with `425`, `Expires` and Server-Sent Events, callbacks signed with Standard Webhooks, the client's `async`, `operation`, `wait` and `watch`): a standard `fetch` handler over a `CrudServer`, the HTTP client (`@crud-api/http/client`, one method per Base operation, built on `fetch`, without the Server modules), the header codecs they share (`@crud-api/http/headers`) and the webhook signatures (`@crud-api/http/webhooks`).
 - `@crud-api/mcp`: MCP Protocol adapter (with the Metadata `ifMatch` argument, the Relationships `expand` argument and the Schema mappings: `derive`, the `crud.schema.*` tools, schema-typed Collection tools and the schema MCP resources; and the Views mappings: `crud.listByView`, the `crud.views.*` tools and a tool per View; and the Async mapping: MCP Tasks, `tasks/get`, `tasks/cancel`, `tasks/update`, `-32021`): tool definitions and calls, a JSON-RPC dispatcher and a binding to the official MCP TypeScript SDK (`@crud-api/mcp/sdk`).
 
-Conformance vectors in the family's common format live in `conformance/` ([coverage report](conformance/COVERAGE.md)). Decisions: [`docs/decisions.md`](docs/decisions.md); problems found in the specs: [`docs/spec-issues.md`](docs/spec-issues.md). Design: [`docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md`](docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md).
+Conformance vectors in the family's common format live in `conformance/` ([coverage report](conformance/COVERAGE.md)). The HTTP vectors are also generated as [httpyac](https://httpyac.github.io) notebooks in `conformance/http/`, a black-box suite that tests any running CRUD API Server over the network and documents every endpoint and scenario (shipped in `@crud-api/conformance` with the `crud-api-conformance` bin; [conformance/README.md section 10](conformance/README.md#10-http-notebooks-black-box)). The suite writes and deletes data, so run it only against a test Server:
+
+```sh
+cd conformance/http
+npx httpyac@6 send "*.http" --all --var baseUrl=http://localhost:3000 --var confirmWrites=true
+# or, with the package installed (npm install -D @crud-api/conformance httpyac):
+npx crud-api-conformance http://localhost:3000 --confirm-writes
+``` Decisions: [`docs/decisions.md`](docs/decisions.md); problems found in the specs: [`docs/spec-issues.md`](docs/spec-issues.md). Design: [`docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md`](docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md).
 
 ```sh
 bun install
 bun run build && bun run typecheck
 bun run test:node && bun run test:bun && bun run test:deno
 bun run conformance && bun run vectors:check && bun run coverage:check
+bun run notebooks:check && bun run notebooks:run
 ```
 
 ## License
