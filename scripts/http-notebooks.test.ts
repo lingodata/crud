@@ -4,7 +4,8 @@ import { join } from "node:path";
 import type { VectorCase } from "@crud-api/conformance";
 import { repoRoot } from "../conformance/runner/vectors.ts";
 import { assert, harness } from "../test-support/harness.ts";
-import { absentOf, classify, collectionOfTarget, collectionsOf, main, notebookOf, renderNotebook, rewriteExpected, staleNotebooks, writeNotebooks } from "./http-notebooks.ts";
+import { absentOf, classify, collectionOfTarget, collectionsOf, listsAll, main, notebookOf, renderNotebook, rewriteExpected, staleNotebooks, usedCollectionsOf, writeNotebooks } from "./http-notebooks.ts";
+import { failuresOf, unexpectedSkipsOf } from "./run-notebooks.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -298,5 +299,47 @@ describe("http-notebooks files", () => {
     } finally {
       rmSync(root, { recursive: true });
     }
+  });
+});
+
+describe("http-notebooks collection mode", () => {
+  test("usedCollectionsOf: targets, states and the $rel targets of used fixtures, not unused fixtures", () => {
+    const c = {
+      name: "views",
+      rule: "HTTP_ENDPOINTS",
+      op: "http",
+      input: { method: "GET", target: "/posts/p1" },
+      fixtures: {
+        posts: [{ type: "object", value: { _id: "p1", author: { type: "unknown", tag: "$rel", value: { collection: "users", id: "u1" } } } }],
+        users: [{ type: "object", value: { _id: "u1" } }],
+        events: [{ type: "object", value: { _id: "e1" } }],
+      },
+      expect: { status: 200 },
+    } as unknown as VectorCase;
+    assert.deepEqual(usedCollectionsOf(c), ["posts", "users"]);
+  });
+
+  test("listsAll: GET /@schema lists every Collection, GET /@schema/orders does not", () => {
+    const of = (target: string) => ({ name: "x", rule: "R", op: "http", input: { method: "GET", target }, expect: { status: 200 } }) as unknown as VectorCase;
+    assert.equal(listsAll(of("/@schema")), true);
+    assert.equal(listsAll(of("/@schema?@fields=_id")), true);
+    assert.equal(listsAll(of("/@schema/orders")), false);
+  });
+});
+
+describe("run-notebooks reports", () => {
+  const junit = (body: string) => `<testsuites tests="1"><testsuite name="base_001" tests="1">${body}</testsuite></testsuites>`;
+
+  test("failuresOf finds failures and errors, also after <properties>", () => {
+    assert.deepEqual(failuresOf(junit('<testcase name="status 200"><failure message="x"/></testcase>')), ["base_001: status 200"]);
+    assert.deepEqual(failuresOf(junit('<testcase name="boom"><properties><property name="a" value="b"/></properties><error message="x"/></testcase>')), ["base_001: boom"]);
+    assert.deepEqual(failuresOf(junit('<testcase name="ok"/>')), []);
+  });
+
+  test("unexpectedSkipsOf allows only the skips a correct reference Server gives", () => {
+    assert.deepEqual(unexpectedSkipsOf(junit('<testcase name="skipped: the case checks a Server without metadata, and this Server announces it"><skipped/></testcase>')), []);
+    assert.deepEqual(unexpectedSkipsOf(junit('<testcase name="request is skipped"><skipped/></testcase>')), []);
+    const bad = '<testcase name="skipped: the fixtures cannot be created: POST orders: 405"><skipped/></testcase>';
+    assert.deepEqual(unexpectedSkipsOf(junit(bad)), ["base_001: skipped: the fixtures cannot be created: POST orders: 405"]);
   });
 });

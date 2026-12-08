@@ -136,6 +136,20 @@ describe("http-notebooks runtime matchesJson", () => {
     assert.equal(matchesJson({ ...actual, extra: 1 }, { _id: "a" }, undefined, { ignoreMeta: true }), false, "another extra member");
     assert.equal(matchesJson([actual], [{ _id: "a" }], undefined, { ignoreMeta: true }), true, "inside lists");
   });
+
+  test("with metaIds, ignoreMeta ignores the _meta of those Resources only (META_PROTOCOL_MIRROR stays strict)", () => {
+    const options = { ignoreMeta: true, metaIds: new Set(["b"]) };
+    assert.equal(matchesJson({ _id: "a", name: "Ana", _meta: { version: 1 } }, { _id: "a", name: "Ana" }, undefined, options), false);
+    assert.equal(matchesJson({ _id: "b", _meta: { version: 1 } }, { _id: "b" }, undefined, options), true);
+  });
+
+  test("a bind or template part with format uuidv7 also checks the form of an Operation ID (ASYNC_OPERATION_ID)", () => {
+    assert.equal(matchesJson("42", match("bind", { name: "op1", format: "uuidv7" }), new Map()), false);
+    assert.equal(matchesJson(ID, match("bind", { name: "op1", format: "uuidv7" }), new Map()), true);
+    const template = match("template", { parts: ["http://crud.test/@operations/", { bind: "op1", format: "uuidv7" }] });
+    assert.equal(matchesJson("http://crud.test/@operations/42", template, new Map()), false);
+    assert.equal(matchesJson(`http://crud.test/@operations/${ID}`, template, new Map()), true);
+  });
 });
 
 describe("http-notebooks runtime warnings, restore and variables", () => {
@@ -165,10 +179,14 @@ describe("http-notebooks runtime warnings, restore and variables", () => {
     assert.equal(restore(run, current, "no change"), "no change");
   });
 
-  test("restore renames the shared Collection of the collection variable", () => {
+  test("restore renames the shared Collection of the collection variable in paths and $rel collections only", () => {
     const run = { baseUrl: "http://127.0.0.1:1234", prefix: "ctX", collection: "shared" };
     const current = { prefix: "ctX1_", names: { orders: "shared" } };
-    assert.equal(restore(run, current, '"shared" http://127.0.0.1:1234/shared/a /shared?x /shared-more'), '"orders" http://crud.test/orders/a /orders?x /shared-more');
+    assert.equal(restore(run, current, "http://127.0.0.1:1234/shared/a /shared?x /shared-more"), "http://crud.test/orders/a /orders?x /shared-more");
+    assert.equal(restore(run, current, '<http://127.0.0.1:1234/shared>; rel="describedby"'), '<http://crud.test/orders>; rel="describedby"');
+    assert.equal(restore(run, current, '{"$rel":{"collection":"shared","id":"a"}}'), '{"$rel":{"collection":"orders","id":"a"}}');
+    // A Field value equal to the slug is data, not a Collection name.
+    assert.equal(restore(run, current, '{"state":"shared"}'), '{"state":"shared"}');
   });
 
   test("variablesOf reads the notebook variables as text", () => {
