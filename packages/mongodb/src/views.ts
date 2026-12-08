@@ -195,12 +195,45 @@ function literal(node: unknown, walk: Walk): unknown {
   return leaf(node, walk);
 }
 
+/**
+ * R15: where `$$NOW` stands in a View's expressions. `prepare` has no clock, so `execute` replaces it with one instant
+ * (`withNow`) for every read of the find; MongoDB's own `$$NOW` would be one instant per aggregation.
+ */
+class Now {}
+const NOW = new Now();
+
+/** Whether a string of an expression names the system variable `name` (alone or with a path after it). */
+const variable = (text: string, name: string): boolean => text === name || text.startsWith(`${name}.`);
+
 /** An aggregation expression: a bound value is `{ $literal: v }`, so MongoDB never reads it as a path or an operator. */
 function expression(node: unknown, walk: Walk): unknown {
   if (node instanceof Bound) return { $literal: bson(node, walk) };
   if (Array.isArray(node)) return node.map((element) => expression(element, walk));
   if (isPlainObject(node)) return members(node, (name, value) => (name === "$literal" ? literal(value, walk) : expression(value, walk)));
+  if (typeof node === "string") {
+    // R15: one instant per find; the cluster time has no such stand-in, and differs between the reads of one list.
+    if (variable(node, "$$CLUSTER_TIME")) throw unsupported("the variable $$CLUSTER_TIME differs between the reads of one list and is not allowed in a View");
+    if (node === "$$NOW") return NOW;
+    if (variable(node, "$$NOW")) throw unsupported("only $$NOW itself, without a path, is allowed in a View");
+  }
   return leaf(node, walk);
+}
+
+/** Whether View stages use `$$NOW` (R15), so that `execute` must bind it (`withNow`). */
+export function usesNow(node: unknown): boolean {
+  if (node === NOW) return true;
+  if (Array.isArray(node)) return node.some(usesNow);
+  return isPlainObject(node) && Object.values(node).some(usesNow);
+}
+
+/** View stages with `$$NOW` bound to `now` (R15): `{ $literal: now }`, the same instant in every read of one find. */
+export function withNow(node: unknown, now: Date): unknown {
+  if (node === NOW) return { $literal: now };
+  if (Array.isArray(node)) return node.map((element) => withNow(element, now));
+  if (!isPlainObject(node)) return node;
+  const out: Document = {};
+  for (const name of Object.keys(node)) define(out, name, withNow(node[name], now));
+  return out;
 }
 
 /** A value MongoDB's query language reads as a pattern or as operators where a value is expected: a regex or a document. */

@@ -7,9 +7,10 @@ import { schema } from "@crud-api/schema";
 import { views } from "@crud-api/views";
 import * as ecson from "@ecson/bson";
 import { createCodec, Rel, type Codec } from "@ecson/core";
-import { BSONRegExp, DBRef, Double, Int32, Long, MongoClient } from "mongodb";
+import { BSONRegExp, DBRef, Double, Int32, Long, MongoClient, type CommandStartedEvent } from "mongodb";
 import { createMongoProvider, MONGO_PIPELINE_FORMAT, parsePipeline, VIEW_STAGES, type MongoProvider, type MongoTestHarness } from "../src/index.ts";
-import { cleanup, connect, freshDatabase, skipReason } from "./support.ts";
+import { usesNow, withNow } from "../src/views.ts";
+import { cleanup, connect, freshDatabase, mongoUrl, skipReason } from "./support.ts";
 
 const { test } = harness(import.meta.url);
 const integration = skipReason === undefined ? test : test.skip;
@@ -125,6 +126,21 @@ test("expressions: a bound value is { $literal: v }, so a $ string is never a fi
   assert.deepEqual(parse(one('[{ "$project": { "code": { "$literal": ', "$secret", " } } }]")), [{ $project: { code: { $literal: "$secret" } } }]);
   const rel = new Rel({ collection: "users", id: "u1" });
   assert.ok((parse(one('[{ "$addFields": { "owner": ', rel, " } }]"))[0] as { $addFields: { owner: { $literal: unknown } } }).$addFields.owner.$literal instanceof DBRef);
+});
+
+test("$$NOW in expressions becomes one instant bound in execute; $$CLUSTER_TIME is refused (R15)", () => {
+  const stages = parse(plain([{ $match: { note: "$$NOW", $expr: { $lt: ["$at", "$$NOW"] } } }, { $addFields: { seen: "$$NOW", text: { $literal: "$$NOW" } } }]));
+  assert.ok(usesNow(stages));
+  assert.ok(!usesNow(parse(plain([{ $match: { note: "$$NOW" } }]))));
+  const now = new Date(7);
+  assert.deepEqual(withNow(stages, now), [
+    { $match: { note: "$$NOW", $expr: { $lt: ["$at", { $literal: now }] } } },
+    { $addFields: { seen: { $literal: now }, text: { $literal: "$$NOW" } } },
+  ]);
+  const no = refused("UNSUPPORTED", "VIEW_QUERY");
+  assert.throws(() => parse(plain([{ $addFields: { t: "$$CLUSTER_TIME" } }])), no);
+  assert.throws(() => parse(plain([{ $match: { $expr: { $lt: ["$ts", "$$CLUSTER_TIME"] } } }])), no);
+  assert.throws(() => parse(plain([{ $addFields: { t: "$$NOW.x" } }])), no);
 });
 
 test("$limit and $skip take a bound non-negative integer; other stage arguments take no bound value (R14)", () => {
@@ -276,6 +292,11 @@ const POSITIONS: Resource[] = [
   { _id: "flag", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$match": { "_id": "o1" } }, { "$project": { "_id": 0, "status": 1, "flag": {{flag}} } }]', params: ANY("flag") },
   { _id: "label", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$match": { "_id": "o1" } }, { "$project": { "_id": 0, "label": {{label}} } }]', params: ANY("label") },
   { _id: "statuses", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$project": { "_id": 0, "status": 1 } }]' },
+  {
+    _id: "past",
+    queryFormat: MONGO_PIPELINE_FORMAT,
+    query: '[{ "$match": { "$expr": { "$lte": ["$at", "$$NOW"] } } }, { "$addFields": { "seen": "$$NOW" } }]',
+  },
 ];
 /** R13: pipelines MongoDB refuses while parsing them, and one failing while it runs. */
 const BROKEN: Resource[] = [
@@ -292,10 +313,11 @@ interface Rig {
   server: CrudServer;
 }
 
-async function rig(): Promise<Rig> {
+/** `reader`: the client the provider reads with (the shared one by default; its database is the shared client's). */
+async function rig(reader?: MongoClient): Promise<Rig> {
   const client = await connect();
   const database = freshDatabase(client);
-  const provider = await createMongoProvider({ client, database, testing: true });
+  const provider = await createMongoProvider({ client: reader ?? client, database, testing: true });
   // `views()` before `metadata()` (the hash covers the View as stored); `schema()` anywhere (packages/views README).
   const server = createCrudServer({ provider, extensions: [views(), schema(), metadata()] });
   const created = await server.execute({ operation: "create", collection: "orders", resources: ORDERS });
@@ -475,6 +497,40 @@ integration(`items equal on the sort keys and identical as a whole page consiste
     for (let offset = 0; offset < full.length; offset += 2) pages.push(...items(await byView(server, "statuses", { params: { sort: "status", limit: 2, offset } })).resources);
     assert.deepEqual(pages, full);
   } finally {
+    await cleanup(client);
+  }
+});
+
+integration(`$$NOW is one instant for every read of a find: Matched Count and pages agree (R15)${suffix}`, async () => {
+  const monitored = await MongoClient.connect(mongoUrl() as string, { monitorCommands: true });
+  const reads: CommandStartedEvent[] = [];
+  monitored.on("commandStarted", (event) => {
+    if (event.commandName === "aggregate") reads.push(event);
+  });
+  const { client, server } = await rig(monitored);
+  try {
+    reads.length = 0;
+    const first = items(await byView(server, "past", { query: { format: UNQUERY_JSON, text: '{ "status": { "@ne": "void" } }' }, params: { sort: "-at", limit: 2 } }));
+    assert.equal(first.matchedCount, 5); // every order is in the past but o6 is void
+    assert.ok(reads.length >= 2, `${reads.length} aggregations`);
+    // Every aggregation of the find carries the same instant as a literal, and MongoDB's own $$NOW appears in none.
+    const instants = reads.map((event) => {
+      const text = JSON.stringify(event.command.pipeline);
+      assert.ok(!text.includes("$$NOW"), text);
+      return JSON.stringify(event.command.pipeline[0]);
+    });
+    assert.equal(new Set(instants).size, 1, instants.join("\n"));
+    const seen = first.resources.map((row) => (row.seen as Date).getTime());
+    assert.equal(new Set(seen).size, 1);
+    // Pages concatenate to the Matched Count.
+    const rows = [...first.resources];
+    for (let offset = 2; offset < 6; offset += 2) {
+      rows.push(...items(await byView(server, "past", { query: { format: UNQUERY_JSON, text: '{ "status": { "@ne": "void" } }' }, params: { sort: "-at", limit: 2, offset } })).resources);
+    }
+    assert.equal(rows.length, first.matchedCount);
+    assert.deepEqual(ids(rows), ["o5", "o4", "o3", "o2", "o1"]);
+  } finally {
+    await monitored.close();
     await cleanup(client);
   }
 });

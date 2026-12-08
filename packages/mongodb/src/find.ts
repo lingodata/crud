@@ -24,7 +24,7 @@ import { guardError, translateFilter, type FilterGuard } from "./filter.ts";
 import { keyShape, toResource } from "./keys.ts";
 import { crossesArrayExpression, planSort, rankExpression, resolveExpression } from "./sort.ts";
 import { fromBson, READ_OPTIONS } from "./values.ts";
-import { MONGO_PIPELINE_FORMAT, parsePipeline } from "./views.ts";
+import { MONGO_PIPELINE_FORMAT, parsePipeline, usesNow, withNow } from "./views.ts";
 
 export type FindRequest = Extract<PrimitiveRequest, { kind: "find" }>;
 
@@ -48,6 +48,8 @@ export interface FindPlan {
   readonly rows: readonly Document[];
   /** Whether a View gives the items (VIEW_AGGREGATED): they are returned as they are, without Resource ID checks. */
   readonly view: boolean;
+  /** Whether the View's stages use `$$NOW`, bound to one instant in `execute` (R15). */
+  readonly now: boolean;
   /** The filter's guards (R10), run over the View's items or else the whole Collection, before any read. */
   readonly guards: readonly FilterGuard[];
   readonly offset: number;
@@ -213,6 +215,7 @@ export function prepareFind(request: FindRequest, ctx: PrepareCtx, deps: FindDep
     source: Object.freeze(source),
     rows: Object.freeze(rows),
     view,
+    now: usesNow(rows),
     guards,
     offset,
     limit: page.limit,
@@ -269,7 +272,11 @@ async function executeIn(plan: FindPlan, db: Db, session: ClientSession | undefi
     ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
     ...(session === undefined ? {} : { session }),
   };
-  const run = (stages: readonly Document[]): Promise<Document[]> => collection.aggregate([...plan.source, ...stages], options).toArray();
+  // R15: `$$NOW` is one instant for every read of this find (the guards, the statistics and the page).
+  const now = new Date();
+  const source = plan.now ? (withNow(plan.source, now) as Document[]) : plan.source;
+  const rows = plan.now ? (withNow(plan.rows, now) as Document[]) : plan.rows;
+  const run = (stages: readonly Document[]): Promise<Document[]> => collection.aggregate([...source, ...stages], options).toArray();
   const out = (resource: Resource): Resource => (plan.projection === null ? resource : applyProjection(resource, plan.projection));
   // VIEW_AGGREGATED: a View's items are returned as they are, without Resource ID checks (D194 applies to Resources).
   const read = (documents: readonly Document[]): Resource[] =>
@@ -293,7 +300,7 @@ async function executeIn(plan: FindPlan, db: Db, session: ClientSession | undefi
     };
     const hit = async (query: Document): Promise<boolean> =>
       plan.view
-        ? (await collection.aggregate([...plan.rows, { $match: query }, { $limit: 1 }, { $project: { _id: 1 } }], { ...guardOptions, allowDiskUse: true }).toArray()).length > 0
+        ? (await collection.aggregate([...rows, { $match: query }, { $limit: 1 }, { $project: { _id: 1 } }], { ...guardOptions, allowDiskUse: true }).toArray()).length > 0
         : (await collection.findOne(query, { ...guardOptions, projection: { _id: 1 } })) !== null;
     const any = plan.guards.length === 1 ? (plan.guards[0] as FilterGuard).query : { $or: plan.guards.map((guard) => guard.query) };
     if (await hit(any)) {
