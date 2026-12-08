@@ -53,7 +53,7 @@ type DenyRule = string | { min: string; max: string };
 const DENIED_VERSIONS: Record<string, readonly DenyRule[]> = {
   // 1.0.0, 1.2.0 to 1.2.3, 1.3.0, 1.3.1, 1.4.0 and 1.5.0 were published in 2024-2025 and unpublished.
   '@crud-api/core': [{ min: '1.0.0', max: '1.5.0' }],
-  // 1.0.0 is still published; the next MongoDB provider starts above it.
+  // 1.0.0 was published once and unpublished: the MongoDB provider starts at 0.1.0 and never takes 1.0.0.
   '@crud-api/mongodb': ['1.0.0'],
 };
 
