@@ -34,6 +34,8 @@
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -42,9 +44,10 @@
 GET {{baseUrl}}/{{c.orders}}/paid
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": [{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026}],
+    "first": true,
     "last": true
   });
 }}
@@ -60,6 +63,8 @@ GET {{baseUrl}}/{{c.orders}}/paid
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -68,9 +73,10 @@ GET {{baseUrl}}/{{c.orders}}/paid
 GET {{baseUrl}}/{{c.orders}}/by-year?year=2026
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": [{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],
+    "first": true,
     "last": true
   });
 }}
@@ -86,6 +92,8 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=2026
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -94,9 +102,10 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=2026
 GET {{baseUrl}}/{{c.orders}}/o3
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": {"_id":"o3","month":"feb","total":5,"status":"open","year":2026},
+    "first": true,
     "last": true
   });
 }}
@@ -112,6 +121,8 @@ GET {{baseUrl}}/{{c.orders}}/o3
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -120,11 +131,12 @@ GET {{baseUrl}}/{{c.orders}}/o3
 GET {{baseUrl}}/{{c.orders}}/nothing
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
     "headers": {"content-type":"application/problem+json"},
     "body": {"type":"about:blank","status":404,"code":"NOT_FOUND","target":"resource"},
     "code": "NOT_FOUND",
+    "first": true,
     "last": true
   });
 }}
@@ -140,6 +152,8 @@ GET {{baseUrl}}/{{c.orders}}/nothing
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events","nothing"],
+    "used": ["nothing"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -148,10 +162,11 @@ GET {{baseUrl}}/{{c.orders}}/nothing
 GET {{baseUrl}}/{{c.nothing}}/paid
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
     "body": {"type":"about:blank","status":404,"code":"NOT_FOUND","target":"collection"},
     "code": "NOT_FOUND",
+    "first": true,
     "last": true
   });
 }}
@@ -169,6 +184,8 @@ GET {{baseUrl}}/{{c.nothing}}/paid
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -186,9 +203,10 @@ content-type: application/vnd.unquery+json
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": [{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026}],
+    "first": true,
     "last": true
   });
 }}
@@ -204,6 +222,8 @@ content-type: application/vnd.unquery+json
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -218,9 +238,10 @@ GET {{baseUrl}}/{{c.orders}}/paid
 content-type: text/vnd.unquery.sql
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": [{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025}],
+    "first": true,
     "last": true
   });
 }}
@@ -236,6 +257,8 @@ content-type: text/vnd.unquery.sql
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -244,10 +267,11 @@ content-type: text/vnd.unquery.sql
 HEAD {{baseUrl}}/{{c.orders}}/paid
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"content-type":"application/vnd.ecson+json"},
     "noBody": true,
+    "first": true,
     "last": true
   });
 }}
@@ -265,6 +289,8 @@ HEAD {{baseUrl}}/{{c.orders}}/paid
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -273,11 +299,12 @@ HEAD {{baseUrl}}/{{c.orders}}/paid
 GET {{baseUrl}}/{{c.orders}}/by-year
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 400,
     "headers": {"content-type":"application/problem+json"},
     "body": {"type":"about:blank","status":400,"code":"INVALID_INPUT"},
     "code": "INVALID_INPUT",
+    "first": true,
     "last": true
   });
 }}
@@ -294,6 +321,8 @@ GET {{baseUrl}}/{{c.orders}}/by-year
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026},{"_id":"@home","total":0}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -302,9 +331,10 @@ GET {{baseUrl}}/{{c.orders}}/by-year
 GET {{baseUrl}}/{{c.orders}}/%40home
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": {"_id":"@home","total":0},
+    "first": true,
     "last": true
   });
 }}
@@ -320,6 +350,8 @@ GET {{baseUrl}}/{{c.orders}}/%40home
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -328,9 +360,10 @@ GET {{baseUrl}}/{{c.orders}}/%40home
 GET {{baseUrl}}/{{c.orders}}/@views?@fields=_id,description&@sort=_id
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": [{"_id":"above"},{"_id":"by-status"},{"_id":"by-year","description":"Orders of a year"},{"_id":"paid","description":"Paid orders"}],
+    "first": true,
     "last": true
   });
 }}
@@ -346,6 +379,8 @@ GET {{baseUrl}}/{{c.orders}}/@views?@fields=_id,description&@sort=_id
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -354,9 +389,10 @@ GET {{baseUrl}}/{{c.orders}}/@views?@fields=_id,description&@sort=_id
 GET {{baseUrl}}/{{c.orders}}/@views/paid
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": {"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},
+    "first": true,
     "last": true
   });
 }}
@@ -372,6 +408,8 @@ GET {{baseUrl}}/{{c.orders}}/@views/paid
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -385,10 +423,11 @@ POST {{baseUrl}}/{{c.orders}}/@views
 content-type: application/json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 201,
     "headers": {"location":"http://crud.test/orders/@views/open"},
     "state": {"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}},{"_id":"open","query":{"status":"open"},"_meta":{"type":"match","kind":"any"}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -404,6 +443,8 @@ content-type: application/json
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -417,10 +458,11 @@ content-type: application/merge-patch+json
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 201,
     "headers": {"location":"http://crud.test/orders/@views/paid-copy"},
     "state": {"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}},{"_id":"paid-copy","description":"Paid orders","query":{"status":"paid"},"sort":"total","_meta":{"type":"match","kind":"any"}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -436,6 +478,8 @@ content-type: application/merge-patch+json
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -449,9 +493,10 @@ content-type: application/merge-patch+json
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "state": {"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}},{"_id":"paid","description":"Paid","query":{"status":"paid"},"sort":"total","_meta":{"type":"match","kind":"any"}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -467,6 +512,8 @@ content-type: application/merge-patch+json
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -480,9 +527,10 @@ content-type: application/merge-patch+json
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "state": {"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}},{"_id":"paid","description":"Paid","query":{"status":"paid"},"sort":"total","_meta":{"type":"match","kind":"any"}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -498,6 +546,8 @@ content-type: application/merge-patch+json
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -511,9 +561,10 @@ PUT {{baseUrl}}/{{c.orders}}/@views/paid
 content-type: application/json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "state": {"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}},{"_id":"paid","query":{"status":"open"},"_meta":{"type":"match","kind":"any"}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -529,6 +580,8 @@ content-type: application/json
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -542,9 +595,10 @@ PUT {{baseUrl}}/{{c.orders}}/@views?_id=paid
 content-type: application/json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "state": {"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}},{"_id":"paid","query":{"status":"open"},"_meta":{"type":"match","kind":"any"}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -560,6 +614,8 @@ content-type: application/json
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -568,10 +624,11 @@ content-type: application/json
 DELETE {{baseUrl}}/{{c.orders}}/@views/paid
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 204,
     "noBody": true,
     "state": {"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}]},
+    "first": true,
     "last": true
   });
 }}
@@ -587,6 +644,8 @@ DELETE {{baseUrl}}/{{c.orders}}/@views/paid
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -595,10 +654,11 @@ DELETE {{baseUrl}}/{{c.orders}}/@views/paid
 DELETE {{baseUrl}}/{{c.orders}}/@views?_id=paid
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 204,
     "noBody": true,
     "state": {"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}]},
+    "first": true,
     "last": true
   });
 }}
@@ -614,6 +674,8 @@ DELETE {{baseUrl}}/{{c.orders}}/@views?_id=paid
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -622,10 +684,11 @@ DELETE {{baseUrl}}/{{c.orders}}/@views?_id=paid
 GET {{baseUrl}}/{{c.orders}}/@views/nope
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
     "body": {"type":"about:blank","status":404,"code":"NOT_FOUND","target":"resource"},
     "code": "NOT_FOUND",
+    "first": true,
     "last": true
   });
 }}
@@ -641,6 +704,8 @@ GET {{baseUrl}}/{{c.orders}}/@views/nope
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events","nothing"],
+    "used": ["nothing"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -649,10 +714,11 @@ GET {{baseUrl}}/{{c.orders}}/@views/nope
 GET {{baseUrl}}/{{c.nothing}}/@views
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
     "body": {"type":"about:blank","status":404,"code":"NOT_FOUND","target":"collection"},
     "code": "NOT_FOUND",
+    "first": true,
     "last": true
   });
 }}
@@ -668,6 +734,8 @@ GET {{baseUrl}}/{{c.nothing}}/@views
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -681,11 +749,12 @@ POST {{baseUrl}}/{{c.orders}}/@views
 content-type: application/json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 409,
     "body": {"type":"about:blank","status":409,"code":"CONFLICT"},
     "code": "CONFLICT",
     "state": {"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}]},
+    "first": true,
     "last": true
   });
 }}
@@ -701,6 +770,8 @@ content-type: application/json
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -714,11 +785,12 @@ POST {{baseUrl}}/{{c.orders}}/@views
 content-type: application/json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 400,
     "body": {"type":"about:blank","status":400,"code":"INVALID_INPUT"},
     "code": "INVALID_INPUT",
     "state": {"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -734,6 +806,8 @@ content-type: application/json
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -742,10 +816,11 @@ content-type: application/json
 GET {{baseUrl}}/{{c.orders}}/by-year?year=2026
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"link":{"describedby":"http://crud.test/orders/@views/by-year"}},
     "body": [{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],
+    "first": true,
     "last": true
   });
 }}
@@ -763,6 +838,8 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=2026
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -771,10 +848,11 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=2026
 GET {{baseUrl}}/{{c.orders}}/by-year?year=2026&@limit=2&@page=1
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"link":{"next":"http://crud.test/orders/by-year?year=2026&@limit=2&@page=2","first":"http://crud.test/orders/by-year?year=2026&@limit=2&@page=1","last":"http://crud.test/orders/by-year?year=2026&@limit=2&@page=2","describedby":"http://crud.test/orders/@views/by-year"}},
     "body": [{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026}],
+    "first": true,
     "last": true
   });
 }}
@@ -792,6 +870,8 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=2026&@limit=2&@page=1
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -809,10 +889,11 @@ content-type: application/vnd.unquery+json
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"link":{"describedby":"http://crud.test/orders/@views/by-year"}},
     "body": [{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026}],
+    "first": true,
     "last": true
   });
 }}
@@ -828,6 +909,8 @@ content-type: application/vnd.unquery+json
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -837,10 +920,11 @@ GET {{baseUrl}}/{{c.orders}}/@views/by-year
 accept: application/schema+json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"content-type":"application/schema+json"},
     "body": {"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}},
+    "first": true,
     "last": true
   });
 }}
@@ -856,6 +940,8 @@ accept: application/schema+json
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -865,11 +951,12 @@ GET {{baseUrl}}/{{c.orders}}/@views/paid
 accept: application/schema+json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
     "headers": {"content-type":"application/problem+json"},
     "body": {"type":"about:blank","status":404,"code":"NOT_FOUND","target":"schema"},
     "code": "NOT_FOUND",
+    "first": true,
     "last": true
   });
 }}
@@ -885,6 +972,8 @@ accept: application/schema+json
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -894,10 +983,11 @@ GET {{baseUrl}}/{{c.orders}}/@views/nope
 accept: application/schema+json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
     "body": {"type":"about:blank","status":404,"code":"NOT_FOUND","target":"resource"},
     "code": "NOT_FOUND",
+    "first": true,
     "last": true
   });
 }}
@@ -913,6 +1003,8 @@ accept: application/schema+json
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -922,10 +1014,11 @@ GET {{baseUrl}}/{{c.orders}}/@views/by-year
 accept: application/json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"content-type":"application/json"},
     "body": {"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},
+    "first": true,
     "last": true
   });
 }}
@@ -942,6 +1035,8 @@ accept: application/json
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -950,9 +1045,10 @@ accept: application/json
 GET {{baseUrl}}/{{c.orders}}/by-year?year=2026&status=paid
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": [{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026}],
+    "first": true,
     "last": true
   });
 }}
@@ -969,6 +1065,8 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=2026&status=paid
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -977,9 +1075,10 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=2026&status=paid
 GET {{baseUrl}}/{{c.orders}}/above?min=10
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": [{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],
+    "first": true,
     "last": true
   });
 }}
@@ -997,6 +1096,8 @@ GET {{baseUrl}}/{{c.orders}}/above?min=10
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -1005,9 +1106,10 @@ GET {{baseUrl}}/{{c.orders}}/above?min=10
 GET {{baseUrl}}/{{c.orders}}/paid?year=2025
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": [{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025}],
+    "first": true,
     "last": true
   });
 }}
@@ -1024,6 +1126,8 @@ GET {{baseUrl}}/{{c.orders}}/paid?year=2025
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -1032,9 +1136,10 @@ GET {{baseUrl}}/{{c.orders}}/paid?year=2025
 GET {{baseUrl}}/{{c.orders}}/by-year?year=2026&@q=%7B%22year%22%3A2025%7D
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": [],
+    "first": true,
     "last": true
   });
 }}
@@ -1050,6 +1155,8 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=2026&@q=%7B%22year%22%3A2025%7D
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -1058,10 +1165,11 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=2026&@q=%7B%22year%22%3A2025%7D
 GET {{baseUrl}}/{{c.orders}}/above
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 400,
     "body": {"type":"about:blank","status":400,"code":"INVALID_INPUT"},
     "code": "INVALID_INPUT",
+    "first": true,
     "last": true
   });
 }}
@@ -1077,6 +1185,8 @@ GET {{baseUrl}}/{{c.orders}}/above
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -1085,9 +1195,10 @@ GET {{baseUrl}}/{{c.orders}}/above
 GET {{baseUrl}}/{{c.orders}}/by-year?year=2026&@fields=_id&@limit=2&@page=2
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": [{"_id":"o2"},{"_id":"o5"}],
+    "first": true,
     "last": true
   });
 }}
@@ -1103,6 +1214,8 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=2026&@fields=_id&@limit=2&@page=2
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -1120,9 +1233,10 @@ content-type: application/vnd.unquery+json
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": [{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026}],
+    "first": true,
     "last": true
   });
 }}
@@ -1138,6 +1252,8 @@ content-type: application/vnd.unquery+json
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -1146,9 +1262,10 @@ content-type: application/vnd.unquery+json
 GET {{baseUrl}}/{{c.orders}}/by-year?year=2025
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": [{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025}],
+    "first": true,
     "last": true
   });
 }}
@@ -1164,6 +1281,8 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=2025
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -1172,9 +1291,10 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=2025
 GET {{baseUrl}}/{{c.orders}}/by-status?status=open
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": [{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],
+    "first": true,
     "last": true
   });
 }}
@@ -1190,6 +1310,8 @@ GET {{baseUrl}}/{{c.orders}}/by-status?status=open
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -1198,10 +1320,11 @@ GET {{baseUrl}}/{{c.orders}}/by-status?status=open
 GET {{baseUrl}}/{{c.orders}}/by-year?year=abc
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 400,
     "body": {"type":"about:blank","status":400,"code":"INVALID_INPUT"},
     "code": "INVALID_INPUT",
+    "first": true,
     "last": true
   });
 }}
@@ -1217,6 +1340,8 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=abc
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["events"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -1225,9 +1350,10 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=abc
 GET {{baseUrl}}/{{c.events}}/since?since=2026-06-01T00:00:00Z
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": [{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],
+    "first": true,
     "last": true
   });
 }}
@@ -1243,6 +1369,8 @@ GET {{baseUrl}}/{{c.events}}/since?since=2026-06-01T00:00:00Z
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["events"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -1251,9 +1379,10 @@ GET {{baseUrl}}/{{c.events}}/since?since=2026-06-01T00:00:00Z
 GET {{baseUrl}}/{{c.events}}/since?since=2026-09-01T00%3A00%3A00Z
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": [{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],
+    "first": true,
     "last": true
   });
 }}
@@ -1271,6 +1400,8 @@ GET {{baseUrl}}/{{c.events}}/since?since=2026-09-01T00%3A00%3A00Z
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["events"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -1279,10 +1410,11 @@ GET {{baseUrl}}/{{c.events}}/since?since=2026-09-01T00%3A00%3A00Z
 GET {{baseUrl}}/{{c.events}}/since?since=yesterday
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 400,
     "body": {"type":"about:blank","status":400,"code":"INVALID_INPUT"},
     "code": "INVALID_INPUT",
+    "first": true,
     "last": true
   });
 }}
@@ -1300,6 +1432,8 @@ GET {{baseUrl}}/{{c.events}}/since?since=yesterday
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -1308,10 +1442,11 @@ GET {{baseUrl}}/{{c.events}}/since?since=yesterday
 GET {{baseUrl}}/{{c.orders}}/by-year?year=2025&year=2026
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 400,
     "body": {"type":"about:blank","status":400,"code":"INVALID_INPUT"},
     "code": "INVALID_INPUT",
+    "first": true,
     "last": true
   });
 }}
@@ -1328,6 +1463,8 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=2025&year=2026
     "extensions": ["schema","views","metadata"],
     "absent": [],
     "collections": ["orders","events"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],"orders/@views":[{"_id":"by-year","description":"Orders of a year","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}","sort":"total","params":{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]},"schema":{"type":"object","properties":{"total":{"type":"integer"},"status":{"type":"string"}}}},{"_id":"paid","description":"Paid orders","query":{"status":"paid"},"sort":"total"},{"_id":"above","queryFormat":"text/vnd.unquery.sql","query":"total > {{min}}","sort":"total","params":{"type":"object","properties":{"min":{"type":"integer"}},"required":["min"]}},{"_id":"by-status","queryFormat":"text/vnd.unquery.sql","query":"status = {{status}}","sort":"total","params":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]}}],"events":[{"_id":"e1","at":{"$date":"2026-01-10T00:00:00.000Z"}},{"_id":"e2","at":{"$date":"2026-06-10T00:00:00.000Z"}},{"_id":"e3","at":{"$date":"2026-09-10T00:00:00.000Z"}}],"events/@views":[{"_id":"since","query":{"at":{"@gte":"{{since}}"}},"sort":"at","params":{"type":"object","properties":{"since":{"type":"string","format":"date-time","estype":"date"}},"required":["since"]}}]}
@@ -1336,10 +1473,11 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=2025&year=2026
 GET {{baseUrl}}/{{c.orders}}/by-status?status=paid&status=paid
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 400,
     "body": {"type":"about:blank","status":400,"code":"INVALID_INPUT"},
     "code": "INVALID_INPUT",
+    "first": true,
     "last": true
   });
 }}

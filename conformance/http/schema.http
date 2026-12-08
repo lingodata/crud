@@ -32,6 +32,8 @@
     "extensions": [],
     "absent": ["schema"],
     "collections": ["customers"],
+    "used": ["customers"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"customers":[{"_id":"c1","name":"Ana"}]}
@@ -40,10 +42,11 @@
 GET {{baseUrl}}/{{c.customers}}/@schema
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
     "body": {"type":"about:blank","status":404,"code":"NOT_FOUND"},
     "code": "NOT_FOUND",
+    "first": true,
     "last": true
   });
 }}
@@ -60,6 +63,8 @@ GET {{baseUrl}}/{{c.customers}}/@schema
     "extensions": ["schema","metadata"],
     "absent": [],
     "collections": ["events"],
+    "used": ["events"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"events":[],"@schema":[{"_id":"events","validation":"lenient","schema":{"type":"object","properties":{"_id":{"type":"string"},"at":{"estype":"date"},"note":{}},"required":["_id"]},"_meta":{"version":1}}]}
@@ -69,10 +74,11 @@ GET {{baseUrl}}/@schema/{{c.events}}
 accept: application/schema+json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"content-type":"application/schema+json","vary":"Accept"},
     "body": {"type":"object","properties":{"_id":{"type":"string"},"at":{"estype":"date","oneOf":[{"type":"object","required":["$date"],"properties":{"$date":true},"additionalProperties":false},{"allOf":[{"type":"string","format":"date-time"},{"not":{"type":"object","required":["$date"],"properties":{"$date":true},"additionalProperties":false}}]}]},"note":{}},"required":["_id"]},
+    "first": true,
     "last": true
   });
 }}
@@ -88,6 +94,8 @@ accept: application/schema+json
     "extensions": ["schema","metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[],"@schema":[{"_id":"orders","validation":"lenient","schema":{"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://example.com/schemas/orders","type":"object","$defs":{"money":{"type":"number"}},"properties":{"_id":{"type":"string"},"total":{"$ref":"#/$defs/money"}},"required":["_id"]}}]}
@@ -97,10 +105,11 @@ GET {{baseUrl}}/@schema/{{c.orders}}
 accept: application/schema+json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"content-type":"application/schema+json","vary":"Accept"},
     "body": {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://example.com/schemas/orders","type":"object","$defs":{"money":{"type":"number"}},"properties":{"_id":{"type":"string"},"total":{"$ref":"#/$defs/money"}},"required":["_id"]},
+    "first": true,
     "last": true
   });
 }}
@@ -116,6 +125,8 @@ accept: application/schema+json
     "extensions": ["schema","metadata"],
     "absent": [],
     "collections": ["events"],
+    "used": ["events"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"events":[],"@schema":[{"_id":"events","validation":"lenient","schema":{"type":"object","properties":{"_id":{"type":"string"},"at":{"estype":"date"},"note":{}},"required":["_id"]},"_meta":{"version":1}}]}
@@ -129,11 +140,12 @@ POST {{baseUrl}}/{{c.events}}
 content-type: application/json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 201,
     "headers": {"content-type":"application/vnd.ecson+json"},
     "body": [{"_id":"e1","at":{"$date":"2026-12-01T10:00:00.000Z"},"_meta":{"version":1,"hash":{"type":"match","kind":"crc32-base64url"},"events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-12-04T12:00:00.000Z"}}}}}}],
     "state": {"events":[{"_id":"e1","at":{"$date":"2026-12-01T10:00:00.000Z"},"_meta":{"version":1,"hash":{"type":"match","kind":"crc32-base64url"},"events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-12-04T12:00:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -149,6 +161,8 @@ content-type: application/json
     "extensions": ["schema","metadata"],
     "absent": [],
     "collections": ["events"],
+    "used": ["events"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"events":[],"@schema":[{"_id":"events","validation":"lenient","schema":{"type":"object","properties":{"_id":{"type":"string"},"at":{"estype":"date"},"note":{}},"required":["_id"]},"_meta":{"version":1}}]}
@@ -163,10 +177,11 @@ content-type: application/json
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 201,
     "body": [{"_id":"e1","at":{"$date":"2026-12-01T10:00:00.000Z"},"_meta":{"version":1,"hash":{"type":"match","kind":"crc32-base64url"},"events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-12-04T12:00:00.000Z"}}}}}}],
     "state": {"events":[{"_id":"e1","at":{"$date":"2026-12-01T10:00:00.000Z"},"_meta":{"version":1,"hash":{"type":"match","kind":"crc32-base64url"},"events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-12-04T12:00:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -182,6 +197,8 @@ content-type: application/json
     "extensions": ["schema","metadata"],
     "absent": [],
     "collections": ["events"],
+    "used": ["events"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"events":[],"@schema":[{"_id":"events","validation":"lenient","schema":{"type":"object","properties":{"_id":{"type":"string"},"at":{"estype":"date"},"note":{}},"required":["_id"]},"_meta":{"version":1}}]}
@@ -195,10 +212,11 @@ POST {{baseUrl}}/{{c.events}}
 content-type: application/vnd.ecson+json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 201,
     "body": [{"_id":"e1","at":{"$date":"2026-12-01T10:00:00.000Z"},"_meta":{"version":1,"hash":{"type":"match","kind":"crc32-base64url"},"events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-12-04T12:00:00.000Z"}}}}}}],
     "state": {"events":[{"_id":"e1","at":{"$date":"2026-12-01T10:00:00.000Z"},"_meta":{"version":1,"hash":{"type":"match","kind":"crc32-base64url"},"events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-12-04T12:00:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -214,6 +232,8 @@ content-type: application/vnd.ecson+json
     "extensions": ["schema","metadata"],
     "absent": [],
     "collections": ["events"],
+    "used": ["events"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"events":[],"@schema":[{"_id":"events","validation":"lenient","schema":{"type":"object","properties":{"_id":{"type":"string"},"at":{"estype":"date"},"note":{}},"required":["_id"]},"_meta":{"version":1}}]}
@@ -227,11 +247,12 @@ POST {{baseUrl}}/{{c.events}}
 content-type: application/json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 400,
     "body": {"type":"about:blank","status":400,"code":"INVALID_INPUT"},
     "code": "INVALID_INPUT",
     "state": {"events":[]},
+    "first": true,
     "last": true
   });
 }}

@@ -238,7 +238,7 @@ function stringsOf(value: unknown, into = new Set<string>()): Set<string> {
 export function rewriteExpected(value: unknown, written: ReadonlySet<string>, injected: ReadonlyMap<string, string>): unknown {
   if (typeof value === "string") {
     const name = injected.get(value);
-    if (name !== undefined) return { type: "match", kind: "bind", name };
+    if (name !== undefined) return { type: "match", kind: "bind", name, ...formatOf(value, name) };
     if (INSTANT.test(value) && !written.has(new Date(value).toISOString())) return { type: "match", kind: "instant", bind: `instant:${new Date(value).toISOString()}` };
     if (HTTP_DATE.test(value) && !written.has(new Date(value).toISOString())) return { type: "match", kind: "http-date", bind: `instant:${new Date(value).toISOString()}` };
     const parts = splitInjected(value, injected);
@@ -253,14 +253,22 @@ export function rewriteExpected(value: unknown, written: ReadonlySet<string>, in
 }
 
 /** `text` split around the injected values it holds between delimiters (start, end, or not a letter or digit). */
-function splitInjected(text: string, injected: ReadonlyMap<string, string>): (string | { bind: string })[] {
+/**
+ * The form an injected value must keep on a live Server: an Operation ID is a UUIDv7 (ASYNC_OPERATION_ID), so its
+ * binding also checks the form; injected Resource IDs (`options.ids`) are the Server's choice.
+ */
+const formatOf = (literal: string, name: string): { format?: "uuidv7" } => (name.startsWith("op") && UUIDV7.test(literal) ? { format: "uuidv7" } : {});
+
+const UUIDV7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+function splitInjected(text: string, injected: ReadonlyMap<string, string>): (string | { bind: string; format?: "uuidv7" })[] {
   for (const [literal, name] of injected) {
     const re = new RegExp(`(?<![A-Za-z0-9])${literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9])`);
     const m = re.exec(text);
     if (m === null) continue;
     const before = text.slice(0, m.index);
     const after = text.slice(m.index + literal.length);
-    return [...(before === "" ? [] : splitInjected(before, injected)), { bind: name }, ...(after === "" ? [] : splitInjected(after, injected))];
+    return [...(before === "" ? [] : splitInjected(before, injected)), { bind: name, ...formatOf(literal, name) }, ...(after === "" ? [] : splitInjected(after, injected))];
   }
   return [text];
 }
@@ -328,6 +336,47 @@ export function collectionsOf(testCase: VectorCase): string[] {
   rels(fixtures);
   for (const step of stepsOf(testCase)) rels(step.input);
   return [...names];
+}
+
+/**
+ * The Collections whose Server Collection a case needs (collection mode, D188): those its requests target, its
+ * states list, and the `$rel` values of its requests and of the fixtures of those Collections reference.
+ */
+export function usedCollectionsOf(testCase: VectorCase): string[] {
+  const used = new Set<string>();
+  const base = (name: string): string => (name.includes("/") ? name.slice(0, name.indexOf("/")) : name);
+  const add = (name: string): void => {
+    const b = base(name);
+    if (!b.startsWith("@") && SLUG.test(b)) used.add(b);
+  };
+  const steps = stepsOf(testCase).filter((s) => s.op === "http" && isRecord(s.input));
+  for (const step of steps) {
+    const input = step.input as Record<string, unknown>;
+    const target = collectionOfTarget(String(input.target));
+    if (target !== undefined) add(target);
+    if (isRecord(step.expect?.state)) for (const name of Object.keys(step.expect.state)) add(name);
+    relsOf(input, add);
+  }
+  if (isRecord(testCase.expect) && isRecord(testCase.expect.state)) for (const name of Object.keys(testCase.expect.state)) add(name);
+  const fixtures = isRecord(testCase.fixtures) ? testCase.fixtures : {};
+  for (let size = -1; size !== used.size; ) {
+    size = used.size;
+    for (const [name, list] of Object.entries(fixtures)) if (used.has(base(name))) relsOf(list, add);
+  }
+  return [...used].sort();
+}
+
+/** Whether a case reads a list that spans every Collection of the Server (`GET /@schema` and its variants). */
+export function listsAll(testCase: VectorCase): boolean {
+  return stepsOf(testCase).some((s) => s.op === "http" && isRecord(s.input) && /^\/(@|%40)schema(\?|$)/.test(String(s.input.target)));
+}
+
+/** Calls `add` with the Collection of every `$rel` in `value` (a description or ECSON JSON). */
+function relsOf(value: unknown, add: (name: string) => void): void {
+  if (isRecord(value) && value.type === "unknown" && value.tag === "$rel" && isRecord(value.value) && typeof value.value.collection === "string") add(value.value.collection);
+  if (isRecord(value) && isRecord(value.$rel) && typeof value.$rel.collection === "string") add(value.$rel.collection);
+  if (Array.isArray(value)) for (const v of value) relsOf(v, add);
+  else if (isRecord(value)) for (const v of Object.values(value)) relsOf(v, add);
 }
 
 /**
@@ -488,6 +537,8 @@ function caseSpec(testCase: VectorCase, id: string, clocked: boolean): Record<st
     extensions: extensionsOf(testCase),
     absent: absentOf(testCase),
     collections: collectionsOf(testCase),
+    used: usedCollectionsOf(testCase),
+    listsAll: listsAll(testCase),
     clock: clocked,
     clockOrigin: typeof testCase.options?.clock === "string" ? new Date(testCase.options.clock).toISOString() : typeof testCase.options?.clock === "number" ? new Date(testCase.options.clock).toISOString() : DEFAULT_CLOCK,
     fixtures: Object.fromEntries(Object.entries(fixtures).map(([name, list]) => [name, ecsonOf(list)])),
@@ -509,6 +560,8 @@ function expectationOf(expect: Record<string, unknown>, extra: Record<string, un
     if ((extra.state !== undefined ? extra.ordered : expect.ordered) === true) out.ordered = true;
   }
   if (extra.stateSettled === true) out.stateSettled = true;
+  if (extra.first === true) out.first = true;
+  if (extra.creates === true) out.creates = true;
   if (extra.last === true) out.last = true;
   return out;
 }
@@ -559,7 +612,10 @@ function renderCase(generated: GeneratedCase, number: number): string {
     lines.push("}}");
     lines.push(...renderRequest(input, injected, bound));
     const last = i === lastHttp;
-    const extra: Record<string, unknown> = {};
+    const extra: Record<string, unknown> = first ? { first: true } : {};
+    // A create on a Collection the case does not seed relies on implicit creation (COLLECTION_CREATE_IMPLICIT, MAY).
+    const target = collectionOfTarget(String(input.target));
+    if (first && input.method === "POST" && target !== undefined && !Object.keys(isRecord(testCase.fixtures) ? testCase.fixtures : {}).some((f) => f === target || f.startsWith(`${target}/`))) extra.creates = true;
     if (last) {
       extra.last = true;
       if (caseState !== undefined && caseState.state !== undefined) {
@@ -568,7 +624,7 @@ function renderCase(generated: GeneratedCase, number: number): string {
         extra.stateSettled = trailingSettle;
       }
     }
-    lines.push("", "{{", `  await crud.verify({ response, exports, $global, httpRegion }, ${members(expectationOf(s.expect ?? {}, extra, written, injected), "  ")});`, "}}");
+    lines.push("", "{{", `  await crud.verify({ request, response, exports, $global, httpRegion }, ${members(expectationOf(s.expect ?? {}, extra, written, injected), "  ")});`, "}}");
     for (const name of injected.values()) bound.add(name);
     regions.push(lines.join("\n"));
     pending = { settle: false };

@@ -33,6 +33,8 @@
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -41,10 +43,11 @@
 GET {{baseUrl}}/{{c.orders}}/a
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"etag":"\"5fWJ6A.e\"","last-modified":{"type":"match","kind":"http-date","bind":"instant:2026-11-01T10:00:00.000Z"},"content-type":"application/vnd.ecson+json"},
     "body": {"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}}}}},
+    "first": true,
     "last": true
   });
 }}
@@ -60,6 +63,8 @@ GET {{baseUrl}}/{{c.orders}}/a
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -68,9 +73,10 @@ GET {{baseUrl}}/{{c.orders}}/a
 GET {{baseUrl}}/{{c.orders}}/b
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"etag":"\"VXqMWQ.e\"","last-modified":{"type":"match","kind":"http-date","bind":"instant:2026-11-04T15:30:00.000Z"}},
+    "first": true,
     "last": true
   });
 }}
@@ -86,6 +92,8 @@ GET {{baseUrl}}/{{c.orders}}/b
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -94,10 +102,11 @@ GET {{baseUrl}}/{{c.orders}}/b
 HEAD {{baseUrl}}/{{c.orders}}/a
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"etag":"\"5fWJ6A.e\"","last-modified":{"type":"match","kind":"http-date","bind":"instant:2026-11-01T10:00:00.000Z"}},
     "noBody": true,
+    "first": true,
     "last": true
   });
 }}
@@ -113,6 +122,8 @@ HEAD {{baseUrl}}/{{c.orders}}/a
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -121,10 +132,11 @@ HEAD {{baseUrl}}/{{c.orders}}/a
 GET {{baseUrl}}/{{c.orders}}/a?@fields=name
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"etag":"\"5fWJ6A.eXiN-Bg\"","last-modified":{"type":"match","kind":"http-date","bind":"instant:2026-11-01T10:00:00.000Z"}},
     "body": {"_id":"a","name":"Ana"},
+    "first": true,
     "last": true
   });
 }}
@@ -140,6 +152,8 @@ GET {{baseUrl}}/{{c.orders}}/a?@fields=name
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -148,9 +162,10 @@ GET {{baseUrl}}/{{c.orders}}/a?@fields=name
 GET {{baseUrl}}/{{c.orders}}
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"etag":null,"last-modified":null},
+    "first": true,
     "last": true
   });
 }}
@@ -166,6 +181,8 @@ GET {{baseUrl}}/{{c.orders}}
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -180,10 +197,11 @@ content-type: application/json
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"etag":"\"18Prag.e\"","last-modified":{"type":"match","kind":"http-date","bind":"instant:2026-12-01T12:00:00.000Z"}},
     "state": {"orders":[{"_id":"a","name":"Ana","total":12,"_meta":{"version":2,"hash":"18Prag","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-12-01T12:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -199,6 +217,8 @@ content-type: application/json
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -213,10 +233,11 @@ content-type: application/json
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 201,
     "headers": {"etag":"\"p5s7Uw.e\"","last-modified":{"type":"match","kind":"http-date","bind":"instant:2026-12-01T12:00:00.000Z"},"location":"http://crud.test/orders/d"},
     "state": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}},{"_id":"d","name":"Cid","_meta":{"version":1,"hash":"p5s7Uw","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-12-01T12:00:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -232,6 +253,8 @@ content-type: application/json
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -248,9 +271,10 @@ content-type: application/json
 ]
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 201,
     "headers": {"etag":null,"last-modified":null},
+    "first": true,
     "last": true
   });
 }}
@@ -266,6 +290,8 @@ content-type: application/json
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -280,11 +306,12 @@ prefer: return=minimal
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 204,
     "headers": {"etag":"\"_O64qQ.e\"","last-modified":{"type":"match","kind":"http-date","bind":"instant:2026-12-01T12:00:00.000Z"},"preference-applied":"return=minimal"},
     "noBody": true,
     "state": {"orders":[{"_id":"a","name":"Ana","total":11,"_meta":{"version":2,"hash":"_O64qQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-12-01T12:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -300,6 +327,8 @@ prefer: return=minimal
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -314,10 +343,11 @@ if-match: "5fWJ6A"
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"etag":"\"_O64qQ.e\""},
     "state": {"orders":[{"_id":"a","name":"Ana","total":11,"_meta":{"version":2,"hash":"_O64qQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-12-01T12:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -333,6 +363,8 @@ if-match: "5fWJ6A"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -347,12 +379,13 @@ if-match: "other"
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 412,
     "headers": {"etag":null,"modified-count":"0"},
     "body": {"code":"PRECONDITION_FAILED","status":412},
     "code": "PRECONDITION_FAILED",
     "state": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -368,6 +401,8 @@ if-match: "other"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -382,11 +417,12 @@ if-match: W/"5fWJ6A"
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 412,
     "body": {"code":"PRECONDITION_FAILED"},
     "code": "PRECONDITION_FAILED",
     "state": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -402,6 +438,8 @@ if-match: W/"5fWJ6A"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -417,9 +455,10 @@ if-match: "old", W/"x", "5fWJ6A"
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "state": {"orders":[{"_id":"a","name":"Ana","total":12,"_meta":{"version":2,"hash":"18Prag","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-12-01T12:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -435,6 +474,8 @@ if-match: "old", W/"x", "5fWJ6A"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -450,11 +491,12 @@ if-match: 5fWJ6A
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 400,
     "body": {"code":"INVALID_INPUT"},
     "code": "INVALID_INPUT",
     "state": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -470,6 +512,8 @@ if-match: 5fWJ6A
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -479,11 +523,12 @@ DELETE {{baseUrl}}/{{c.orders}}/a
 if-match: *, "5fWJ6A"
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 400,
     "body": {"code":"INVALID_INPUT"},
     "code": "INVALID_INPUT",
     "state": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -499,6 +544,8 @@ if-match: *, "5fWJ6A"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -513,10 +560,11 @@ if-match: "5fWJ6A"
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"matched-count":"1","modified-count":"1","etag":null},
     "state": {"orders":[{"_id":"a","name":"Ana","total":11,"_meta":{"version":2,"hash":"_O64qQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-12-01T12:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -532,6 +580,8 @@ if-match: "5fWJ6A"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -546,11 +596,12 @@ if-match: "5fWJ6A"
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 412,
     "body": {"code":"PRECONDITION_FAILED"},
     "code": "PRECONDITION_FAILED",
     "state": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -566,6 +617,8 @@ if-match: "5fWJ6A"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -575,10 +628,11 @@ DELETE {{baseUrl}}/{{c.orders}}/a
 if-match: "5fWJ6A"
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 204,
     "noBody": true,
     "state": {"orders":[{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -594,6 +648,8 @@ if-match: "5fWJ6A"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -608,11 +664,12 @@ if-match: "5fWJ6A"
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 412,
     "body": {"code":"PRECONDITION_FAILED"},
     "code": "PRECONDITION_FAILED",
     "state": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -628,6 +685,8 @@ if-match: "5fWJ6A"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -637,11 +696,12 @@ DELETE {{baseUrl}}/{{c.orders}}/z
 if-match: "5fWJ6A"
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 412,
     "body": {"code":"PRECONDITION_FAILED"},
     "code": "PRECONDITION_FAILED",
     "state": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -657,6 +717,8 @@ if-match: "5fWJ6A"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -671,11 +733,12 @@ if-match: *
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 412,
     "body": {"code":"UPSERT_DENIED"},
     "code": "UPSERT_DENIED",
     "state": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -691,6 +754,8 @@ if-match: *
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -700,10 +765,11 @@ GET {{baseUrl}}/{{c.orders}}/a
 if-none-match: "5fWJ6A"
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 304,
     "headers": {"etag":"\"5fWJ6A.e\"","last-modified":{"type":"match","kind":"http-date","bind":"instant:2026-11-01T10:00:00.000Z"},"vary":"Accept","content-type":null,"content-location":null,"crud-specs":{"base":"0.2.0","metadata":"0.1.0"}},
     "noBody": true,
+    "first": true,
     "last": true
   });
 }}
@@ -719,6 +785,8 @@ if-none-match: "5fWJ6A"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -728,10 +796,11 @@ GET {{baseUrl}}/{{c.orders}}/a
 if-none-match: "other"
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"etag":"\"5fWJ6A.e\""},
     "body": {"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}}}}},
+    "first": true,
     "last": true
   });
 }}
@@ -747,6 +816,8 @@ if-none-match: "other"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -756,10 +827,11 @@ GET {{baseUrl}}/{{c.orders}}/a
 if-none-match: *
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 304,
     "headers": {"etag":"\"5fWJ6A.e\""},
     "noBody": true,
+    "first": true,
     "last": true
   });
 }}
@@ -775,6 +847,8 @@ if-none-match: *
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -784,10 +858,11 @@ GET {{baseUrl}}/{{c.orders}}/b
 if-none-match: "x", W/"VXqMWQ"
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 304,
     "headers": {"etag":"\"VXqMWQ.e\"","last-modified":{"type":"match","kind":"http-date","bind":"instant:2026-11-04T15:30:00.000Z"}},
     "noBody": true,
+    "first": true,
     "last": true
   });
 }}
@@ -803,6 +878,8 @@ if-none-match: "x", W/"VXqMWQ"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -812,10 +889,11 @@ GET {{baseUrl}}/{{c.orders}}/a?@x=1
 if-none-match: "5fWJ6A"
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 304,
     "warnings": [{"code":"PARAM_IGNORED","parameter":"@x"}],
     "noBody": true,
+    "first": true,
     "last": true
   });
 }}
@@ -831,6 +909,8 @@ if-none-match: "5fWJ6A"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -840,9 +920,10 @@ GET {{baseUrl}}/{{c.orders}}/a
 if-none-match: 5fWJ6A
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"etag":"\"5fWJ6A.e\""},
+    "first": true,
     "last": true
   });
 }}
@@ -858,6 +939,8 @@ if-none-match: 5fWJ6A
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -871,11 +954,12 @@ PUT {{baseUrl}}/{{c.orders}}/a
 content-type: application/json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"etag":"\"18Prag.e\""},
     "warnings": [{"code":"META_IGNORED","field":"_meta.version"}],
     "state": {"orders":[{"_id":"a","name":"Ana","total":12,"_meta":{"version":2,"hash":"18Prag","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-12-01T12:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -891,6 +975,8 @@ content-type: application/json
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -900,9 +986,10 @@ GET {{baseUrl}}/{{c.orders}}/a
 accept: application/json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"etag":"\"5fWJ6A.j\"","content-type":"application/json"},
+    "first": true,
     "last": true
   });
 }}
@@ -918,6 +1005,8 @@ accept: application/json
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -927,10 +1016,11 @@ GET {{baseUrl}}/{{c.orders}}/a?@fields=name,total
 accept: application/json
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"etag":"\"5fWJ6A.jgb_MdA\""},
     "body": {"_id":"a","name":"Ana","total":10},
+    "first": true,
     "last": true
   });
 }}
@@ -946,6 +1036,8 @@ accept: application/json
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -960,10 +1052,11 @@ if-match: "5fWJ6A.jXiN-Bg"
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"etag":"\"_O64qQ.e\""},
     "state": {"orders":[{"_id":"a","name":"Ana","total":11,"_meta":{"version":2,"hash":"_O64qQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-12-01T12:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -979,6 +1072,8 @@ if-match: "5fWJ6A.jXiN-Bg"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -993,12 +1088,13 @@ if-match: "5fWJ6A.e.j"
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 412,
     "headers": {"etag":null,"modified-count":"0"},
     "body": {"code":"PRECONDITION_FAILED","status":412},
     "code": "PRECONDITION_FAILED",
     "state": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-01T10:00:00.000Z"}}},"updated":{"timestamp":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-04T15:30:00.000Z"}}}}}}]},
+    "first": true,
     "last": true
   });
 }}
@@ -1014,6 +1110,8 @@ if-match: "5fWJ6A.e.j"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-01T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"a","name":"Ana","total":10,"_meta":{"version":1,"hash":"5fWJ6A","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}}}}},{"_id":"b","name":"Bia","total":20,"_meta":{"version":2,"hash":"VXqMWQ","events":{"created":{"timestamp":{"$date":"2026-11-01T10:00:00.000Z"}},"updated":{"timestamp":{"$date":"2026-11-04T15:30:00.000Z"}}}}}]}
@@ -1023,10 +1121,11 @@ GET {{baseUrl}}/{{c.orders}}/a
 if-none-match: "5fWJ6A.j"
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 304,
     "headers": {"etag":"\"5fWJ6A.e\""},
     "noBody": true,
+    "first": true,
     "last": true
   });
 }}
@@ -1043,6 +1142,8 @@ if-none-match: "5fWJ6A.j"
     "extensions": ["metadata"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-04T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"paid","total":1},{"_id":"o1","total":2}]}
@@ -1051,9 +1152,10 @@ if-none-match: "5fWJ6A.j"
 GET {{baseUrl}}/{{c.orders}}/paid
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "body": {"_id":"paid","total":1},
+    "first": true,
     "last": true
   });
 }}

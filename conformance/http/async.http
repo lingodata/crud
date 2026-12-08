@@ -34,6 +34,8 @@
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -44,11 +46,12 @@ Prefer: respond-async
 Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 202,
-    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1"}]},"content-type":"application/json","crud-specs":{"base":"0.2.0","async":"0.1.0"},"preference-applied":"respond-async","correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90"},
+    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1","format":"uuidv7"}]},"content-type":"application/json","crud-specs":{"base":"0.2.0","async":"0.1.0"},"preference-applied":"respond-async","correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90"},
     "body": {"status":"pending","expiresAt":{"type":"match","kind":"instant","bind":"instant:2026-12-06T12:00:00.000Z"}},
     "state": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]},
+    "first": true,
     "last": true
   });
 }}
@@ -65,6 +68,8 @@ Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -81,11 +86,12 @@ Content-Type: application/json
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 202,
-    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1"}]},"content-type":"application/json","crud-specs":{"base":"0.2.0","async":"0.1.0"},"preference-applied":null},
+    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1","format":"uuidv7"}]},"content-type":"application/json","crud-specs":{"base":"0.2.0","async":"0.1.0"},"preference-applied":null},
     "body": {"status":"pending","expiresAt":{"type":"match","kind":"instant","bind":"instant:2026-12-06T12:00:00.000Z"}},
     "state": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]},
+    "first": true,
     "last": true
   });
 }}
@@ -104,6 +110,8 @@ Content-Type: application/json
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -113,10 +121,11 @@ DELETE {{baseUrl}}/{{c.orders}}?status=old
 Expect: 100-continue, 202-Accepted 
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 202,
-    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1"}]}},
+    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1","format":"uuidv7"}]}},
     "state": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]},
+    "first": true,
     "last": true
   });
 }}
@@ -133,6 +142,8 @@ Expect: 100-continue, 202-Accepted
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -143,11 +154,12 @@ Expect: 100-continue
 Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 204,
     "headers": {"modified-count":"2","crud-specs":{"base":"0.2.0","async":"0.1.0"},"correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90","operation-id":null},
     "noBody": true,
     "state": {"orders":[{"_id":"o3","status":"new","n":3}]},
+    "first": true,
     "last": true
   });
 }}
@@ -164,6 +176,8 @@ Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -174,10 +188,11 @@ Prefer: respond-async
 Expect: 202-accepted
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 202,
-    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1"}]},"preference-applied":"respond-async"},
+    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1","format":"uuidv7"}]},"preference-applied":"respond-async"},
     "state": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]},
+    "first": true,
     "last": true
   });
 }}
@@ -194,6 +209,8 @@ Expect: 202-accepted
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -203,10 +220,11 @@ DELETE {{baseUrl}}/{{c.orders}}?status=old&@bogus=1
 Prefer: respond-async
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 202,
-    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1"}},
+    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"}},
     "warnings": [{"code":"PARAM_IGNORED","parameter":"@bogus"}],
+    "first": true,
     "last": true
   });
 }}
@@ -223,6 +241,8 @@ Prefer: respond-async
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -239,11 +259,12 @@ Content-Type: application/json
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 202,
-    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1"}]},"content-type":"application/json","crud-specs":{"base":"0.2.0","async":"0.1.0"},"preference-applied":"respond-async"},
+    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1","format":"uuidv7"}]},"content-type":"application/json","crud-specs":{"base":"0.2.0","async":"0.1.0"},"preference-applied":"respond-async"},
     "body": {"status":"pending","expiresAt":{"type":"match","kind":"instant","bind":"instant:2026-12-06T12:00:00.000Z"}},
     "state": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]},
+    "first": true,
     "last": true
   });
 }}
@@ -260,6 +281,8 @@ Content-Type: application/json
     "extensions": [],
     "absent": ["async"],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -271,11 +294,12 @@ Expect: 202-accepted
 Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 204,
     "headers": {"modified-count":"2","crud-specs":{"base":"0.2.0"},"preference-applied":null,"operation-id":null},
     "noBody": true,
     "state": {"orders":[{"_id":"o3","status":"new","n":3}]},
+    "first": true,
     "last": true
   });
 }}
@@ -293,6 +317,8 @@ Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -302,12 +328,13 @@ DELETE {{baseUrl}}/{{c.orders}}?status=old&@limit=x
 Expect: 202-accepted
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 400,
     "headers": {"content-type":"application/problem+json","operation-id":null},
     "body": {"code":"INVALID_INPUT"},
     "code": "INVALID_INPUT",
     "state": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]},
+    "first": true,
     "last": true
   });
 }}
@@ -325,6 +352,8 @@ Expect: 202-accepted
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -335,10 +364,11 @@ Accept: application/json
 Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"content-type":"application/json","crud-specs":{"base":"0.2.0","async":"0.1.0"},"correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90","expires":null},
-    "body": [{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]
+    "body": [{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}],
+    "first": true
   });
 }}
 
@@ -354,9 +384,9 @@ Prefer: respond-async
 Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 202,
-    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1"}}
+    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"}}
   });
 }}
 
@@ -370,7 +400,7 @@ Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 GET {{baseUrl}}/@operations/{{op1}}
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"content-type":"application/json","crud-specs":{"base":"0.2.0","async":"0.1.0"},"correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90","expires":{"type":"match","kind":"http-date","bind":"instant:2026-12-06T12:00:00.000Z"}},
     "body": [{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}],
@@ -390,6 +420,8 @@ GET {{baseUrl}}/@operations/{{op1}}
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -406,9 +438,10 @@ Content-Type: application/json
 }
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 202,
-    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1"}]}}
+    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1","format":"uuidv7"}]}},
+    "first": true
   });
 }}
 
@@ -422,7 +455,7 @@ Content-Type: application/json
 GET {{baseUrl}}/@operations/{{op1}}
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 201,
     "headers": {"location":"http://crud.test/orders/o4","expires":{"type":"match","kind":"http-date","bind":"instant:2026-12-06T12:00:00.000Z"}},
     "body": [{"_id":"o4","status":"new","n":4}],
@@ -444,6 +477,8 @@ GET {{baseUrl}}/@operations/{{op1}}
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -453,11 +488,12 @@ GET {{baseUrl}}/{{c.orders}}/nope
 Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
     "headers": {"content-type":"application/problem+json","expires":null},
     "body": {"status":404,"code":"NOT_FOUND","target":"resource"},
-    "code": "NOT_FOUND"
+    "code": "NOT_FOUND",
+    "first": true
   });
 }}
 
@@ -472,9 +508,9 @@ Prefer: respond-async
 Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 202,
-    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1"}]}}
+    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1","format":"uuidv7"}]}}
   });
 }}
 
@@ -488,7 +524,7 @@ Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 GET {{baseUrl}}/@operations/{{op1}}
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
     "headers": {"content-type":"application/problem+json","correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90","expires":{"type":"match","kind":"http-date","bind":"instant:2026-12-06T12:00:00.000Z"}},
     "body": {"status":404,"code":"NOT_FOUND","target":"resource"},
@@ -511,6 +547,8 @@ GET {{baseUrl}}/@operations/{{op1}}
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": true,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -521,9 +559,10 @@ Prefer: respond-async
 Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 202,
-    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1"}}
+    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"}},
+    "first": true
   });
 }}
 
@@ -537,7 +576,7 @@ Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 GET {{baseUrl}}/@operations/{{op1}}
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 204,
     "headers": {"expires":{"type":"match","kind":"http-date","bind":"instant:2026-12-06T12:00:00.000Z"}},
     "noBody": true
@@ -554,7 +593,7 @@ GET {{baseUrl}}/@operations/{{op1}}
 GET {{baseUrl}}/@operations/{{op1}}
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
     "headers": {"content-type":"application/problem+json","expires":null},
     "body": {"status":404,"code":"NOT_FOUND","target":"operation"},
@@ -576,6 +615,8 @@ GET {{baseUrl}}/@operations/{{op1}}
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -585,12 +626,13 @@ GET {{baseUrl}}/@operations/0190a5f2-9a00-7c00-8000-00000000abce
 Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
     "headers": {"content-type":"application/problem+json","correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90","crud-specs":{"base":"0.2.0","async":"0.1.0"}},
     "body": {"status":404,"code":"NOT_FOUND","target":"operation"},
     "code": "NOT_FOUND",
     "state": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]},
+    "first": true,
     "last": true
   });
 }}
@@ -607,6 +649,8 @@ Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -615,9 +659,10 @@ Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 DELETE {{baseUrl}}/@operations/0190a5f2-9a00-7c00-8000-00000000abcd
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 405,
-    "headers": {"allow":"GET, HEAD","content-type":"application/problem+json"}
+    "headers": {"allow":"GET, HEAD","content-type":"application/problem+json"},
+    "first": true
   });
 }}
 
@@ -630,7 +675,7 @@ DELETE {{baseUrl}}/@operations/0190a5f2-9a00-7c00-8000-00000000abcd
 GET {{baseUrl}}/@operations
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
     "headers": {"content-type":"application/problem+json"},
     "state": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]},
@@ -650,6 +695,8 @@ GET {{baseUrl}}/@operations
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -659,12 +706,13 @@ GET {{baseUrl}}/@operations/0190a5f2-9a00-7c00-8000-00000000abce
 Accept: text/event-stream
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
     "headers": {"content-type":"application/problem+json"},
     "body": {"status":404,"code":"NOT_FOUND","target":"operation"},
     "code": "NOT_FOUND",
     "state": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]},
+    "first": true,
     "last": true
   });
 }}
@@ -684,6 +732,8 @@ Accept: text/event-stream
     "extensions": ["async"],
     "absent": [],
     "collections": ["orders"],
+    "used": ["orders"],
+    "listsAll": false,
     "clock": false,
     "clockOrigin": "2026-12-05T12:00:00.000Z",
     "fixtures": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]}
@@ -695,9 +745,10 @@ Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 Callback: https://anywhere.example/hook
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 202,
-    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1"}]}}
+    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1","format":"uuidv7"}]}},
+    "first": true
   });
 }}
 
@@ -711,7 +762,7 @@ Callback: https://anywhere.example/hook
 GET {{baseUrl}}/@operations/{{op1}}
 
 {{
-  await crud.verify({ response, exports, $global, httpRegion }, {
+  await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 204,
     "headers": {"modified-count":"2"},
     "noBody": true,

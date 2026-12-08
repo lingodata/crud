@@ -271,7 +271,8 @@ function matchesJson(actual, expected, bindings, options = {}) {
     if (!isRecord(actual)) return false;
     const keys = Object.keys(expected);
     // `ignoreMeta`: a `_meta` member the expectation does not list is not compared (section 10, Metadata).
-    const actualKeys = Object.keys(actual).filter((k) => !(options.ignoreMeta && k === '_meta' && !Object.hasOwn(expected, '_meta')));
+    const ignore = options.ignoreMeta && !Object.hasOwn(expected, '_meta') && (options.metaIds === undefined || options.metaIds.has(actual._id));
+    const actualKeys = Object.keys(actual).filter((k) => !(ignore && k === '_meta'));
     return actualKeys.length === keys.length && keys.every((k) => Object.hasOwn(actual, k) && matchesJson(actual[k], expected[k], bindings, options));
   }
   return Object.is(actual, expected);
@@ -299,13 +300,14 @@ function matchesKind(actual, matcher, bindings) {
       return ok;
     }
     case 'bind':
-      return typeof actual === 'string' && bindValue(bindings, matcher.name, actual);
+      // `format: "uuidv7"`: an injected Operation ID, whose form the rule fixes (ASYNC_OPERATION_ID).
+      return typeof actual === 'string' && (matcher.format !== 'uuidv7' || UUIDV7.test(actual)) && bindValue(bindings, matcher.name, actual);
     case 'template': {
       if (typeof actual !== 'string') return false;
       const names = [];
-      const source = matcher.parts.map((part) => (typeof part === 'string' ? escapeRegExp(part) : (names.push(part.bind), "([^/?#\\s\"',;]+)"))).join('');
+      const source = matcher.parts.map((part) => (typeof part === 'string' ? escapeRegExp(part) : (names.push(part), "([^/?#\\s\"',;]+)"))).join('');
       const m = new RegExp(`^${source}$`).exec(actual);
-      return m !== null && names.every((name, i) => bindValue(bindings, name, m[i + 1]));
+      return m !== null && names.every((part, i) => (part.format !== 'uuidv7' || UUIDV7.test(m[i + 1])) && bindValue(bindings, part.bind, m[i + 1]));
     }
     default:
       throw new Error(`unknown matcher kind ${matcher.kind}`);
@@ -468,13 +470,19 @@ async function begin(ctx, spec) {
   const names = {};
   for (const name of spec.collections) names[name] = `${prefix}${name}`;
   // Resources seeded through the API carry the `_meta` a Server with the Metadata extension manages, which the
-  // reference runner's direct seeding does not write: it is compared only where the vector lists it.
-  const match = { ignoreMeta: run.specs.metadata !== undefined };
+  // reference runner's direct seeding does not write: it is compared only where the vector lists it. In a case that
+  // enables the Metadata extension, only for the Resources seeded without `_meta` (the vector's expectation then
+  // omits it); a `_meta` the case says must be absent (META_PROTOCOL_MIRROR) is compared everywhere else.
+  const match = { ignoreMeta: run.specs.metadata !== undefined, metaIds: spec.extensions.includes('metadata') ? idsWithoutMeta(spec.fixtures) : undefined };
   const current = { id: spec.id, prefix, names, bindings: new Map(), accepted: [], skipped: undefined, extensions: spec.extensions, clock: undefined, match };
   run.current = current;
   if (run.collection !== undefined) {
-    const seeded = spec.collections.filter((n) => !n.startsWith('@'));
+    // Only the Collections the case seeds and its requests, state or references name need a Collection of the
+    // Server; the others keep their unique names, so the ones a case expects not to exist do not.
+    if (spec.listsAll) return skip(ctx, current, 'the case lists every Collection, which the collection variable cannot give');
+    const seeded = spec.used.filter((n) => Object.keys(spec.fixtures).some((f) => f === n || f.startsWith(`${n}/`)));
     if (seeded.length > 1) return skip(ctx, current, `the case needs ${seeded.length} Collections and the collection variable gives one`);
+    for (const name of Object.keys(names)) if (!spec.used.includes(name)) delete names[name];
     if (seeded.length === 1) names[seeded[0]] = run.collection;
   }
   const missing = spec.extensions.filter((e) => run.specs[e] === undefined);
@@ -485,9 +493,24 @@ async function begin(ctx, spec) {
   current.clock = spec.clock ? { origin: Date.now(), vectorOrigin: spec.clockOrigin } : undefined;
   ctx.exports.c = { ...names };
   if (run.collection !== undefined) await clearCollection(run, run.collection);
-  const failure = await seed(run, current, spec.fixtures);
-  if (failure !== undefined) return skip(ctx, current, `the fixtures cannot be created: ${failure}`);
+  const fixtures = run.collection === undefined ? spec.fixtures : Object.fromEntries(Object.entries(spec.fixtures).filter(([name]) => fixtureUsed(name, names)));
+  const failure = await seed(run, current, fixtures);
+  if (failure !== undefined) {
+    if (failure.capability) return skip(ctx, current, `the fixtures cannot be created: ${failure.text}`);
+    // Any other answer is a failure of the Server: a correct Server takes the fixtures of every case it runs.
+    current.skipped = `the fixtures cannot be created: ${failure.text}`;
+    pushResult(ctx, 'FAILED', `seeding the fixtures: ${failure.text}`);
+    ctx.exports.$cancel = true;
+    return false;
+  }
   return true;
+}
+
+/** The `_id` texts of the fixture Resources seeded without `_meta`. */
+function idsWithoutMeta(fixtures) {
+  const ids = new Set();
+  for (const list of Object.values(fixtures ?? {})) for (const r of list) if (isRecord(r) && !Object.hasOwn(r, '_meta') && typeof r._id === 'string') ids.add(r._id);
+  return ids;
 }
 
 /** Marks the case skipped: cancels this request, with a SKIPPED result carrying the reason. */
@@ -559,7 +582,10 @@ async function verify(ctx, expect) {
   try {
     const response = normalize(run, current, ctx.response);
     const problem = problemOf(response);
-    if (response.status !== expect.status && problem !== undefined && SKIP_CODES.includes(problem.code) && !SKIP_CODES.includes(expect.code)) {
+    // A capability the Server lacks, met by the case's first request where the vector expects success. Where the
+    // vector expects a failure (a 4xx or 5xx), or later in a sequence, the answer is compared as any other.
+    const capability = problem !== undefined && (SKIP_CODES.includes(problem.code) || (problem.code === 'NOT_FOUND' && problem.target === 'collection' && expect.creates === true));
+    if (expect.first && expect.status < 400 && response.status !== expect.status && capability) {
       return void (await skipAfter(ctx, run, current, `the Server answered ${response.status} ${problem.code}: ${problem.detail ?? problem.title ?? ''}`.trim()));
     }
     const extra = Object.keys(run.specs).filter((s) => s !== 'base' && !current.extensions.includes(s));
@@ -574,7 +600,8 @@ async function verify(ctx, expect) {
       }
     };
     test(`status ${expect.status}`, () => check(response.status === expect.status, `expected ${expect.status}, got ${response.status}: ${response.text.slice(0, 500)}`));
-    test('headers', () => compareHeaders(response, expect.headers, current, extra));
+    const requestUrl = ctx.request && typeof ctx.request.url === 'string' ? restore(run, current, ctx.request.url) : `${ORIGIN}/`;
+    test('headers', () => compareHeaders(response, expect.headers, current, extra, requestUrl));
     test('warnings', () => compareWarnings(response, expect.warnings, current));
     test('body', () => compareBody(response, expect, current));
     if (response.status === 202) trackAccepted(run, current, response);
@@ -613,7 +640,12 @@ function restore(run, current, text) {
   out = out.split(current.prefix).join('');
   if (run.collection !== undefined) {
     const vector = Object.keys(current.names).find((n) => current.names[n] === run.collection);
-    if (vector !== undefined) out = out.replace(new RegExp(`(?<=["/])${escapeRegExp(run.collection)}(?=["/?#]|$)`, 'g'), vector);
+    if (vector !== undefined) {
+      // Only where a Collection name appears: a URL path segment, and the `collection` member of a `$rel`.
+      const slug = escapeRegExp(run.collection);
+      out = out.replace(new RegExp(`(?<=/)${slug}(?=[/?#"<>;,\\s]|$)`, 'g'), vector);
+      out = out.replace(new RegExp(`("collection"\\s*:\\s*")${slug}(?=")`, 'g'), `$1${vector}`);
+    }
   }
   return out;
 }
@@ -633,7 +665,7 @@ const PARSED = { 'crud-specs': decodeSpecs, 'accept-query': decodeAcceptQuery, l
 /** Header fields a Server adds for an extension the case did not enable: their absence is not compared then. */
 const EXTENSION_FIELDS = { metadata: ['etag', 'last-modified'], async: ['expires'] };
 
-function compareHeaders(response, expected, current, extra) {
+function compareHeaders(response, expected, current, extra, base) {
   if (expected === undefined) return;
   for (const [rawName, want] of Object.entries(expected)) {
     const name = rawName.toLowerCase();
@@ -655,8 +687,9 @@ function compareHeaders(response, expected, current, extra) {
       }
       if (typeof want === 'string') wanted = parse(want);
       if (name === 'link') {
-        actual = resolved(actual, `${ORIGIN}/`);
-        wanted = resolved(wanted, `${ORIGIN}/`);
+        // RFC 8288 section 3.2: targets are resolved against the request URL, as the reference runner does.
+        actual = resolved(actual, base);
+        wanted = resolved(wanted, base);
       }
       if (name === 'crud-specs' && isRecord(actual) && isRecord(wanted)) {
         // Members of the extensions the case did not enable are the Server's, not the case's.
@@ -683,7 +716,7 @@ function resolved(links, base) {
 function compareWarnings(response, expected, current) {
   const field = response.headers.warning;
   if (expected === undefined) {
-    check(field === undefined || field.trim() === '', `expected no Warning field, got ${JSON.stringify(field)}`);
+    check(field === undefined, `expected no Warning field, got ${JSON.stringify(field)}`);
     return;
   }
   check(field !== undefined, `expected Warnings ${JSON.stringify(expected)}, got no Warning field`);
@@ -765,6 +798,17 @@ async function call(run, method, path, { body, accept = ECSON } = {}) {
   return { status: response.status, headers: response.headers, text, json };
 }
 
+/**
+ * Whether a failed seeding write says the Server lacks a capability rather than that it is broken: `NOT_FOUND` with
+ * target `collection` (no implicit creation, COLLECTION_CREATE_IMPLICIT), `UNSUPPORTED`, `NEGOTIATION`, `405`, `415`
+ * (the ECSON representation) and `501`.
+ */
+const lacksCapability = (r) =>
+  [405, 415, 501].includes(r.status) || (isRecord(r.json) && (SKIP_CODES.includes(r.json.code) || (r.json.code === 'NOT_FOUND' && r.json.target === 'collection')));
+
+/** A seeding failure: its text and whether it is a missing capability (a skip) or a failure. */
+const seedFailure = (what, r) => ({ text: `${what}: ${describeFailure(r)}`, capability: lacksCapability(r) });
+
 const describeFailure = (r) => `${r.status}${isRecord(r.json) && typeof r.json.code === 'string' ? ` ${r.json.code}` : ''}${isRecord(r.json) && typeof r.json.detail === 'string' ? ` (${r.json.detail})` : ''}`;
 
 /** The path of a fixture Collection: `@schema`, `<name>/@views` or a data Collection, with the case's names. */
@@ -777,7 +821,7 @@ function pathOf(current, name) {
 
 /** Puts the case's Collection names into an ECSON fixture or body: `$rel` targets and `@schema` IDs. */
 function renamed(current, value, schemaDoc = false) {
-  if (Array.isArray(value)) return value.map((v) => renamed(current, v));
+  if (Array.isArray(value)) return value.map((v) => renamed(current, v, schemaDoc));
   if (!isRecord(value)) return value;
   const out = {};
   for (const [k, v] of Object.entries(value)) {
@@ -788,7 +832,7 @@ function renamed(current, value, schemaDoc = false) {
   return out;
 }
 
-/** Seeds `fixtures` (`{ name: [ECSON resources] }`): `@schema` first, then data, then Views. Returns a failure text. */
+/** Seeds `fixtures` (`{ name: [ECSON resources] }`): `@schema` first, then data, then Views. Returns a failure or undefined. */
 async function seed(run, current, fixtures) {
   const order = (name) => (name === '@schema' ? 0 : name.includes('/') ? 2 : 1);
   for (const name of Object.keys(fixtures).sort((a, b) => order(a) - order(b))) {
@@ -797,9 +841,9 @@ async function seed(run, current, fixtures) {
     if (resources.length === 0) {
       // An empty Collection that exists: created by a write, then emptied (COLLECTION_CREATE_IMPLICIT).
       const created = await call(run, 'POST', path, { body: { _id: 'crud-conformance-seed' } });
-      if (created.status >= 300) return `POST ${name}: ${describeFailure(created)}`;
+      if (created.status >= 300) return seedFailure(`POST ${name}`, created);
       const removed = await call(run, 'DELETE', `${path}/crud-conformance-seed`);
-      if (removed.status >= 300) return `DELETE ${name}/crud-conformance-seed: ${describeFailure(removed)}`;
+      if (removed.status >= 300) return seedFailure(`DELETE ${name}/crud-conformance-seed`, removed);
       continue;
     }
     // A Resource whose fixture carries `_meta` (version N, Metadata extension) is created with a marker Field and
@@ -811,7 +855,7 @@ async function seed(run, current, fixtures) {
       return versions[i] > 1 ? { ...content, [SEED_FIELD]: 1 } : content;
     });
     const created = await call(run, 'POST', path, { body: bodies });
-    if (created.status >= 300) return `POST ${name}: ${describeFailure(created)}`;
+    if (created.status >= 300) return seedFailure(`POST ${name}`, created);
     for (const [i, r] of resources.entries()) {
       if (!isRecord(r._meta)) continue;
       const { _meta, ...content } = r;
@@ -819,12 +863,12 @@ async function seed(run, current, fixtures) {
       for (let version = 2; version <= versions[i]; version++) {
         const body = version === versions[i] ? content : { ...content, [SEED_FIELD]: version };
         const replaced = await call(run, 'PUT', item, { body });
-        if (replaced.status >= 300) return `PUT ${name}/${content._id}: ${describeFailure(replaced)}`;
+        if (replaced.status >= 300) return seedFailure(`PUT ${name}/${content._id}`, replaced);
       }
       if (typeof _meta.hash === 'string') {
         const read = await call(run, 'GET', item);
         const hash = isRecord(read.json) && isRecord(read.json._meta) ? read.json._meta.hash : undefined;
-        if (hash !== _meta.hash) return `${name}/${content._id}: the Server's _meta.hash is ${JSON.stringify(hash)}, the fixture's ${JSON.stringify(_meta.hash)}`;
+        if (hash !== _meta.hash) return { text: `${name}/${content._id}: the Server's _meta.hash is ${JSON.stringify(hash)}, the fixture's ${JSON.stringify(_meta.hash)} (META_DOC_HASH)`, capability: false };
       }
     }
   }
@@ -880,13 +924,12 @@ async function readState(run, current, expected) {
       url = next === undefined ? undefined : new URL(next, url).href;
     }
     let resources = items;
-    if (name === '@schema') resources = items.filter((doc) => isRecord(doc) && Object.hasOwn(expectedIds(expected[name]), doc._id));
+    // `@schema` lists every Collection of the Server: only the documents of this case's Collections are its state.
+    if (name === '@schema') resources = items.filter((doc) => isRecord(doc) && Object.hasOwn(current.names, doc._id));
     out[name] = exists ? resources : null;
   }
   return out;
 }
-
-const expectedIds = (list) => Object.fromEntries((Array.isArray(list) ? list : []).filter(isRecord).map((d) => [d._id, true]));
 
 function compareState(actual, expected, ordered, current) {
   for (const [name, want] of Object.entries(expected)) {
@@ -902,8 +945,23 @@ function compareState(actual, expected, ordered, current) {
   }
 }
 
+/** Whether the fixtures of `name` (a Collection, `<collection>/@views` or `@schema`) belong to the case's Collections. */
+function fixtureUsed(name, names) {
+  if (name === '@schema') return true;
+  const base = name.includes('/') ? name.slice(0, name.indexOf('/')) : name;
+  return Object.hasOwn(names, base);
+}
+
+/**
+ * Empties a Collection with its Views and its schema (collection mode, before and after each case): the case's
+ * fixtures must be all it holds.
+ */
 async function clearCollection(run, slug) {
-  await call(run, 'DELETE', `/${encodeURIComponent(slug)}?@q=${encodeURIComponent('{}')}`);
+  const path = `/${encodeURIComponent(slug)}`;
+  const all = encodeURIComponent('{}');
+  if (run.specs.views !== undefined) await call(run, 'DELETE', `${path}/@views?@q=${all}`).catch(() => undefined);
+  await call(run, 'DELETE', `${path}?@q=${all}`);
+  if (run.specs.schema !== undefined) await call(run, 'DELETE', `/@schema/${encodeURIComponent(slug)}`).catch(() => undefined);
 }
 
 /** Ends the current case: settles its accepted operations and empties its Collections, Views and schemas. */
@@ -922,7 +980,7 @@ async function finish(run) {
     const path = `/${encodeURIComponent(slug)}`;
     if (run.specs.views !== undefined) await call(run, 'DELETE', `${path}/@views?@q=${all}`).catch(() => undefined);
     await call(run, 'DELETE', `${path}?@q=${all}`).catch(() => undefined);
-    if (run.specs.schema !== undefined && slug !== run.collection) await call(run, 'DELETE', `/@schema/${encodeURIComponent(slug)}`).catch(() => undefined);
+    if (run.specs.schema !== undefined) await call(run, 'DELETE', `/@schema/${encodeURIComponent(slug)}`).catch(() => undefined);
   }
 }
 
