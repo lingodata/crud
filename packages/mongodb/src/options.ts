@@ -6,6 +6,7 @@ import { supportedOperators } from "@unquery/mongodb";
 import type { MongoClient } from "mongodb";
 import { keyProblem } from "./keys.ts";
 import { MONGO_NATIVE_TAGS } from "./values.ts";
+import { MONGO_PIPELINE_FORMAT, VIEW_STAGES, WRITING_STAGES } from "./views.ts";
 
 /** A write primitive request, as passed to `failWrites`. */
 export type WriteRequest = Extract<PrimitiveRequest, { kind: "insert" | "replace" | "remove" }>;
@@ -63,7 +64,11 @@ export interface MongoProviderOptions {
   readonly collections?: Readonly<Record<string, MongoCollectionOptions>>;
   /** Collections with a schema of their own even without a `$jsonSchema` validator yet (D199). */
   readonly ownSchema?: readonly string[];
-  /** The aggregation stages a native View query may use, instead of D200's list. */
+  /**
+   * The aggregation stages a native View query may use, instead of D200's list (`VIEW_STAGES`). Any stage but `$out`
+   * and `$merge` (a `find` never writes); what another stage reads (`$lookup`: other collections) is the operator's
+   * responsibility. `$where`, `$function` and `$accumulator` stay refused.
+   */
   readonly viewStages?: readonly string[];
   /** Adds the `testing` harness of the conformance kit; default false. */
   readonly testing?: boolean;
@@ -84,6 +89,8 @@ export interface Settings {
   readonly operators: ReadonlySet<Operator>;
   /** The declared Collections, each with its frozen info. */
   readonly collections: ReadonlyMap<string, CollectionInfo>;
+  /** D200: the stages a View may use. */
+  readonly viewStages: ReadonlySet<string>;
   readonly failWrites: MongoProviderOptions["failWrites"];
 }
 
@@ -123,6 +130,11 @@ export function resolveOptions(options: MongoProviderOptions): Settings {
     // UnQuery PROVIDER_EXACT_OR_FAIL: an operator the translator cannot express is never declared.
     if (!supportedOperators.has(operator)) throw new RangeError(`operators: @unquery/mongodb does not translate ${operator}`);
   }
+  const viewStages = new Set(options.viewStages ?? VIEW_STAGES);
+  for (const stage of viewStages) {
+    if (typeof stage !== "string" || !/^\$[A-Za-z]+$/.test(stage)) throw new RangeError(`viewStages: ${JSON.stringify(stage)} is not a stage name`);
+    if (WRITING_STAGES.has(stage)) throw new RangeError(`viewStages: ${stage} writes, and a View only reads (D200)`);
+  }
   const collections = new Map<string, CollectionInfo>();
   for (const [slug, collection] of Object.entries(options.collections ?? {})) {
     const info = collectionInfo(slug, collection);
@@ -140,6 +152,7 @@ export function resolveOptions(options: MongoProviderOptions): Settings {
     sortInMemoryLimit: nonNegativeInteger(options.sortInMemoryLimit, "sortInMemoryLimit") ?? DEFAULT_SORT_IN_MEMORY_LIMIT,
     operators: Object.freeze(operators),
     collections,
+    viewStages: Object.freeze(viewStages),
     failWrites: options.failWrites,
   });
 }
@@ -154,7 +167,9 @@ export function capabilitiesOf(options: MongoProviderOptions, settings: Settings
   if (options.defaultLimit !== undefined) pagination.defaultLimit = options.defaultLimit;
   return Object.freeze({
     operators: settings.operators,
-    queryFormats: Object.freeze([] as string[]),
+    // D200: the pipeline format, for Views only (a native Search Query in it fails, SEARCH_QUERY_FORMATS).
+    queryFormats: Object.freeze([MONGO_PIPELINE_FORMAT]),
+    nativeCombination: Object.freeze({ filter: true, sort: true }), // VIEW_COMBO_QUERY, VIEW_COMBO_SORT
     pagination: Object.freeze(pagination),
     sort: Object.freeze({ fields: options.sortFields ?? true, nullsLowest: options.sortNullsLowest ?? true }),
     projection: settings.projection,

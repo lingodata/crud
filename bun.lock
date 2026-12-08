@@ -144,6 +144,11 @@
         "@unquery/core": "^0.2.0",
         "mongodb": "^7.10.0",
       },
+      "devDependencies": {
+        "@crud-api/metadata": "workspace:^",
+        "@crud-api/schema": "workspace:^",
+        "@crud-api/views": "workspace:^",
+      },
       "peerDependencies": {
         "@ecson/core": "^0.2.0",
       },

@@ -22,7 +22,8 @@ import type { ClientSession, Db, Document } from "mongodb";
 import { guardError, translateFilter, type FilterGuard } from "./filter.ts";
 import { keyShape, toResource } from "./keys.ts";
 import { crossesArrayExpression, planSort, rankExpression, resolveExpression } from "./sort.ts";
-import { READ_OPTIONS } from "./values.ts";
+import { fromBson, READ_OPTIONS } from "./values.ts";
+import { MONGO_PIPELINE_FORMAT, parsePipeline } from "./views.ts";
 
 export type FindRequest = Extract<PrimitiveRequest, { kind: "find" }>;
 
@@ -33,6 +34,8 @@ export interface FindDeps {
   readonly capabilities: ProviderCapabilities;
   /** D195: the most matched documents sorted in memory. */
   readonly sortInMemoryLimit: number;
+  /** D200: the stages a View may use. */
+  readonly viewStages: ReadonlySet<string>;
 }
 
 /** A prepared `find`: every pipeline built, nothing read yet. */
@@ -40,7 +43,11 @@ export interface FindPlan {
   readonly request: FindRequest;
   /** The matched documents: the View's stages and the filter's `$match` (`sourceStages`). */
   readonly source: readonly Document[];
-  /** The filter's guards (R10), run over the whole Collection before any read. */
+  /** The View's stages alone (`source` without the filter), or none without a View. */
+  readonly rows: readonly Document[];
+  /** Whether a View gives the items (VIEW_AGGREGATED): they are returned as they are, without Resource ID checks. */
+  readonly view: boolean;
+  /** The filter's guards (R10), run over the View's items or else the whole Collection, before any read. */
   readonly guards: readonly FilterGuard[];
   readonly offset: number;
   readonly limit: number | null;
@@ -56,6 +63,8 @@ export interface FindPlan {
   readonly crossing: readonly SortPath[];
   /** The native sort after `source`: values and ranks beside the document, then `$sort`. */
   readonly nativeSort: readonly Document[];
+  /** The order of the documents the in-memory sort reads, so ties keep it: `_id`, or a View's whole items. */
+  readonly tieOrder: readonly Document[];
   /** With projection push-down, the Projection the provider applies to the Resources it returns; else null. */
   readonly projection: Projection | null;
   /** The `$project` stage of the push-down, or none. */
@@ -95,20 +104,34 @@ function decodeCursor(cursor: string): number {
 // prepare: pure
 
 /**
- * The stages that give the matched documents: the View's stages, then the filter's `$match` (`translateFilter`). Until
- * native Views come, a View fails; native Search Query formats are not declared (`queryFormats` is empty).
+ * The View's stages (D200), or none. They read the Resources as Clients see them: with a composite key at the top
+ * level, MongoDB's `_id` (the canonical ID text, D194) is removed first.
  */
-function sourceStages(request: FindRequest, codec: Codec, deps: FindDeps): { stages: Document[]; guards: readonly FilterGuard[] } {
-  if (request.view !== undefined) {
+function viewStages(request: FindRequest, codec: Codec, deps: FindDeps): Document[] {
+  if (request.view === undefined) return [];
+  if (request.view.format !== MONGO_PIPELINE_FORMAT) {
     throw new CrudError("UNSUPPORTED", `the view query format ${request.view.format} is not supported`, { rule: "VIEW_QUERY_FORMAT" });
   }
+  const stages = parsePipeline(request.view.query, codec, deps.viewStages);
+  return keyShape(request.key) === "top" ? [{ $unset: "_id" }, ...stages] : stages;
+}
+
+/**
+ * The stages that give the matched documents: the View's stages, then the filter's `$match` (`translateFilter`), over
+ * the View's items when there is one (VIEW_COMBO_QUERY). Decision: the pipeline format is declared for Views only, so a
+ * native Search Query (which the core passes on once the format is declared) fails, as any undeclared one.
+ */
+function sourceStages(request: FindRequest, codec: Codec, deps: FindDeps): { rows: Document[]; stages: Document[]; guards: readonly FilterGuard[] } {
   if (request.native !== undefined) {
-    throw new CrudError("UNSUPPORTED", `the Search Query format ${request.native.format} is not supported`, { rule: "SEARCH_QUERY_FORMATS" });
+    throw new CrudError("UNSUPPORTED", `the Search Query format ${request.native.format} is not supported (${MONGO_PIPELINE_FORMAT} is a View format only)`, {
+      rule: "SEARCH_QUERY_FORMATS",
+    });
   }
-  if (request.filter === null) return { stages: [], guards: [] };
-  const hiddenId = keyShape(request.key) === "top"; // D194
+  const rows = viewStages(request, codec, deps);
+  if (request.filter === null) return { rows, stages: rows, guards: [] };
+  const hiddenId = request.view === undefined && keyShape(request.key) === "top"; // D194; a View's items show their own `_id`
   const { match, guards } = translateFilter(request.filter, codec, deps.capabilities.operators, { hiddenId, implementation: deps.name });
-  return { stages: [{ $match: match }], guards };
+  return { rows, stages: [...rows, { $match: match }], guards };
 }
 
 /** A top-level Field name `$project` takes as it is: not a path, not an operator. */
@@ -134,7 +157,8 @@ function pushedProjection(request: FindRequest, enabled: boolean): Document[] {
 /** The `find` of a request (D195, D196): pipelines and page checks as `@crud-api/memory`'s `prepareFind`. Pure. */
 export function prepareFind(request: FindRequest, ctx: PrepareCtx, deps: FindDeps): FindPlan {
   const { capabilities } = deps;
-  const { stages: source, guards } = sourceStages(request, ctx.codec ?? DEFAULT_CODEC, deps);
+  const { rows, stages: source, guards } = sourceStages(request, ctx.codec ?? DEFAULT_CODEC, deps);
+  const view = request.view !== undefined;
   const page = request.page;
   const maxLimit = capabilities.pagination.maxLimit;
   if (page.limit !== null && !(Number.isSafeInteger(page.limit) && page.limit >= 0)) throw new RangeError("page.limit must be null or a non-negative integer");
@@ -155,12 +179,13 @@ export function prepareFind(request: FindRequest, ctx: PrepareCtx, deps: FindDep
 
   const keys = request.sort;
   const count = request.count && capabilities.count;
-  // String `_id`s (an `_id` key) rank as strings, which MongoDB orders exactly: no statistics pass is needed.
-  const byId = keyShape(request.key) === "id" && keys.length === 1 && samePath((keys[0] as { path: SortPath }).path, ["_id"]);
+  // String `_id`s (an `_id` key) rank as strings, which MongoDB orders exactly: no statistics pass is needed. A View's
+  // items hold any `_id` (a group's key), or none.
+  const byId = !view && keyShape(request.key) === "id" && keys.length === 1 && samePath((keys[0] as { path: SortPath }).path, ["_id"]);
   const direct = !count && (keys.length === 0 || byId);
   const directSort = byId ? [{ $sort: { _id: keys[0]?.direction === "desc" ? -1 : 1 } }] : [];
 
-  const paths = { hiddenId: keyShape(request.key) === "top" }; // D194: `_id` holds the canonical ID text, no Field
+  const paths = { hiddenId: !view && keyShape(request.key) === "top" }; // D194: `_id` holds the canonical ID text, no Field
   const crossing: SortPath[] = [];
   for (const key of keys) if (key.path.length > 1 && !crossing.some((path) => samePath(path, key.path))) crossing.push(key.path);
   const group: Document = { _id: null, n: { $sum: 1 } };
@@ -177,12 +202,16 @@ export function prepareFind(request: FindRequest, ctx: PrepareCtx, deps: FindDep
     order[`r${i}`] = direction;
     order[`v${i}`] = direction;
   });
-  order["doc._id"] = 1; // a total order on ties, as the in-memory path, which sorts documents read in `_id` order
+  // A total order on ties, as the in-memory path (`tieOrder`). Decision: a View's items may have no `_id`, so they are
+  // ordered by the whole item (its `_id` first when it has one), which keeps pages consistent: equal items are alike.
+  order[view ? "doc" : "doc._id"] = 1;
   const nativeSort = keys.length === 0 ? [] : [{ $replaceWith: values }, { $addFields: ranks }, { $sort: order }];
 
   return Object.freeze({
     request,
     source: Object.freeze(source),
+    rows: Object.freeze(rows),
+    view,
     guards,
     offset,
     limit: page.limit,
@@ -192,6 +221,7 @@ export function prepareFind(request: FindRequest, ctx: PrepareCtx, deps: FindDep
     statistics: Object.freeze([{ $group: group }]),
     crossing: Object.freeze(crossing),
     nativeSort: Object.freeze(nativeSort),
+    tieOrder: Object.freeze(view ? [{ $replaceWith: { doc: "$$ROOT" } }, { $sort: { doc: 1 } }, { $replaceWith: "$doc" }] : [{ $sort: { _id: 1 } }]),
     projection: capabilities.projection ? request.projection : null,
     project: Object.freeze(pushedProjection(request, capabilities.projection)),
     sortInMemoryLimit: deps.sortInMemoryLimit,
@@ -220,7 +250,9 @@ export async function executeFind(plan: FindPlan, db: Db, session: ClientSession
   };
   const run = (stages: readonly Document[]): Promise<Document[]> => collection.aggregate([...plan.source, ...stages], options).toArray();
   const out = (resource: Resource): Resource => (plan.projection === null ? resource : applyProjection(resource, plan.projection));
-  const read = (documents: readonly Document[]): Resource[] => documents.map((document) => toResource(document, request.key, codec));
+  // VIEW_AGGREGATED: a View's items are returned as they are, without Resource ID checks (D194 applies to Resources).
+  const read = (documents: readonly Document[]): Resource[] =>
+    documents.map((document) => (plan.view ? (fromBson(document, codec) as Resource) : toResource(document, request.key, codec)));
   /** `next`: the offset of the next page when more Resources remain, else null. */
   const result = (resources: Resource[], total: number | undefined, next: number | null): PrimitiveResult => {
     const found: { kind: "find"; resources: Resource[]; matchedCount?: number; nextCursor?: string | null } = { kind: "find", resources: resources.map(out) };
@@ -231,16 +263,20 @@ export async function executeFind(plan: FindPlan, db: Db, session: ClientSession
 
   // R10: a guard's first match means MongoDB would compare across types; over every document (`ne` and `nin` match
   // the others too), before any read of the data. One query for all guards; on a hit, one per guard names the Field.
+  // With a View, the filter applies to its items (VIEW_COMBO_QUERY), so the guards run over them.
   if (plan.guards.length > 0) {
     const guardOptions = {
-      projection: { _id: 1 },
       collation: SIMPLE,
       ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
       ...(session === undefined ? {} : { session }),
     };
+    const hit = async (query: Document): Promise<boolean> =>
+      plan.view
+        ? (await collection.aggregate([...plan.rows, { $match: query }, { $limit: 1 }, { $project: { _id: 1 } }], { ...guardOptions, allowDiskUse: true }).toArray()).length > 0
+        : (await collection.findOne(query, { ...guardOptions, projection: { _id: 1 } })) !== null;
     const any = plan.guards.length === 1 ? (plan.guards[0] as FilterGuard).query : { $or: plan.guards.map((guard) => guard.query) };
-    if ((await collection.findOne(any, guardOptions)) !== null) {
-      for (const guard of plan.guards) if ((await collection.findOne(guard.query, guardOptions)) !== null) throw guardError(guard);
+    if (await hit(any)) {
+      for (const guard of plan.guards) if (await hit(guard.query)) throw guardError(guard);
       throw guardError(plan.guards[0] as FilterGuard); // the documents changed between the two reads: still refused
     }
   }
@@ -271,8 +307,8 @@ export async function executeFind(plan: FindPlan, db: Db, session: ClientSession
     const unwrap = plan.nativeSort.length > 0 ? [{ $replaceWith: "$doc" }] : [];
     resources = read(await run([...plan.nativeSort, ...pageStages(offset, limit), ...unwrap, ...plan.project]));
   } else {
-    // Ties keep the `_id` order of MongoDB, as the native sort's last field.
-    const all = read(await run([{ $sort: { _id: 1 } }, ...plan.project]));
+    // Ties keep the `_id` order of MongoDB (a View's items: the whole item), as the native sort's last field.
+    const all = read(await run([...plan.tieOrder, ...plan.project]));
     all.sort(compareResources(request.sort, { codec }));
     resources = all.slice(offset, end);
   }

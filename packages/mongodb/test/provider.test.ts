@@ -73,8 +73,8 @@ test("capabilities: defaults, and transactions false without detection when forc
   assert.equal(caps.count, true);
   assert.deepEqual(caps.pagination, { offset: true, cursor: true });
   assert.deepEqual(caps.sort, { fields: true, nullsLowest: true });
-  assert.deepEqual(caps.queryFormats, []);
-  assert.equal(caps.nativeCombination, undefined);
+  assert.deepEqual(caps.queryFormats, ["application/vnd.mongodb.pipeline+json"]); // D200, Views only
+  assert.deepEqual(caps.nativeCombination, { filter: true, sort: true });
   assert.deepEqual(caps.operators, supportedOperators); // every operator @unquery/mongodb translates
   assert.ok(Object.isFrozen(caps.operators));
   assert.deepEqual(caps.ids, { clientIds: true, generator: "core", kinds: ["uuid-hex", "uuid-base64url", "slug", "string"] });
