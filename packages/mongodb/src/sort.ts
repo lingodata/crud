@@ -53,11 +53,25 @@ function fieldOf(name: string): unknown {
  */
 function step(value: string, element: string | number): Document | string {
   if (typeof element === "number") {
-    if (!(Number.isSafeInteger(element) && element >= 0)) return "$$REMOVE";
+    if (!(Number.isSafeInteger(element) && element >= 0 && element <= MAX_INDEX)) return "$$REMOVE"; // no such element
     return { $cond: [{ $isArray: [value] }, { $arrayElemAt: [value, element] }, "$$REMOVE"] };
   }
   return { $cond: [{ $eq: [{ $type: value }, "object"] }, { $getField: { field: fieldOf(element), input: value } }, "$$REMOVE"] };
 }
+
+/** The largest index `$arrayElemAt` takes (int32); no array is that long, so a larger one selects nothing. */
+const MAX_INDEX = 2 ** 31 - 1;
+
+/** Options of the path expressions. */
+export interface PathOptions {
+  /**
+   * The stored `_id` is the provider's, not a Field of the Resource (a top-level composite key, D194: the canonical ID
+   * text, dropped by `toResource`): a path through `_id` gives missing and never crosses an array, as on the Resource.
+   */
+  readonly hiddenId?: boolean;
+}
+
+const throughHiddenId = (path: SortPath, options: PathOptions): boolean => options.hiddenId === true && path[0] === "_id";
 
 /** `$$v<i>`: the value before step `i` (`$$ROOT` before the first); `inner` receives the variables of every step. */
 function walk(path: SortPath, inner: (values: readonly string[]) => unknown): unknown {
@@ -73,12 +87,14 @@ function walk(path: SortPath, inner: (values: readonly string[]) => unknown): un
 }
 
 /** The value at a sort path (D195, SORTING_ARRAY_PATH), missing where `getPath` of the core gives `MISSING`. */
-export function resolveExpression(path: SortPath): Document {
+export function resolveExpression(path: SortPath, options: PathOptions = {}): Document | string {
+  if (throughHiddenId(path, options)) return "$$REMOVE";
   return walk(path, (values) => values[values.length - 1]) as Document;
 }
 
 /** Whether a sort path crosses an array without an index (`crossesArray` of the core): a name met an array. */
-export function crossesArrayExpression(path: SortPath): Document {
+export function crossesArrayExpression(path: SortPath, options: PathOptions = {}): Document {
+  if (throughHiddenId(path, options)) return { $literal: false };
   return walk(path, (values) => {
     const crossings = path.flatMap((element, i) => (typeof element === "string" && i > 0 ? [{ $isArray: [values[i]] }] : []));
     return { $or: crossings.length === 0 ? [false] : crossings };

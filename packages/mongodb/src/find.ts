@@ -93,11 +93,11 @@ function decodeCursor(cursor: string): number {
  * The stages that give the matched documents: the View's stages, then the filter's `$match`. Until the filter
  * translation (`@unquery/mongodb`) and native Views come, a filter, a native Search Query or a View fails.
  */
-function sourceStages(request: FindRequest, capabilities: ProviderCapabilities): Document[] {
+function sourceStages(request: FindRequest): Document[] {
   if (request.view !== undefined) {
     throw new CrudError("UNSUPPORTED", `the view query format ${request.view.format} is not supported`, { rule: "VIEW_QUERY_FORMAT" });
   }
-  if (request.native !== undefined && !capabilities.queryFormats.includes(request.native.format)) {
+  if (request.native !== undefined) {
     throw new CrudError("UNSUPPORTED", `the Search Query format ${request.native.format} is not supported`, { rule: "SEARCH_QUERY_FORMATS" });
   }
   if (request.filter !== null) throw new CrudError("UNSUPPORTED", "filters need @unquery/mongodb");
@@ -127,7 +127,7 @@ function pushedProjection(request: FindRequest, enabled: boolean): Document[] {
 /** The `find` of a request (D195, D196): pipelines and page checks as `@crud-api/memory`'s `prepareFind`. Pure. */
 export function prepareFind(request: FindRequest, _ctx: PrepareCtx, deps: FindDeps): FindPlan {
   const { capabilities } = deps;
-  const source = sourceStages(request, capabilities);
+  const source = sourceStages(request);
   const page = request.page;
   const maxLimit = capabilities.pagination.maxLimit;
   if (page.limit !== null && !(Number.isSafeInteger(page.limit) && page.limit >= 0)) throw new RangeError("page.limit must be null or a non-negative integer");
@@ -153,18 +153,19 @@ export function prepareFind(request: FindRequest, _ctx: PrepareCtx, deps: FindDe
   const direct = !count && (keys.length === 0 || byId);
   const directSort = byId ? [{ $sort: { _id: keys[0]?.direction === "desc" ? -1 : 1 } }] : [];
 
+  const paths = { hiddenId: keyShape(request.key) === "top" }; // D194: `_id` holds the canonical ID text, no Field
   const crossing: SortPath[] = [];
   for (const key of keys) if (key.path.length > 1 && !crossing.some((path) => samePath(path, key.path))) crossing.push(key.path);
   const group: Document = { _id: null, n: { $sum: 1 } };
-  keys.forEach((key, i) => (group[`r${i}`] = { $addToSet: rankExpression(resolveExpression(key.path)) }));
-  crossing.forEach((path, j) => (group[`x${j}`] = { $max: crossesArrayExpression(path) }));
+  keys.forEach((key, i) => (group[`r${i}`] = { $addToSet: rankExpression(resolveExpression(key.path, paths)) }));
+  crossing.forEach((path, j) => (group[`x${j}`] = { $max: crossesArrayExpression(path, paths) }));
 
   const values: Document = { doc: "$$ROOT" };
   const ranks: Document = {};
   const order: Document = {};
   keys.forEach((key, i) => {
     const direction = key.direction === "desc" ? -1 : 1;
-    values[`v${i}`] = resolveExpression(key.path);
+    values[`v${i}`] = resolveExpression(key.path, paths);
     ranks[`r${i}`] = rankExpression(`$v${i}`);
     order[`r${i}`] = direction;
     order[`v${i}`] = direction;
@@ -228,16 +229,19 @@ export async function executeFind(plan: FindPlan, db: Db, session: ClientSession
   }
 
   const stats = (await run(plan.statistics))[0];
-  const n = typeof stats?.n === "number" ? stats.n : 0;
-  // SORTING_ARRAY_PATH: over every matched document, once per path (D112).
-  plan.crossing.forEach((path, j) => {
-    if (stats?.[`x${j}`] === true) ctx.warn(sortArrayPathWarning(path));
-  });
+  // `$sum` gives an int32 or, past it, a long (`bigint` with READ_OPTIONS).
+  const n = typeof stats?.n === "number" || typeof stats?.n === "bigint" ? Number(stats.n) : 0;
+  // SORTING_ARRAY_PATH: over every matched document, once per path (D112); reported once the sort can be served.
+  const warnings = plan.crossing.flatMap((path, j) => (stats?.[`x${j}`] === true ? [sortArrayPathWarning(path)] : []));
   const end = limit === null ? n : Math.min(n, offset + limit);
   const next = end < n ? end : null;
-  if (end <= offset) return result([], n, next);
+  if (end <= offset) {
+    for (const warning of warnings) ctx.warn(warning);
+    return result([], n, next);
+  }
   const ranks = request.sort.map((_, i) => (Array.isArray(stats?.[`r${i}`]) ? (stats[`r${i}`] as number[]) : []));
   const sorting = planSort(request.sort, { n, ranks }, plan.sortInMemoryLimit);
+  for (const warning of warnings) ctx.warn(warning);
   let resources: Resource[];
   if (sorting.kind === "native") {
     const unwrap = plan.nativeSort.length > 0 ? [{ $replaceWith: "$doc" }] : [];

@@ -340,8 +340,41 @@ integration(`sortInMemoryLimit: more matched Resources than the limit with value
       { _id: "z", v: { b: 0 } },
     ]);
     await rejects(find(provider, "objects", { sort: sortKeys([{ path: ["v"], modifier: false }], ID_KEY) }), (e) => e.code === "UNSUPPORTED" && e.rule === "SORTING_TYPES");
+    // A failing sort reports no SORT_ARRAY_PATH Warning, even when a path crosses an array.
+    await insert(provider, "objects", [{ _id: "w", v: { c: 0 }, w: [{ a: 1 }] }]);
+    const ctx = ctxOf();
+    await rejects(
+      find(provider, "objects", { sort: sortKeys([{ path: ["w", "a"], modifier: false }, { path: ["v"], modifier: false }], ID_KEY) }, ctx),
+      (e) => e.rule === "SORTING_TYPES",
+    );
+    assert.deepEqual(ctx.warnings, []);
     // The same Resources by Resource ID: native, no limit involved.
-    assert.deepEqual(ids((await find(provider, "objects", { count: true })).resources), ["x", "y", "z"]);
+    assert.deepEqual(ids((await find(provider, "objects", { count: true })).resources), ["w", "x", "y", "z"]);
+  } finally {
+    await cleanup(client);
+  }
+});
+
+integration(`a top-level composite key: _id and paths through it are missing, as on the Resource${suffix}`, async () => {
+  const { client, provider } = await fresh({ sortInMemoryLimit: 0 });
+  try {
+    // The stored `_id` is the canonical ID text ("10,1" sorts before "2,1"); the Resources have no `_id`.
+    await insert(provider, "top", [
+      { store: 2, number: 1, items: [{ x: 1 }] },
+      { store: 10, number: 1 },
+      { store: 3, number: 1 },
+    ], TOP);
+    for (const path of [["_id"], ["_id", "x"], ["_id", 0], ["_id", "x", "y"]]) {
+      for (const modifier of [false, true]) {
+        const keys = sortKeys([{ path, modifier }], TOP);
+        const ctx = ctxOf();
+        const found = await find(provider, "top", { key: TOP, sort: keys, count: true }, ctx);
+        const order = found.resources.map((r) => r.store);
+        assert.deepEqual(order, [...found.resources].sort(compareResources(keys, { codec })).map((r) => r.store), JSON.stringify(path));
+        assert.deepEqual(order, [2, 3, 10], JSON.stringify(path));
+        assert.deepEqual(ctx.warnings, [], "a path through the hidden _id never crosses an array");
+      }
+    }
   } finally {
     await cleanup(client);
   }

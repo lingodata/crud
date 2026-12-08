@@ -32,7 +32,8 @@ test("planSort: native for native ranks, in memory up to the limit, else UNSUPPO
 /** Values of every kind the provider stores, with each BSON type MongoDB sorts differently from the spec. */
 function documents(): Resource[] {
   return [
-    { _id: "obj", a: { b: 1, "c.d": 2, $x: 3, e: [{ f: 4 }, { f: 5 }] } },
+    { _id: "obj", a: { b: 1, "c.d": 2, $x: 3, "": 8, e: [{ f: 4 }, { f: 5 }] } },
+    { _id: "empty", "": { "": [10] } },
     { _id: "arr", a: [{ b: 1 }, { b: 2 }] },
     { _id: "nested", a: { e: { f: 6 } } },
     { _id: "deep", a: [[{ b: 9 }]] },
@@ -63,6 +64,14 @@ const PATHS: SortPath[] = [
   ["a", 0, "b"],
   ["a", 0, 0, "b"],
   ["a", 5],
+  ["a", 2 ** 31 - 1],
+  ["a", 2 ** 31],
+  ["a", Number.MAX_SAFE_INTEGER],
+  ["a", ""],
+  [""],
+  ["", ""],
+  ["", "", 0],
+  ["", "", "x"],
   ["a", "c.d"],
   ["a", "$x"],
   ["a", "e", "f"],
@@ -111,9 +120,17 @@ integration(`rankExpression: core ranks for the native kinds, NON_NATIVE_RANK fo
     await collection.insertOne({ _id: "long", a: 5n } as never);
     const rows = await collection.aggregate([{ $project: { r: rankExpression(resolveExpression(["a"])) } }]).toArray();
     const rank = Object.fromEntries(rows.map((row) => [row._id, row.r]));
-    const expected: Record<string, number> = { null: 0, none: 0, num: 1, long: 1, str: 2, oid: 6, bool: 7, date: 8 };
+    const expected: Record<string, number> = { null: 0, none: 0, empty: 0, num: 1, long: 1, str: 2, oid: 6, bool: 7, date: 8 };
     for (const [id, r] of Object.entries(rank)) assert.equal(r, expected[id] ?? NON_NATIVE_RANK, id);
   } finally {
     await cleanup(client);
   }
+});
+
+test("hiddenId: a path through the provider's _id resolves to missing and never crosses", () => {
+  assert.equal(resolveExpression(["_id"], { hiddenId: true }), "$$REMOVE");
+  assert.equal(resolveExpression(["_id", "x", 0], { hiddenId: true }), "$$REMOVE");
+  assert.deepEqual(crossesArrayExpression(["_id", "x"], { hiddenId: true }), { $literal: false });
+  assert.notEqual(resolveExpression(["_id"]), "$$REMOVE");
+  assert.notEqual(resolveExpression(["a", "_id"], { hiddenId: true }), "$$REMOVE");
 });
