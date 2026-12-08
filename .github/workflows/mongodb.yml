@@ -1,0 +1,122 @@
+# Runs the MongoDB provider's tests and the HTTP notebooks against a real MongoDB server (D202), on Node, Bun and Deno.
+# Selective by path: the main `ci` workflow never needs MongoDB (its tests skip without CRUD_MONGODB_URL), and this one
+# runs only when the provider, what it depends on, or the shared test tools change.
+# `standalone` is a single server (service container); `replica-set` is a single-node replica set started with
+# `docker run`, because service containers take no command (and transactions need a replica set).
+#
+# Known limitation: `@unquery/mongodb` 0.2.0 is not on npm yet, so `bun install --frozen-lockfile` fails in every
+# workflow (ci.yml too) until it is published.
+name: mongodb
+
+on:
+  pull_request:
+    paths:
+      - packages/mongodb/**
+      - packages/core/**
+      - packages/conformance/**
+      - conformance/**
+      - specs/**
+      - scripts/notebooks-server.ts
+      - scripts/run-notebooks.ts
+      - test-support/**
+      - package.json
+      - bun.lock
+      - .github/workflows/mongodb.yml
+  push:
+    branches: [main]
+    paths:
+      - packages/mongodb/**
+      - packages/core/**
+      - packages/conformance/**
+      - conformance/**
+      - specs/**
+      - scripts/notebooks-server.ts
+      - scripts/run-notebooks.ts
+      - test-support/**
+      - package.json
+      - bun.lock
+      - .github/workflows/mongodb.yml
+
+permissions:
+  contents: read
+
+jobs:
+  standalone:
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:8
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "echo 'db.adminCommand(\"ping\").ok' | mongosh --quiet"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CRUD_MONGODB_URL: mongodb://localhost:27017
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.19
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - name: MongoDB tests on Node
+        run: node --conditions=@crud-api/source --test "packages/mongodb/test/**/*.test.ts"
+      - name: MongoDB tests on Bun
+        run: bun test --conditions=@crud-api/source packages/mongodb
+      - name: MongoDB tests on Deno
+        run: deno test -A --no-check --conditions=@crud-api/source "packages/mongodb/test/**/*.test.ts"
+      - name: HTTP notebooks against MongoDB
+        run: bun run notebooks:mongodb
+      - name: HTTP notebooks against MongoDB (cases that wait for the clock)
+        run: bun run notebooks:mongodb -- --clock
+
+  replica-set:
+    runs-on: ubuntu-latest
+    env:
+      CRUD_MONGODB_URL: mongodb://localhost:27017/?replicaSet=rs0&directConnection=true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start a single-node replica set
+        run: |
+          docker run -d --name mongo -p 27017:27017 mongo:8 --replSet rs0 --bind_ip_all
+          until docker exec mongo mongosh --quiet --eval "db.adminCommand('ping')"; do sleep 1; done
+          docker exec mongo mongosh --quiet --eval 'rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "localhost:27017" }] })'
+          until [ "$(docker exec mongo mongosh --quiet --eval 'db.hello().isWritablePrimary')" = "true" ]; do sleep 1; done
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.19
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - name: MongoDB tests on Node
+        run: node --conditions=@crud-api/source --test "packages/mongodb/test/**/*.test.ts"
+      - name: MongoDB tests on Bun
+        run: bun test --conditions=@crud-api/source packages/mongodb
+      - name: MongoDB tests on Deno
+        run: deno test -A --no-check --conditions=@crud-api/source "packages/mongodb/test/**/*.test.ts"
+      - name: HTTP notebooks against MongoDB
+        run: bun run notebooks:mongodb
+      - name: HTTP notebooks against MongoDB (cases that wait for the clock)
+        run: bun run notebooks:mongodb -- --clock
