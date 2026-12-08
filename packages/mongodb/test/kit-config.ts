@@ -33,13 +33,18 @@ export const SKIP_REASONS: Readonly<Record<string, string>> = Object.freeze({
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** D197: whether a provider for `config` has transactions on `env` (absent member: what the deployment has). */
+function resolvedTransactions(config: ProviderConfig, env: Pick<KitEnv, "transactionsAvailable">): boolean {
+  return config.transactions === undefined ? env.transactionsAvailable : config.transactions === true && env.transactionsAvailable;
+}
+
 /** The member of `SKIP_REASONS` that makes `config` impossible on `env`, if any (D201). */
 export function skipReasonOf(config: ProviderConfig, env: Pick<KitEnv, "transactionsAvailable">): string | undefined {
   if (config.lateWarnings === true) return "lateWarnings";
   if (config.pipeline !== undefined) return "pipeline";
   if (config.schema !== undefined) return "schema";
   if (Array.isArray(config.nativeTypes) && config.nativeTypes.some((tag) => !MONGO_NATIVE_TAGS.has(tag as string))) return "nativeTypes";
-  const transactions = config.transactions === undefined ? env.transactionsAvailable : config.transactions === true && env.transactionsAvailable;
+  const transactions = resolvedTransactions(config, env);
   if (config.transactions === true && !env.transactionsAvailable) return "transactions";
   if (!transactions && isRecord(config.collections) && Object.values(config.collections).some((c) => isRecord(c) && c.atomic === true)) return "atomic";
   if (!transactions && config.implicitCollections === true && config.failWrites !== undefined) return "dropEmptyCollection";
@@ -68,7 +73,7 @@ function collectionsOf(value: unknown): Record<string, MongoCollectionOptions> |
  */
 export async function mongoProviderFor(config: ProviderConfig, env: KitEnv): Promise<MongoProvider | null> {
   if (skipReasonOf(config, env) !== undefined) return null;
-  const { failWrites, collections, nativeTypesIncluding: _including, queryFormats: _formats, transactions, ...rest } = config;
+  const { failWrites, collections, nativeTypesIncluding: _including, queryFormats: _formats, transactions: _transactions, ...rest } = config;
   const options: Record<string, unknown> = { ...rest };
   const fail = failWritesOf(failWrites);
   if (fail !== undefined) options.failWrites = fail;
@@ -78,6 +83,6 @@ export async function mongoProviderFor(config: ProviderConfig, env: KitEnv): Pro
   // provider can take the same default, the factory gives it: Collections are not created implicitly unless the case says so.
   options.implicitCollections = config.implicitCollections ?? false;
   // D197: `hello` once per run, not per provider; `transactions: false` skips the detection.
-  options.transactions = transactions === undefined ? env.transactionsAvailable : transactions === true && env.transactionsAvailable;
+  options.transactions = resolvedTransactions(config, env);
   return createMongoProvider({ ...(options as Partial<MongoProviderOptions>), client: env.client, database: freshDatabase(env.client), testing: true });
 }

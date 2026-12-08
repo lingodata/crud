@@ -9,7 +9,14 @@ import { cleanup, connect, dropDatabases, skipReason } from "./support.ts";
 // case and every harness check, one fresh provider on a fresh database per case (D201). Run it once with the
 // standalone URL and once with the replica set URL.
 
-const { test } = harness(import.meta.url);
+const { test, timedTest } = harness(import.meta.url);
+
+/** One case: far above the slowest seen (about 1 s on a replica set), below a hung server. */
+const CASE_TIMEOUT = 60_000;
+/** The whole kit in one report (about 20 s standalone, 4 min on a replica set). */
+const RUN_TIMEOUT = 30 * 60_000;
+/** The cleanup waits for a run abandoned at RUN_TIMEOUT to settle, so it has longer. */
+const CLEANUP_TIMEOUT = RUN_TIMEOUT + 5 * 60_000;
 
 /** The kit's reason when the factory returned null: the case's key in `SKIP_REASONS` says why. */
 const CANNOT_HONOUR = /^provider cannot honour configuration( \(system storage\))?$/;
@@ -40,19 +47,47 @@ if (skipReason !== undefined) {
       return { client, transactionsAvailable: typeof hello.setName === "string" || hello.msg === "isdbgrid" };
     })());
   const createProvider = async (config: ProviderConfig) => mongoProviderFor(config, await env());
+  /**
+   * The work started by the tests, settled or not: a runner that gives up on a test (a timeout) goes on to the next one
+   * while the abandoned work still uses the client, so `cleanup` waits for all of it before closing.
+   */
+  const inFlight = new Set<Promise<unknown>>();
+  const tracked = <T>(work: Promise<T>): Promise<T> => {
+    inFlight.add(work);
+    void work.then(
+      () => inFlight.delete(work),
+      () => inFlight.delete(work),
+    );
+    return work;
+  };
 
-  // One test per case; the kit has no teardown hook, so each test drops the databases its providers created.
+  // One test per case; the kit has no teardown hook, so each test drops the databases its providers created. A failed
+  // drop never hides the case's own failure.
   defineProviderConformance({ createProvider }, (name, fn) =>
-    test(`mongodb kit > ${name}`, async () => {
-      try {
-        await fn();
-      } finally {
-        await dropDatabases((await env()).client);
-      }
-    }),
+    timedTest(`mongodb kit > ${name}`, CASE_TIMEOUT, () =>
+      tracked(
+        (async () => {
+          let failure: { error: unknown } | undefined;
+          try {
+            await fn();
+          } catch (error) {
+            failure = { error };
+          }
+          try {
+            await dropDatabases((await env()).client);
+          } catch (error) {
+            if (failure === undefined) throw error;
+          }
+          if (failure !== undefined) throw failure.error;
+        })(),
+      ),
+    ),
   );
 
-  test("mongodb kit: no case fails, and every skipped case is a configuration MongoDB cannot honour (D201)", async () => {
+  timedTest("mongodb kit: no case fails, and every skipped case is a configuration MongoDB cannot honour (D201)", RUN_TIMEOUT, () => tracked(report()));
+
+  /** The report test's work: the whole run, then its checks (tracked as one, so `cleanup` waits for the last drop). */
+  async function report(): Promise<void> {
     const current = await env();
     let previous: ProviderConfig | undefined;
     const report = await runProviderConformance({
@@ -81,10 +116,12 @@ if (skipReason !== undefined) {
     for (const [key, count] of [...counts].sort()) console.log(`  skipped ${count}: ${SKIP_REASONS[key]}`);
     const failed = report.outcomes.filter((o) => o.status === "failed").map((o) => `${o.file} > ${o.name}: ${o.reason}`);
     assert.deepEqual(failed, []);
-  });
+  }
 
-  // Deno's node:test has no `after`: the last test drops what is left and closes the shared client.
-  test("mongodb kit: cleanup", async () => {
+  // Deno's node:test has no `after`: the last test waits for every test's work, drops what is left and closes the shared
+  // client. A run filtered by test name that leaves this test out leaves the client open (as the other test files).
+  timedTest("mongodb kit: cleanup", CLEANUP_TIMEOUT, async () => {
+    await Promise.allSettled([...inFlight]);
     await cleanup((await env()).client);
   });
 }
