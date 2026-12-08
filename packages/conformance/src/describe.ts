@@ -288,7 +288,7 @@ export function hostEquals(a: unknown, b: unknown, options: DescriptionOptions =
 
 // ---- matchers (CRUD additions to the host value description language) ----
 
-export const MATCHER_KINDS = ["uuidv7", "uuid-base64url", "any", "crc32-base64url"] as const;
+export const MATCHER_KINDS = ["uuidv7", "uuid-base64url", "any", "crc32-base64url", "string"] as const;
 export type MatcherKind = (typeof MATCHER_KINDS)[number];
 
 /** Decodes unpadded base64url; undefined unless the text is canonical (re-encodes to itself). */
@@ -311,6 +311,8 @@ export function matchesKind(actual: unknown, kind: unknown): boolean {
   switch (kind) {
     case "any":
       return true;
+    case "string":
+      return typeof actual === "string";
     case "uuidv7":
       return typeof actual === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(actual);
     case "uuid-base64url":

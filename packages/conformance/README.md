@@ -15,7 +15,7 @@ matches(value, { type: "object", value: { _id: { type: "match", kind: "any" }, a
 
 - `fromDescription(d, options?)` builds the host value a description names (common format, section 4); `toDescription(value, options?)` is its inverse, best effort for values outside the language (for failure messages).
 - `hostEquals(a, b, options?)` is the structural equality of host values (NaN equals NaN, `-0` differs from `0`, objects by members in any order, arrays, sets and maps in order, Temporal by kind and text, unknown tags by tag and raw JSON).
-- `matches(actual, d, options?)` compares a host value with a description in which matchers (`{ "type": "match", "kind": "uuidv7" | "uuid-base64url" | "crc32-base64url" | "any" }`, `MATCHER_KINDS`, `matchesKind`) may appear at any depth; `matchesJson(actual, expected)` does the same for plain JSON (meta members, error data).
+- `matches(actual, d, options?)` compares a host value with a description in which matchers (`{ "type": "match", "kind": "uuidv7" | "uuid-base64url" | "crc32-base64url" | "string" | "any" }`, `MATCHER_KINDS`, `matchesKind`) may appear at any depth; `matchesJson(actual, expected)` does the same for plain JSON (meta members, error data).
 - `options.codec`: the Server codec of a case (`options.server.codec`). An `unknown` description whose tag the codec knows builds the codec's host value (`$rel` with the default codec builds a `Rel`; with `typeSets: { references: false }` it stays an `UnknownTag`, D111), and host values of the codec's extension types are equal when the codec encodes them to the same typed value.
 
 ## Comparisons

@@ -207,6 +207,12 @@ test("matchers: crc32-base64url", () => {
   assert.equal(matchesKind("AAECAw==", "crc32-base64url"), false);
   assert.equal(matchesKind("AAECAx", "crc32-base64url"), false); // trailing bits not zero
 });
+test("matchers: string", () => {
+  for (const v of ["", "x", "6b186fa4042464384e22368a"]) assert.ok(matchesKind(v, "string"));
+  for (const v of [undefined, null, 1, 1n, {}, [], new Date(0)]) assert.equal(matchesKind(v, "string"), false);
+  assert.ok(matches({ _id: "a", n: 1 }, { type: "object", value: { _id: { type: "match", kind: "string" }, n: 1 } }));
+  assert.equal(matches({ _id: 7, n: 1 }, { type: "object", value: { _id: { type: "match", kind: "string" }, n: 1 } }), false);
+});
 test("matchers: any and unknown kinds", () => {
   for (const v of [undefined, null, 0, "x", {}, []]) assert.ok(matchesKind(v, "any"));
   assert.throws(() => matchesKind("x", "nope"), /unknown matcher kind/);
