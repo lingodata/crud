@@ -248,14 +248,13 @@ const readsSeveralTimes = (plan: FindPlan): boolean => plan.guards.length > 0 ||
  * Decision (R14): outside a transaction (`session` undefined), a plan that reads several times does so in a snapshot
  * session when `snapshot` is set (a replica set or a sharded cluster, D197), so the guards, the statistics and the page
  * see the data at one point in time; on a standalone server the reads may see writes made between them (documented).
- * R13: with a View, an error MongoDB raises while parsing the pipeline is the View's (INVALID_INPUT, VIEW_QUERY).
+ * R16: with a View, MongoDB first parses and plans the View's stages alone (`explain`, nothing executed), so an error
+ * there is the View's (INVALID_INPUT, VIEW_QUERY); errors of the later reads (the Client's filter, the data) are not.
  */
 export async function executeFind(plan: FindPlan, db: Db, session: ClientSession | undefined, ctx: ExecCtx, snapshot = false): Promise<PrimitiveResult> {
   const own = session === undefined && snapshot && readsSeveralTimes(plan) ? db.client.startSession({ snapshot: true }) : undefined;
   try {
     return await executeIn(plan, db, session ?? own, ctx);
-  } catch (error) {
-    throw plan.view ? viewPipelineError(error) : error;
   } finally {
     await own?.endSession();
   }
@@ -277,6 +276,20 @@ async function executeIn(plan: FindPlan, db: Db, session: ClientSession | undefi
   const source = plan.now ? (withNow(plan.source, now) as Document[]) : plan.source;
   const rows = plan.now ? (withNow(plan.rows, now) as Document[]) : plan.rows;
   const run = (stages: readonly Document[]): Promise<Document[]> => collection.aggregate([...source, ...stages], options).toArray();
+
+  if (plan.view && rows.length > 0) {
+    // R16. MongoDB runs no `explain` inside a transaction: there it runs outside, which reads nothing either.
+    const explainOptions = {
+      collation: SIMPLE,
+      ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+      ...(session === undefined || session.inTransaction() ? {} : { session }),
+    };
+    try {
+      await collection.aggregate([...rows], explainOptions).explain("queryPlanner");
+    } catch (error) {
+      throw viewPipelineError(error);
+    }
+  }
   const out = (resource: Resource): Resource => (plan.projection === null ? resource : applyProjection(resource, plan.projection));
   // VIEW_AGGREGATED: a View's items are returned as they are, without Resource ID checks (D194 applies to Resources).
   const read = (documents: readonly Document[]): Resource[] =>

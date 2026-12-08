@@ -141,6 +141,8 @@ function parseText(segments: readonly (string | { readonly value: unknown })[]):
 interface Walk {
   readonly codec: Codec;
   readonly allowed: ReadonlySet<string>;
+  /** Inside a `$match` query document (outside `$expr`): a string such as `"$$NOW"` is a value there. */
+  readonly query?: boolean;
 }
 
 const PLACE = "a bound value is accepted only as a value (a Field's condition, the operand of $eq, $gt, $gte, $lt, $lte, $ne, an element of $in or $nin, an expression, $limit or $skip)";
@@ -184,6 +186,11 @@ function fixed(node: unknown, walk: Walk): unknown {
   if (node instanceof Bound) throw encodingError(`${PLACE}, not here`);
   if (Array.isArray(node)) return node.map((element) => fixed(element, walk));
   if (isPlainObject(node)) return members(node, (_, value) => fixed(value, walk));
+  // R15: outside `$match` values, a stage option may still be read as an expression by MongoDB (an operator's own
+  // argument the walk does not know): the time variables are refused there rather than evaluated once per read.
+  if (!walk.query && typeof node === "string" && (variable(node, "$$NOW") || variable(node, "$$CLUSTER_TIME"))) {
+    throw unsupported(`${node} is allowed in a View only in an expression, where it is one instant per list`);
+  }
   return leaf(node, walk);
 }
 
@@ -282,7 +289,8 @@ function condition(node: unknown, walk: Walk): unknown {
 }
 
 /** A query document (`$match`, members of `$and`, `$or`, `$nor`, `$elemMatch`): Fields and top-level operators. */
-function query(node: unknown, walk: Walk): unknown {
+function query(node: unknown, outer: Walk): unknown {
+  const walk: Walk = { ...outer, query: true };
   if (!isPlainObject(node)) return fixed(node, walk);
   return members(node, (name, value) => {
     if (name === "$and" || name === "$or" || name === "$nor") return Array.isArray(value) ? value.map((element) => query(element, walk)) : fixed(value, walk);
@@ -337,6 +345,15 @@ function stageArgument(name: string, argument: unknown, walk: Walk, where: strin
       return expression(argument, walk);
     case "$replaceRoot":
       return options(argument, walk, { newRoot: (value) => expression(value, walk) });
+    case "$fill":
+      // `partitionBy` and each output's `value` are expressions; `sortBy`, `partitionByFields` and `method` are fixed.
+      return options(argument, walk, {
+        partitionBy: (value) => expression(value, walk),
+        output: (value) =>
+          isPlainObject(value)
+            ? members(value, (_, field) => options(field, walk, { value: (inner) => expression(inner, walk) }))
+            : fixed(value, walk),
+      });
     case "$bucket":
     case "$bucketAuto":
       return options(argument, walk, { groupBy: (value) => expression(value, walk), output: (value) => expressions(value, walk) });

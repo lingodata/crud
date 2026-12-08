@@ -141,6 +141,21 @@ test("$$NOW in expressions becomes one instant bound in execute; $$CLUSTER_TIME 
   assert.throws(() => parse(plain([{ $addFields: { t: "$$CLUSTER_TIME" } }])), no);
   assert.throws(() => parse(plain([{ $match: { $expr: { $lt: ["$ts", "$$CLUSTER_TIME"] } } }])), no);
   assert.throws(() => parse(plain([{ $addFields: { t: "$$NOW.x" } }])), no);
+  // $fill: `partitionBy` and each output's `value` are expressions; other fixed positions refuse the time variables.
+  const fill = parse(plain([{ $fill: { sortBy: { at: 1 }, partitionBy: { $toString: "$$NOW" }, output: { z: { value: "$$NOW" }, y: { method: "linear" } } } }]));
+  assert.ok(usesNow(fill));
+  assert.deepEqual(withNow(fill, now), [
+    { $fill: { sortBy: { at: new Int32(1) }, partitionBy: { $toString: { $literal: now } }, output: { z: { value: { $literal: now } }, y: { method: "linear" } } } },
+  ]);
+  assert.throws(() => parse(plain([{ $fill: { sortBy: { at: 1 }, output: { z: { value: "$$CLUSTER_TIME" } } } }])), no);
+  assert.throws(() => parse(plain([{ $fill: { partitionBy: { $toString: "$$CLUSTER_TIME" }, output: { z: { value: 0 } } } }])), no);
+  assert.throws(() => parse(plain([{ $densify: { field: "at", range: { step: 1, unit: "day", bounds: ["$$NOW", "$$NOW"] } } }])), no);
+  assert.throws(() => parse(plain([{ $unwind: "$$NOW" }])), no);
+  assert.throws(() => parse(plain([{ $fill: { sortBy: { at: 1 }, output: { z: { method: "$$CLUSTER_TIME" } } } }])), no);
+  // A bound value in $fill's expressions is a $literal.
+  const [bound] = parse(one('[{ "$fill": { "sortBy": { "at": 1 }, "output": { "z": { "value": ', "$secret", " } } } }]"));
+  assert.deepEqual((bound as { $fill: { output: { z: unknown } } }).$fill.output.z, { value: { $literal: "$secret" } });
+  assert.throws(() => parse(one('[{ "$fill": { "sortBy": { "at": 1 }, "output": { "z": { "method": ', "linear", " } } } }]")), encoding);
 });
 
 test("$limit and $skip take a bound non-negative integer; other stage arguments take no bound value (R14)", () => {
@@ -304,6 +319,10 @@ const BROKEN: Resource[] = [
   { _id: "bad-operator", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$project": { "a": { "$nope": 1 } } }]' },
   { _id: "bad-query", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$match": { "a": { "$nope": 1 } } }]' },
   { _id: "runtime", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$project": { "a": { "$toInt": "$status" } } }]' },
+  { _id: "bad-accumulator", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$group": { "_id": null, "n": { "$nope": 1 } } }]' },
+  { _id: "facet-in-facet", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$facet": { "a": [{ "$facet": { "b": [] } }] } }]' },
+  { _id: "bad-buckets", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$bucketAuto": { "groupBy": "$total", "buckets": 0 } }]' },
+  { _id: "bad-fill", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$fill": { "sortBy": { "total": 1 }, "output": { "x": { "method": "nope" } } } }]' },
 ];
 
 interface Rig {
@@ -475,14 +494,23 @@ integration(`bound values are values by position: a regex as a Field's condition
   }
 });
 
-integration(`MongoDB's parse errors of a View are INVALID_INPUT VIEW_QUERY; errors while it runs stay INTERNAL (R13)${suffix}`, async () => {
+integration(`MongoDB's parse errors of a View are INVALID_INPUT VIEW_QUERY; errors while it runs stay INTERNAL (R16)${suffix}`, async () => {
   const { client, server } = await rig();
   try {
     failed(await byView(server, "bad-limit"), "INVALID_INPUT", "VIEW_QUERY");
     failed(await byView(server, "bad-operator"), "INVALID_INPUT", "VIEW_QUERY");
     failed(await byView(server, "bad-query", { params: { count: true } }), "INVALID_INPUT", "VIEW_QUERY");
+    // R16: MongoDB's own parse of the View's stages (explain), whatever the code: 15952, 40600, 40243, 6050202.
+    for (const view of ["bad-accumulator", "facet-in-facet", "bad-buckets", "bad-fill"]) {
+      const result = await byView(server, view, { params: { sort: "_id" } });
+      assert.ok(!result.ok && result.error.code === "INVALID_INPUT" && result.error.rule === "VIEW_QUERY", `${view}: ${result.ok ? "success" : `${result.error.code} ${result.error.rule}: ${result.error.message}`}`);
+      assert.ok(result.error.message.includes("the View's pipeline is not valid"), result.error.message);
+    }
+    // An error while the View runs, or of the Client's filter (a regex MongoDB's engine refuses), is not the View's.
     const runtime = await byView(server, "runtime");
     assert.ok(!runtime.ok && runtime.error.code === "INTERNAL", runtime.ok ? "success" : `${runtime.error.code}: ${runtime.error.message}`);
+    const pattern = await byView(server, "by-status", { viewParams: { status: "paid" }, query: { format: UNQUERY_JSON, text: '{ "status": { "@regex": "[^]" } }' } });
+    assert.ok(!pattern.ok && pattern.error.code === "INTERNAL" && pattern.error.rule !== "VIEW_QUERY", pattern.ok ? "success" : `${pattern.error.code} ${pattern.error.rule}: ${pattern.error.message}`);
   } finally {
     await cleanup(client);
   }
