@@ -5,13 +5,13 @@ import { createMemoryProvider } from "../../memory/src/index.ts";
 import type { AfterReadInput, Extension, ExtensionEnv, HookCtx, ListOperationInput, ListPlan } from "../src/extensions.ts";
 import { parseFieldList } from "../src/field-list.ts";
 import { normalizeProjection } from "../src/projection.ts";
-import type { PrimitiveRequest, Provider, ProviderCapabilities } from "../src/provider.ts";
+import { viewQueryFormats, type PrimitiveRequest, type Provider, type ProviderCapabilities } from "../src/provider.ts";
 import { parseSearchQuery } from "../src/query.ts";
 import { createCrudServer } from "../src/server.ts";
 import type { OperationRequest } from "../src/operation.ts";
 import { ID_KEY, type Resource, type SortPath } from "../src/types.ts";
 import type { FieldListItem } from "../src/field-list.ts";
-import { codes, failed, ids, NOW, okList, setup, sql, UQ_SQL } from "./engine/helpers.ts";
+import { codes, failed, ids, NOW, okList, setup, sql, UQ_JSON, UQ_SQL } from "./engine/helpers.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -250,11 +250,12 @@ describe("listByView pipeline (D155)", () => {
 });
 
 /** A provider stub with one native format that records every `find` request and returns `rows`. */
-function nativeStub(options: { combination?: ProviderCapabilities["nativeCombination"]; rows?: Resource[] } = {}): { provider: Provider; finds: PrimitiveRequest[] } {
+function nativeStub(options: { combination?: ProviderCapabilities["nativeCombination"]; rows?: Resource[]; viewOnly?: boolean } = {}): { provider: Provider; finds: PrimitiveRequest[] } {
   const finds: PrimitiveRequest[] = [];
   const caps: ProviderCapabilities = {
     operators: createMemoryProvider().capabilities().operators,
-    queryFormats: ["application/x-native"],
+    // viewOnly: the format serves Views only (`viewFormats`), not Search Queries.
+    ...(options.viewOnly === true ? { queryFormats: [], viewFormats: ["application/x-native"] } : { queryFormats: ["application/x-native"] }),
     pagination: { offset: true, cursor: false },
     sort: { fields: true, nullsLowest: true },
     projection: false,
@@ -286,7 +287,7 @@ const NATIVE = { format: "application/x-native", query: { kind: "text", segments
 function nativeServer(fixed: ListPlan, options: Parameters<typeof nativeStub>[0] = {}) {
   const { provider, finds } = nativeStub(options);
   const server = createCrudServer({ provider, clock: () => NOW, extensions: [views(fixed).extension] });
-  return { exec: (request: OperationRequest) => server.execute(request), finds };
+  return { exec: (request: OperationRequest) => server.execute(request), finds, server };
 }
 
 describe("native view queries (D155)", () => {
@@ -357,5 +358,22 @@ describe("native view queries (D155)", () => {
     const s = nativeServer(plan({ native: { ...NATIVE, format: "application/sql" } }));
     failed(await s.exec(byView()), "NEGOTIATION", "VIEW_QUERY_FORMAT");
     assert.equal(s.finds.length, 0);
+  });
+
+  test("viewFormats: a View in a View-only format runs, a Search Query in it is refused and the Server does not list it", async () => {
+    const s = nativeServer(plan({ native: NATIVE }), { viewOnly: true });
+    assert.deepEqual(okList(await s.exec(byView())).resources, [{ month: 1, total: 10 }, { month: 2, total: 20 }]);
+    assert.deepEqual((s.finds[0] as Extract<PrimitiveRequest, { kind: "find" }>).view, NATIVE);
+    const query = { format: "application/x-native", text: "anything" };
+    // As any undeclared Search Query format (META_RES_PREFERENCE), and `supported` does not list it.
+    assert.deepEqual(failed(await s.exec({ operation: "list", collection: "orders", query }), "NEGOTIATION", "META_RES_PREFERENCE").error.data?.supported, [UQ_JSON, UQ_SQL]);
+    assert.equal(s.finds.length, 1);
+    assert.deepEqual(s.server.description.queryFormats, [UQ_JSON, UQ_SQL]); // Accept-Query (SEARCH_QUERY_FORMATS)
+  });
+
+  test("viewQueryFormats: queryFormats, then the viewFormats not among them", () => {
+    assert.deepEqual(viewQueryFormats({ queryFormats: ["a/x"] }), ["a/x"]);
+    assert.deepEqual(viewQueryFormats({ queryFormats: ["a/x"], viewFormats: ["b/y", "a/x"] }), ["a/x", "b/y"]);
+    assert.deepEqual(viewQueryFormats({ queryFormats: [], viewFormats: ["b/y"] }), ["b/y"]);
   });
 });

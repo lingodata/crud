@@ -20,6 +20,7 @@ export type {
   RenderedQuery,
   TestHarness,
 } from "./provider.ts";
+export { viewQueryFormats } from "./provider.ts";
 export { assertOperators, mapUnQueryError, parseSearchQuery, UNQUERY_JSON, UNQUERY_SQL } from "./query.ts";
 export type { SearchQueryInput, SearchQueryOptions } from "./query.ts";
 export { negotiateExecution, negotiateQueryFormat, negotiateRepresentation, negotiateSpecs, formatSpecList, parseSpecList } from "./negotiation.ts";

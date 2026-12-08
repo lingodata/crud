@@ -8,12 +8,23 @@ import type { Filter, Operator } from "@unquery/core";
 import type { IdKind, KeySpec, Page, Path, Projection, Resource, ResourceId, SortKey } from "./types.ts";
 import type { Warning } from "./warnings.ts";
 
+/** The native formats a View query may use (VIEW_QUERY_FORMAT): `queryFormats`, then the `viewFormats` not among them. */
+export function viewQueryFormats(capabilities: Pick<ProviderCapabilities, "queryFormats" | "viewFormats">): readonly string[] {
+  const extra = (capabilities.viewFormats ?? []).filter((format) => !capabilities.queryFormats.includes(format));
+  return extra.length === 0 ? capabilities.queryFormats : [...capabilities.queryFormats, ...extra];
+}
+
 /** What a provider can do; the core rejects anything outside the declaration before calling `prepare`. */
 export interface ProviderCapabilities {
   /** UnQuery operators the provider evaluates exactly (UnQuery PROVIDER_EXACT_OR_FAIL). */
   readonly operators: ReadonlySet<Operator>;
-  /** Native Search Query formats, as media types (SEARCH_QUERY_FORMATS); usually empty. */
+  /** Native Search Query formats, as media types (SEARCH_QUERY_FORMATS), listed by Accept-Query; usually empty. They serve Views too. */
   readonly queryFormats: readonly string[];
+  /**
+   * Native formats for View queries only (VIEW_QUERY_FORMAT), as media types: a View may be written and run in them, a
+   * Search Query may not (they are not negotiated for one, nor listed by Accept-Query). Absent: none beyond `queryFormats`.
+   */
+  readonly viewFormats?: readonly string[];
   /**
    * What the provider applies to the items a native view query returns (`find` with `view`, D155): the Client's filter
    * (VIEW_COMBO_QUERY) and sort keys (VIEW_COMBO_SORT). Absent: neither, and the core fails such a combination with

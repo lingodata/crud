@@ -1,6 +1,6 @@
 // The Views extension (specs/views, D156): named, parameterized queries per Collection, kept as the Resources of the
 // reserved Collections `<slug>/@views` and executed by `listByView`.
-import { CrudError, isPlainObject, isSlug, type Extension, type ExtensionEnv, type ExtensionParameter, type Provider, type Resource } from "@crud-api/core";
+import { CrudError, isPlainObject, isSlug, viewQueryFormats, type Extension, type ExtensionEnv, type ExtensionParameter, type Provider, type Resource } from "@crud-api/core";
 import type { SchemaValidator } from "@crud-api/schema";
 import { compile } from "@estype/core";
 import { slugOf, viewsProvider, type ViewsEnv } from "./collection.ts";
@@ -55,7 +55,7 @@ function define(target: Record<string, unknown>, key: string, value: unknown): v
  * Resource is not detected (see `checkResourceId`).
  */
 function configure(options: ViewsOptions, server: ExtensionEnv, validator: SchemaValidator): Map<string, Map<string, Resource>> {
-  const check = { codec: server.codec, validator, formats: server.provider.capabilities().queryFormats };
+  const check = { codec: server.codec, validator, formats: viewQueryFormats(server.provider.capabilities()) };
   const config = new Map<string, Map<string, Resource>>();
   for (const [slug, list] of Object.entries(options.views ?? {})) {
     const byName = new Map<string, Resource>();

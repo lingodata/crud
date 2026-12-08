@@ -9,6 +9,7 @@ import {
   parseSearchQuery,
   UNQUERY_JSON,
   UNQUERY_SQL,
+  viewQueryFormats,
   type BeforeWriteInput,
   type FieldListItem,
   type HookCtx,
@@ -33,7 +34,7 @@ export const ownsViewValues: OwnedValues = (path) => path[0] === "params" || pat
 export interface ViewCheck {
   readonly codec: Codec;
   readonly validator: SchemaValidator;
-  /** The native query formats the data provider declares (`queryFormats`). */
+  /** The native query formats the data provider declares for Views (`queryFormats` and `viewFormats`). */
   readonly formats: readonly string[];
 }
 
@@ -196,7 +197,7 @@ export function normalizeView(next: Resource, check: ViewCheck): Resource {
  * write mode. The check at execution stays, as the guard inside the write scope.
  */
 export async function writeView(env: ViewsEnv, input: BeforeWriteInput, ctx: HookCtx): Promise<Resource> {
-  const check: ViewCheck = { codec: ctx.codec, validator: env.validator, formats: env.provider.capabilities().queryFormats };
+  const check: ViewCheck = { codec: ctx.codec, validator: env.validator, formats: viewQueryFormats(env.provider.capabilities()) };
   const view = normalizeView(input.next, check); // every invalid View is INVALID_INPUT, also after a patch (section 1.6)
   const slug = slugOf(input.collection);
   if (input.previous === null && slug !== undefined) await assertNameFree(env, slug, view._id, ctx.codec);

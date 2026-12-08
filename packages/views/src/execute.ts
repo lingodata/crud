@@ -2,7 +2,7 @@
 // parameters (SUB_VIEW, SUB_SEARCH_QUERY_COMBO, RES_VIEW_NOT_FOUND, VIEW_PARAMS_VALIDATE, VIEW_PARAMS_CONVERT). The
 // core combines the plan with the Client's Search Query, Sorting and Projection (VIEW_COMBO_*) and passes items
 // without `_id` through untouched (VIEW_AGGREGATED).
-import { CrudError, isPlainObject, normalizeProjection, type FieldListItem, type HookCtx, type ListOperationInput, type ListPlan } from "@crud-api/core";
+import { CrudError, isPlainObject, normalizeProjection, viewQueryFormats, type FieldListItem, type HookCtx, type ListOperationInput, type ListPlan } from "@crud-api/core";
 import { checkValue } from "@crud-api/schema";
 import type { JsonValue } from "@ecson/core";
 import { findView, type ViewsEnv } from "./collection.ts";
@@ -60,7 +60,7 @@ export async function resolveView(env: ViewsEnv, input: ListOperationInput, ctx:
   const view = await findView(env, collection, name);
   if (view === null) throw new CrudError("NOT_FOUND", `the Collection ${collection} has no View ${name}`, { rule: "RES_VIEW_NOT_FOUND", target: "view" });
   const values = parameterValues(env, Object.hasOwn(view, "params") ? view.params : undefined, request.viewParams, ctx);
-  const rendered = renderQuery(view, values, ctx.codec, input.caps.queryFormats);
+  const rendered = renderQuery(view, values, ctx.codec, viewQueryFormats(input.caps));
   const sort = Object.hasOwn(view, "sort") ? fieldListOf(view.sort, "sort") : [];
   const projection = Object.hasOwn(view, "fields") ? normalizeProjection(fieldListOf(view.fields, "fields") as FieldListItem[], input.info.key) : null;
   if (Object.hasOwn(view, "schema")) ctx.annotate("view", { collection, name });

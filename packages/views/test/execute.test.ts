@@ -1,12 +1,12 @@
 // D161: `listByView` (SUB_VIEW, RES_VIEW_NOT_FOUND, VIEW_PARAMS_VALIDATE, VIEW_PARAMS_CONVERT, VIEW_COMBO_*,
 // VIEW_AGGREGATED), the rendering of D159 through the engine, and the configuration of D156.
-import { createCrudServer, UNQUERY_JSON, UNQUERY_SQL, type Resource } from "@crud-api/core";
+import { createCrudServer, UNQUERY_JSON, UNQUERY_SQL, type Provider, type Resource } from "@crud-api/core";
 import { createMemoryProvider, MEMORY_PIPELINE_FORMAT } from "@crud-api/memory";
 import { metadata } from "@crud-api/metadata";
 import { schema } from "@crud-api/schema";
 import { assert, harness } from "../../../test-support/harness.ts";
 import { views } from "../src/index.ts";
-import { byView, createView, failed, ids, many, NOW, ok, setup, type Setup } from "./helpers.ts";
+import { byView, createView, failed, ids, many, NOW, ok, ORDERS, setup, type Setup } from "./helpers.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -222,6 +222,20 @@ describe("rendering per format (D159)", () => {
       assert.equal(error.data.view, view);
       assert.equal(typeof error.data.unqueryCode, "string");
     }
+  });
+
+  test("a format the data provider declares in viewFormats only: a View is written and runs in it, a Search Query in it is NEGOTIATION", async () => {
+    const memory = createMemoryProvider({ collections: { orders: {} }, pipeline: true });
+    memory.testing.seed("orders", ORDERS);
+    const caps = memory.capabilities();
+    // The memory provider checks its own queryFormats; the core and the extension see the format as View-only.
+    const provider: Provider = { ...memory, capabilities: () => ({ ...caps, queryFormats: [], viewFormats: [MEMORY_PIPELINE_FORMAT] }) };
+    const server = createCrudServer({ provider, extensions: [schema(), views(), metadata()], clock: () => NOW });
+    const view = { _id: "paid", queryFormat: MEMORY_PIPELINE_FORMAT, query: '{"filter": {"status": "paid"}}' };
+    ok(await server.execute({ operation: "create", collection: "orders/@views", resources: view }));
+    assert.deepEqual(ids(await server.execute({ operation: "listByView", collection: "orders", view: "paid" })), ["o1", "o2", "o4"]);
+    failed(await server.execute({ operation: "list", collection: "orders", query: { format: MEMORY_PIPELINE_FORMAT, text: "{}" } }), "NEGOTIATION");
+    assert.deepEqual(server.description.queryFormats, [UNQUERY_JSON, UNQUERY_SQL]);
   });
 
   test("a format the data provider no longer declares is NEGOTIATION", async () => {

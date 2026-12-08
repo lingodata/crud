@@ -3,7 +3,7 @@
 import { and, type Filter } from "@unquery/core";
 import { CrudError } from "../errors.ts";
 import { applyProjection, intersectProjections } from "../projection.ts";
-import type { PrimitiveRequest, PrimitiveResult } from "../provider.ts";
+import { viewQueryFormats, type PrimitiveRequest, type PrimitiveResult } from "../provider.ts";
 import { assertOperators, parseSearchQuery } from "../query.ts";
 import { sortKeys } from "../sorting.ts";
 import type { Page, Projection, Resource, ResourceId, SortKey } from "../types.ts";
@@ -136,7 +136,7 @@ function shape(ctx: OpContext): Shape {
     return { filter, sort: sortKeys([...plan.sort, ...client], key), projection };
   }
   // VIEW_QUERY_FORMAT: the extension renders only in a format the provider declares; anything else never reaches it.
-  if (!ctx.caps.queryFormats.includes(plan.native.format)) {
+  if (!viewQueryFormats(ctx.caps).includes(plan.native.format)) {
     throw new CrudError("NEGOTIATION", `the query format ${plan.native.format} is not supported`, { rule: "VIEW_QUERY_FORMAT" });
   }
   const combination = ctx.caps.nativeCombination;
