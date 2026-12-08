@@ -4,12 +4,11 @@
 //
 // With the `mongodb` provider, the same Server stores its Collections in a fresh database of the MongoDB server at
 // `CRUD_MONGODB_URL` (dropped, and the client closed, when the Server closes); the provider is its own system storage
-// and the codec has the `@ecson/bson` types. `@crud-api/mongodb` and `mongodb` are imported only then, so the memory
-// run needs no MongoDB.
+// and the codec has the `@ecson/bson` types. The provider comes from packages/mongodb/test/notebooks-provider.ts (the
+// driver is a dependency of `@crud-api/mongodb` only), imported only then, so the memory run needs no MongoDB.
 //
 //   node --conditions=@crud-api/source scripts/notebooks-server.ts [port] [--provider mongodb]
 //     serves until stopped (0: a free port)
-import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { pathToFileURL } from "node:url";
@@ -57,24 +56,10 @@ function memoryStorage(): Storage {
 /** A fresh database (`crud_notebooks_` and 12 hex characters) of the MongoDB server at `CRUD_MONGODB_URL`. */
 async function mongoStorage(): Promise<Storage> {
   const url = mongoUrl();
-  const [{ MongoClient }, { createMongoProvider }, { createCodec }, { bson }] = await Promise.all([import("mongodb"), import("@crud-api/mongodb"), import("@ecson/core"), import("@ecson/bson")]);
-  const client = await MongoClient.connect(url);
-  const database = `crud_notebooks_${randomBytes(6).toString("hex")}`;
-  const release = async (): Promise<void> => {
-    try {
-      await client.db(database).dropDatabase();
-    } finally {
-      await client.close();
-    }
-  };
-  try {
-    // No `system`: the provider keeps the system Collections itself (D6's normal case).
-    const provider = await createMongoProvider({ client, database, implicitCollections: true });
-    return { options: { provider, codec: createCodec({ types: [bson] }) }, release };
-  } catch (error) {
-    await release();
-    throw error;
-  }
+  const [{ startMongoProvider }, { createCodec }, { bson }] = await Promise.all([import("../packages/mongodb/test/notebooks-provider.ts"), import("@ecson/core"), import("@ecson/bson")]);
+  const { provider, release } = await startMongoProvider(url);
+  // No `system`: the provider keeps the system Collections itself (D6's normal case).
+  return { options: { provider, codec: createCodec({ types: [bson] }) }, release };
 }
 
 /** Starts the reference Server on `port` (0: a free one) of 127.0.0.1, on the `provider` storage (default `memory`). */
@@ -94,7 +79,10 @@ export async function startReferenceServer(port = 0, options: { readonly provide
     http.on("checkExpectation", listener);
     await new Promise<void>((resolve, reject) => {
       http.once("error", reject);
-      http.listen(port, "127.0.0.1", resolve);
+      http.listen(port, "127.0.0.1", () => {
+        http.off("error", reject); // a later error is not a listen failure
+        resolve();
+      });
     });
     const address = http.address();
     if (address === null || typeof address === "string") throw new Error("notebooks-server: no TCP address");
@@ -109,18 +97,29 @@ export async function startReferenceServer(port = 0, options: { readonly provide
       },
     };
   } catch (error) {
-    await storage.release();
-    throw error;
+    return releaseAfter(error, storage);
   }
+}
+
+/** Releases `storage` after a setup failure, then throws `error`, with the release's error too if it failed as well. */
+async function releaseAfter(error: unknown, storage: Storage): Promise<never> {
+  try {
+    await storage.release();
+  } catch (releaseError) {
+    throw new AggregateError([error, releaseError], "notebooks-server: the Server could not start, and its storage could not be released");
+  }
+  throw error;
 }
 
 async function answer(handle: (request: Request) => Promise<Response>, req: IncomingMessage, res: ServerResponse): Promise<void> {
   try {
     const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk as Buffer);
+    // A GET or HEAD body is never read (RFC 9110); Deno's node:http never ends the stream of one, so it is not awaited.
+    const bodyless = req.method === "GET" || req.method === "HEAD";
+    if (!bodyless) for await (const chunk of req) chunks.push(chunk as Buffer);
     const headers = new Headers();
     for (let i = 0; i < req.rawHeaders.length; i += 2) headers.append(req.rawHeaders[i]!, req.rawHeaders[i + 1]!);
-    const body = chunks.length === 0 || req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(chunks);
+    const body = chunks.length === 0 ? undefined : Buffer.concat(chunks);
     const request = new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers, ...(body === undefined ? {} : { body }) });
     const response = await handle(request);
     const out: Record<string, string> = {};

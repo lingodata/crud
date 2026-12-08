@@ -369,30 +369,24 @@ describe("run-notebooks command line", () => {
 
   const integration = process.env.CRUD_MONGODB_URL ? test : test.skip;
   integration(`the reference Server on MongoDB writes and reads a Resource, then drops its database${process.env.CRUD_MONGODB_URL ? "" : " (CRUD_MONGODB_URL not set)"}`, async () => {
-    const before = await notebookDatabases();
+    // The driver is reached through @crud-api/mongodb's test helper, never imported by the root.
+    const { databasesNamed, NOTEBOOKS_PREFIX } = await import("../packages/mongodb/test/notebooks-provider.ts");
+    const databases = () => databasesNamed(mongoUrl(), NOTEBOOKS_PREFIX);
+    const before = new Set(await databases());
     const server = await startReferenceServer(0, { provider: "mongodb" });
+    let added: string[] = [];
     try {
       const created = await fetch(`${server.url}/orders`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ _id: "a", total: 1 }) });
       assert.equal(created.status, 201);
       const read = await fetch(`${server.url}/orders/a`);
       assert.equal(read.status, 200);
       assert.equal(((await read.json()) as { total: number }).total, 1);
-      assert.equal((await notebookDatabases()).length, before.length + 1);
+      // Only this Server's database: another run on the same MongoDB server may add or drop its own meanwhile.
+      added = (await databases()).filter((name) => !before.has(name));
+      assert.equal(added.length, 1);
     } finally {
       await server.close();
     }
-    assert.deepEqual(await notebookDatabases(), before);
+    assert.ok(!(await databases()).includes(added[0]!), `${added[0]} still exists`);
   });
 });
-
-/** The `crud_notebooks_` databases of the MongoDB server at CRUD_MONGODB_URL. */
-async function notebookDatabases(): Promise<string[]> {
-  const { MongoClient } = await import("mongodb");
-  const client = await MongoClient.connect(mongoUrl());
-  try {
-    const { databases } = await client.db().admin().listDatabases();
-    return databases.map((d) => d.name).filter((name) => name.startsWith("crud_notebooks_")).sort();
-  } finally {
-    await client.close();
-  }
-}

@@ -43,7 +43,14 @@ export async function runNotebooks(notebooks: readonly string[], options: { cloc
     try {
       const fd = openSync(join(out, "junit.xml"), "w");
       const child = spawn(process.execPath, args, { cwd: dir, stdio: ["ignore", fd, "inherit"] });
-      const exitCode = await new Promise<number>((resolve) => child.on("close", (code) => resolve(code ?? 1)));
+      // Ctrl-C or a kill stops httpyac, and the `finally` blocks still close the Server (which drops a MongoDB database).
+      const stop = (): void => void child.kill("SIGTERM");
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+      const exitCode = await new Promise<number>((resolve) => child.on("close", (code) => resolve(code ?? 1))).finally(() => {
+        process.off("SIGINT", stop);
+        process.off("SIGTERM", stop);
+      });
       closeSync(fd);
       const junit = readFileSync(join(out, "junit.xml"), "utf8");
       return { exitCode, junit, summary: { tests: count(junit, "tests"), failures: count(junit, "failures"), errors: count(junit, "errors"), skipped: count(junit, "disabled") } };
