@@ -2,6 +2,7 @@ import { assert, harness } from "../../../test-support/harness.ts";
 import { CrudError, isPlainObject, type Resource } from "@crud-api/core";
 import { createCodec, Rel, UnknownTag, type Codec } from "@ecson/core";
 import * as ecson from "@ecson/bson";
+import { encodeOperand } from "@unquery/mongodb";
 import { BSON, Binary, BSONRegExp, BSONSymbol, Code, DBRef, Decimal128, Double, Int32, Long, MaxKey, MinKey, ObjectId, Timestamp } from "mongodb";
 import {
   bsonTypeName,
@@ -422,21 +423,11 @@ test("values nativeValue wraps references in the stored $rel form, escaped, and 
   assert.throws(() => nativeValue({ tag: "$rel", payload: 5, value: new UnknownTag("$rel", 5), encode }), unsupported());
 });
 
-// Step 2 of Task 3: the translator's operand encoding agrees with what is stored (D193).
-const unquery: { encodeOperand?: (value: unknown, options: { nativeValue: typeof nativeValue }) => unknown } | undefined = await (async () => {
-  const specifier = "@unquery/mongodb";
-  try {
-    return (await import(specifier)) as { encodeOperand?: (value: unknown, options: { nativeValue: typeof nativeValue }) => unknown };
-  } catch {
-    return undefined;
-  }
-})();
-const linked = unquery === undefined ? test.skip : test;
-
-linked(`values operands encoded by @unquery/mongodb equal the stored values${unquery === undefined ? " (@unquery/mongodb not linked)" : ""}`, () => {
-  const encodeOperand = unquery?.encodeOperand;
-  assert.equal(typeof encodeOperand, "function");
-  const operands = [
+// The translator's operand encoding agrees with what is stored (D192, D193): every native kind the translator encodes
+// is, once deserialized, the driver value `toBson` stores. What it encodes otherwise (or `toBson` refuses) must fail as
+// a filter operand: `translateFilter` checks it (test/filter.test.ts).
+test("values operands encoded by @unquery/mongodb equal the stored values", () => {
+  const exact = [
     1,
     2 ** 31,
     1.5,
@@ -444,22 +435,67 @@ linked(`values operands encoded by @unquery/mongodb equal the stored values${unq
     Number.NaN,
     Number.POSITIVE_INFINITY,
     2n ** 63n - 1n,
+    "text",
+    true,
+    null,
     new Date(0),
     /a.b/imsu,
+    /a/,
     new Uint8Array([1, 2]),
     new ecson.ObjectId("507f1f77bcf86cd799439011"),
     new ecson.Decimal128("9.99"),
     new ecson.Binary(new Uint8Array([1]), 5),
+    new ecson.Binary(new Uint8Array([1]), 7),
     new ecson.Timestamp({ t: 1, i: 2 }),
+    new ecson.Timestamp({ t: 0, i: 0 }),
     new ecson.MinKey(),
     new ecson.MaxKey(),
     new Rel({ collection: "users", id: "u1" }),
+    new Rel({ collection: "users", id: new ecson.ObjectId("507f1f77bcf86cd799439011") }),
+    new Rel({ collection: "users", id: 7 }),
     new Rel("urn:isbn:1"),
+    new Rel({ href: "https://example.com/u/1" }),
+    new Rel(null),
+    [1, "a", new Date(0), new Rel({ collection: "users", id: "u1" })],
+    { a: { b: [1n] } },
+  ];
+  for (const value of exact) {
+    const ejson = encodeOperand(value, { ecson: codec, nativeValue });
+    assert.deepEqual(BSON.EJSON.deserialize({ v: ejson }, { relaxed: false }).v, toBson(value, codec), String(value));
+  }
+  // Stored in another form, or with no exact operand: one side refuses.
+  const refused = [
+    2n ** 63n,
+    new Date(Number.NaN),
+    /a/g,
+    /a/y,
+    new RegExp("a\u0000"),
+    new RegExp("\uD800"),
+    "\uD800",
+    Buffer.from([1]),
+    new Uint8ClampedArray([1]),
+    new ArrayBuffer(1),
+    new ecson.Binary(new Uint8Array([1]), 0),
+    new Rel({ collection: "a.b", id: "u1" }),
     new Rel({ collection: "tags", ids: ["a", 2] }),
     new Rel({ collection: "users", id: "u1", data: { n: 1 } }),
+    new Rel({ href: "https://example.com/u/1", rel: "author" }),
+    { $x: 1 },
+    { a: 1, b: 2 },
   ];
-  for (const value of operands) {
-    const ejson = (encodeOperand as NonNullable<typeof encodeOperand>)(value, { nativeValue });
-    assert.deepEqual(BSON.EJSON.deserialize(ejson as BSON.Document, { relaxed: false }), toBson(value, codec), String(value));
+  for (const value of refused) {
+    let operand: unknown;
+    let stored: unknown;
+    try {
+      operand = BSON.EJSON.deserialize({ v: encodeOperand(value, { ecson: codec, nativeValue }) }, { relaxed: false }).v;
+    } catch {
+      operand = undefined;
+    }
+    try {
+      stored = toBson(value, codec);
+    } catch {
+      stored = undefined;
+    }
+    assert.ok(operand === undefined || stored === undefined, `${String(value)}: encoded and stored`);
   }
 });

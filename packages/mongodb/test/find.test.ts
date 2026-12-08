@@ -16,7 +16,7 @@ import {
 } from "@crud-api/core";
 import * as ecson from "@ecson/bson";
 import { createCodec, Rel, type Codec } from "@ecson/core";
-import type { Filter } from "@unquery/core";
+import { condition, type Filter } from "@unquery/core";
 import { Decimal128, Double, Int32, Long, type MongoClient } from "mongodb";
 import { createMongoProvider, type MongoProvider, type MongoProviderOptions } from "../src/index.ts";
 import { cleanup, connect, freshDatabase, skipReason } from "./support.ts";
@@ -461,10 +461,13 @@ test("prepare find: page checks and refusals as @crud-api/memory, before any I/O
       cursor,
     );
   }
+  // A filter is translated in `prepare`: an operator outside `operators` fails there (UnQuery OPS_UNSUPPORTED_FAIL).
+  const onlyEq = await offline({ operators: ["eq"] });
   assert.throws(
-    () => prepare({ filter: { type: "comparison", operator: "eq", path: ["a"], value: 1 } as never }),
-    (error: unknown) => error instanceof CrudError && error.code === "UNSUPPORTED" && /@unquery\/mongodb/.test(error.message),
+    () => prepare({ filter: condition(["a"], "ne", 1) }, onlyEq),
+    (error: unknown) => isUnsupported("SEARCH_QUERY_UNQUERY")(error) && (error as CrudError).data.unqueryCode === "OPS_UNSUPPORTED_FAIL",
   );
+  assert.ok(Object.isFrozen(prepare({ filter: condition(["a"], "eq", 1) }, onlyEq)));
   assert.throws(() => provider.prepare({ ...(request("c") as object), native: { format: "text/x", text: "" } } as PrimitiveRequest, ctx), isUnsupported("SEARCH_QUERY_FORMATS"));
   assert.throws(
     () => provider.prepare({ ...(request("c") as object), view: { format: "application/x", query: { kind: "json", value: [] } } } as PrimitiveRequest, ctx),

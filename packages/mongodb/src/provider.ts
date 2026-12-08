@@ -136,7 +136,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
   const registry = new Map<string, CollectionInfo>(settings.collections);
   /** The Server's codec, from the context of the last executed primitive (design 6.4); `testing` reads values with it. */
   let serverCodec: Codec | undefined;
-  const findDeps: FindDeps = { capabilities, sortInMemoryLimit: settings.sortInMemoryLimit };
+  const findDeps: FindDeps = { name: settings.name, capabilities, sortInMemoryLimit: settings.sortInMemoryLimit };
 
   const fail = (request: WriteRequest, resource: Resource): void => {
     const error = failWrites?.(request, cloneValue(resource));

@@ -2,6 +2,7 @@ import { assert, harness } from "../../../test-support/harness.ts";
 import { CrudError, ID_KEY, type ExecCtx, type KeySpec, type PrimitiveRequest, type PrimitiveResult, type Resource, type Warning } from "@crud-api/core";
 import * as ecson from "@ecson/bson";
 import { createCodec, type Codec } from "@ecson/core";
+import { supportedOperators } from "@unquery/mongodb";
 import { BSON, Code, MongoBulkWriteError, MongoClient, MongoServerError } from "mongodb";
 import { createMongoProvider, type MongoProvider, type MongoProviderOptions } from "../src/index.ts";
 import { MAX_BSON_SIZE } from "../src/values.ts";
@@ -74,7 +75,8 @@ test("capabilities: defaults, and transactions false without detection when forc
   assert.deepEqual(caps.sort, { fields: true, nullsLowest: true });
   assert.deepEqual(caps.queryFormats, []);
   assert.equal(caps.nativeCombination, undefined);
-  assert.equal(caps.operators.size, 0);
+  assert.deepEqual(caps.operators, supportedOperators); // every operator @unquery/mongodb translates
+  assert.ok(Object.isFrozen(caps.operators));
   assert.deepEqual(caps.ids, { clientIds: true, generator: "core", kinds: ["uuid-hex", "uuid-base64url", "slug", "string"] });
   assert.ok(caps.nativeTypes !== "all" && caps.nativeTypes.has("$oid") && caps.nativeTypes.size === 12);
   assert.ok(Object.isFrozen(caps));
@@ -87,6 +89,9 @@ test("options: invalid values fail at creation", async () => {
   await assert.rejects(offline({ maxLimit: 0 }), RangeError);
   await assert.rejects(offline({ sortInMemoryLimit: 1.5 }), RangeError);
   await assert.rejects(offline({ database: "" }), RangeError);
+  // Only operators the translator expresses exactly (UnQuery PROVIDER_EXACT_OR_FAIL); Geospatial is not one of them.
+  await assert.rejects(offline({ operators: ["eq", "geoWithin"] }), RangeError);
+  assert.deepEqual((await offline({ operators: ["eq", "in"] })).capabilities().operators, new Set(["eq", "in"]));
   // A key partly inside `_id` and partly at the top level: `_id` alone would not make it unique.
   await assert.rejects(offline({ collections: { mixed: { key: { kind: "composite", paths: [["_id", "a"], ["b"]] } } } }), RangeError);
   await assert.rejects(offline({ collections: { dotted: { key: { kind: "composite", paths: [["_id", "a.b"]] } } } }), RangeError);

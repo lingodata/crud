@@ -16,6 +16,7 @@ import {
 } from "@ecson/bson";
 import { createCodec, EcsonError, Rel, UnknownTag, type Codec, type JsonValue } from "@ecson/core";
 import { formatPath } from "@unquery/core";
+import type { Ejson, NativeValue } from "@unquery/mongodb";
 import { BSON, Binary, BSONRegExp, BSONSymbol, Code, DBRef, Decimal128, Double, Int32, Long, MaxKey, MinKey, ObjectId, Timestamp, type Document } from "mongodb";
 
 /** The ECSON tags MongoDB stores natively (D192). */
@@ -48,10 +49,7 @@ export const MAX_BSON_SIZE = 16 * 1024 * 1024;
 export const MAX_BSON_DEPTH = 100;
 
 /** Canonical MongoDB Extended JSON v2, the value form of `@unquery/mongodb` operands. */
-export type Ejson = null | boolean | string | Ejson[] | { [key: string]: Ejson };
-
-/** The `@unquery/mongodb` hook that maps a typed operand to its BSON form (declared here, structurally identical, until the package is linked). */
-export type NativeValue = (context: { tag: string; payload: JsonValue; value: unknown; encode(value: unknown): Ejson }) => Ejson | undefined;
+export type { Ejson } from "@unquery/mongodb";
 
 /** A downgraded Field of `prepareDocument` (the caller makes it a TYPE_DOWNGRADED Warning). */
 export interface DowngradedField {
@@ -448,16 +446,38 @@ export function bsonTypeName(value: unknown): string {
   return "object";
 }
 
+/** The walk of an operand: without `downgrade`, so a value stored in another form fails. */
+const OPERAND_WALK: Walk = { codec: BSON_CODEC, storage: false, nested: false };
+
 /**
- * The `nativeValue` hook of `@unquery/mongodb` (D193): a reference operand in the form `prepareDocument` stores it,
+ * The `nativeValue` hook of `@unquery/mongodb` (D192, D193): an operand of a type the translator has no BSON form for,
+ * in the form `prepareDocument` stores it, or `undefined` (the translator then fails, NO_COERCION) where it is stored
+ * in another form. A regular expression is a BSON regular expression only with the flags `imsu` and without U+0000
+ * (`$regularExpression`); bytes are binData subtype 0 only as an exact `Uint8Array` (`$binary`); a reference is
  * `{ $rel: <payload> }` with nested values encoded by the translator and member names starting with `$` escaped as
- * stored; the single-id DBRef is left to the translator's
- * own default (its D51), which is the same DBRef.
+ * stored (the translator refuses them in an operand, so such a reference never matches), and the single-id DBRef
+ * is left to the translator's own default (its D51), which is the same DBRef.
  */
 export const nativeValue: NativeValue = (context) => {
-  if (context.tag !== "$rel") return undefined;
-  const payload = context.value instanceof Rel ? context.value.value : (decodeTree(BSON_CODEC, { $rel: context.payload }, []) as Rel).value;
-  if (isDbRefPayload(payload)) return undefined;
-  // Member names escaped as `prepareDocument` stores them; nested references are the translator's (this hook again).
-  return { $rel: context.encode(escapeNames(payload)) };
+  switch (context.tag) {
+    case "$regexp":
+    case "$bytes": {
+      const value = context.value;
+      if (context.tag === "$regexp" && !(value instanceof RegExp)) return undefined;
+      try {
+        const driver = context.tag === "$regexp" ? regexpToBson(value as RegExp, [], OPERAND_WALK) : bytesToBson(value, [], OPERAND_WALK);
+        return BSON.EJSON.serialize(driver, { relaxed: false }) as Ejson;
+      } catch (error) {
+        if (error instanceof CrudError) return undefined; // stored in its plain JSON form (REPR_DOWNGRADE): no exact operand
+        throw error;
+      }
+    }
+    case "$rel": {
+      const payload = context.value instanceof Rel ? context.value.value : (decodeTree(BSON_CODEC, { $rel: context.payload }, []) as Rel).value;
+      if (isDbRefPayload(payload)) return undefined;
+      return { $rel: context.encode(escapeNames(payload)) };
+    }
+    default:
+      return undefined;
+  }
 };

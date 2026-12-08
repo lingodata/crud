@@ -19,6 +19,7 @@ import {
 } from "@crud-api/core";
 import { createCodec, type Codec } from "@ecson/core";
 import type { ClientSession, Db, Document } from "mongodb";
+import { translateFilter } from "./filter.ts";
 import { keyShape, toResource } from "./keys.ts";
 import { crossesArrayExpression, planSort, rankExpression, resolveExpression } from "./sort.ts";
 import { READ_OPTIONS } from "./values.ts";
@@ -27,6 +28,8 @@ export type FindRequest = Extract<PrimitiveRequest, { kind: "find" }>;
 
 /** What `prepareFind` needs of the provider. */
 export interface FindDeps {
+  /** The provider's name, in the refusal of an operator outside `capabilities.operators`. */
+  readonly name: string;
   readonly capabilities: ProviderCapabilities;
   /** D195: the most matched documents sorted in memory. */
   readonly sortInMemoryLimit: number;
@@ -90,18 +93,19 @@ function decodeCursor(cursor: string): number {
 // prepare: pure
 
 /**
- * The stages that give the matched documents: the View's stages, then the filter's `$match`. Until the filter
- * translation (`@unquery/mongodb`) and native Views come, a filter, a native Search Query or a View fails.
+ * The stages that give the matched documents: the View's stages, then the filter's `$match` (`translateFilter`). Until
+ * native Views come, a View fails; native Search Query formats are not declared (`queryFormats` is empty).
  */
-function sourceStages(request: FindRequest): Document[] {
+function sourceStages(request: FindRequest, codec: Codec, deps: FindDeps): Document[] {
   if (request.view !== undefined) {
     throw new CrudError("UNSUPPORTED", `the view query format ${request.view.format} is not supported`, { rule: "VIEW_QUERY_FORMAT" });
   }
   if (request.native !== undefined) {
     throw new CrudError("UNSUPPORTED", `the Search Query format ${request.native.format} is not supported`, { rule: "SEARCH_QUERY_FORMATS" });
   }
-  if (request.filter !== null) throw new CrudError("UNSUPPORTED", "filters need @unquery/mongodb");
-  return [];
+  if (request.filter === null) return [];
+  const hiddenId = keyShape(request.key) === "top"; // D194
+  return [{ $match: translateFilter(request.filter, codec, deps.capabilities.operators, { hiddenId, implementation: deps.name }) }];
 }
 
 /** A top-level Field name `$project` takes as it is: not a path, not an operator. */
@@ -125,9 +129,9 @@ function pushedProjection(request: FindRequest, enabled: boolean): Document[] {
 }
 
 /** The `find` of a request (D195, D196): pipelines and page checks as `@crud-api/memory`'s `prepareFind`. Pure. */
-export function prepareFind(request: FindRequest, _ctx: PrepareCtx, deps: FindDeps): FindPlan {
+export function prepareFind(request: FindRequest, ctx: PrepareCtx, deps: FindDeps): FindPlan {
   const { capabilities } = deps;
-  const source = sourceStages(request);
+  const source = sourceStages(request, ctx.codec ?? DEFAULT_CODEC, deps);
   const page = request.page;
   const maxLimit = capabilities.pagination.maxLimit;
   if (page.limit !== null && !(Number.isSafeInteger(page.limit) && page.limit >= 0)) throw new RangeError("page.limit must be null or a non-negative integer");

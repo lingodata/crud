@@ -2,6 +2,7 @@
 
 import { ID_KEY, type CollectionInfo, type CrudError, type IdKind, type KeySpec, type PrimitiveRequest, type ProviderCapabilities, type Resource } from "@crud-api/core";
 import type { Operator } from "@unquery/core";
+import { supportedOperators } from "@unquery/mongodb";
 import type { MongoClient } from "mongodb";
 import { keyProblem } from "./keys.ts";
 import { MONGO_NATIVE_TAGS } from "./values.ts";
@@ -79,6 +80,8 @@ export interface Settings {
   readonly systemCollections: boolean;
   readonly projection: boolean;
   readonly sortInMemoryLimit: number;
+  /** The UnQuery operators declared: `options.operators`, a subset of the translator's, or all of them. */
+  readonly operators: ReadonlySet<Operator>;
   /** The declared Collections, each with its frozen info. */
   readonly collections: ReadonlyMap<string, CollectionInfo>;
   readonly failWrites: MongoProviderOptions["failWrites"];
@@ -115,6 +118,11 @@ export function resolveOptions(options: MongoProviderOptions): Settings {
   for (const tag of nativeTypes) {
     if (!MONGO_NATIVE_TAGS.has(tag)) throw new RangeError(`nativeTypes: MongoDB has no native type for ${tag} (D192)`);
   }
+  const operators = new Set<Operator>(options.operators ?? supportedOperators);
+  for (const operator of operators) {
+    // UnQuery PROVIDER_EXACT_OR_FAIL: an operator the translator cannot express is never declared.
+    if (!supportedOperators.has(operator)) throw new RangeError(`operators: @unquery/mongodb does not translate ${operator}`);
+  }
   const collections = new Map<string, CollectionInfo>();
   for (const [slug, collection] of Object.entries(options.collections ?? {})) {
     const info = collectionInfo(slug, collection);
@@ -130,6 +138,7 @@ export function resolveOptions(options: MongoProviderOptions): Settings {
     systemCollections: options.systemCollections ?? true,
     projection: options.projection ?? true,
     sortInMemoryLimit: nonNegativeInteger(options.sortInMemoryLimit, "sortInMemoryLimit") ?? DEFAULT_SORT_IN_MEMORY_LIMIT,
+    operators: Object.freeze(operators),
     collections,
     failWrites: options.failWrites,
   });
@@ -144,8 +153,7 @@ export function capabilitiesOf(options: MongoProviderOptions, settings: Settings
   if (options.maxLimit !== undefined) pagination.maxLimit = options.maxLimit;
   if (options.defaultLimit !== undefined) pagination.defaultLimit = options.defaultLimit;
   return Object.freeze({
-    // Decision: none until the filter translation (`@unquery/mongodb`) is linked; `options.operators` is then checked against it.
-    operators: Object.freeze(new Set<Operator>()),
+    operators: settings.operators,
     queryFormats: Object.freeze([] as string[]),
     pagination: Object.freeze(pagination),
     sort: Object.freeze({ fields: options.sortFields ?? true, nullsLowest: options.sortNullsLowest ?? true }),

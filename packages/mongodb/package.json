@@ -46,6 +46,7 @@
     "@crud-api/core": "workspace:^",
     "@ecson/bson": "^0.2.0",
     "@unquery/core": "^0.2.0",
+    "@unquery/mongodb": "^0.2.0",
     "mongodb": "^7.10.0"
   },
   "peerDependencies": {
