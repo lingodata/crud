@@ -100,7 +100,7 @@ import { conformance } from "@crud-api/conformance";
 
 ## HTTP notebooks (any running Server)
 
-The package also ships the HTTP conformance notebooks (`http/*.http`, [httpyac](https://httpyac.github.io)), generated from the HTTP vectors: a black-box suite that tests any running CRUD API Server over the network, and documents each endpoint and scenario with the rules it checks (D186). httpyac is an optional peer dependency: the kit above never needs it.
+The package also ships the HTTP conformance notebooks (`http/*.http`, [httpyac](https://httpyac.github.io)), generated from the HTTP vectors: a black-box suite that tests any running CRUD API Server over the network, and documents each endpoint and scenario with the rules it checks (D188). httpyac is an optional peer dependency: the kit above never needs it.
 
 **The suite creates, changes and deletes data. Run it only against a test Server.**
 
