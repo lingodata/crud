@@ -1,0 +1,46 @@
+import { randomBytes } from "node:crypto";
+import { MongoClient } from "mongodb";
+
+/** The URL of the MongoDB server the integration tests run against (`CRUD_MONGODB_URL`), if any. */
+export function mongoUrl(): string | undefined {
+  const url = process.env.CRUD_MONGODB_URL;
+  return url === undefined || url === "" ? undefined : url;
+}
+
+/** Why the integration tests are skipped: set when no server URL is given. */
+export const skipReason: string | undefined = mongoUrl() === undefined ? "CRUD_MONGODB_URL not set" : undefined;
+
+let shared: Promise<MongoClient> | undefined;
+const registered = new Set<string>();
+
+/** The client of this test file, created on the first call; close it with `close()` once the file's tests are done (Deno's node:test has no `after`). */
+export function connect(): Promise<MongoClient> {
+  const url = mongoUrl();
+  if (url === undefined) return Promise.reject(new Error(skipReason));
+  shared ??= MongoClient.connect(url).catch((error: unknown) => {
+    shared = undefined;
+    throw error;
+  });
+  return shared;
+}
+
+/** Closes the shared client, if one was created. */
+export async function close(): Promise<void> {
+  const pending = shared;
+  shared = undefined;
+  if (pending !== undefined) await (await pending).close();
+}
+
+/** A new database name (`crud_test_` and 12 hex characters), registered to be dropped by `dropDatabases`. */
+export function freshDatabase(_client: MongoClient): string {
+  const name = `crud_test_${randomBytes(6).toString("hex")}`;
+  registered.add(name);
+  return name;
+}
+
+/** Drops every database registered by `freshDatabase` and clears the registry. */
+export async function dropDatabases(client: MongoClient): Promise<void> {
+  const names = [...registered];
+  registered.clear();
+  await Promise.all(names.map((name) => client.db(name).dropDatabase()));
+}

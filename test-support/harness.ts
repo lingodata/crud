@@ -6,7 +6,7 @@ type TestFn = (name: string, fn: () => void | Promise<void>) => void;
 type SuiteFn = (name: string, fn: () => void) => void;
 interface Harness {
   describe: SuiteFn;
-  test: TestFn;
+  test: TestFn & { skip: TestFn };
 }
 
 type BunGlobal = { jest(path: string): Harness };

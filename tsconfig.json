@@ -6,6 +6,7 @@
     "paths": {
       "@crud-api/core": ["./packages/core/src/index.ts"],
       "@crud-api/memory": ["./packages/memory/src/index.ts"],
+      "@crud-api/mongodb": ["./packages/mongodb/src/index.ts"],
       "@crud-api/metadata": ["./packages/metadata/src/index.ts"],
       "@crud-api/relationships": ["./packages/relationships/src/index.ts"],
       "@crud-api/schema": ["./packages/schema/src/index.ts"],
