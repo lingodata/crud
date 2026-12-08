@@ -78,3 +78,27 @@ export function transactionError(error: unknown): unknown {
   }
   return error;
 }
+
+/**
+ * R13: the server codes of a pipeline MongoDB refuses while parsing it, tried against mongod 8: BadValue (2, unknown
+ * query operators, operand shapes), FailedToParse (9), InvalidPipelineOperator (168, unknown expressions in `$expr`),
+ * IDLFailedToParse (40414, `$densify`, `$fill`), and the location codes of the stage parsers: `$limit`/`$skip`
+ * (15958, 5107200, 5107201), `$match` (15959), `$group` (15955, 40234), `$project` (31254, 31325, 51272, 16872),
+ * `$addFields` (16410), `$unwind` (28818), `$sort` (15975, 15976), `$count` (40158), `$facet` (40169), `$bucket`
+ * (40194), `$unset` (31002), `$setWindowFields` (5339900), unknown stages (40324), regular expressions (51091).
+ */
+export const PIPELINE_PARSE_CODES: ReadonlySet<number> = new Set([
+  2, 9, 168, 15955, 15958, 15959, 15975, 15976, 16410, 16872, 28818, 31002, 31254, 31325, 40158, 40169, 40194, 40234, 40324, 40414, 51091, 51272,
+  5107200, 5107201, 5339900,
+]);
+
+/**
+ * The error of an aggregation of a View's pipeline (R13): one of `PIPELINE_PARSE_CODES` raised while parsing (not by
+ * the executor, whose errors say so, such as a `$toInt` of a string) is the View's malformed query, INVALID_INPUT,
+ * rule VIEW_QUERY; any other error is returned as it is (INTERNAL for the core).
+ */
+export function viewPipelineError(error: unknown): unknown {
+  const code = serverCode(error);
+  if (code === undefined || !PIPELINE_PARSE_CODES.has(code) || /Executor error/.test((error as Error).message)) return error;
+  return new CrudError("INVALID_INPUT", `the View's pipeline is not valid: ${(error as Error).message}`, { rule: "VIEW_QUERY", cause: error });
+}

@@ -254,7 +254,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
 
     switch (request.kind) {
       case "find":
-        return executeFind(p.find as FindPlan, db, session, ctx);
+        return executeFind(p.find as FindPlan, db, session, ctx, capabilities.transactions); // R14: snapshot reads where transactions are
       case "findByIds": {
         const ids = p.ids as readonly ResourceId[];
         if (ids.length === 0) return { kind: "findByIds", resources: [] };

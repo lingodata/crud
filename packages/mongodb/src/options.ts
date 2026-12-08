@@ -67,7 +67,8 @@ export interface MongoProviderOptions {
   /**
    * The aggregation stages a native View query may use, instead of D200's list (`VIEW_STAGES`). Any stage but `$out`
    * and `$merge` (a `find` never writes); what another stage reads (`$lookup`: other collections) is the operator's
-   * responsibility. `$where`, `$function` and `$accumulator` stay refused.
+   * responsibility. `$where`, `$function`, `$accumulator`, `$rand` and `$sampleRate` stay refused. A stage outside D200's
+   * list takes no bound value except in a `pipeline` member (`$lookup`, `$unionWith`) and `$lookup.let` (R14).
    */
   readonly viewStages?: readonly string[];
   /** Adds the `testing` harness of the conformance kit; default false. */

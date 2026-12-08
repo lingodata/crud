@@ -1,18 +1,21 @@
 // The native View format (D200, VIEW_QUERY, VIEW_AGGREGATED): a MongoDB aggregation pipeline, run by `find` before the
 // Client's filter and sort (VIEW_COMBO_QUERY, VIEW_COMBO_SORT). The View's values are BSON values in the pipeline,
-// never text (VIEW_TEMPLATE_ENCODING, VIEW_TEMPLATE_OBJECT). Only stages that read are allowed, and server-side
-// JavaScript is refused at any depth, so a View can neither write nor run code (PROVIDER_EXACT_OR_FAIL: refused in
-// `prepare`, before any I/O).
+// never text, and only where MongoDB reads them as values (VIEW_TEMPLATE_ENCODING, R14). Only stages that read are
+// allowed, and server-side JavaScript and random operators are refused at any depth, so a View can neither write nor
+// run code, and reads the same items each time (PROVIDER_EXACT_OR_FAIL: refused in `prepare`, before any I/O).
 
 import { CrudError, isPlainObject, type RenderedQuery } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
-import { DBRef, type Document } from "mongodb";
+import { BSONRegExp, DBRef, type Document } from "mongodb";
 import { toBson } from "./values.ts";
 
 /** The media type of the format (D200): a JSON array of aggregation stages. */
 export const MONGO_PIPELINE_FORMAT = "application/vnd.mongodb.pipeline+json";
 
-/** D200: the stages a View may use by default (option `viewStages` replaces the list). */
+/**
+ * D200: the stages a View may use by default (option `viewStages` replaces the list). Decision (R14): without `$sample`,
+ * which D200 lists: `find` reads a View several times (guards, statistics, page), and a random sample differs each time.
+ */
 export const VIEW_STAGES: ReadonlySet<string> = Object.freeze(
   new Set([
     "$match",
@@ -35,18 +38,26 @@ export const VIEW_STAGES: ReadonlySet<string> = Object.freeze(
     "$setWindowFields",
     "$densify",
     "$fill",
-    "$sample",
   ]),
 );
 
 /** Stages that write: a `find` never runs them, whatever `viewStages` lists (checked when the provider is created). */
 export const WRITING_STAGES: ReadonlySet<string> = Object.freeze(new Set(["$out", "$merge"]));
 
-/** D200: server-side JavaScript (`$where` in queries, `$function` and `$accumulator` in expressions), refused at any depth. */
-const FORBIDDEN_OPERATORS: ReadonlySet<string> = new Set(["$where", "$function", "$accumulator"]);
+/**
+ * Operators refused at any depth, with the reason: server-side JavaScript (D200), and random results (R14), since
+ * `find` reads a View several times and each read must see the same items.
+ */
+const FORBIDDEN_OPERATORS: ReadonlyMap<string, string> = new Map([
+  ["$where", "runs JavaScript on the server"],
+  ["$function", "runs JavaScript on the server"],
+  ["$accumulator", "runs JavaScript on the server"],
+  ["$rand", "gives random values, which differ between the reads of one list"],
+  ["$sampleRate", "matches at random, which differs between the reads of one list"],
+]);
 
-/** The members of a stage that hold a pipeline (`$facet`: every member). */
-const SUB_PIPELINES: Readonly<Record<string, readonly string[] | "all">> = { $facet: "all", $lookup: ["pipeline"], $unionWith: ["pipeline"] };
+/** Query operators whose direct operand is one value (R14): a bound value is that value. */
+const VALUE_OPERATORS: ReadonlySet<string> = new Set(["$eq", "$gt", "$gte", "$lt", "$lte", "$ne"]);
 
 const invalid = (message: string): CrudError => new CrudError("INVALID_INPUT", `invalid pipeline: ${message}`, { rule: "VIEW_QUERY" });
 const unsupported = (message: string): CrudError => new CrudError("UNSUPPORTED", message, { rule: "VIEW_QUERY" });
@@ -59,13 +70,6 @@ class Bound {
     this.value = value;
   }
 }
-
-/**
- * Where a value sits: in the query language of `$match` (a string is a value), inside `$literal` (anything is a value),
- * or anywhere else, where MongoDB reads expressions and stage arguments (a string starting with `$` is a field path
- * or a variable, a document an expression).
- */
-type Context = "query" | "literal" | "expression";
 
 /** Own data property, so that a `__proto__` member never reaches the prototype setter. */
 function define(target: Record<string, unknown>, name: string, value: unknown): void {
@@ -134,69 +138,198 @@ function parseText(segments: readonly (string | { readonly value: unknown })[]):
   return bind(tree);
 }
 
-/**
- * VIEW_TEMPLATE_OBJECT: an object query arrives with the values in place of the exact tags and the rest as JSON. A
- * leaf that is not JSON (a date, a `bigint`, a reference) can only be a value; a string or a number is taken as
- * written (a value bound there cannot be told from the query's own text).
- */
-function markValues(node: unknown): unknown {
-  if (node === null || typeof node === "string" || typeof node === "boolean" || (typeof node === "number" && Number.isFinite(node))) return node;
-  if (Array.isArray(node)) return node.map(markValues);
-  if (isPlainObject(node)) {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(node)) define(out, key, markValues(node[key]));
-    return out;
-  }
-  return new Bound(node);
-}
-
-/** Whether MongoDB would read a driver value as more than a value in an expression: a `$` string or a document. */
-function readAsExpression(value: unknown): boolean {
-  if (typeof value === "string") return value.startsWith("$");
-  if (Array.isArray(value)) return value.some(readAsExpression);
-  return isPlainObject(value) || value instanceof DBRef;
-}
-
 interface Walk {
   readonly codec: Codec;
   readonly allowed: ReadonlySet<string>;
 }
 
-/**
- * A bound value as BSON. In `$match`, a document (a reference) as a Field's whole condition is written `{ $eq: v }`, so
- * MongoDB does not read its `$rel` member as an operator. In expressions and stage arguments, a value MongoDB would
- * read as a field path, a variable or an expression has no encoding there: bound inside `$literal` it is a value.
- */
-function bindValue(bound: Bound, context: Context, condition: boolean, walk: Walk): unknown {
-  const value = toBson(bound.value, walk.codec);
-  if (context === "literal") return value;
-  if (context === "query") return condition && (isPlainObject(value) || value instanceof DBRef) ? { $eq: value } : value;
-  if (readAsExpression(value)) {
-    throw encodingError('a bound value starting with "$" or holding a reference would be read as a field path, a variable or an expression here: bind it inside { "$literal": ... }');
+const PLACE = "a bound value is accepted only as a value (a Field's condition, the operand of $eq, $gt, $gte, $lt, $lte, $ne, an element of $in or $nin, an expression, $limit or $skip)";
+
+/** A member name of the pipeline: well formed and without U+0000 (BSON names are C strings), and not a refused operator. */
+function checkName(name: string): void {
+  if (!name.isWellFormed() || name.includes("\u0000")) throw invalid("a member name that is not well formed or holds U+0000 has no BSON form");
+  const reason = FORBIDDEN_OPERATORS.get(name);
+  if (reason !== undefined) throw unsupported(`the operator ${name} ${reason} and is not allowed in a View`);
+}
+
+/** A leaf of the pipeline's own text as BSON: one with no BSON form is a malformed pipeline, not a bad value. */
+function leaf(node: unknown, walk: Walk): unknown {
+  try {
+    return toBson(node, walk.codec);
+  } catch (error) {
+    if (error instanceof CrudError) throw invalid(error.message);
+    throw error;
   }
+}
+
+/** A bound value as BSON (`toBson`). */
+const bson = (bound: Bound, walk: Walk): unknown => toBson(bound.value, walk.codec);
+
+/** Plain object members, names checked, rebuilt by `member(name, value)`. */
+function members(node: Record<string, unknown>, member: (name: string, value: unknown) => unknown): Document {
+  const out: Document = {};
+  for (const name of Object.keys(node)) {
+    checkName(name);
+    define(out, name, member(name, node[name]));
+  }
+  return out;
+}
+
+/** An object whose members are all operators (`{ $gt: 1 }`), as MongoDB tells an operator object from a document. */
+const isOperatorObject = (node: unknown): node is Record<string, unknown> =>
+  isPlainObject(node) && Object.keys(node).length > 0 && Object.keys(node).every((name) => name.startsWith("$"));
+
+/** Text of the author with no place for a bound value (R14): stage options, embedded document literals, `$sort`, ... */
+function fixed(node: unknown, walk: Walk): unknown {
+  if (node instanceof Bound) throw encodingError(`${PLACE}, not here`);
+  if (Array.isArray(node)) return node.map((element) => fixed(element, walk));
+  if (isPlainObject(node)) return members(node, (_, value) => fixed(value, walk));
+  return leaf(node, walk);
+}
+
+/** Inside `$literal`: everything is a value. */
+function literal(node: unknown, walk: Walk): unknown {
+  if (node instanceof Bound) return bson(node, walk);
+  if (Array.isArray(node)) return node.map((element) => literal(element, walk));
+  if (isPlainObject(node)) return members(node, (_, value) => literal(value, walk));
+  return leaf(node, walk);
+}
+
+/** An aggregation expression: a bound value is `{ $literal: v }`, so MongoDB never reads it as a path or an operator. */
+function expression(node: unknown, walk: Walk): unknown {
+  if (node instanceof Bound) return { $literal: bson(node, walk) };
+  if (Array.isArray(node)) return node.map((element) => expression(element, walk));
+  if (isPlainObject(node)) return members(node, (name, value) => (name === "$literal" ? literal(value, walk) : expression(value, walk)));
+  return leaf(node, walk);
+}
+
+/** A value MongoDB's query language reads as a pattern or as operators where a value is expected: a regex or a document. */
+function holdsPatternOrDocument(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(holdsPatternOrDocument);
+  return value instanceof BSONRegExp || value instanceof DBRef || isPlainObject(value);
+}
+
+/** An element of `$in` or `$nin`: a value, never a regex (a pattern there) nor a document. */
+function inElement(node: unknown, walk: Walk): unknown {
+  if (!(node instanceof Bound)) return fixed(node, walk);
+  const value = bson(node, walk);
+  if (holdsPatternOrDocument(value)) throw encodingError("a bound regular expression or reference cannot be an element of $in or $nin: MongoDB would read it as a pattern");
   return value;
 }
 
-/** A member name of the pipeline as MongoDB would read it: well formed and without U+0000 (BSON names are C strings). */
-function checkName(name: string): void {
-  if (!name.isWellFormed() || name.includes("\u0000")) throw invalid("a member name that is not well formed or holds U+0000 has no BSON form");
+/** The operators of a Field's condition (`{ $gt: v, $lt: w }`). */
+function operators(node: Record<string, unknown>, walk: Walk): Document {
+  return members(node, (name, value) => {
+    if (VALUE_OPERATORS.has(name) && value instanceof Bound) {
+      const bound = bson(value, walk);
+      // `$ne` reads a regex as a pattern (`$not` of a match); `$eq` compares it as a value.
+      if (name === "$ne" && bound instanceof BSONRegExp) throw encodingError("a bound regular expression cannot be the operand of $ne: MongoDB would read it as a pattern");
+      return bound;
+    }
+    if (name === "$in" || name === "$nin") {
+      if (value instanceof Bound) {
+        const list = bson(value, walk);
+        if (!Array.isArray(list)) throw encodingError(`the operand of ${name} must be a list`);
+        if (holdsPatternOrDocument(list)) throw encodingError(`a bound regular expression or reference cannot be an element of ${name}: MongoDB would read it as a pattern`);
+        return list;
+      }
+      return Array.isArray(value) ? value.map((element) => inElement(element, walk)) : fixed(value, walk);
+    }
+    if (name === "$not" && isOperatorObject(value)) return operators(value, walk);
+    if (name === "$elemMatch" && isPlainObject(value)) return isOperatorObject(value) ? operators(value, walk) : query(value, walk);
+    return fixed(value, walk);
+  });
 }
 
-/** A node of a stage's argument as BSON; `condition`: the node is the whole condition of a Field in `$match`. */
-function convert(node: unknown, context: Context, condition: boolean, walk: Walk): unknown {
-  if (node instanceof Bound) return bindValue(node, context, condition, walk);
-  if (Array.isArray(node)) return node.map((element) => convert(element, context, false, walk));
-  if (!isPlainObject(node)) return toBson(node, walk.codec);
-  const out: Document = {};
-  for (const key of Object.keys(node)) {
-    checkName(key);
-    if (FORBIDDEN_OPERATORS.has(key)) throw unsupported(`the operator ${key} runs JavaScript on the server and is not allowed in a View (D200)`);
-    let inner: Context = context;
-    if (key === "$literal") inner = "literal";
-    else if (context === "query" && key === "$expr") inner = "expression";
-    define(out, key, convert(node[key], inner, inner === "query" && !key.startsWith("$"), walk));
+/** A Field's whole condition: a bound value is `{ $eq: v }` (a regex or a reference stays a value); an embedded document is literal. */
+function condition(node: unknown, walk: Walk): unknown {
+  if (node instanceof Bound) return { $eq: bson(node, walk) };
+  if (isOperatorObject(node)) return operators(node, walk);
+  return fixed(node, walk);
+}
+
+/** A query document (`$match`, members of `$and`, `$or`, `$nor`, `$elemMatch`): Fields and top-level operators. */
+function query(node: unknown, walk: Walk): unknown {
+  if (!isPlainObject(node)) return fixed(node, walk);
+  return members(node, (name, value) => {
+    if (name === "$and" || name === "$or" || name === "$nor") return Array.isArray(value) ? value.map((element) => query(element, walk)) : fixed(value, walk);
+    if (name === "$expr") return expression(value, walk);
+    if (name.startsWith("$")) return fixed(value, walk);
+    return condition(value, walk);
+  });
+}
+
+/** `$project`: a bound value sets the Field (`$literal`), so it never turns an inclusion into an exclusion. */
+function projection(node: unknown, walk: Walk): unknown {
+  if (!isPlainObject(node)) return fixed(node, walk);
+  return members(node, (_, value) => {
+    if (value instanceof Bound) return { $literal: bson(value, walk) };
+    if (isPlainObject(value) && !isOperatorObject(value)) return projection(value, walk); // a nested projection
+    return expression(value, walk);
+  });
+}
+
+/** An object stage argument whose listed members are read by `read`, the others fixed. */
+function options(node: unknown, walk: Walk, read: Readonly<Record<string, (value: unknown) => unknown>>): unknown {
+  if (!isPlainObject(node)) return fixed(node, walk);
+  return members(node, (name, value) => (Object.hasOwn(read, name) ? (read[name] as (value: unknown) => unknown)(value) : fixed(value, walk)));
+}
+
+/** Members that are each an expression (`$addFields` Fields, `$group` members, `output` accumulators). */
+const expressions = (node: unknown, walk: Walk): unknown => (isPlainObject(node) ? members(node, (_, value) => expression(value, walk)) : fixed(node, walk));
+
+/** `$limit` and `$skip`: a bound non-negative integer. */
+function count(node: unknown, walk: Walk): unknown {
+  if (!(node instanceof Bound)) return fixed(node, walk);
+  const value = node.value;
+  const integer = (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) || (typeof value === "bigint" && value >= 0n);
+  if (!integer) throw encodingError("a bound value of $limit or $skip must be a non-negative integer");
+  return bson(node, walk);
+}
+
+/** One stage's argument, by the position grammar of R14. */
+function stageArgument(name: string, argument: unknown, walk: Walk, where: string): unknown {
+  const pipeline = (value: unknown, member: string): unknown => stagesOf(value, walk, `${where}.${name}.${member}`);
+  switch (name) {
+    case "$match":
+      return query(argument, walk);
+    case "$project":
+      return projection(argument, walk);
+    case "$addFields":
+    case "$set":
+    case "$group":
+      return expressions(argument, walk);
+    case "$replaceWith":
+    case "$sortByCount":
+      return expression(argument, walk);
+    case "$replaceRoot":
+      return options(argument, walk, { newRoot: (value) => expression(value, walk) });
+    case "$bucket":
+    case "$bucketAuto":
+      return options(argument, walk, { groupBy: (value) => expression(value, walk), output: (value) => expressions(value, walk) });
+    case "$setWindowFields":
+      return options(argument, walk, {
+        partitionBy: (value) => expression(value, walk),
+        // Each output Field: its window operator's argument is an expression, its `window` bounds are fixed.
+        output: (value) =>
+          isPlainObject(value)
+            ? members(value, (_, field) => (isPlainObject(field) ? members(field, (key, inner) => (key === "window" ? fixed(inner, walk) : expression(inner, walk))) : fixed(field, walk)))
+            : fixed(value, walk),
+      });
+    case "$limit":
+    case "$skip":
+      return count(argument, walk);
+    case "$facet":
+      if (!isPlainObject(argument)) throw invalid(`${where}: $facet takes an object of pipelines`);
+      return members(argument, (member, value) => pipeline(value, member));
+    case "$lookup":
+      if (!isPlainObject(argument)) throw invalid(`${where}: $lookup takes an object`);
+      return options(argument, walk, { pipeline: (value) => pipeline(value, "pipeline"), let: (value) => expressions(value, walk) });
+    case "$unionWith":
+      return options(argument, walk, { pipeline: (value) => pipeline(value, "pipeline") });
+    default:
+      return fixed(argument, walk);
   }
-  return out;
 }
 
 /** A pipeline's stages: an array of one-member objects named by an allowed stage. */
@@ -208,29 +341,32 @@ function stagesOf(node: unknown, walk: Walk, where: string): Document[] {
     checkName(name);
     if (!name.startsWith("$")) throw invalid(`${where}[${i}]: ${JSON.stringify(name)} is not a stage name`);
     if (!walk.allowed.has(name)) throw unsupported(`the stage ${name} is not allowed in a View (D200)`);
-    const argument = stage[name];
-    const nested = SUB_PIPELINES[name];
-    if (nested === undefined || !isPlainObject(argument)) return { [name]: convert(argument, name === "$match" ? "query" : "expression", false, walk) };
     const out: Document = {};
-    for (const key of Object.keys(argument)) {
-      checkName(key);
-      if (FORBIDDEN_OPERATORS.has(key)) throw unsupported(`the operator ${key} runs JavaScript on the server and is not allowed in a View (D200)`);
-      const pipeline = nested === "all" || nested.includes(key);
-      define(out, key, pipeline ? stagesOf(argument[key], walk, `${where}[${i}].${name}.${key}`) : convert(argument[key], "expression", false, walk));
-    }
-    return { [name]: out };
+    define(out, name, stageArgument(name, stage[name], walk, `${where}[${i}]`));
+    return out;
   });
 }
 
 /**
- * The stages of a rendered View query (D200), in `prepare` (pure). `json` (an object query, VIEW_TEMPLATE_OBJECT): an
- * array of one-member objects whose member is an allowed stage; `text`: the same once parsed, each value bound as BSON
- * where its tag was (VIEW_TEMPLATE_ENCODING). Values become BSON with `toBson`; operator names are kept as written.
- * INVALID_INPUT, rule VIEW_QUERY, for a malformed pipeline; UNSUPPORTED, rule VIEW_QUERY, for a stage outside
- * `allowed` (sub-pipelines of `$facet`, `$lookup` and `$unionWith` included) or `$where`, `$function`, `$accumulator`
- * at any depth; INVALID_INPUT, rule VIEW_TEMPLATE_ENCODING, for a value that would change the query.
+ * The stages of a rendered View query (D200), in `prepare` (pure). The query is a text template of a JSON array of
+ * one-member stage objects; each value is bound as BSON where its tag was (VIEW_TEMPLATE_ENCODING), by position (R14):
+ * a Field's whole condition in a query document (`{ $eq: v }`), the operand of `$eq`, `$gt`, `$gte`, `$lt`, `$lte` and
+ * `$ne` (not a regex), an element of `$in` or `$nin` (not a regex nor a document), an expression (`{ $literal: v }`:
+ * `$addFields`, `$set` and `$project` Fields, `$group`, `$replaceWith`, `$replaceRoot.newRoot`, `$sortByCount`,
+ * `$bucket` and `$bucketAuto` `groupBy` and `output`, `$setWindowFields` `partitionBy` and `output`, `$expr`, any
+ * operator's argument), inside `$literal`, and a non-negative integer for `$limit` and `$skip`; anywhere else
+ * INVALID_INPUT, rule VIEW_TEMPLATE_ENCODING. Operator names are kept as written. INVALID_INPUT, rule VIEW_QUERY, for a
+ * malformed pipeline; UNSUPPORTED, rule VIEW_QUERY, for a stage outside `allowed` (sub-pipelines of `$facet`, `$lookup`
+ * and `$unionWith` included) or a refused operator at any depth (`FORBIDDEN_OPERATORS`).
+ *
+ * Decision (R11): an object query (`json`) is refused, UNSUPPORTED, rule VIEW_TEMPLATE_ENCODING: its values arrive in
+ * place of the tags, so a bound string cannot be told from the pipeline's own `"$field"` paths (VIEW_TEMPLATE_OBJECT).
  */
 export function parsePipeline(query: RenderedQuery, codec: Codec, allowed: ReadonlySet<string>): Document[] {
-  const tree = query.kind === "text" ? parseText(query.segments) : markValues(query.value);
-  return stagesOf(tree, { codec, allowed }, "the pipeline");
+  if (query.kind !== "text") {
+    throw new CrudError("UNSUPPORTED", `an object query in ${MONGO_PIPELINE_FORMAT} cannot bind its values exactly: write the pipeline as a string template`, {
+      rule: "VIEW_TEMPLATE_ENCODING",
+    });
+  }
+  return stagesOf(parseText(query.segments), { codec, allowed }, "the pipeline");
 }

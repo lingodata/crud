@@ -19,6 +19,7 @@ import {
 } from "@crud-api/core";
 import { createCodec, type Codec } from "@ecson/core";
 import type { ClientSession, Db, Document } from "mongodb";
+import { viewPipelineError } from "./errors.ts";
 import { guardError, translateFilter, type FilterGuard } from "./filter.ts";
 import { keyShape, toResource } from "./keys.ts";
 import { crossesArrayExpression, planSort, rankExpression, resolveExpression } from "./sort.ts";
@@ -236,8 +237,28 @@ const pageStages = (offset: number, limit: number | null): Document[] => [
   ...(limit === null ? [] : [{ $limit: limit }]),
 ];
 
-/** Runs a `find` plan: one aggregation by `_id`, or the statistics pass, then the native or the in-memory sort (D195). */
-export async function executeFind(plan: FindPlan, db: Db, session: ClientSession | undefined, ctx: ExecCtx): Promise<PrimitiveResult> {
+/** Whether a plan reads more than once (guards, then statistics, then the page). */
+const readsSeveralTimes = (plan: FindPlan): boolean => plan.guards.length > 0 || !plan.direct;
+
+/**
+ * Runs a `find` plan: one aggregation by `_id`, or the statistics pass, then the native or the in-memory sort (D195).
+ * Decision (R14): outside a transaction (`session` undefined), a plan that reads several times does so in a snapshot
+ * session when `snapshot` is set (a replica set or a sharded cluster, D197), so the guards, the statistics and the page
+ * see the data at one point in time; on a standalone server the reads may see writes made between them (documented).
+ * R13: with a View, an error MongoDB raises while parsing the pipeline is the View's (INVALID_INPUT, VIEW_QUERY).
+ */
+export async function executeFind(plan: FindPlan, db: Db, session: ClientSession | undefined, ctx: ExecCtx, snapshot = false): Promise<PrimitiveResult> {
+  const own = session === undefined && snapshot && readsSeveralTimes(plan) ? db.client.startSession({ snapshot: true }) : undefined;
+  try {
+    return await executeIn(plan, db, session ?? own, ctx);
+  } catch (error) {
+    throw plan.view ? viewPipelineError(error) : error;
+  } finally {
+    await own?.endSession();
+  }
+}
+
+async function executeIn(plan: FindPlan, db: Db, session: ClientSession | undefined, ctx: ExecCtx): Promise<PrimitiveResult> {
   const { request, offset, limit } = plan;
   const codec = ctx.codec ?? DEFAULT_CODEC;
   const collection = db.collection(request.collection);

@@ -17,9 +17,9 @@ import {
 import * as ecson from "@ecson/bson";
 import { createCodec, Rel, type Codec } from "@ecson/core";
 import { condition, type Filter } from "@unquery/core";
-import { Decimal128, Double, Int32, Long, type MongoClient } from "mongodb";
+import { Decimal128, Double, Int32, Long, MongoClient, type CommandStartedEvent } from "mongodb";
 import { createMongoProvider, type MongoProvider, type MongoProviderOptions } from "../src/index.ts";
-import { cleanup, connect, freshDatabase, skipReason } from "./support.ts";
+import { cleanup, connect, freshDatabase, mongoUrl, skipReason } from "./support.ts";
 
 const { test } = harness(import.meta.url);
 const integration = skipReason === undefined ? test : test.skip;
@@ -475,4 +475,42 @@ test("prepare find: page checks and refusals as @crud-api/memory, before any I/O
   );
   await assert.rejects(offline({ sortInMemoryLimit: -1 }), RangeError);
   await offline({ sortInMemoryLimit: 0 });
+});
+
+integration(`R14: a find that reads several times does so in one snapshot session on a replica set; one read, or a standalone server, reads plainly${suffix}`, async () => {
+  const shared = await connect();
+  const database = freshDatabase(shared);
+  const monitored = await MongoClient.connect(mongoUrl() as string, { monitorCommands: true });
+  try {
+    const replicaSet = typeof (await monitored.db("admin").command({ hello: 1 })).setName === "string";
+    const provider = await createMongoProvider({ client: monitored, database });
+    await insert(provider, "s", [{ _id: "a", v: 2 }, { _id: "b", v: 1 }, { _id: "c", v: 3 }]);
+    const reads: CommandStartedEvent[] = [];
+    monitored.on("commandStarted", (event) => {
+      if (event.commandName === "aggregate" || event.commandName === "find") reads.push(event);
+    });
+    const level = (event: CommandStartedEvent): unknown => (event.command.readConcern as { level?: unknown } | undefined)?.level;
+    // Statistics, then the page: two reads.
+    const sorted = await find(provider, "s", { sort: sortKeys([{ path: ["v"], modifier: false }], ID_KEY), count: true });
+    assert.deepEqual(ids(sorted.resources), ["b", "a", "c"]);
+    assert.equal(sorted.matchedCount, 3);
+    assert.ok(reads.length >= 2, `${reads.length} reads`);
+    const sessions = new Set(reads.map((event) => JSON.stringify(event.command.lsid)));
+    if (replicaSet) {
+      assert.deepEqual(reads.map(level), reads.map(() => "snapshot"));
+      assert.equal(sessions.size, 1, "one session for every read");
+      const atClusterTime = reads.map((event) => (event.command.readConcern as { atClusterTime?: { toString(): string } }).atClusterTime?.toString());
+      assert.ok(atClusterTime.slice(1).every((time) => time !== undefined && time === atClusterTime[1]), "the later reads at the first one's time");
+    } else {
+      assert.ok(reads.every((event) => level(event) === undefined), "no snapshot on a standalone server");
+    }
+    // One read (no sort, no count, no guards): no snapshot session.
+    reads.length = 0;
+    assert.equal((await find(provider, "s")).resources.length, 3);
+    assert.equal(reads.length, 1);
+    assert.equal(level(reads[0] as CommandStartedEvent), undefined);
+  } finally {
+    await monitored.close();
+    await cleanup(shared);
+  }
 });
