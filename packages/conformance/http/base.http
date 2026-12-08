@@ -8956,7 +8956,7 @@ content-type: application/vnd.ecson+json
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]}
   });
 }}
 # httpyac would read part of this request as its own syntax, so the script below sets it as is.
@@ -8970,7 +8970,7 @@ content-type: application/merge-patch+json
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {},
-    "body": [{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":13}],
+    "body": [{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":13}],
     "first": true,
     "last": true
   });
@@ -8992,7 +8992,7 @@ content-type: application/merge-patch+json
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]}
   });
 }}
 # httpyac would read part of this request as its own syntax, so the script below sets it as is.
@@ -9066,7 +9066,7 @@ content-type: application/json
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]}
   });
 }}
 GET {{baseUrl}}/{{c.items}}/a
@@ -9075,7 +9075,7 @@ GET {{baseUrl}}/{{c.items}}/a
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"content-type":"application/vnd.ecson+json"},
-    "body": {"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}},
+    "body": {"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}},
     "first": true,
     "last": true
   });
@@ -9096,7 +9096,7 @@ GET {{baseUrl}}/{{c.items}}/a
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]}
   });
 }}
 GET {{baseUrl}}/{{c.items}}/a
@@ -9106,7 +9106,7 @@ accept: application/json
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"content-type":"application/json"},
-    "body": {"_id":"a","at":"2025-12-01T10:00:00.000Z","tags":["x","y"],"big":12},
+    "body": {"_id":"a","at":"2025-12-01T10:00:00.000Z","pattern":"/^x/i","big":12},
     "first": true,
     "last": true
   });
@@ -9127,7 +9127,7 @@ accept: application/json
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]}
   });
 }}
 PATCH {{baseUrl}}/{{c.items}}/a
@@ -9142,7 +9142,7 @@ accept: application/json
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"content-type":"application/json"},
-    "body": [{"_id":"a","at":"2025-12-01T10:00:00.000Z","tags":["x","y"],"big":12,"note":"n"}],
+    "body": [{"_id":"a","at":"2025-12-01T10:00:00.000Z","pattern":"/^x/i","big":12,"note":"n"}],
     "first": true,
     "last": true
   });
@@ -9316,7 +9316,7 @@ content-type: application/json
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]}
   });
 }}
 # httpyac would read part of this request as its own syntax, so the script below sets it as is.
@@ -9332,7 +9332,7 @@ content-type: application/merge-patch+json
     "headers": {},
     "body": {"type":"about:blank","status":422,"code":"INVALID_PATCH"},
     "code": "INVALID_PATCH",
-    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]},
+    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]},
     "first": true,
     "last": true
   });
@@ -9506,12 +9506,12 @@ content-type: application/json-patch+json
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]}
   });
 }}
 # httpyac would read part of this request as its own syntax, so the script below sets it as is.
 {{@request
-  request.body = crud.body($global, {"seen":{"$date":"2026-11-06T12:00:00.000Z"},"big":{"$bigint":"123456789012345678901234567890"}});
+  request.body = crud.body($global, {"seen":{"$date":"2026-11-06T12:00:00.000Z"},"big":{"$bigint":"9007199254740993"}});
 }}
 PATCH {{baseUrl}}/{{c.items}}/a
 content-type: application/vnd.ecson.merge-patch+json
@@ -9520,8 +9520,8 @@ content-type: application/vnd.ecson.merge-patch+json
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {"content-type":"application/vnd.ecson+json"},
-    "body": [{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"123456789012345678901234567890"},"seen":{"$date":"2026-11-06T12:00:00.000Z"}}],
-    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"123456789012345678901234567890"},"seen":{"$date":"2026-11-06T12:00:00.000Z"}}]},
+    "body": [{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"9007199254740993"},"seen":{"$date":"2026-11-06T12:00:00.000Z"}}],
+    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"9007199254740993"},"seen":{"$date":"2026-11-06T12:00:00.000Z"}}]},
     "first": true,
     "last": true
   });
@@ -9542,7 +9542,7 @@ content-type: application/vnd.ecson.merge-patch+json
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}},{"_id":"b"}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}},{"_id":"b"}]}
   });
 }}
 # httpyac would read part of this request as its own syntax, so the script below sets it as is.
@@ -9558,7 +9558,7 @@ prefer: return=minimal
     "status": 204,
     "headers": {"modified-count":"2"},
     "noBody": true,
-    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"},"seen":{"$date":"2026-11-06T12:00:00.000Z"}},{"_id":"b","seen":{"$date":"2026-11-06T12:00:00.000Z"}}]},
+    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"},"seen":{"$date":"2026-11-06T12:00:00.000Z"}},{"_id":"b","seen":{"$date":"2026-11-06T12:00:00.000Z"}}]},
     "first": true,
     "last": true
   });
@@ -9580,12 +9580,12 @@ prefer: return=minimal
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]}
   });
 }}
 # httpyac would read part of this request as its own syntax, so the script below sets it as is.
 {{@request
-  request.body = crud.body($global, [{"op":"test","path":"/at","value":{"$date":"2025-12-01T10:00:00.000Z"}},{"op":"test","path":"/tags","value":{"$set":["x","y"]}},{"op":"replace","path":"/at","value":{"$date":"2026-11-06T12:00:00.000Z"}},{"op":"add","path":"/big","value":{"$bigint":"13"}},{"op":"copy","from":"/at","path":"/seen"}]);
+  request.body = crud.body($global, [{"op":"test","path":"/at","value":{"$date":"2025-12-01T10:00:00.000Z"}},{"op":"test","path":"/pattern","value":{"$regexp":{"source":"^x","flags":"i"}}},{"op":"replace","path":"/at","value":{"$date":"2026-11-06T12:00:00.000Z"}},{"op":"add","path":"/big","value":{"$bigint":"13"}},{"op":"copy","from":"/at","path":"/seen"}]);
 }}
 PATCH {{baseUrl}}/{{c.items}}/a
 content-type: application/vnd.ecson.json-patch+json
@@ -9594,8 +9594,8 @@ content-type: application/vnd.ecson.json-patch+json
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {},
-    "body": [{"_id":"a","at":{"$date":"2026-11-06T12:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"13"},"seen":{"$date":"2026-11-06T12:00:00.000Z"}}],
-    "state": {"items":[{"_id":"a","at":{"$date":"2026-11-06T12:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"13"},"seen":{"$date":"2026-11-06T12:00:00.000Z"}}]},
+    "body": [{"_id":"a","at":{"$date":"2026-11-06T12:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"13"},"seen":{"$date":"2026-11-06T12:00:00.000Z"}}],
+    "state": {"items":[{"_id":"a","at":{"$date":"2026-11-06T12:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"13"},"seen":{"$date":"2026-11-06T12:00:00.000Z"}}]},
     "first": true,
     "last": true
   });
@@ -9616,7 +9616,7 @@ content-type: application/vnd.ecson.json-patch+json
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]}
   });
 }}
 # httpyac would read part of this request as its own syntax, so the script below sets it as is.
@@ -9632,7 +9632,7 @@ content-type: application/vnd.ecson.json-patch+json
     "headers": {},
     "body": {"type":"about:blank","status":422,"code":"INVALID_PATCH"},
     "code": "INVALID_PATCH",
-    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]},
+    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]},
     "first": true,
     "last": true
   });
@@ -9655,7 +9655,7 @@ content-type: application/vnd.ecson.json-patch+json
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]}
   });
 }}
 # httpyac would read part of this request as its own syntax, so the script below sets it as is.
@@ -9671,7 +9671,7 @@ content-type: application/json-patch+json
     "headers": {},
     "body": {"type":"about:blank","status":422,"code":"INVALID_PATCH"},
     "code": "INVALID_PATCH",
-    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]},
+    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]},
     "first": true,
     "last": true
   });
@@ -9692,7 +9692,7 @@ content-type: application/json-patch+json
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]}
   });
 }}
 # httpyac would read part of this request as its own syntax, so the script below sets it as is.
@@ -9706,8 +9706,8 @@ content-type: application/vnd.ecson.merge-patch+json
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 201,
     "headers": {"location":"http://crud.test/items/b"},
-    "body": [{"_id":"b","at":{"$date":"2026-11-06T12:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}],
-    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}},{"_id":"b","at":{"$date":"2026-11-06T12:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]},
+    "body": [{"_id":"b","at":{"$date":"2026-11-06T12:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}],
+    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}},{"_id":"b","at":{"$date":"2026-11-06T12:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]},
     "first": true,
     "last": true
   });
@@ -9729,7 +9729,7 @@ content-type: application/vnd.ecson.merge-patch+json
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]}
   });
 }}
 # httpyac would read part of this request as its own syntax, so the script below sets it as is.
@@ -9745,7 +9745,7 @@ content-type: application/vnd.ecson.merge-patch+json
     "headers": {},
     "body": {"type":"about:blank","status":422,"code":"INVALID_PATCH"},
     "code": "INVALID_PATCH",
-    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]},
+    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]},
     "first": true,
     "last": true
   });
@@ -9768,7 +9768,7 @@ content-type: application/vnd.ecson.merge-patch+json
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]}
   });
 }}
 # httpyac would read part of this request as its own syntax, so the script below sets it as is.
@@ -9782,8 +9782,8 @@ content-type: application/vnd.ecson.merge-patch+json
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {},
-    "body": [{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"},"owner":{"$rel":{"collection":"users","id":"u1","data":{"$$k":1}}}}],
-    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"},"owner":{"$rel":{"collection":"users","id":"u1","data":{"$$k":1}}}}]},
+    "body": [{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"},"owner":{"$rel":{"collection":"users","id":"u1","data":{"$$k":1}}}}],
+    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"},"owner":{"$rel":{"collection":"users","id":"u1","data":{"$$k":1}}}}]},
     "first": true,
     "last": true
   });
@@ -9804,7 +9804,7 @@ content-type: application/vnd.ecson.merge-patch+json
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]}
   });
 }}
 # httpyac would read part of this request as its own syntax, so the script below sets it as is.
@@ -9818,8 +9818,8 @@ content-type: application/vnd.ecson.merge-patch+json
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
     "headers": {},
-    "body": [{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"},"seen":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-06T12:00:00.000Z"}}}],
-    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"},"seen":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-06T12:00:00.000Z"}}}]},
+    "body": [{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"},"seen":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-06T12:00:00.000Z"}}}],
+    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"},"seen":{"$date":{"type":"match","kind":"instant","bind":"instant:2026-11-06T12:00:00.000Z"}}}]},
     "first": true,
     "last": true
   });
@@ -9840,7 +9840,7 @@ content-type: application/vnd.ecson.merge-patch+json
     "listsAll": false,
     "clock": false,
     "clockOrigin": "2025-12-01T00:00:00.000Z",
-    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]}
+    "fixtures": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]}
   });
 }}
 # httpyac would read part of this request as its own syntax, so the script below sets it as is.
@@ -9856,7 +9856,7 @@ content-type: application/vnd.ecson.json-patch+json
     "headers": {},
     "body": {"type":"about:blank","status":400,"code":"INVALID_PATCH","ecsonCode":"TYPEDEF_VALIDATE"},
     "code": "INVALID_PATCH",
-    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"tags":{"$set":["x","y"]},"big":{"$bigint":"12"}}]},
+    "state": {"items":[{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"pattern":{"$regexp":{"source":"^x","flags":"i"}},"big":{"$bigint":"12"}}]},
     "first": true,
     "last": true
   });
