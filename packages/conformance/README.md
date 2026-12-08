@@ -117,7 +117,7 @@ cd node_modules/@crud-api/conformance/http
 npx httpyac@6 send "*.http" --all --var baseUrl=http://localhost:3000 --var confirmWrites=true
 ```
 
-Each run uses Collections of its own (a unique prefix), seeds them through the API and empties them at the end; capabilities come from the Server's responses (`CRUD-Specs`, `UNSUPPORTED`, `NEGOTIATION`), and a case the Server cannot run is skipped, not failed. `http/REPORT.md` lists the vector cases left out (those only an in-process runner can reproduce) with their reason; the repository's `conformance/README.md` section 10 describes the rules.
+Each run uses Collections of its own, named `crud-conformance-test-<UTC date and time>-<random>-<case>-<name>` (such as `crud-conformance-test-20261207t213045-k3f9-12-orders`), seeds them through the API and empties them at the end. Base cannot delete a Collection, so empty Collections remain: on a test Server used often, give a fixed Collection with `collection=<slug>` (`--collection`): the suite empties and reuses it, so runs leave nothing behind (the cases that need two or more Collections are then skipped). Capabilities come from the Server's responses (`CRUD-Specs`, `UNSUPPORTED`, `NEGOTIATION`), and a case the Server cannot run is skipped, not failed. `http/REPORT.md` lists the vector cases left out (those only an in-process runner can reproduce) with their reason; the repository's `conformance/README.md` section 10 describes the rules.
 
 ## Limits
 

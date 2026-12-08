@@ -48,7 +48,9 @@ Content-Type: application/json
 - **Black-box relaxations** (D188 item 4): extra extensions on the Server, instants of the injected clock checked for form, injected IDs bound on first sight.
 - **Left out, not approximated**: cases that need in-process means (Server, provider or adapter configuration, a recording `fetch`, held operations) are listed in `REPORT.md` with their reason instead of being half-tested.
 - **Packaging**: the notebooks ship in the tarball with a bin, and httpyac is an optional peer, so kit users never install it; the bin prints the `npx httpyac` command when it is missing.
-- **Decision numbers**: D186 and D187 were taken by the stall-failure work merged meanwhile, so this work is D188 (notebooks) and D189 (versions).
+- **Descriptive Collection names** (author's choice): `crud-conformance-test-<UTC date and time>-<4 random characters>-<case>-<name>`, such as `crud-conformance-test-20261207t213045-k3f9-12-orders` (56 characters at most), instead of an opaque prefix, so anyone looking at the Data source knows what made a Collection and when.
+- **Leftover Collections** (author's choice): accepted and documented, with the recommendation of a fixed Collection for test Servers used often.
+- **Decision numbers** (approved by the author): D186 and D187 were taken by the stall-failure work merged meanwhile, so this work is D188 (notebooks) and D189 (versions).
 
 ## Results
 
@@ -68,7 +70,7 @@ A final review of the branch (another agent) found ways real failures could beco
 
 ## Gaps and next steps
 
-- Base has no endpoint that deletes a Collection, so each run leaves empty Collections (`ct<time><random><n>_<name>`) behind.
+- Base has no endpoint that deletes a Collection, so each run leaves empty Collections (`crud-conformance-test-<run>-<case>-<name>`) behind; the author accepted it, and the docs recommend a fixed Collection (`collection=<slug>`) for test Servers used often.
 - 57 `_meta` fixtures (status, other events, a version without its update) could be reproduced with status changes and more writes; 17 callback cases would need a callback receiver the Server can reach.
 - The bin could print a summary of skip reasons and offer a strict mode that turns capability skips into failures.
 
