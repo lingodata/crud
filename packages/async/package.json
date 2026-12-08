@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/async",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Asynchronous operations extension of the CRUD API reference implementation: operations accepted with an Operation ID, run by a runner, their states kept as Resources of the @operations system Collection until they expire",
   "keywords": [
     "crud",
