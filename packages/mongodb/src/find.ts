@@ -230,15 +230,19 @@ export async function executeFind(plan: FindPlan, db: Db, session: ClientSession
   };
 
   // R10: a guard's first match means MongoDB would compare across types; over every document (`ne` and `nin` match
-  // the others too), before any read of the data.
-  for (const guard of plan.guards) {
-    const hit = await collection.findOne(guard.query, {
+  // the others too), before any read of the data. One query for all guards; on a hit, one per guard names the Field.
+  if (plan.guards.length > 0) {
+    const guardOptions = {
       projection: { _id: 1 },
       collation: SIMPLE,
       ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
       ...(session === undefined ? {} : { session }),
-    });
-    if (hit !== null) throw guardError(guard);
+    };
+    const any = plan.guards.length === 1 ? (plan.guards[0] as FilterGuard).query : { $or: plan.guards.map((guard) => guard.query) };
+    if ((await collection.findOne(any, guardOptions)) !== null) {
+      for (const guard of plan.guards) if ((await collection.findOne(guard.query, guardOptions)) !== null) throw guardError(guard);
+      throw guardError(plan.guards[0] as FilterGuard); // the documents changed between the two reads: still refused
+    }
   }
 
   if (plan.direct) {

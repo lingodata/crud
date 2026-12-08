@@ -7,7 +7,7 @@ import { assertOperators, CrudError, mapUnQueryError, tagOf } from "@crud-api/co
 import type { Codec } from "@ecson/core";
 import { and, checkCondition, evaluate, forEachCondition, formatPath, nor, not, or, UnQueryError, type Condition, type Filter, type Operator, type Path } from "@unquery/core";
 import { encodeOperand, toMongoFilter } from "@unquery/mongodb";
-import { BSON, DBRef, Decimal128, Double, Int32, Long, type Document } from "mongodb";
+import { BSON, DBRef, Decimal128, Double, Int32, Long, Timestamp, type Document } from "mongodb";
 import { nativeValue, toBson } from "./values.ts";
 
 export interface TranslateOptions {
@@ -187,6 +187,7 @@ type Step = { readonly elem: true } | { readonly member: string };
 /** The `$type` aliases of the numeric BSON types MongoDB would match for an operand of this type: the other families. */
 function otherFamilies(value: unknown): readonly string[] | undefined {
   if (value instanceof Int32 || value instanceof Double) return ["long", "decimal"]; // ECSON number
+  if (value instanceof Timestamp) return undefined; // js-bson's Timestamp extends Long, but MongoDB never compares it with numbers
   if (value instanceof Long) return ["int", "double", "decimal"]; // bigint
   if (value instanceof Decimal128) return ["int", "long", "double"]; // decimal
   return undefined;

@@ -138,6 +138,8 @@ test("filter: guards list where MongoDB would compare across numeric types or ma
   assert.deepEqual(guards(c("r", "eq", new Rel({ collection: "users", id: 5 }))), [{ "r.$id": { $type: NOT_NUMBER } }]);
   assert.deepEqual(guards(c("r", "in", [new Rel({ collection: "users", id: 5n })])), [{ "r.$id": { $type: ["int", "double", "decimal"] } }]);
   assert.deepEqual(guards(c("r", "eq", new Rel({ collection: "users", id: "u1" }))), []);
+  // A Timestamp (a Long subclass in js-bson) is no number for MongoDB: no guard.
+  assert.deepEqual(guards(c("x", "eq", new ecson.Timestamp({ t: 1, i: 2 }))), []);
   // A DBRef id inside an array operand has no guard MongoDB can read: refused.
   assert.throws(() => guards(c("r", "eq", [new Rel({ collection: "users", id: 5 })])), unsupported("PROVIDER_EXACT_OR_FAIL"));
   // elemMatch: the value form one step into the array, the document form under `$elemMatch`.
@@ -214,7 +216,7 @@ const FIXTURES: Resource[] = [
   { _id: "h", n: 2 ** 31, s: "é", m: "y", o: { a: null } },
   { _id: "i" },
   { _id: "j", n: 0, s: "line\nbreak", m: [], r: new Rel({ collection: "users", id: 7 }) },
-  { _id: "k", x: new ecson.Timestamp({ t: 1, i: 2 }), arr: [{ a: 1, b: 2 }, 7], s: ["x", "abc"] },
+  { _id: "k", x: new ecson.Timestamp({ t: 1, i: 2 }), m: new ecson.Timestamp({ t: 1, i: 2 }), arr: [{ a: 1, b: 2 }, 7], s: ["x", "abc"] },
   { _id: "l", x: [new ecson.MinKey(), new ecson.MaxKey()], arr: [{ a: [[1]] }], o: { a: [{ b: ["x"] }] } },
   { _id: "m", x: new ecson.Binary(new Uint8Array([1]), 5), arr: [{ a: 2 }, { b: 1 }], bytes: [new Uint8Array([1, 2]), new Uint8Array([3])] },
 ];
@@ -286,6 +288,8 @@ const CORE: Filter[] = [
   c("arr", "eq", [{ a: 1 }]),
   c("arr", "in", [[1, 2], 3]),
   c("x", "eq", new ecson.Timestamp({ t: 1, i: 2 })),
+  c("m", "eq", new ecson.Timestamp({ t: 1, i: 2 })), // `m` holds numbers too: no numeric guard, runs
+  c("m", "ne", new ecson.Timestamp({ t: 1, i: 2 })),
   c("x", "eq", new ecson.MinKey()),
   c("x", "in", [new ecson.MaxKey(), new ecson.Binary(new Uint8Array([1]), 5)]),
   c("x", "ne", new ecson.MinKey()),
@@ -424,6 +428,9 @@ integration(`filter: a top-level composite key never matches the hidden _id, as 
       c("_id", "gt", ""),
       c("_id", "in", [null]),
       c("_id", "nin", [null]),
+      c("_id", "ne", "x"),
+      c("_id", "nin", ["x"]),
+      c("_id", "in", ["x"]),
       c("_id.store", "eq", "s1"),
       c("_id.store", "eq", null),
       c("_id", "size", 0),
@@ -486,6 +493,8 @@ integration(`filter: Fields mixing numeric types or holding regexps fail UNSUPPO
       c("o", "elemMatch", e("x", "eq", 2)),
       c("o.x", "eq", 1),
     ];
+    // Several guards, one query; on a hit the error names the Field whose guard matched.
+    await assert.rejects(find(provider, "mixed", ID_KEY, and([c("s", "eq", 1), c("v", "eq", 5)])), (error: unknown) => error instanceof CrudError && error.data.field === "v");
     for (const filter of refused) {
       await assert.rejects(find(provider, "mixed", ID_KEY, filter), (error: unknown) => {
         assert.ok(error instanceof CrudError, String(error));
