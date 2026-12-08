@@ -11,9 +11,12 @@
 # do not create Collections implicitly), clockTests=true (cases that wait for the Server's clock), maxClockWait (ms,
 # default 60000), settleTimeout (ms, default 30000), prefix (Collection name prefix, default unique per run).
 #
-# {{c.orders}} is the vector's Collection `orders`, renamed for each case (<prefix><case>_orders) so cases never
-# share data. crud.begin seeds the case's fixtures through POST and skips the case when the Server lacks what it
-# needs; crud.verify compares the response with the vector's expectation; both live in crud-conformance.cjs.
+# {{c.orders}} is the vector's Collection `orders`, renamed for each case (crud-conformance-test-<run>-<case>-orders,
+# such as crud-conformance-test-20261207t213045-k3f9-12-orders) so cases never share data and anyone looking at the
+# Data source sees what made it. Runs leave empty Collections behind (Base cannot delete a Collection): on a test
+# Server used often, give a fixed Collection with collection=<slug>, which the suite empties and reuses.
+# crud.begin seeds the case's fixtures through POST and skips the case when the Server lacks what it needs;
+# crud.verify compares the response with the vector's expectation; both live in crud-conformance.cjs.
 
 {{
   const crud = require('./crud-conformance.cjs');

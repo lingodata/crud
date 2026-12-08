@@ -4,7 +4,7 @@
 // `import()`, so this file is plain CommonJS without dependencies (Node 18+ global `fetch`).
 //
 // A run tests one live Server through its HTTP endpoints only (black box): every case gets its own Collections,
-// named `<prefix><case number>_<vector name>`, seeded with the case's fixtures through `POST`, compared with the
+// named `crud-conformance-test-<run>-<case number>-<vector name>` (D188), seeded with the case's fixtures through `POST`, compared with the
 // vector's `expect` and emptied at the end. Capabilities come from the responses only: the `CRUD-Specs` field of a
 // probe decides which extensions the Server has, and a case whose fixtures cannot be created, or that the Server
 // answers with `UNSUPPORTED` or `NEGOTIATION`, is skipped instead of failed. The comparisons follow
@@ -407,7 +407,7 @@ async function setup(ctx) {
   let run = ctx.$global.crudConformance;
   if (run === undefined || run.error !== undefined || run.baseUrl !== baseUrl) {
     if (vars.collection !== undefined && !/^[a-zA-Z0-9_-]+$/.test(vars.collection)) throw new Error('the collection variable must be a Slug');
-    const prefix = vars.prefix ?? `ct${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const prefix = vars.prefix ?? defaultPrefix();
     if (!/^[a-zA-Z0-9_-]+$/.test(prefix)) throw new Error('the prefix variable must be a Slug');
     run = {
       baseUrl,
@@ -417,12 +417,24 @@ async function setup(ctx) {
       settleTimeout: Number(vars.settleTimeout ?? DEFAULTS.settleTimeout),
       maxClockWait: Number(vars.maxClockWait ?? DEFAULTS.maxClockWait),
       cases: 0,
-      specs: await probeSpecs(baseUrl, `${prefix}_probe`),
+      specs: await probeSpecs(baseUrl, `${prefix}-probe`),
       current: undefined,
     };
     ctx.$global.crudConformance = run;
   }
   ctx.exports.baseUrl = baseUrl;
+}
+
+/**
+ * The Collection name prefix of a run: `crud-conformance-test-<UTC date and time>-<4 random characters>`, such as
+ * `crud-conformance-test-20261207t213045-k3f9`, so whoever looks at the Data source sees at once what made the
+ * Collection and when (a Slug, COLLECTION_SLUG; with the case number and the longest vector name, under 63
+ * characters, the PostgreSQL identifier limit).
+ */
+function defaultPrefix(now = new Date()) {
+  const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, '').toLowerCase();
+  const random = Math.random().toString(36).slice(2, 6).padEnd(4, '0');
+  return `crud-conformance-test-${stamp}-${random}`;
 }
 
 /** The `CRUD-Specs` of the Server (HTTP_CRUD_SPECS), from a `GET` of a Collection no case ever uses. */
@@ -466,7 +478,7 @@ async function begin(ctx, spec) {
   }
   if (run.current !== undefined) await finish(run);
   run.cases += 1;
-  const prefix = `${run.prefix}${run.cases}_`;
+  const prefix = `${run.prefix}-${run.cases}-`;
   const names = {};
   for (const name of spec.collections) names[name] = `${prefix}${name}`;
   // Resources seeded through the API carry the `_meta` a Server with the Metadata extension manages, which the
@@ -1009,4 +1021,5 @@ module.exports = {
   warningsMatch,
   restore,
   variablesOf,
+  defaultPrefix,
 };

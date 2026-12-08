@@ -5,7 +5,7 @@ const { describe, test } = harness(import.meta.url);
 
 // The runtime is CommonJS (httpyac's script sandbox cannot import ES modules), so it is loaded with `require`.
 const runtime = createRequire(import.meta.url)("../conformance/http/crud-conformance.cjs");
-const { parseList, parseDictionary, decodeSpecs, decodeLinks, decodeAcceptQuery, matchesJson, warningsMatch, restore, variablesOf } = runtime;
+const { defaultPrefix, parseList, parseDictionary, decodeSpecs, decodeLinks, decodeAcceptQuery, matchesJson, warningsMatch, restore, variablesOf } = runtime;
 
 const ID = "0190a5f2-9a00-7c00-8000-00000000abcd";
 const INSTANT = "2025-12-01T00:00:00.000Z";
@@ -187,6 +187,13 @@ describe("http-notebooks runtime warnings, restore and variables", () => {
     assert.equal(restore(run, current, '{"$rel":{"collection":"shared","id":"a"}}'), '{"$rel":{"collection":"orders","id":"a"}}');
     // A Field value equal to the slug is data, not a Collection name.
     assert.equal(restore(run, current, '{"state":"shared"}'), '{"state":"shared"}');
+  });
+
+  test("defaultPrefix names a run's Collections for people: crud-conformance-test-<UTC date and time>-<random>, a Slug", () => {
+    const prefix = defaultPrefix(new Date("2026-12-07T21:30:45.123Z"));
+    assert.match(prefix, /^crud-conformance-test-20261207t213045-[a-z0-9]{4}$/);
+    // With a three-digit case number and the longest vector name (9 characters), under 63 characters.
+    assert.ok(`${prefix}-419-customers`.length <= 63);
   });
 
   test("variablesOf reads the notebook variables as text", () => {
