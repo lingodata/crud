@@ -1,12 +1,22 @@
 // Driver errors to CrudErrors: what MongoDB reports for a request the provider could not check before writing.
 
 import { CrudError, type ResourceId } from "@crud-api/core";
-import { MongoBulkWriteError, MongoServerError } from "mongodb";
+import { MongoBulkWriteError, MongoError, MongoServerError } from "mongodb";
 
 /** Server error codes the provider handles. */
 export const NAMESPACE_EXISTS = 48;
 export const IMMUTABLE_FIELD = 66;
 export const DUPLICATE_KEY = 11000;
+export const WRITE_CONFLICT = 112;
+
+/** The driver's labels on transaction errors (D197). */
+export const TRANSIENT_TRANSACTION_ERROR = "TransientTransactionError";
+export const UNKNOWN_COMMIT_RESULT = "UnknownTransactionCommitResult";
+
+/** Whether a driver error carries `label`. */
+export function hasLabel(error: unknown, label: string): boolean {
+  return error instanceof MongoError && error.hasErrorLabel(label);
+}
 
 /** The server error code of a driver error, if it has one. */
 export function serverCode(error: unknown): number | undefined {
@@ -52,5 +62,19 @@ export function writeError(error: unknown, ids: readonly ResourceId[]): unknown 
     if (duplicateOnId && id !== undefined) return conflict(id, error);
   }
   if (code === IMMUTABLE_FIELD) return foreignId("its `_id` differs from the one of the key", error);
+  return error;
+}
+
+/**
+ * The error of a transaction (D197): a write conflict (a `TransientTransactionError` with code 112, a document or
+ * collection the transaction wrote was changed outside it after its snapshot) becomes a plain Error, so INTERNAL, as
+ * `@crud-api/memory` reports a change made outside its transaction (D179); any other error is returned as it is.
+ * Decision: only code 112 says the data changed; the other transient errors (a network error, a transaction past
+ * `transactionLifetimeLimitSeconds`, a lock wait timeout) keep the driver's own message.
+ */
+export function transactionError(error: unknown): unknown {
+  if (hasLabel(error, TRANSIENT_TRANSACTION_ERROR) && (error as MongoError).code === WRITE_CONFLICT) {
+    return new Error("mongodb provider: the data changed outside the transaction while it ran; rolled back", { cause: error });
+  }
   return error;
 }

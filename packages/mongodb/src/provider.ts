@@ -27,12 +27,13 @@ import {
   type Warning,
 } from "@crud-api/core";
 import { createCodec, type Codec } from "@ecson/core";
-import { BSON, ObjectId, type ClientSession, type Collection, type Db, type Document, type MongoClient } from "mongodb";
+import { BSON, ObjectId, type Collection, type Db, type Document, type MongoClient } from "mongodb";
 import { conflict, NAMESPACE_EXISTS, serverCode, writeError } from "./errors.ts";
 import { executeFind, prepareFind, type FindDeps, type FindPlan } from "./find.ts";
 import { idFilter, idValue, keyShape, readId, storedId, toResource } from "./keys.ts";
 import { isMongoSystemName, isDataCollectionName, isSystemCollection } from "./names.ts";
 import { capabilitiesOf, collectionInfo, resolveOptions, type MongoProviderOptions, type WriteRequest } from "./options.ts";
+import { transactionOf, type TxScope } from "./transaction.ts";
 import { MAX_BSON_SIZE, prepareDocument, READ_OPTIONS } from "./values.ts";
 
 export interface MongoProvider extends Provider {
@@ -214,12 +215,14 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
 
   const signalOf = (ctx: Ctx): { signal?: AbortSignal } => (ctx.signal === undefined ? {} : { signal: ctx.signal });
 
-  async function executeOn(prepared: Prepared, ctx: ExecCtx, session?: ClientSession): Promise<PrimitiveResult> {
+  /** Executes `prepared`; inside a transaction, every driver call passes its session (D197). */
+  async function executeOn(prepared: Prepared, ctx: ExecCtx, scope?: TxScope): Promise<PrimitiveResult> {
     if (!(prepared as Partial<MongoPrepared>)[BRAND]) throw new TypeError("execute: the prepared request does not come from this provider");
     ctx.signal?.throwIfAborted();
     const p = prepared as MongoPrepared;
     const request = p.request;
     const codec = codecOf(ctx);
+    const session = scope?.session;
     const collection: Collection<Document> = db.collection(request.collection);
     const write = session === undefined ? {} : { session };
     const read = { ...READ_OPTIONS, collation: SIMPLE, ...signalOf(ctx), ...write };
@@ -387,5 +390,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
 
     execute: (prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult> => executeOn(prepared, ctx),
   };
+  // WRITE_ATOMIC_TRANSACTIONAL, only where MongoDB runs transactions (D197).
+  if (transactions) provider.transaction = transactionOf({ client: options.client, db, prepare, execute: executeOn, exists, info: infoOf });
   return provider;
 }
