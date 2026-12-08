@@ -26,6 +26,7 @@ import {
   type ResourceId,
   type Warning,
 } from "@crud-api/core";
+import { bson } from "@ecson/bson";
 import { createCodec, type Codec } from "@ecson/core";
 import { BSON, ObjectId, type Collection, type Db, type Document, type MongoClient } from "mongodb";
 import { conflict, NAMESPACE_EXISTS, serverCode, writeError } from "./errors.ts";
@@ -33,11 +34,14 @@ import { executeFind, prepareFind, type FindDeps, type FindPlan } from "./find.t
 import { idFilter, idValue, keyShape, readId, storedId, toResource } from "./keys.ts";
 import { isMongoSystemName, isDataCollectionName, isSystemCollection } from "./names.ts";
 import { capabilitiesOf, collectionInfo, resolveOptions, type MongoProviderOptions, type WriteRequest } from "./options.ts";
+import { createTestHarness, type MongoTestHarness } from "./testing.ts";
 import { transactionOf, type TxScope } from "./transaction.ts";
 import { MAX_BSON_SIZE, prepareDocument, READ_OPTIONS } from "./values.ts";
 
 export interface MongoProvider extends Provider {
   capabilities(): ProviderCapabilities;
+  /** Present only with `options.testing: true`. */
+  readonly testing?: MongoTestHarness;
 }
 
 const BRAND = Symbol("@crud-api/mongodb prepared");
@@ -47,6 +51,9 @@ const SIMPLE = Object.freeze({ locale: "simple" });
 
 /** The default codec of `@ecson/core`, when the primitive's context has none (design 6.4). */
 const DEFAULT_CODEC: Codec = createCodec();
+
+/** The codec of `testing` before any primitive ran (so no Server codec is known): the default one with the BSON types. */
+const SEED_CODEC: Codec = createCodec({ types: [bson] });
 
 /** The length of a generated ID (ObjectId hex), so that `prepare` checks the size of a document before its `_id` exists. */
 const GENERATED_ID_PLACEHOLDER = "0".repeat(24);
@@ -113,6 +120,8 @@ function lookup(ids: readonly ResourceId[], key: KeySpec, codec: Codec): { ids: 
 }
 
 /** Creates a provider over `options.database`. Detects transactions with `hello` unless `options.transactions` is false (D197). */
+export async function createMongoProvider(options: MongoProviderOptions & { readonly testing: true }): Promise<MongoProvider & { readonly testing: MongoTestHarness }>;
+export async function createMongoProvider(options: MongoProviderOptions): Promise<MongoProvider>;
 export async function createMongoProvider(options: MongoProviderOptions): Promise<MongoProvider> {
   const settings = resolveOptions(options);
   let transactions = false;
@@ -123,6 +132,10 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
   const capabilities = capabilitiesOf(options, settings, transactions);
   const db: Db = options.client.db(settings.database);
   const { generator, nativeTypes, failWrites, systemCollections } = settings;
+  /** The Collection options in this process: the declared ones, and what `testing.seed` registers (its `info`). */
+  const registry = new Map<string, CollectionInfo>(settings.collections);
+  /** The Server's codec, from the context of the last executed primitive (design 6.4); `testing` reads values with it. */
+  let serverCodec: Codec | undefined;
   const findDeps: FindDeps = { capabilities, sortInMemoryLimit: settings.sortInMemoryLimit };
 
   const fail = (request: WriteRequest, resource: Resource): void => {
@@ -222,6 +235,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
     const p = prepared as MongoPrepared;
     const request = p.request;
     const codec = codecOf(ctx);
+    if (ctx.codec !== undefined) serverCodec = ctx.codec;
     const session = scope?.session;
     const collection: Collection<Document> = db.collection(request.collection);
     const write = session === undefined ? {} : { session };
@@ -352,7 +366,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
     }
   }
 
-  const infoOf = (slug: string): CollectionInfo => settings.collections.get(slug) ?? collectionInfo(slug);
+  const infoOf = (slug: string): CollectionInfo => registry.get(slug) ?? collectionInfo(slug);
 
   const provider: MongoProvider = {
     name: settings.name,
@@ -361,7 +375,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
     // A declared Collection, a system Collection when `systemCollections` (D198: it exists before its first write,
     // empty), or an existing MongoDB collection (key `_id`).
     async collection(slug: string, ctx: Ctx): Promise<CollectionInfo | null> {
-      const declared = settings.collections.get(slug);
+      const declared = registry.get(slug);
       if (declared !== undefined) return declared;
       // D198: a system name is a system Collection or none, also when a MongoDB collection has it.
       if (isSystemCollection(slug)) return systemCollections ? collectionInfo(slug) : null;
@@ -372,7 +386,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
     // D198: the data Collections, existing or declared; never system Collections nor MongoDB's `system.*`.
     async listCollections(ctx: Ctx): Promise<string[]> {
       const names = (await db.listCollections({ type: "collection" }, { nameOnly: true, ...signalOf(ctx) }).toArray()).map((entry) => entry.name);
-      return [...new Set([...names, ...settings.collections.keys()])].filter(isDataCollectionName).sort();
+      return [...new Set([...names, ...registry.keys()])].filter(isDataCollectionName).sort();
     },
 
     // Decision: always available and idempotent, as `@crud-api/memory`. No `dropEmptyCollection` (D197).
@@ -391,6 +405,20 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
     execute: (prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult> => executeOn(prepared, ctx),
   };
   // WRITE_ATOMIC_TRANSACTIONAL, only where MongoDB runs transactions (D197).
+  if (options.testing === true) {
+    (provider as { testing?: MongoTestHarness }).testing = createTestHarness({
+      db,
+      transactions,
+      generator,
+      nativeTypes,
+      systemCollections,
+      registry,
+      codec: () => serverCodec ?? SEED_CODEC,
+      documentOf: (resource, key, codec) => storedRow(resource, key, codec, undefined, []).document,
+      exists: (slug) => exists(slug, {}),
+      filterOf: (id, key, codec) => idFilter([id], key, codec),
+    });
+  }
   if (transactions) provider.transaction = transactionOf({ client: options.client, db, prepare, execute: executeOn, exists, info: infoOf });
   return provider;
 }
