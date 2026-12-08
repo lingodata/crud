@@ -34,6 +34,7 @@ type Manifest = {
   version?: string;
   exports?: Exports;
   types?: string;
+  files?: string[];
   main?: string;
   workspaces?: string[];
   scripts?: Record<string, string>;
@@ -285,7 +286,12 @@ function checkTarball(pkg: Pkg, tarball: string, condition: string) {
   const stale = depsOf(manifest).filter((d) => LOCAL.has(d.name) && d.spec.replace(/^[\^~]/, '') !== PKGS.find((p) => p.name === d.name)!.manifest.version);
   if (stale.length > 0) fail(`${pkg.name}: packed package.json has ${stale.map((d) => `${d.name}@${d.spec}`).join(', ')}, not the versions of this checkout`);
   const files = capture('tar', ['-tzf', tarball]).out.split('\n').map((f) => f.replace(/^package\//, ''));
-  const extra = files.filter((f) => !/^(package\.json|README\.md|LICENSE|dist\/.+)$/.test(f));
+  // Besides dist/, README and LICENSE, a package may ship the directories its manifest lists in `files` (for example
+  // the bin and the HTTP notebooks of @crud-api/conformance).
+  const extraDirs = (pkg.manifest.files ?? []).filter((f) => !['dist', 'README.md', 'LICENSE'].includes(f));
+  const extra = files.filter(
+    (f) => f !== '' && !/^(package\.json|README\.md|LICENSE|dist\/.+)$/.test(f) && !extraDirs.some((d) => f === d || f.startsWith(`${d}/`)),
+  );
   if (extra.length > 0) fail(`${pkg.name}: unexpected files in the tarball: ${extra.join(', ')}`);
   for (const required of ['dist/index.js', 'dist/index.d.ts', 'README.md', 'LICENSE']) {
     if (!files.includes(required)) fail(`${pkg.name}: ${required} missing from the tarball`);
