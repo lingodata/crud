@@ -175,8 +175,9 @@ export function capabilitiesOf(options: MongoProviderOptions, settings: Settings
   if (options.defaultLimit !== undefined) pagination.defaultLimit = options.defaultLimit;
   return Object.freeze({
     operators: settings.operators,
-    // D200: the pipeline format, for Views only (a native Search Query in it fails, SEARCH_QUERY_FORMATS).
-    queryFormats: Object.freeze([MONGO_PIPELINE_FORMAT]),
+    // D200, D203: the pipeline format serves Views only, so no Search Query format is declared (nor listed by Accept-Query).
+    queryFormats: Object.freeze([]),
+    viewFormats: Object.freeze([MONGO_PIPELINE_FORMAT]),
     nativeCombination: Object.freeze({ filter: true, sort: true }), // VIEW_COMBO_QUERY, VIEW_COMBO_SORT
     pagination: Object.freeze(pagination),
     sort: Object.freeze({ fields: options.sortFields ?? true, nullsLowest: options.sortNullsLowest ?? true }),

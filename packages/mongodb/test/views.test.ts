@@ -234,10 +234,11 @@ test("viewStages replaces the allow-list: sub-pipelines are checked against it; 
   }
 });
 
-test("capabilities: the pipeline format, combined with the Client's filter and sort", async () => {
+test("capabilities: the pipeline format, for Views only (D203), combined with the Client's filter and sort", async () => {
   const provider = await createMongoProvider({ client: offline, database: "x", transactions: false });
   const capabilities = provider.capabilities();
-  assert.deepEqual(capabilities.queryFormats, [MONGO_PIPELINE_FORMAT]);
+  assert.deepEqual(capabilities.queryFormats, []);
+  assert.deepEqual(capabilities.viewFormats, [MONGO_PIPELINE_FORMAT]);
   assert.deepEqual(capabilities.nativeCombination, { filter: true, sort: true });
 });
 
@@ -351,10 +352,11 @@ function items(result: OperationResult): { resources: Resource[]; matchedCount?:
   return { resources: result.resources as Resource[], matchedCount: result.meta.matchedCount, hasNext: result.meta.hasNext };
 }
 
-function failed(result: OperationResult, code: string, rule: string): void {
+function failed(result: OperationResult, code: string, rule: string): CrudError {
   if (result.ok) throw new assert.AssertionError({ message: `expected ${code} (${rule}), got success` });
   assert.equal(result.error.code, code, `${result.error.rule}: ${result.error.message}`);
   assert.equal(result.error.rule, rule, result.error.message);
+  return result.error;
 }
 
 const byView = (server: CrudServer, view: string, extra: Record<string, unknown> = {}) =>
@@ -441,10 +443,12 @@ integration(`$out, $lookup, $function nested in $facet and $where in $match fail
   }
 });
 
-integration(`a native Search Query in the pipeline format fails UNSUPPORTED, rule SEARCH_QUERY_FORMATS${suffix}`, async () => {
+integration(`a Search Query in the View-only pipeline format is NEGOTIATION, and the Server does not list the format for Search Queries${suffix}`, async () => {
   const { client, server } = await rig();
   try {
-    failed(await server.execute({ operation: "list", collection: "orders", query: { format: MONGO_PIPELINE_FORMAT, text: "[]" } }), "UNSUPPORTED", "SEARCH_QUERY_FORMATS");
+    const error = failed(await server.execute({ operation: "list", collection: "orders", query: { format: MONGO_PIPELINE_FORMAT, text: "[]" } }), "NEGOTIATION", "META_RES_PREFERENCE");
+    assert.deepEqual(error.data?.supported, [UNQUERY_JSON, "text/vnd.unquery.sql"]);
+    assert.deepEqual(server.description.queryFormats, [UNQUERY_JSON, "text/vnd.unquery.sql"]); // Accept-Query
   } finally {
     await cleanup(client);
   }

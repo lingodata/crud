@@ -122,8 +122,8 @@ function viewStages(request: FindRequest, codec: Codec, deps: FindDeps): Documen
 
 /**
  * The stages that give the matched documents: the View's stages, then the filter's `$match` (`translateFilter`), over
- * the View's items when there is one (VIEW_COMBO_QUERY). Decision: the pipeline format is declared for Views only, so a
- * native Search Query (which the core passes on once the format is declared) fails, as any undeclared one.
+ * the View's items when there is one (VIEW_COMBO_QUERY). Decision: the pipeline format is declared for Views only
+ * (`viewFormats`, D203), so the core never negotiates a native Search Query; one that still arrives fails.
  */
 function sourceStages(request: FindRequest, codec: Codec, deps: FindDeps): { rows: Document[]; stages: Document[]; guards: readonly FilterGuard[] } {
   if (request.native !== undefined) {
