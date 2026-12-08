@@ -56,7 +56,7 @@ export interface MongoProviderOptions {
   readonly sortNullsLowest?: boolean;
   /** UnQuery operators declared, a subset of the translator's (`@unquery/mongodb`); default all of them. */
   readonly operators?: Iterable<Operator>;
-  /** Most matched Resources sorted in memory when MongoDB's order is not exact (D195); default 10 000. */
+  /** Most matched Resources sorted in memory when MongoDB's order is not exact (D195); default 10 000; 0 never sorts in memory. */
   readonly sortInMemoryLimit?: number;
   /** Collections that exist from the start, empty. */
   readonly collections?: Readonly<Record<string, MongoCollectionOptions>>;
@@ -88,6 +88,11 @@ const DEFAULT_KINDS: readonly IdKind[] = Object.freeze(["uuid-hex", "uuid-base64
 
 /** D195: the default of `sortInMemoryLimit`. */
 export const DEFAULT_SORT_IN_MEMORY_LIMIT = 10_000;
+
+function nonNegativeInteger(value: number | undefined, name: string): number | undefined {
+  if (value !== undefined && !(Number.isSafeInteger(value) && value >= 0)) throw new RangeError(`${name} must be a non-negative integer`);
+  return value;
+}
 
 function positiveInteger(value: number | undefined, name: string): number | undefined {
   if (value !== undefined && !(Number.isSafeInteger(value) && value > 0)) throw new RangeError(`${name} must be a positive integer`);
@@ -124,7 +129,7 @@ export function resolveOptions(options: MongoProviderOptions): Settings {
     nativeTypes: Object.freeze(nativeTypes),
     systemCollections: options.systemCollections ?? true,
     projection: options.projection ?? true,
-    sortInMemoryLimit: positiveInteger(options.sortInMemoryLimit, "sortInMemoryLimit") ?? DEFAULT_SORT_IN_MEMORY_LIMIT,
+    sortInMemoryLimit: nonNegativeInteger(options.sortInMemoryLimit, "sortInMemoryLimit") ?? DEFAULT_SORT_IN_MEMORY_LIMIT,
     collections,
     failWrites: options.failWrites,
   });

@@ -119,7 +119,8 @@ function checkName(name: string, field: readonly string[]): void {
 // are, MongoDB and the driver would reinterpret some (`{ $ref, $id }` reads as a DBRef, `{ $rel }` as a reference).
 // Decision: every such name is stored with one more leading `$` (`$ref` as `$$ref`, `$$x` as `$$$x`) and loses one
 // when read; the provider's own DBRef and `{ $rel }` documents keep a single `$`, so they stay unambiguous.
-const escapeName = (name: string): string => (name.startsWith("$") ? `$${name}` : name);
+/** A member name of a plain object as stored (see above). */
+export const escapeName = (name: string): string => (name.startsWith("$") ? `$${name}` : name);
 const unescapeName = (name: string): string => (name.startsWith("$$") ? name.slice(1) : name);
 
 /** A host value with the member names of its plain objects escaped, other values kept (the `nativeValue` payload). */

@@ -145,7 +145,7 @@ test("prepare: the 16 MiB limit holds with the `_id` the provider adds", async (
   );
 });
 
-test("execute: only prepared requests of this provider (branded), an aborted signal, find left to Task 5", async () => {
+test("execute: only prepared requests of this provider (branded), an aborted signal", async () => {
   const provider = await offline();
   const request: PrimitiveRequest = { kind: "findByIds", collection: "c", key: ID_KEY, ids: [], projection: null };
   await assert.rejects(provider.execute({ request }, ctxOf()), TypeError);
@@ -153,8 +153,6 @@ test("execute: only prepared requests of this provider (branded), an aborted sig
   const controller = new AbortController();
   controller.abort(new Error("stop"));
   await assert.rejects(provider.execute(provider.prepare(request, ctxOf()), ctxOf({ signal: controller.signal })), /stop/);
-  const find: PrimitiveRequest = { kind: "find", collection: "c", key: ID_KEY, filter: null, sort: [], projection: null, page: { kind: "offset", offset: 0, limit: null }, count: false };
-  await assert.rejects(provider.execute(provider.prepare(find, ctxOf()), ctxOf()), /find: implemented in Task 5/);
 });
 
 // ---------------------------------------------------------------------------------------------------------------

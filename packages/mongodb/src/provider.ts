@@ -29,6 +29,7 @@ import {
 import { createCodec, type Codec } from "@ecson/core";
 import { BSON, ObjectId, type ClientSession, type Collection, type Db, type Document, type MongoClient } from "mongodb";
 import { conflict, NAMESPACE_EXISTS, serverCode, writeError } from "./errors.ts";
+import { executeFind, prepareFind, type FindDeps, type FindPlan } from "./find.ts";
 import { idFilter, idValue, keyShape, readId, storedId, toResource } from "./keys.ts";
 import { isMongoSystemName, isDataCollectionName, isSystemCollection } from "./names.ts";
 import { capabilitiesOf, collectionInfo, resolveOptions, type MongoProviderOptions, type WriteRequest } from "./options.ts";
@@ -67,6 +68,8 @@ interface MongoPrepared extends Prepared {
   readonly rows?: readonly Row[];
   /** replace: the replacing document, `_id` set. */
   readonly document?: Document;
+  /** find: its pipelines and page. */
+  readonly find?: FindPlan;
 }
 
 const codecOf = (ctx: PrepareCtx | ExecCtx): Codec => ctx.codec ?? DEFAULT_CODEC;
@@ -119,6 +122,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
   const capabilities = capabilitiesOf(options, settings, transactions);
   const db: Db = options.client.db(settings.database);
   const { generator, nativeTypes, failWrites, systemCollections } = settings;
+  const findDeps: FindDeps = { capabilities, sortInMemoryLimit: settings.sortInMemoryLimit };
 
   const fail = (request: WriteRequest, resource: Resource): void => {
     const error = failWrites?.(request, cloneValue(resource));
@@ -168,7 +172,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
     keyShape(request.key); // D194: a key MongoDB cannot keep exactly fails before anything else
     switch (request.kind) {
       case "find":
-        return Object.freeze(base); // the plan comes with `find.ts`
+        return Object.freeze({ ...base, find: prepareFind(request, ctx, findDeps) });
       case "findByIds": {
         const { ids } = lookup(request.ids, request.key, codec);
         return Object.freeze({ ...base, ids: Object.freeze(ids), filter: idFilter(ids, request.key, codec) });
@@ -233,7 +237,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
 
     switch (request.kind) {
       case "find":
-        throw new Error("find: implemented in Task 5");
+        return executeFind(p.find as FindPlan, db, session, ctx);
       case "findByIds": {
         const ids = p.ids as readonly ResourceId[];
         if (ids.length === 0) return { kind: "findByIds", resources: [] };
