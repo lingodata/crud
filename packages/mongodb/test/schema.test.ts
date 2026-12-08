@@ -10,7 +10,8 @@ import { createCodec, UnknownTag, type Codec } from "@ecson/core";
 import { condition } from "@unquery/core";
 import { MongoClient, type Document } from "mongodb";
 import { createMongoProvider, type MongoProvider, type MongoProviderOptions } from "../src/index.ts";
-import { convertValue, DB_TYPES, inferDbType, validatorSchema } from "../src/schema.ts";
+import { acceptsDbType, convertValue, DB_TYPES, inferDbType, validatorSchema } from "../src/schema.ts";
+import { MONGO_NATIVE_TAGS } from "../src/values.ts";
 import { cleanup, close, connect, freshDatabase, skipReason } from "./support.ts";
 
 const { test } = harness(import.meta.url);
@@ -121,6 +122,55 @@ test("convertValue (SCHEMA_VALUE_NO_ESTYPE): conversions, type checks and INVALI
   assert.equal(convertValue("null", null), null);
   assert.throws(() => convertValue("null", 0), invalid);
   assert.equal(convertValue("string", null), null); // null fits every Field of the validator
+});
+
+test("the vocabulary follows nativeTypes: without $date and $bigint, date and long are neither accepted, inferred nor produced", () => {
+  const native = new Set([...MONGO_NATIVE_TAGS].filter((tag) => tag !== "$date" && tag !== "$bigint"));
+  const invalid = refused("INVALID_INPUT", "SCHEMA_VALUE_NO_ESTYPE");
+  assert.equal(acceptsDbType("date", native), false);
+  assert.equal(acceptsDbType("long", native), false);
+  assert.equal(acceptsDbType("decimal", native), true);
+  assert.equal(acceptsDbType("binData", new Set(["$binary"])), true); // either bytes tag
+  assert.equal(acceptsDbType("binData", new Set()), false);
+  assert.equal(acceptsDbType("string", new Set()), true);
+  // Inferred as their plain JSON form.
+  assert.equal(inferDbType({ type: "string", estype: "date" }, native), "string");
+  assert.equal(inferDbType({ type: "string", format: "date-time" }, native), "string");
+  assert.equal(inferDbType({ type: "integer", estype: "bigint" }, native), "number");
+  // Never converted to a value that would be downgraded.
+  assert.throws(() => convertValue("date", "2026-12-08T10:00:00Z", native), invalid);
+  assert.throws(() => convertValue("long", "12", native), invalid);
+  assert.throws(() => convertValue("number", 12n, native), invalid);
+  assert.equal(convertValue("number", 12, native), 12);
+  assert.throws(() => convertValue("double", -0, new Set()), invalid); // -0 without $number is stored as 0 (int)
+  assert.throws(() => convertValue("number", Number.NaN, new Set()), invalid);
+  assert.ok(Object.is(convertValue("double", -0), -0));
+  // Values downgraded whatever the tags (D192) are of no BSON dbType.
+  assert.throws(() => convertValue("regex", /a/g), invalid);
+  assert.ok(convertValue("regex", /a/i) instanceof RegExp);
+  assert.throws(() => convertValue("binData", new ecson.Binary(new Uint8Array([1]), 0)), invalid);
+  assert.throws(() => validatorSchema({ properties: { born: { type: "string", dbType: "date" } } }, native), refused("SCHEMA_INCOMPATIBLE", "SCHEMA_DB_TYPE_CLIENT"));
+});
+
+test("acceptsDbType refuses a dbType that contradicts the Field's estype (SCHEMA_DB_TYPE_CLIENT)", async () => {
+  const offline = new MongoClient("mongodb://127.0.0.1:1", { serverSelectionTimeoutMS: 1 });
+  const provider = await createMongoProvider({ client: offline, database: "x", transactions: false });
+  const hooks = provider.schema;
+  assert.ok(hooks !== undefined);
+  assert.equal(hooks.acceptsDbType("date", { type: "string", estype: "date" }), true);
+  assert.equal(hooks.acceptsDbType("string", { type: "string", estype: "date" }), false);
+  assert.equal(hooks.acceptsDbType("number", { type: "integer", estype: "bigint" }), true);
+  assert.equal(hooks.acceptsDbType("string", { type: "integer", estype: "bigint" }), false);
+  assert.equal(hooks.acceptsDbType("object", { type: "object", estype: "rel" }), true); // not listed: any dbType
+  assert.equal(hooks.acceptsDbType("varchar", {}), false);
+  assert.throws(
+    () => provider.prepare({ kind: "applySchema", collection: "a", key: ID_KEY, schema: { properties: { at: { type: "string", estype: "date", dbType: "string" } } } }, { warn: () => {} }),
+    refused("SCHEMA_INCOMPATIBLE", "SCHEMA_DB_TYPE_CLIENT"),
+  );
+  const narrow = await createMongoProvider({ client: offline, database: "x", transactions: false, nativeTypes: ["$number"] });
+  assert.equal(narrow.schema?.acceptsDbType("date", {}), false);
+  assert.equal(narrow.schema?.inferDbType({ type: "string", format: "date-time" }), "string");
+  assert.throws(() => narrow.schema?.convertValue("date", 0), refused("INVALID_INPUT", "SCHEMA_VALUE_NO_ESTYPE"));
 });
 
 test("validatorSchema: top-level dbTypes as [dbType, null], _id and nested properties left out; dry run SCHEMA_DB_TYPE_CLIENT", () => {
@@ -280,9 +330,11 @@ onReplicaSet(`a stored document whose Field does not fit the new dbType fails SC
   const s = await rig();
   try {
     // `people` exists with data before its first schema.
-    one(await s.exec({ operation: "create", collection: "people", resources: [{ _id: "p1", name: "Ana", age: 3 }, { _id: "p2", name: "Bo", age: "old" }] }));
+    one(await s.exec({ operation: "create", collection: "people", resources: [{ _id: "p3", name: true }, { _id: "p1", name: "Ana", age: 3 }, { _id: "p2", name: "Bo", age: "old" }] }));
+    // Several documents do not fit: the first by `_id` is named.
     const error = failed(await createSchema(s, { _id: "people", schema: SENT }), "SCHEMA_INCOMPATIBLE", "SCHEMA_SOURCE_INCOMPATIBLE");
     assert.deepEqual(error.data, { field: "age", dbType: "number", id: "p2" });
+    one(await s.exec({ operation: "deleteById", collection: "people", id: "p3" }));
     assert.equal((await s.options("people"))?.validator, undefined);
     assert.deepEqual(await s.stored(), []);
     assert.equal(one(await s.exec({ operation: "get", collection: "@schema", id: "people" })).schema, null); // still a placeholder
@@ -407,6 +459,127 @@ onReplicaSet(`an own-schema write with another write in one transaction is UNSUP
     await assert.rejects(s.provider.execute(s.provider.prepare({ kind: "applySchema", collection: "accounts", key: ID_KEY, schema: INFERRED }, ctx()), ctx()), refused("UNSUPPORTED", "SCHEMA_SOURCE_APPLY"));
     const write: PrimitiveRequest = { kind: "insert", collection: "@schema", key: ID_KEY, resources: [{ _id: "accounts", schema: INFERRED }] };
     await assert.rejects(s.provider.execute(s.provider.prepare(write, ctx()), ctx()), refused("UNSUPPORTED", "SCHEMA_SOURCE_APPLY"));
+  } finally {
+    await cleanup(s.client);
+  }
+});
+
+onReplicaSet(`with nativeTypes lacking $date and $bigint, schema writes and Resource writes keep working${rs}`, async () => {
+  const s = await rig({ nativeTypes: [...MONGO_NATIVE_TAGS].filter((tag) => tag !== "$date" && tag !== "$bigint") });
+  try {
+    const sent = { type: "object", properties: { _id: { type: "string" }, born: { type: "string", format: "date-time" }, at: { type: "string", estype: "date" }, big: { type: "integer", estype: "bigint" } } };
+    const created = one(await createSchema(s, { _id: "accounts", schema: sent }));
+    const properties = (created.schema as { properties: Record<string, { dbType?: string }> }).properties;
+    assert.deepEqual([properties.born?.dbType, properties.at?.dbType, properties.big?.dbType], ["string", "string", "number"]);
+    assert.deepEqual((await s.options("accounts"))?.validator?.$jsonSchema.properties, {
+      born: { bsonType: ["string", "null"] },
+      at: { bsonType: ["string", "null"] },
+      big: { bsonType: ["number", "null"] },
+    });
+    // The values the provider stores in their plain JSON form fit the validator.
+    one(await s.exec({ operation: "create", collection: "accounts", resources: { _id: "a1", born: "2000-01-02T03:04:05Z", at: "2000-01-02T03:04:05Z", big: 12 }, meta: { input: "json" } }));
+    const raw = await s.client.db(s.database).collection("accounts").findOne({ _id: "a1" as never });
+    assert.equal(typeof raw?.born, "string");
+    assert.equal(typeof raw?.at, "string");
+    // A client dbType the configuration cannot store is refused when the schema is written.
+    const dated = { type: "object", properties: { _id: { type: "string" }, born: { type: "string", format: "date-time", dbType: "date" } } };
+    failed(await s.exec({ operation: "replaceById", collection: "@schema", id: "accounts", resource: { schema: dated } }), "SCHEMA_INCOMPATIBLE", "SCHEMA_DB_TYPE_CLIENT");
+  } finally {
+    await cleanup(s.client);
+  }
+});
+
+onReplicaSet(`a Collection that becomes own-schema after its schema was stored: its next write moves the Resource into the validator${rs}`, async () => {
+  const s = await rig({ ownSchema: [] });
+  const db = s.client.db(s.database);
+  try {
+    const plain = { type: "object", properties: { _id: { type: "string" }, n: { type: "integer" } } };
+    const first = one(await createSchema(s, { _id: "tools", schema: plain }));
+    assert.deepEqual((await s.stored()).map((document) => document._id), ["tools"]);
+    // Another tool sets a validator: `tools` now has its own schema, its Resource is still in the collection.
+    await db.command({ collMod: "tools", validator: { $jsonSchema: { bsonType: "object" } } });
+    assert.deepEqual(one(await s.exec({ operation: "get", collection: "@schema", id: "tools" })), first);
+    failed(await createSchema(s, { _id: "tools", schema: plain }), "CONFLICT");
+    failed(await s.exec({ operation: "deleteById", collection: "@schema", id: "tools" }), "UNSUPPORTED", "SCHEMA_SOURCE_DELETE");
+
+    const replaced = one(await s.exec({ operation: "replaceById", collection: "@schema", id: "tools", resource: { schema: plain } }));
+    assert.equal((replaced._meta as { version: number }).version, 2);
+    assert.deepEqual(replaced.schema, { ...plain, properties: { _id: { type: "string", dbType: "string" }, n: { type: "integer", dbType: "number" } } });
+    assert.deepEqual(await s.stored(), []); // moved into the validator
+    assert.equal((await s.options("tools"))?.validator?.$comment?._meta?.version, 2);
+    assert.deepEqual(one(await s.exec({ operation: "get", collection: "@schema", id: "tools" })), replaced);
+
+    // Should the removal of the old document have failed, reads still prefer the validator: no duplicate.
+    await db.collection("@schema").insertOne({ _id: "tools" as never, validation: "lenient", schema: plain });
+    assert.deepEqual(one(await s.exec({ operation: "get", collection: "@schema", id: "tools" })), replaced);
+    const listed = await s.exec({ operation: "list", collection: "@schema" });
+    assert.ok(listed.ok);
+    assert.deepEqual(listed.resources, [replaced]);
+  } finally {
+    await cleanup(s.client);
+  }
+});
+
+onReplicaSet(`testing: seed and snapshot of @schema hold the Resources kept in validators, in _id order${rs}`, async () => {
+  const s = await rig({ ownSchema: [], testing: true });
+  const db = s.client.db(s.database);
+  try {
+    const testing = s.provider.testing;
+    assert.ok(testing !== undefined);
+    await db.createCollection("tools", { validator: { $jsonSchema: { bsonType: "object", properties: { n: { bsonType: ["int", "null"] } } } }, validationLevel: "moderate" });
+    const tools = { _id: "tools", validation: "strict", schema: { type: "object", properties: { _id: { type: "string" }, n: { type: "integer", dbType: "int" } } } };
+    const orders = { _id: "orders", validation: "lenient", schema: { type: "object", properties: { _id: { type: "string" } } } };
+    const zebra = { _id: "zebra", validation: "lenient", schema: { type: "object", properties: { _id: { type: "string" } } } };
+    await testing.seed("@schema", [zebra, tools, orders]);
+    // `tools` kept in its validator (its `$jsonSchema` and level unchanged), the others in the collection.
+    const options = await s.options("tools");
+    assert.deepEqual(options?.validator?.$jsonSchema, { bsonType: "object", properties: { n: { bsonType: ["int", "null"] } } });
+    assert.equal(options?.validationLevel, "moderate");
+    assert.equal(options?.validator?.$comment?._id, "tools");
+    assert.deepEqual((await s.stored()).map((document) => document._id).sort(), ["orders", "zebra"]);
+    assert.deepEqual(await testing.snapshot("@schema"), [orders, tools, zebra]);
+    // The same as a find on `@schema`.
+    assert.deepEqual(one(await s.exec({ operation: "get", collection: "@schema", id: "tools" })), tools);
+  } finally {
+    await cleanup(s.client);
+  }
+});
+
+onReplicaSet(`the union read of @schema pages, counts and projects across both sources${rs}`, async () => {
+  const s = await rig({ maxLimit: 1, ownSchema: [] });
+  const db = s.client.db(s.database);
+  try {
+    const id = { type: "object", properties: { _id: { type: "string" } } };
+    for (const name of ["beta", "delta"]) await db.createCollection(name, { validator: { $jsonSchema: { bsonType: "object" } } });
+    for (const name of ["alpha", "beta", "gamma", "delta"]) one(await createSchema(s, { _id: name, schema: id }));
+    assert.deepEqual((await s.stored()).map((document) => document._id).sort(), ["alpha", "gamma"]);
+    // The Schema extension reads page after page (maxLimit 1).
+    const listed = await s.exec({ operation: "list", collection: "@schema", params: { fields: "_id" } });
+    assert.ok(listed.ok);
+    assert.deepEqual((listed.resources as Resource[]).map((resource) => resource._id), ["alpha", "beta", "delta", "gamma"]);
+    // The primitive itself: offset pages with a count, cursor pages.
+    const base = { kind: "find", collection: "@schema", key: ID_KEY, filter: null, sort: [{ path: ["_id"], direction: "asc" }], projection: null, count: true } as const;
+    const find = async (page: Extract<PrimitiveRequest, { kind: "find" }>["page"]) => {
+      const result = await s.provider.execute(s.provider.prepare({ ...base, page }, ctx()), ctx());
+      assert.equal(result.kind, "find");
+      return result as Extract<typeof result, { kind: "find" }>;
+    };
+    const second = await find({ kind: "offset", offset: 1, limit: 1 });
+    assert.deepEqual([second.resources.map((resource) => resource._id), second.matchedCount], [["beta"], 4]);
+    const ids: unknown[] = [];
+    for (let cursor: string | null = null, i = 0; i < 5; i++) {
+      const page = await find({ kind: "cursor", cursor, limit: 1 });
+      ids.push(...page.resources.map((resource) => resource._id));
+      cursor = page.nextCursor ?? null;
+      if (cursor === null) break;
+    }
+    assert.deepEqual(ids, ["alpha", "beta", "delta", "gamma"]);
+    // findByIds over both sources, with a projection, in request order.
+    const byIds = await s.provider.execute(
+      s.provider.prepare({ kind: "findByIds", collection: "@schema", key: ID_KEY, ids: ["delta", "alpha", "nope"], projection: { include: [["_id"], ["validation"]], exclude: [] } }, ctx()),
+      ctx(),
+    );
+    assert.deepEqual(byIds, { kind: "findByIds", resources: [{ _id: "delta", validation: "strict" }, { _id: "alpha", validation: "lenient" }] });
   } finally {
     await cleanup(s.client);
   }

@@ -1,11 +1,12 @@
 // The `testing` harness (options.testing: true): seeding, state snapshots and native storage inspection for the
 // conformance kit (design 10.4), as `testing` of `@crud-api/memory` but over MongoDB, so every member is async.
 
-import { CrudError, ID_KEY, idOf, isPlainObject, setKey, tagOf, type CollectionInfo, type KeySpec, type Resource, type ResourceId, type TestHarness } from "@crud-api/core";
+import { compareResources, CrudError, ID_KEY, idOf, isPlainObject, setKey, tagOf, type CollectionInfo, type KeySpec, type Resource, type ResourceId, type TestHarness } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
 import { ObjectId, type AnyBulkWriteOperation, type Db, type Document } from "mongodb";
 import { keyProblem, readId, toResource } from "./keys.ts";
 import { isSystemCollection } from "./names.ts";
+import { SCHEMA_COLLECTION } from "./schema.ts";
 import { escapeName, fromBson, READ_OPTIONS } from "./values.ts";
 
 /** The harness of the MongoDB provider: `seed`, `snapshot` and `inspectNative` always return promises. */
@@ -36,6 +37,11 @@ export interface TestingDeps {
   readonly exists: (slug: string) => Promise<boolean>;
   /** The documents that may hold a Resource ID (`idFilter`). */
   readonly filterOf: (id: ResourceId, key: KeySpec, codec: Codec) => Document;
+  /** D199: the `@schema` Resources kept in validators (`SchemaSource.resources`), and keeping one there on `seed` (`SchemaSource.keep`). */
+  readonly schema: {
+    readonly resources: (codec: Codec) => Promise<Map<ResourceId, Resource>>;
+    readonly keep: (document: Document) => Promise<boolean>;
+  };
 }
 
 const SIMPLE = Object.freeze({ locale: "simple" });
@@ -90,16 +96,21 @@ export function createTestHarness(deps: TestingDeps): MongoTestHarness {
       registry.set(collection, next);
       const { key } = next;
       const codec = deps.codec();
-      const operations: AnyBulkWriteOperation[] = resources.map((resource) => {
+      const documents = resources.map((resource) => {
         let stored = resource;
         if (idOf(resource, key, { codec }) === undefined) {
           if (deps.generator !== "provider" || key.kind !== "id") throw new TypeError(`seed: a Resource of ${collection} has no Resource ID`);
           stored = setKey(resource, key, new ObjectId().toHexString(), { codec });
         }
-        const document = deps.documentOf(stored, key, codec);
-        // Decision: seeding an existing ID replaces it; no transaction, so a seed is visible at once and repeatable.
-        return { replaceOne: { filter: { _id: document._id }, replacement: document, upsert: true, collation: SIMPLE } };
+        return deps.documentOf(stored, key, codec);
       });
+      const operations: AnyBulkWriteOperation[] = [];
+      for (const document of documents) {
+        // D199: the `@schema` Resource of a Collection with a `$jsonSchema` validator is kept in it (one `collMod` each).
+        if (collection === SCHEMA_COLLECTION && (await deps.schema.keep(document))) continue;
+        // Decision: seeding an existing ID replaces it; no transaction, so a seed is visible at once and repeatable.
+        operations.push({ replaceOne: { filter: { _id: document._id }, replacement: document, upsert: true, collation: SIMPLE } });
+      }
       if (operations.length > 0) await db.collection(collection).bulkWrite(operations, { ordered: true });
     },
 
@@ -109,7 +120,12 @@ export function createTestHarness(deps: TestingDeps): MongoTestHarness {
       const key = (info ?? { key: ID_KEY }).key;
       const codec = deps.codec();
       const documents = await db.collection(collection).find({}, { ...READ_OPTIONS, collation: SIMPLE, sort: { _id: 1 } }).toArray();
-      return documents.map((document) => toResource(document, key, codec));
+      const resources = documents.map((document) => toResource(document, key, codec));
+      if (collection !== SCHEMA_COLLECTION) return resources;
+      // D199: as a `find` on `@schema` reads it, the Resources kept in validators over the documents, in `_id` order.
+      const all = new Map(resources.map((resource) => [resource._id as ResourceId, resource]));
+      for (const [id, resource] of await deps.schema.resources(codec)) all.set(id, resource);
+      return [...all.values()].sort(compareResources([{ path: ["_id"], direction: "asc" }], { codec }));
     },
 
     // REPR_NATIVE_STORAGE: `nativeType` is MongoDB's `$type` of the stored value (aggregation, on the resolved path);

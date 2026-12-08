@@ -158,7 +158,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
     return found.length > 0;
   }
 
-  const schemaSource = createSchemaSource({ db, ownSchema: settings.ownSchema, exists, keyOf: (slug) => infoOf(slug).key });
+  const schemaSource = createSchemaSource({ db, ownSchema: settings.ownSchema, nativeTypes, exists, keyOf: (slug) => infoOf(slug).key });
 
   // ---- prepare: pure, synchronous, no I/O ----
 
@@ -187,7 +187,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
     const base = { [BRAND]: true as const, request };
     const codec = codecOf(ctx);
     // D199, SCHEMA_SOURCE_APPLY: the dry run, every dbType one of the vocabulary (SCHEMA_DB_TYPE_CLIENT).
-    if (request.kind === "applySchema") return Object.freeze({ ...base, jsonSchema: validatorSchema(request.schema) });
+    if (request.kind === "applySchema") return Object.freeze({ ...base, jsonSchema: validatorSchema(request.schema, nativeTypes) });
     keyShape(request.key); // D194: a key MongoDB cannot keep exactly fails before anything else
     switch (request.kind) {
       case "find":
@@ -263,7 +263,11 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
     const { id, document } = own[0] as Row & { id: ResourceId };
     const pending = scope.state.pendingSchema.get(id);
     if (pending === undefined) throw refuse("changes only with its Data source (applySchema in the same transaction)");
-    const stored = (await schemaSource.resources(codec, ctx, scope, [id])).has(id);
+    // The union reads see: kept in a validator, pending, or in the `@schema` collection (stored before the Collection
+    // had its own schema; the command moves it into the validator).
+    const stored =
+      (await schemaSource.resources(codec, ctx, scope, [id])).has(id) ||
+      (await db.collection(SCHEMA_COLLECTION).countDocuments({ _id: document._id }, { session: scope.session, limit: 1, ...signalOf(ctx) })) > 0;
     if (request.kind === "insert" && stored) throw conflict(id); // RES_CONFLICT
     if (request.kind === "replace" && !stored) throw notFound(request.id); // RES_MATCHING_REQUIRED
     const resource = toResource(document, request.key, codec);
@@ -481,6 +485,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
       documentOf: (resource, key, codec) => storedRow(resource, key, codec, undefined, []).document,
       exists: (slug) => exists(slug, {}),
       filterOf: (id, key, codec) => idFilter([id], key, codec),
+      schema: { resources: (codec) => schemaSource.resources(codec, {}, undefined), keep: (document) => schemaSource.keep(document, {}) },
     });
   }
   if (transactions) {

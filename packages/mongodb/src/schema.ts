@@ -27,7 +27,7 @@ import { UnknownTag, type Codec } from "@ecson/core";
 import type { Db, Document } from "mongodb";
 import { keyShape, readId, toResource } from "./keys.ts";
 import type { PendingSchema, TxScope, TxState } from "./transaction.ts";
-import { READ_OPTIONS } from "./values.ts";
+import { MONGO_NATIVE_TAGS, READ_OPTIONS } from "./values.ts";
 
 /** SCHEMA_COLLECTION: the system Collection of schemas (D198). */
 export const SCHEMA_COLLECTION = "@schema";
@@ -72,18 +72,68 @@ const INT64_MIN = -(2n ** 63n);
 const INT64_MAX = 2n ** 63n - 1n;
 
 // ---------------------------------------------------------------------------------------------------------------
-// Pure hooks: the dbType vocabulary, inference and conversion.
+// Pure hooks: the dbType vocabulary, inference and conversion, all following `nativeTypes` (D192).
 
-/** SCHEMA_DB_TYPE_INFER: the dbType of a top-level Field, or none (the Field is then not in the validator). */
-export function inferDbType(field: Readonly<Record<string, unknown>>): string | undefined {
-  if (field.estype === "date") return "date";
-  if (field.estype === "bigint") return "long";
-  // Decision: a Temporal instant has no BSON type, so it is stored as its plain JSON form, a date-time text (D192); any
-  // other `estype` (references, bytes, regular expressions, ...) is stored in a form no `type` names, so neither has a
-  // dbType inferred: the validator would refuse the values the provider stores.
-  if (field.estype === "instant") return "string";
+/** The native tags each dbType stores (any one of them); absent: plain JSON values, always available. */
+const DB_TYPE_TAGS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  date: ["$date"],
+  long: ["$bigint"],
+  decimal: ["$numberDecimal"],
+  objectId: ["$oid"],
+  binData: ["$bytes", "$binary"],
+  regex: ["$regexp"],
+  timestamp: ["$timestamp"],
+  minKey: ["$minKey"],
+  maxKey: ["$maxKey"],
+});
+
+/**
+ * SCHEMA_DB_TYPE_CLIENT: whether the provider stores values of `dbType` in that BSON type with these native tags. A
+ * dbType whose values would be stored in their plain JSON form (REPR_DOWNGRADE) is not accepted: the validator would
+ * refuse every downgraded value.
+ */
+export function acceptsDbType(dbType: string, native: ReadonlySet<string> = MONGO_NATIVE_TAGS): boolean {
+  if (!DB_TYPES.has(dbType)) return false;
+  const tags = DB_TYPE_TAGS[dbType];
+  return tags === undefined || tags.some((tag) => native.has(tag));
+}
+
+/**
+ * The dbTypes a Field with `estype` may have: those of the BSON type its converted values are stored in (D192), or of
+ * their plain JSON form when that tag is not native; `undefined` for the `estype`s not listed (any dbType). Decision
+ * (review Minor 3): a contradictory pair is refused when the schema is written (SCHEMA_DB_TYPE_CLIENT), since
+ * `dbType` alone does not convert a Field with `estype` (SCHEMA_VALUE_NO_ESTYPE) and the validator would refuse
+ * every value.
+ */
+function estypeDbTypes(estype: unknown, native: ReadonlySet<string>): readonly string[] | undefined {
+  switch (estype) {
+    case "date":
+      return native.has("$date") ? ["date"] : ["string"];
+    case "instant":
+      return ["string"]; // a Temporal instant has no BSON type: stored as its date-time text
+    case "bigint":
+      return native.has("$bigint") ? ["long", "number"] : ["number"];
+    case "regexp":
+      return native.has("$regexp") ? ["regex"] : ["string"];
+    case "bytes":
+      return native.has("$bytes") ? ["binData"] : ["string"];
+    case "number":
+      return ["number"];
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * SCHEMA_DB_TYPE_INFER: the dbType of a top-level Field, or none (the Field is then not in the validator). Decision:
+ * the `estype`s with one stored form get its dbType (dates and bigints only when `$date`, `$bigint` are native, else
+ * their plain form: a text, a number); Temporal instants are stored as text; the other `estype`s (references, bytes,
+ * regular expressions, ...) get none, as a `type` without `estype` that names no single BSON type.
+ */
+export function inferDbType(field: Readonly<Record<string, unknown>>, native: ReadonlySet<string> = MONGO_NATIVE_TAGS): string | undefined {
+  if (field.estype === "date" || field.estype === "instant" || field.estype === "bigint") return estypeDbTypes(field.estype, native)?.[0];
   if (field.estype !== undefined) return undefined;
-  if (field.type === "string" && field.format === "date-time") return "date";
+  if (field.type === "string" && field.format === "date-time") return native.has("$date") ? "date" : "string";
   switch (field.type) {
     case "string":
       return "string";
@@ -124,11 +174,26 @@ const isInt32 = (value: unknown): boolean => Number.isInteger(value) && (value a
 
 const isInt64 = (value: unknown): value is bigint => typeof value === "bigint" && value >= INT64_MIN && value <= INT64_MAX;
 
-/** Whether the provider stores `value` with the BSON type `dbType` (D192), which is what the validator checks. */
-function isOfDbType(dbType: string, value: unknown): boolean {
+/** A JSON number, or a `$number` (NaN, the infinities, -0) when it is native: stored as a number, never downgraded. */
+const isStoredNumber = (value: unknown, native: ReadonlySet<string>): value is number =>
+  typeof value === "number" && (native.has("$number") || (Number.isFinite(value) && !Object.is(value, -0)));
+
+/** A regular expression stored as a BSON regular expression (flags within `imsu`, no U+0000), not downgraded (D192). */
+const isStoredRegExp = (value: unknown): boolean => value instanceof RegExp && /^[imsu]*$/.test(value.flags) && !value.source.includes("\u0000");
+
+/** A `$binary` stored as binData: subtypes other than 0 (bytes) and 7 (refused, D192). */
+const isStoredBinary = (value: unknown): boolean =>
+  value instanceof EcsonBinary ? value.subType !== 0 && value.subType !== 7 : value instanceof UnknownTag && value.tag === "$binary";
+
+/**
+ * Whether the provider stores `value` with the BSON type `dbType` (D192) under these native tags, which is what the
+ * validator checks; a value it would downgrade is not of any dbType but `string` and the containers'.
+ */
+function isOfDbType(dbType: string, value: unknown, native: ReadonlySet<string>): boolean {
+  if (!acceptsDbType(dbType, native)) return false;
   switch (dbType) {
     case "double":
-      return typeof value === "number" && !isInt32(value);
+      return isStoredNumber(value, native) && !isInt32(value);
     case "int":
       return isInt32(value);
     case "long":
@@ -136,7 +201,7 @@ function isOfDbType(dbType: string, value: unknown): boolean {
     case "decimal":
       return isBson(value, EcsonDecimal128, "$numberDecimal");
     case "number":
-      return typeof value === "number" || isInt64(value) || isBson(value, EcsonDecimal128, "$numberDecimal");
+      return isStoredNumber(value, native) || (native.has("$bigint") && isInt64(value)) || (native.has("$numberDecimal") && isBson(value, EcsonDecimal128, "$numberDecimal"));
     case "string":
       return typeof value === "string";
     case "bool":
@@ -148,9 +213,9 @@ function isOfDbType(dbType: string, value: unknown): boolean {
     case "date":
       return value instanceof Date && !Number.isNaN(value.getTime());
     case "regex":
-      return value instanceof RegExp;
+      return isStoredRegExp(value);
     case "binData":
-      return (value instanceof Uint8Array && Object.getPrototypeOf(value) === Uint8Array.prototype) || isBson(value, EcsonBinary, "$binary");
+      return (native.has("$bytes") && value instanceof Uint8Array && Object.getPrototypeOf(value) === Uint8Array.prototype) || (native.has("$binary") && isStoredBinary(value));
     case "objectId":
       return isBson(value, EcsonObjectId, "$oid");
     case "timestamp":
@@ -168,9 +233,10 @@ function isOfDbType(dbType: string, value: unknown): boolean {
  * SCHEMA_VALUE_NO_ESTYPE: the value as the dbType stores it. A date from an ISO date-time text or epoch milliseconds, a
  * long from an integer text or a safe integer, a decimal from its text, an ObjectId from 24 hexadecimal digits (the
  * BSON values as `UnknownTag`, which any codec's provider stores); every other value only checked. INVALID_INPUT when
- * it cannot be converted; `null` stays (the validator admits it for every Field).
+ * it cannot be converted, or would be stored in its plain JSON form (a tag not in `native`); `null` stays (the
+ * validator admits it for every Field).
  */
-export function convertValue(dbType: string, value: unknown): unknown {
+export function convertValue(dbType: string, value: unknown, native: ReadonlySet<string> = MONGO_NATIVE_TAGS): unknown {
   if (value === null) return null;
   let converted: unknown = value;
   if (dbType === "date") {
@@ -188,7 +254,7 @@ export function convertValue(dbType: string, value: unknown): unknown {
   } else if (dbType === "objectId" && typeof value === "string" && /^[0-9a-fA-F]{24}$/.test(value)) {
     converted = new UnknownTag("$oid", value.toLowerCase());
   }
-  if (!isOfDbType(dbType, converted)) {
+  if (!isOfDbType(dbType, converted, native)) {
     throw new CrudError("INVALID_INPUT", `the value cannot be converted to ${dbType}`, { rule: "SCHEMA_VALUE_NO_ESTYPE" });
   }
   return converted;
@@ -200,21 +266,27 @@ export function convertValue(dbType: string, value: unknown): unknown {
  * `additionalProperties`, no nested property): the Schema extension validates the CRUD schema itself, and the Data
  * source enforces the stored types only, so a missing Field or null always passes. `_id` is the Resource ID, whose
  * form the provider keeps (D194). Throws SCHEMA_INCOMPATIBLE (SCHEMA_DB_TYPE_CLIENT) for a dbType outside the
- * vocabulary (the dry run of `applySchema`).
+ * vocabulary or whose tag is not native, or that contradicts the Field's `estype` (the dry run of `applySchema`).
  */
-export function validatorSchema(schema: Readonly<Record<string, unknown>>): Document {
+export function validatorSchema(schema: Readonly<Record<string, unknown>>, native: ReadonlySet<string> = MONGO_NATIVE_TAGS): Document {
   const properties: Document = {};
   const described = isPlainObject(schema.properties) ? schema.properties : {};
   for (const [field, property] of Object.entries(described)) {
     if (field === ID_FIELD || !isPlainObject(property) || typeof property.dbType !== "string") continue;
     const dbType = property.dbType;
-    if (!DB_TYPES.has(dbType)) {
+    if (!acceptsField(dbType, property, native)) {
       throw new CrudError("SCHEMA_INCOMPATIBLE", `the Data source does not accept the dbType ${dbType} (${field})`, { rule: "SCHEMA_DB_TYPE_CLIENT", data: { field, dbType } });
     }
     // An own member, also for a Field named `__proto__`.
     Object.defineProperty(properties, field, { value: { bsonType: dbType === "null" ? ["null"] : [dbType, "null"] }, writable: true, enumerable: true, configurable: true });
   }
   return { bsonType: "object", properties };
+}
+
+/** `ProviderSchemaHooks.acceptsDbType`: the dbType is accepted under `native` and agrees with the Field's `estype`. */
+function acceptsField(dbType: string, field: Readonly<Record<string, unknown>>, native: ReadonlySet<string>): boolean {
+  const allowed = estypeDbTypes(field.estype, native);
+  return acceptsDbType(dbType, native) && (allowed === undefined || allowed.includes(dbType));
 }
 
 /** The dbType of one property of a validator: its one `bsonType` other than `null`, or none. */
@@ -246,6 +318,8 @@ export interface SchemaSourceDeps {
   readonly db: Db;
   /** The `ownSchema` option (D199). */
   readonly ownSchema: ReadonlySet<string>;
+  /** The native tags (D192): the dbTypes whose values would be downgraded are not accepted. */
+  readonly nativeTypes: ReadonlySet<string>;
   /** Whether a regular collection of that name exists, read outside any transaction. */
   readonly exists: (slug: string, ctx: Ctx) => Promise<boolean>;
   /** The key of a Collection. */
@@ -266,8 +340,17 @@ export interface SchemaSource {
   apply(request: Extract<PrimitiveRequest, { kind: "applySchema" }>, jsonSchema: Document, codec: Codec, ctx: Ctx, scope: TxScope | undefined): Promise<void>;
   /** The `@schema` Resources kept in validators (those of `ids` only, when given), a transaction's pending ones over them. */
   resources(codec: Codec, ctx: Ctx, scope: TxScope | undefined, ids?: readonly ResourceId[]): Promise<Map<ResourceId, Resource>>;
-  /** Runs the one command of each pending schema write (`TransactionDeps.commitSchema`). */
+  /**
+   * Runs the one command of each pending schema write (`TransactionDeps.commitSchema`), then removes the document of
+   * the same `_id` from the `@schema` collection, stored before the Collection had its own schema.
+   */
   commit(state: TxState, ctx: Ctx): Promise<void>;
+  /**
+   * `testing.seed` on `@schema`: keeps a `@schema` Resource (as BSON) in the validator of its Collection with one
+   * `collMod` (its `$jsonSchema`, level and action unchanged), and tells whether it did: false when the Collection has
+   * no `$jsonSchema` validator (the Resource then goes to the `@schema` collection).
+   */
+  keep(document: Document, ctx: Ctx): Promise<boolean>;
 }
 
 const signalOf = (ctx: Ctx): { signal?: AbortSignal } => (ctx.signal === undefined ? {} : { signal: ctx.signal });
@@ -280,7 +363,10 @@ function keptResource(name: string, validator: Document | undefined): Document |
 
 /** Creates the schema side of the provider over `deps.db`. */
 export function createSchemaSource(deps: SchemaSourceDeps): SchemaSource {
-  const { db } = deps;
+  const { db, nativeTypes } = deps;
+
+  /** Best effort (the validator now wins over it in every read): the document of a Collection that became own-schema. */
+  const dropStale = (slug: string): Promise<unknown> => db.collection(SCHEMA_COLLECTION).deleteOne({ _id: slug as never }).catch(() => undefined);
 
   /** The validators of the regular collections (of `name` only, when given). */
   async function validators(ctx: Ctx, name?: string): Promise<Validators> {
@@ -301,9 +387,9 @@ export function createSchemaSource(deps: SchemaSourceDeps): SchemaSource {
 
   const hooks: ProviderSchemaHooks = Object.freeze({
     ownSchema,
-    acceptsDbType: (dbType: string) => DB_TYPES.has(dbType),
-    inferDbType,
-    convertValue,
+    acceptsDbType: (dbType: string, field: Readonly<Record<string, unknown>>) => acceptsField(dbType, field, nativeTypes),
+    inferDbType: (field: Readonly<Record<string, unknown>>) => inferDbType(field, nativeTypes),
+    convertValue: (dbType: string, value: unknown) => convertValue(dbType, value, nativeTypes),
     async deriveSchema(slug: string, ctx: Ctx): Promise<Record<string, unknown> | null> {
       const jsonSchema: unknown = (await validators(ctx, slug)).get(slug)?.$jsonSchema;
       return isSlug(slug) && isPlainObject(jsonSchema) ? derivedSchema(jsonSchema, deps.keyOf(slug)) : null;
@@ -324,7 +410,7 @@ export function createSchemaSource(deps: SchemaSourceDeps): SchemaSource {
       // SCHEMA_SOURCE_INCOMPATIBLE: a stored document the new validator would refuse, in the transaction's snapshot.
       const collection = db.collection(slug);
       const options = { session: scope.session, ...signalOf(ctx) };
-      const offending = await collection.findOne({ $nor: [{ $jsonSchema: jsonSchema }] }, { ...READ_OPTIONS, ...options, projection: { _id: 1 } });
+      const offending = await collection.findOne({ $nor: [{ $jsonSchema: jsonSchema }] }, { ...READ_OPTIONS, ...options, projection: { _id: 1 }, sort: { _id: 1 } });
       if (offending !== null) {
         const data: Record<string, unknown> = {};
         // The Field that does not fit: one query per property, on that document only.
@@ -349,6 +435,8 @@ export function createSchemaSource(deps: SchemaSourceDeps): SchemaSource {
       scope.state.pendingSchema.set(slug, pending);
     },
 
+    // Validators are read outside the session (`listCollections` runs in no transaction): inside a transaction, the
+    // `@schema` collection is read from its snapshot and validators as they are now (Task 14 docs).
     async resources(codec, ctx, scope, ids) {
       const wanted = ids === undefined ? undefined : new Set(ids);
       const found = new Map<ResourceId, Resource>();
@@ -368,12 +456,28 @@ export function createSchemaSource(deps: SchemaSourceDeps): SchemaSource {
       return found;
     },
 
+    // Known limit (Task 14 docs): a command whose outcome is unknown (a network error after sending) leaves the pair
+    // consistent, but the Client gets an error for a change that may have happened.
     async commit(state, ctx) {
       for (const [slug, pending] of state.pendingSchema) {
         const options = { validator: { $jsonSchema: pending.jsonSchema, $comment: pending.resource }, validationLevel: "strict", validationAction: "error" } as const;
         if (pending.existed) await db.command({ collMod: slug, ...options }, signalOf(ctx));
         else await db.createCollection(slug, { ...options, ...signalOf(ctx) });
+        await dropStale(slug);
       }
+    },
+
+    async keep(document, ctx) {
+      const slug: unknown = document._id;
+      if (typeof slug !== "string" || !isSlug(slug)) return false;
+      const [info] = await db.listCollections({ name: slug, type: "collection" }, signalOf(ctx)).toArray();
+      const options = (info as { options?: Document } | undefined)?.options;
+      const validator: unknown = options?.validator;
+      if (!isPlainObject(validator) || !isPlainObject(validator.$jsonSchema)) return false;
+      const levels = { validationLevel: options?.validationLevel ?? "strict", validationAction: options?.validationAction ?? "error" };
+      await db.command({ collMod: slug, validator: { $jsonSchema: validator.$jsonSchema, $comment: document }, ...levels }, signalOf(ctx));
+      await dropStale(slug);
+      return true;
     },
   };
 }
