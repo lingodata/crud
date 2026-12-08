@@ -1,5 +1,6 @@
 import { assert, harness } from "../../../test-support/harness.ts";
 import { CrudError, ID_KEY, type ExecCtx, type PrimitiveRequest, type PrimitiveResult, type ProviderTx, type Resource } from "@crud-api/core";
+import { condition } from "@unquery/core";
 import { MongoError, type ClientSession, type Db, type MongoClient } from "mongodb";
 import { createMongoProvider, type MongoProvider, type MongoProviderOptions } from "../src/index.ts";
 import { transactionOf as transactionWith, type TransactionDeps, type TxState } from "../src/transaction.ts";
@@ -207,6 +208,27 @@ onReplicaSet(`transaction: writes are invisible outside until the commit, visibl
     }, {});
     assert.equal(value, "done");
     assert.deepEqual(await all(provider, "items"), [{ _id: "old", n: 0 }, { _id: "a", n: 2 }, { _id: "b", n: 3 }]);
+  } finally {
+    await cleanup(client);
+  }
+});
+
+onReplicaSet(`transaction: a filter's guard reads in the session, so it sees the transaction's own writes (R10)${rs}`, async () => {
+  const { client, provider } = await fresh();
+  try {
+    await insert(provider, "items", [{ _id: "a", n: 1 }, { _id: "b", n: 2 }]);
+    const byFilter = async (io: MongoProvider | ProviderTx): Promise<unknown[]> => {
+      const result = await run(io, { kind: "find", collection: "items", key: ID_KEY, filter: condition(["n"], "eq", 1), sort: [], page: { kind: "offset", offset: 0, limit: null }, projection: null, count: false });
+      return result.kind === "find" ? result.resources.map((resource) => resource._id) : [];
+    };
+    await transactionOf(provider)(async (tx) => {
+      await insert(tx, "items", [{ _id: "c", n: 3n }]); // `n` now mixes number and bigint, inside the transaction only
+      const error = await caught(byFilter(tx));
+      assert.ok(error instanceof CrudError && error.code === "UNSUPPORTED" && error.data.unqueryCode === "PROVIDER_EXACT_OR_FAIL", String(error));
+      assert.deepEqual(await byFilter(provider), ["a"]); // outside, the uncommitted bigint is not seen
+    }, {});
+    const error = await caught(byFilter(provider)); // committed: seen by every read
+    assert.ok(error instanceof CrudError && error.code === "UNSUPPORTED", String(error));
   } finally {
     await cleanup(client);
   }

@@ -19,7 +19,7 @@ import {
 } from "@crud-api/core";
 import { createCodec, type Codec } from "@ecson/core";
 import type { ClientSession, Db, Document } from "mongodb";
-import { translateFilter } from "./filter.ts";
+import { guardError, translateFilter, type FilterGuard } from "./filter.ts";
 import { keyShape, toResource } from "./keys.ts";
 import { crossesArrayExpression, planSort, rankExpression, resolveExpression } from "./sort.ts";
 import { READ_OPTIONS } from "./values.ts";
@@ -40,6 +40,8 @@ export interface FindPlan {
   readonly request: FindRequest;
   /** The matched documents: the View's stages and the filter's `$match` (`sourceStages`). */
   readonly source: readonly Document[];
+  /** The filter's guards (R10), run over the whole Collection before any read. */
+  readonly guards: readonly FilterGuard[];
   readonly offset: number;
   readonly limit: number | null;
   /** Matched Count asked and declared (META_MATCHED_COUNT). */
@@ -96,16 +98,17 @@ function decodeCursor(cursor: string): number {
  * The stages that give the matched documents: the View's stages, then the filter's `$match` (`translateFilter`). Until
  * native Views come, a View fails; native Search Query formats are not declared (`queryFormats` is empty).
  */
-function sourceStages(request: FindRequest, codec: Codec, deps: FindDeps): Document[] {
+function sourceStages(request: FindRequest, codec: Codec, deps: FindDeps): { stages: Document[]; guards: readonly FilterGuard[] } {
   if (request.view !== undefined) {
     throw new CrudError("UNSUPPORTED", `the view query format ${request.view.format} is not supported`, { rule: "VIEW_QUERY_FORMAT" });
   }
   if (request.native !== undefined) {
     throw new CrudError("UNSUPPORTED", `the Search Query format ${request.native.format} is not supported`, { rule: "SEARCH_QUERY_FORMATS" });
   }
-  if (request.filter === null) return [];
+  if (request.filter === null) return { stages: [], guards: [] };
   const hiddenId = keyShape(request.key) === "top"; // D194
-  return [{ $match: translateFilter(request.filter, codec, deps.capabilities.operators, { hiddenId, implementation: deps.name }) }];
+  const { match, guards } = translateFilter(request.filter, codec, deps.capabilities.operators, { hiddenId, implementation: deps.name });
+  return { stages: [{ $match: match }], guards };
 }
 
 /** A top-level Field name `$project` takes as it is: not a path, not an operator. */
@@ -131,7 +134,7 @@ function pushedProjection(request: FindRequest, enabled: boolean): Document[] {
 /** The `find` of a request (D195, D196): pipelines and page checks as `@crud-api/memory`'s `prepareFind`. Pure. */
 export function prepareFind(request: FindRequest, ctx: PrepareCtx, deps: FindDeps): FindPlan {
   const { capabilities } = deps;
-  const source = sourceStages(request, ctx.codec ?? DEFAULT_CODEC, deps);
+  const { stages: source, guards } = sourceStages(request, ctx.codec ?? DEFAULT_CODEC, deps);
   const page = request.page;
   const maxLimit = capabilities.pagination.maxLimit;
   if (page.limit !== null && !(Number.isSafeInteger(page.limit) && page.limit >= 0)) throw new RangeError("page.limit must be null or a non-negative integer");
@@ -180,6 +183,7 @@ export function prepareFind(request: FindRequest, ctx: PrepareCtx, deps: FindDep
   return Object.freeze({
     request,
     source: Object.freeze(source),
+    guards,
     offset,
     limit: page.limit,
     count,
@@ -224,6 +228,18 @@ export async function executeFind(plan: FindPlan, db: Db, session: ClientSession
     if (request.page.kind === "cursor") found.nextCursor = next === null ? null : encodeCursor(next); // PAGINATION_CURSOR
     return found;
   };
+
+  // R10: a guard's first match means MongoDB would compare across types; over every document (`ne` and `nin` match
+  // the others too), before any read of the data.
+  for (const guard of plan.guards) {
+    const hit = await collection.findOne(guard.query, {
+      projection: { _id: 1 },
+      collation: SIMPLE,
+      ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+      ...(session === undefined ? {} : { session }),
+    });
+    if (hit !== null) throw guardError(guard);
+  }
 
   if (plan.direct) {
     // One more document than the page tells whether a next page exists.

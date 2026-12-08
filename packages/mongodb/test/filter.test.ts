@@ -38,7 +38,8 @@ const label = (filter: Filter): string => {
   }
 };
 
-const translate = (filter: Filter, hiddenId = false) => translateFilter(filter, codec, supportedOperators, { hiddenId });
+const translate = (filter: Filter, hiddenId = false) => translateFilter(filter, codec, supportedOperators, { hiddenId }).match;
+const guards = (filter: Filter, hiddenId = false) => translateFilter(filter, codec, supportedOperators, { hiddenId }).guards.map((guard) => guard.query);
 
 // ---------------------------------------------------------------------------------------------------------------
 // Without a server
@@ -120,6 +121,33 @@ test("filter: with a hidden `_id`, conditions on `_id` are the constant the eval
   assert.deepEqual(Object.keys(translate(c("_id", "eq", "x"))), ["_id"]);
   // An invalid operand on `_id` is still invalid.
   assert.throws(() => translate({ type: "condition", path: ["_id"], op: "gt", operand: {} }, true), (error: unknown) => error instanceof CrudError && error.code === "INVALID_INPUT");
+});
+
+test("filter: guards list where MongoDB would compare across numeric types or match stored regexps (R10)", () => {
+  const NOT_NUMBER = ["long", "decimal"];
+  assert.deepEqual(guards(c("n", "eq", 5)), [{ n: { $type: NOT_NUMBER } }]);
+  assert.deepEqual(guards(c("n", "gt", 1.5)), [{ n: { $type: NOT_NUMBER } }]);
+  assert.deepEqual(guards(c("n", "eq", 5n)), [{ n: { $type: ["int", "double", "decimal"] } }]);
+  assert.deepEqual(guards(c("n", "lt", new ecson.Decimal128("5"))), [{ n: { $type: ["int", "long", "double"] } }]);
+  // One per distinct guard; strings, dates, null and booleans need none.
+  assert.deepEqual(guards(and([c("n", "eq", 1), c("n", "ne", 2), c("n", "in", [3, "x", null])])), [{ n: { $type: NOT_NUMBER } }]);
+  assert.deepEqual(guards(and([c("s", "eq", "x"), c("t", "gt", new Date(0)), c("m", "eq", null), c("o.a", "exists", true), c("arr", "size", 2)])), []);
+  // Numbers inside operands: members by dotted path, elements one or two array levels down; DBRef ids at `$id`.
+  assert.deepEqual(guards(c("o", "eq", { a: 1 })), [{ "o.a": { $type: NOT_NUMBER } }]);
+  assert.deepEqual(guards(c("a", "eq", [1])), [{ $or: [{ a: { $elemMatch: { $type: NOT_NUMBER } } }, { a: { $elemMatch: { $elemMatch: { $type: NOT_NUMBER } } } }] }]);
+  assert.deepEqual(guards(c("r", "eq", new Rel({ collection: "users", id: 5 }))), [{ "r.$id": { $type: NOT_NUMBER } }]);
+  assert.deepEqual(guards(c("r", "in", [new Rel({ collection: "users", id: 5n })])), [{ "r.$id": { $type: ["int", "double", "decimal"] } }]);
+  assert.deepEqual(guards(c("r", "eq", new Rel({ collection: "users", id: "u1" }))), []);
+  // A DBRef id inside an array operand has no guard MongoDB can read: refused.
+  assert.throws(() => guards(c("r", "eq", [new Rel({ collection: "users", id: 5 })])), unsupported("PROVIDER_EXACT_OR_FAIL"));
+  // elemMatch: the value form one step into the array, the document form under `$elemMatch`.
+  assert.deepEqual(guards(c("a", "elemMatch", e("", "gt", 1))), [{ $or: [{ a: { $elemMatch: { $type: NOT_NUMBER } } }, { a: { $elemMatch: { $elemMatch: { $type: NOT_NUMBER } } } }] }]);
+  assert.deepEqual(guards(c("a", "elemMatch", e("b.c", "eq", 1))), [{ a: { $elemMatch: { "b.c": { $type: NOT_NUMBER } } } }]);
+  // like and regex: stored regular expressions.
+  assert.deepEqual(guards(or([c("s", "like", "a%"), c("s", "regex", /a/)])), [{ s: { $type: ["regex"] } }]);
+  assert.deepEqual(guards(c("a", "elemMatch", e("", "like", "a%"))), [{ $or: [{ a: { $elemMatch: { $type: ["regex"] } } }, { a: { $elemMatch: { $elemMatch: { $type: ["regex"] } } } }] }]);
+  // A folded `_id` condition (hidden `_id`) is a constant: no guard.
+  assert.deepEqual(guards(and([c("_id.n", "eq", 5), c("_id", "like", "%")]), true), []);
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -422,6 +450,71 @@ integration(`filter: values downgraded by nativeTypes are compared in their stor
     const stored = await find(provider, "g", ID_KEY, null);
     assert.equal(typeof stored.find((r) => r._id === "a")?.t, "string"); // REPR_DOWNGRADE: read back in its plain JSON form
     await assertOracle(provider, "g", [c("t", "eq", new Date(0)), c("t", "eq", "1970-01-01T00:00:00.000Z"), c("r", "eq", u1), c("t", "exists", true)]);
+  } finally {
+    await cleanup(client);
+  }
+});
+
+integration(`filter: Fields mixing numeric types or holding regexps fail UNSUPPORTED before reading (R10)${suffix}`, async () => {
+  const { client, provider } = await fresh();
+  try {
+    await insert(provider, "mixed", [
+      { _id: "number", v: 5 },
+      { _id: "bigint", v: 5n },
+      { _id: "decimal", v: new ecson.Decimal128("5.0") },
+      { _id: "string", w: "abc" },
+      { _id: "regexp", w: /abc/ },
+      { _id: "likeRegexp", w: new RegExp("\\Aabc\\z", "s") },
+      { _id: "rel5", r: new Rel({ collection: "users", id: 5 }) },
+      { _id: "rel5n", r: new Rel({ collection: "users", id: 5n }) },
+      { _id: "nested", a: [[5n]], o: [{ x: 1 }, { x: [2n] }] },
+      { _id: "flat", a: [1], o: { x: 3 } },
+    ]);
+    const refused = [
+      c("v", "eq", 5),
+      c("v", "gt", 4),
+      c("v", "eq", 5n),
+      c("v", "eq", new ecson.Decimal128("5")),
+      c("v", "ne", 5), // the guard looks at every document, not only matched ones
+      c("v", "nin", [5n]),
+      not(c("v", "lt", 0)),
+      c("w", "regex", /abc/),
+      c("w", "like", "abc"),
+      c("r", "eq", new Rel({ collection: "users", id: 5 })),
+      c("a", "eq", [5]),
+      c("a", "elemMatch", e("", "eq", 5)),
+      c("o", "elemMatch", e("x", "eq", 2)),
+      c("o.x", "eq", 1),
+    ];
+    for (const filter of refused) {
+      await assert.rejects(find(provider, "mixed", ID_KEY, filter), (error: unknown) => {
+        assert.ok(error instanceof CrudError, String(error));
+        assert.equal(error.code, "UNSUPPORTED");
+        assert.equal(error.rule, "SEARCH_QUERY_UNQUERY");
+        assert.equal(error.data.unqueryCode, "PROVIDER_EXACT_OR_FAIL");
+        assert.equal(typeof error.data.field, "string");
+        return true;
+      }, label(filter));
+    }
+    // The same kinds of filters on Fields of one type run, and equal the evaluator.
+    await insert(provider, "single", [
+      { _id: "a", v: 5, b: 5n, d: new ecson.Decimal128("5"), w: "abc", r: new Rel({ collection: "users", id: 5 }), a: [[5]] },
+      { _id: "b", v: 4.5, b: 6n, d: new ecson.Decimal128("4.5"), w: "xabc", r: new Rel({ collection: "users", id: 6 }), a: [5] },
+      { _id: "c" },
+    ]);
+    await assertOracle(provider, "single", [
+      c("v", "eq", 5),
+      c("v", "gt", 4),
+      c("v", "ne", 5),
+      c("b", "eq", 5n),
+      c("b", "nin", [5n]),
+      c("d", "eq", new ecson.Decimal128("5.00")),
+      c("w", "regex", /abc/),
+      c("w", "like", "abc"),
+      c("r", "eq", new Rel({ collection: "users", id: 5 })),
+      c("a", "eq", [5]),
+      c("a", "elemMatch", e("", "eq", 5)),
+    ]);
   } finally {
     await cleanup(client);
   }
