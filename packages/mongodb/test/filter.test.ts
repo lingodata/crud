@@ -123,7 +123,7 @@ test("filter: with a hidden `_id`, conditions on `_id` are the constant the eval
   assert.throws(() => translate({ type: "condition", path: ["_id"], op: "gt", operand: {} }, true), (error: unknown) => error instanceof CrudError && error.code === "INVALID_INPUT");
 });
 
-test("filter: guards list where MongoDB would compare across numeric types or match stored regexps (R10)", () => {
+test("filter: guards list where MongoDB would compare across numeric types or match stored regexps (D208)", () => {
   const NOT_NUMBER = ["long", "decimal"];
   assert.deepEqual(guards(c("n", "eq", 5)), [{ n: { $type: NOT_NUMBER } }]);
   assert.deepEqual(guards(c("n", "gt", 1.5)), [{ n: { $type: NOT_NUMBER } }]);
@@ -462,7 +462,7 @@ integration(`filter: values downgraded by nativeTypes are compared in their stor
   }
 });
 
-integration(`filter: Fields mixing numeric types or holding regexps fail UNSUPPORTED before reading (R10)${suffix}`, async () => {
+integration(`filter: Fields mixing numeric types or holding regexps fail UNSUPPORTED before reading (D208)${suffix}`, async () => {
   const { client, provider } = await fresh();
   try {
     await insert(provider, "mixed", [

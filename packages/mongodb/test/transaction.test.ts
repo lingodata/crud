@@ -263,7 +263,7 @@ onReplicaSet(`transaction: writes are invisible outside until the commit, visibl
   }
 });
 
-onReplicaSet(`transaction: a filter's guard reads in the session, so it sees the transaction's own writes (R10)${rs}`, async () => {
+onReplicaSet(`transaction: a filter's guard reads in the session, so it sees the transaction's own writes (D208)${rs}`, async () => {
   const { client, provider } = await fresh();
   try {
     await insert(provider, "items", [{ _id: "a", n: 1 }, { _id: "b", n: 2 }]);

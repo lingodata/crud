@@ -436,7 +436,7 @@ export function createSchemaSource(deps: SchemaSourceDeps): SchemaSource {
     },
 
     // Validators are read outside the session (`listCollections` runs in no transaction): inside a transaction, the
-    // `@schema` collection is read from its snapshot and validators as they are now (Task 14 docs).
+    // `@schema` collection is read from its snapshot and validators as they are now (D213).
     async resources(codec, ctx, scope, ids) {
       const wanted = ids === undefined ? undefined : new Set(ids);
       const found = new Map<ResourceId, Resource>();
@@ -456,7 +456,7 @@ export function createSchemaSource(deps: SchemaSourceDeps): SchemaSource {
       return found;
     },
 
-    // Known limit (Task 14 docs): a command whose outcome is unknown (a network error after sending) leaves the pair
+    // Known limit (D213): a command whose outcome is unknown (a network error after sending) leaves the pair
     // consistent, but the Client gets an error for a change that may have happened.
     async commit(state, ctx) {
       for (const [slug, pending] of state.pendingSchema) {

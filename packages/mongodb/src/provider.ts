@@ -311,7 +311,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
         await schemaSource.apply(request, p.jsonSchema as Document, codec, ctx, scope);
         return { kind: "applySchema" };
       case "find": {
-        if (request.collection !== SCHEMA_COLLECTION) return executeFind(p.find as FindPlan, db, session, ctx, capabilities.transactions); // R14: snapshot reads where transactions are
+        if (request.collection !== SCHEMA_COLLECTION) return executeFind(p.find as FindPlan, db, session, ctx, capabilities.transactions); // D210: snapshot reads where transactions are
         // D199: the union of the `@schema` collection and the Resources kept in validators, these over those.
         const all = new Map<ResourceId, Resource>();
         for (const document of await collection.find({}, read).toArray()) {

@@ -49,9 +49,9 @@ export interface FindPlan {
   readonly rows: readonly Document[];
   /** Whether a View gives the items (VIEW_AGGREGATED): they are returned as they are, without Resource ID checks. */
   readonly view: boolean;
-  /** Whether the View's stages use `$$NOW`, bound to one instant in `execute` (R15). */
+  /** Whether the View's stages use `$$NOW`, bound to one instant in `execute` (D211). */
   readonly now: boolean;
-  /** The filter's guards (R10), run over the View's items or else the whole Collection, before any read. */
+  /** The filter's guards (D208), run over the View's items or else the whole Collection, before any read. */
   readonly guards: readonly FilterGuard[];
   readonly offset: number;
   readonly limit: number | null;
@@ -246,10 +246,10 @@ const readsSeveralTimes = (plan: FindPlan): boolean => plan.guards.length > 0 ||
 
 /**
  * Runs a `find` plan: one aggregation by `_id`, or the statistics pass, then the native or the in-memory sort (D195).
- * Decision (R14): outside a transaction (`session` undefined), a plan that reads several times does so in a snapshot
+ * Decision (D210): outside a transaction (`session` undefined), a plan that reads several times does so in a snapshot
  * session when `snapshot` is set (a replica set or a sharded cluster, D197), so the guards, the statistics and the page
  * see the data at one point in time; on a standalone server the reads may see writes made between them (documented).
- * R16: with a View, MongoDB first parses and plans the View's stages alone (`explain`, nothing executed), so an error
+ * D212: with a View, MongoDB first parses and plans the View's stages alone (`explain`, nothing executed), so an error
  * there is the View's (INVALID_INPUT, VIEW_QUERY); errors of the later reads (the Client's filter, the data) are not.
  */
 export async function executeFind(plan: FindPlan, db: Db, session: ClientSession | undefined, ctx: ExecCtx, snapshot = false): Promise<PrimitiveResult> {
@@ -298,14 +298,14 @@ async function executeIn(plan: FindPlan, db: Db, session: ClientSession | undefi
     ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
     ...(session === undefined ? {} : { session }),
   };
-  // R15: `$$NOW` is one instant for every read of this find (the guards, the statistics and the page).
+  // D211: `$$NOW` is one instant for every read of this find (the guards, the statistics and the page).
   const now = new Date();
   const source = plan.now ? (withNow(plan.source, now) as Document[]) : plan.source;
   const rows = plan.now ? (withNow(plan.rows, now) as Document[]) : plan.rows;
   const run = (stages: readonly Document[]): Promise<Document[]> => collection.aggregate([...source, ...stages], options).toArray();
 
   if (plan.view && rows.length > 0) {
-    // R16. MongoDB runs no `explain` inside a transaction: there it runs outside, which reads nothing either.
+    // D212. MongoDB runs no `explain` inside a transaction: there it runs outside, which reads nothing either.
     const explainOptions = {
       collation: SIMPLE,
       ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
@@ -322,7 +322,7 @@ async function executeIn(plan: FindPlan, db: Db, session: ClientSession | undefi
     documents.map((document) => (plan.view ? (fromBson(document, codec) as Resource) : toResource(document, request.key, codec)));
   const result = (resources: Resource[], total: number | undefined, next: number | null): PrimitiveResult => pageResult(plan, resources, total, next);
 
-  // R10: a guard's first match means MongoDB would compare across types; over every document (`ne` and `nin` match
+  // D208: a guard's first match means MongoDB would compare across types; over every document (`ne` and `nin` match
   // the others too), before any read of the data. One query for all guards; on a hit, one per guard names the Field.
   // With a View, the filter applies to its items (VIEW_COMBO_QUERY), so the guards run over them.
   if (plan.guards.length > 0) {

@@ -477,7 +477,7 @@ test("prepare find: page checks and refusals as @crud-api/memory, before any I/O
   await offline({ sortInMemoryLimit: 0 });
 });
 
-integration(`R14: a find that reads several times does so in one snapshot session on a replica set; one read, or a standalone server, reads plainly${suffix}`, async () => {
+integration(`D210: a find that reads several times does so in one snapshot session on a replica set; one read, or a standalone server, reads plainly${suffix}`, async () => {
   const shared = await connect();
   const database = freshDatabase(shared);
   const monitored = await MongoClient.connect(mongoUrl() as string, { monitorCommands: true });

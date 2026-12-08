@@ -1,6 +1,6 @@
 // The native View format (D200, VIEW_QUERY, VIEW_AGGREGATED): a MongoDB aggregation pipeline, run by `find` before the
 // Client's filter and sort (VIEW_COMBO_QUERY, VIEW_COMBO_SORT). The View's values are BSON values in the pipeline,
-// never text, and only where MongoDB reads them as values (VIEW_TEMPLATE_ENCODING, R14). Only stages that read are
+// never text, and only where MongoDB reads them as values (VIEW_TEMPLATE_ENCODING, D209). Only stages that read are
 // allowed, and server-side JavaScript and random operators are refused at any depth, so a View can neither write nor
 // run code, and reads the same items each time (PROVIDER_EXACT_OR_FAIL: refused in `prepare`, before any I/O).
 
@@ -13,7 +13,7 @@ import { toBson } from "./values.ts";
 export const MONGO_PIPELINE_FORMAT = "application/vnd.mongodb.pipeline+json";
 
 /**
- * D200: the stages a View may use by default (option `viewStages` replaces the list). Decision (R14): without `$sample`,
+ * D200: the stages a View may use by default (option `viewStages` replaces the list). Decision (D209): without `$sample`,
  * which D200 lists: `find` reads a View several times (guards, statistics, page), and a random sample differs each time.
  */
 export const VIEW_STAGES: ReadonlySet<string> = Object.freeze(
@@ -45,7 +45,7 @@ export const VIEW_STAGES: ReadonlySet<string> = Object.freeze(
 export const WRITING_STAGES: ReadonlySet<string> = Object.freeze(new Set(["$out", "$merge"]));
 
 /**
- * Operators refused at any depth, with the reason: server-side JavaScript (D200), and random results (R14), since
+ * Operators refused at any depth, with the reason: server-side JavaScript (D200), and random results (D209), since
  * `find` reads a View several times and each read must see the same items.
  */
 const FORBIDDEN_OPERATORS: ReadonlyMap<string, string> = new Map([
@@ -56,7 +56,7 @@ const FORBIDDEN_OPERATORS: ReadonlyMap<string, string> = new Map([
   ["$sampleRate", "matches at random, which differs between the reads of one list"],
 ]);
 
-/** Query operators whose direct operand is one value (R14): a bound value is that value. */
+/** Query operators whose direct operand is one value (D209): a bound value is that value. */
 const VALUE_OPERATORS: ReadonlySet<string> = new Set(["$eq", "$gt", "$gte", "$lt", "$lte", "$ne"]);
 
 const invalid = (message: string): CrudError => new CrudError("INVALID_INPUT", `invalid pipeline: ${message}`, { rule: "VIEW_QUERY" });
@@ -181,12 +181,12 @@ function members(node: Record<string, unknown>, member: (name: string, value: un
 const isOperatorObject = (node: unknown): node is Record<string, unknown> =>
   isPlainObject(node) && Object.keys(node).length > 0 && Object.keys(node).every((name) => name.startsWith("$"));
 
-/** Text of the author with no place for a bound value (R14): stage options, embedded document literals, `$sort`, ... */
+/** Text of the author with no place for a bound value (D209): stage options, embedded document literals, `$sort`, ... */
 function fixed(node: unknown, walk: Walk): unknown {
   if (node instanceof Bound) throw encodingError(`${PLACE}, not here`);
   if (Array.isArray(node)) return node.map((element) => fixed(element, walk));
   if (isPlainObject(node)) return members(node, (_, value) => fixed(value, walk));
-  // R15: outside `$match` values, a stage option may still be read as an expression by MongoDB (an operator's own
+  // D211: outside `$match` values, a stage option may still be read as an expression by MongoDB (an operator's own
   // argument the walk does not know): the time variables are refused there rather than evaluated once per read.
   if (!walk.query && typeof node === "string" && (variable(node, "$$NOW") || variable(node, "$$CLUSTER_TIME"))) {
     throw unsupported(`${node} is allowed in a View only in an expression, where it is one instant per list`);
@@ -203,7 +203,7 @@ function literal(node: unknown, walk: Walk): unknown {
 }
 
 /**
- * R15: where `$$NOW` stands in a View's expressions. `prepare` has no clock, so `execute` replaces it with one instant
+ * D211: where `$$NOW` stands in a View's expressions. `prepare` has no clock, so `execute` replaces it with one instant
  * (`withNow`) for every read of the find; MongoDB's own `$$NOW` would be one instant per aggregation.
  */
 class Now {}
@@ -218,7 +218,7 @@ function expression(node: unknown, walk: Walk): unknown {
   if (Array.isArray(node)) return node.map((element) => expression(element, walk));
   if (isPlainObject(node)) return members(node, (name, value) => (name === "$literal" ? literal(value, walk) : expression(value, walk)));
   if (typeof node === "string") {
-    // R15: one instant per find; the cluster time has no such stand-in, and differs between the reads of one list.
+    // D211: one instant per find; the cluster time has no such stand-in, and differs between the reads of one list.
     if (variable(node, "$$CLUSTER_TIME")) throw unsupported("the variable $$CLUSTER_TIME differs between the reads of one list and is not allowed in a View");
     if (node === "$$NOW") return NOW;
     if (variable(node, "$$NOW")) throw unsupported("only $$NOW itself, without a path, is allowed in a View");
@@ -226,14 +226,14 @@ function expression(node: unknown, walk: Walk): unknown {
   return leaf(node, walk);
 }
 
-/** Whether View stages use `$$NOW` (R15), so that `execute` must bind it (`withNow`). */
+/** Whether View stages use `$$NOW` (D211), so that `execute` must bind it (`withNow`). */
 export function usesNow(node: unknown): boolean {
   if (node === NOW) return true;
   if (Array.isArray(node)) return node.some(usesNow);
   return isPlainObject(node) && Object.values(node).some(usesNow);
 }
 
-/** View stages with `$$NOW` bound to `now` (R15): `{ $literal: now }`, the same instant in every read of one find. */
+/** View stages with `$$NOW` bound to `now` (D211): `{ $literal: now }`, the same instant in every read of one find. */
 export function withNow(node: unknown, now: Date): unknown {
   if (node === NOW) return { $literal: now };
   if (Array.isArray(node)) return node.map((element) => withNow(element, now));
@@ -328,7 +328,7 @@ function count(node: unknown, walk: Walk): unknown {
   return bson(node, walk);
 }
 
-/** One stage's argument, by the position grammar of R14. */
+/** One stage's argument, by the position grammar of D209. */
 function stageArgument(name: string, argument: unknown, walk: Walk, where: string): unknown {
   const pipeline = (value: unknown, member: string): unknown => stagesOf(value, walk, `${where}.${name}.${member}`);
   switch (name) {
@@ -399,7 +399,7 @@ function stagesOf(node: unknown, walk: Walk, where: string): Document[] {
 
 /**
  * The stages of a rendered View query (D200), in `prepare` (pure). The query is a text template of a JSON array of
- * one-member stage objects; each value is bound as BSON where its tag was (VIEW_TEMPLATE_ENCODING), by position (R14):
+ * one-member stage objects; each value is bound as BSON where its tag was (VIEW_TEMPLATE_ENCODING), by position (D209):
  * a Field's whole condition in a query document (`{ $eq: v }`), the operand of `$eq`, `$gt`, `$gte`, `$lt`, `$lte` and
  * `$ne` (not a regex), an element of `$in` or `$nin` (not a regex nor a document), an expression (`{ $literal: v }`:
  * `$addFields`, `$set` and `$project` Fields, `$group`, `$replaceWith`, `$replaceRoot.newRoot`, `$sortByCount`,
@@ -409,7 +409,7 @@ function stagesOf(node: unknown, walk: Walk, where: string): Document[] {
  * malformed pipeline; UNSUPPORTED, rule VIEW_QUERY, for a stage outside `allowed` (sub-pipelines of `$facet`, `$lookup`
  * and `$unionWith` included) or a refused operator at any depth (`FORBIDDEN_OPERATORS`).
  *
- * Decision (R11): an object query (`json`) is refused, UNSUPPORTED, rule VIEW_TEMPLATE_ENCODING: its values arrive in
+ * Decision (D200): an object query (`json`) is refused, UNSUPPORTED, rule VIEW_TEMPLATE_ENCODING: its values arrive in
  * place of the tags, so a bound string cannot be told from the pipeline's own `"$field"` paths (VIEW_TEMPLATE_OBJECT).
  */
 export function parsePipeline(query: RenderedQuery, codec: Codec, allowed: ReadonlySet<string>): Document[] {

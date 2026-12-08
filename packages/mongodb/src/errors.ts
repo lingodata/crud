@@ -81,7 +81,7 @@ export function transactionError(error: unknown): unknown {
 }
 
 /**
- * R16: an error MongoDB raised while parsing a View's stages (their `explain`, which executes nothing) is the View's
+ * D212: an error MongoDB raised while parsing a View's stages (their `explain`, which executes nothing) is the View's
  * malformed query, INVALID_INPUT, rule VIEW_QUERY, with the server's message; any other error is returned as it is.
  */
 export function viewPipelineError(error: unknown): unknown {

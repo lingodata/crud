@@ -300,7 +300,7 @@ onReplicaSet(`a schema write of an own-schema Collection sets the validator and 
     assert.equal(options?.validationLevel, "strict");
     assert.equal(options?.validationAction, "error");
     assert.equal(options?.validator?.$comment?._id, "accounts");
-    assert.equal(options?.validator?.$comment?.schema?.$$schema, SENT.$schema); // `$` names escaped (R5)
+    assert.equal(options?.validator?.$comment?.schema?.$$schema, SENT.$schema); // `$` names escaped (D204)
     assert.deepEqual(await s.stored(), []); // never in the @schema collection
 
     const got = one(await s.exec({ operation: "get", collection: "@schema", id: "accounts" }));

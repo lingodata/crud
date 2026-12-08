@@ -69,7 +69,7 @@ test("text queries: a value inside a string literal, as a member name, or an obj
   assert.throws(() => parse(one('[{ "$match": { "status": { "$in": ', ["a", { b: 1 }], " } } }]")), encoding);
 });
 
-test("object queries (json) are refused UNSUPPORTED, rule VIEW_TEMPLATE_ENCODING, before any walk (R11)", async () => {
+test("object queries (json) are refused UNSUPPORTED, rule VIEW_TEMPLATE_ENCODING, before any walk (D200)", async () => {
   const json = (value: unknown): RenderedQuery => ({ kind: "json", value });
   assert.throws(() => parse(json([{ $match: { status: "paid" } }])), refused("UNSUPPORTED", "VIEW_TEMPLATE_ENCODING"));
   // Before the walk: even a refused stage or a malformed value reports the object query.
@@ -80,7 +80,7 @@ test("object queries (json) are refused UNSUPPORTED, rule VIEW_TEMPLATE_ENCODING
   assert.throws(() => provider.prepare({ ...base, view: { format: MONGO_PIPELINE_FORMAT, query: json([]) } }, { warn: () => {}, codec }), refused("UNSUPPORTED", "VIEW_TEMPLATE_ENCODING"));
 });
 
-test("$match: a Field's whole condition is { $eq: v }, so a regex or a reference is a value, not a pattern or operators (R14)", () => {
+test("$match: a Field's whole condition is { $eq: v }, so a regex or a reference is a value, not a pattern or operators (D209)", () => {
   const rel = new Rel({ collection: "users", id: "u1", data: { name: "Ann" } });
   const owner = (stages: unknown[]) => (stages[0] as { $match: { owner: Record<string, unknown> } }).$match.owner;
   assert.ok(isPlainObject(owner(parse(one('[{ "$match": { "owner": ', rel, " } }]"))).$eq));
@@ -103,7 +103,7 @@ test("$match: a Field's whole condition is { $eq: v }, so a regex or a reference
   assert.throws(() => parse(one('[{ "$match": { "$and": [', "x", "] } }]")), encoding);
 });
 
-test("$match: an embedded document is a literal: no $eq inside it, and no bound value in it (R14)", () => {
+test("$match: an embedded document is a literal: no $eq inside it, and no bound value in it (D209)", () => {
   assert.deepEqual(parse(plain([{ $match: { a: { b: 1, c: "x" } } }])), [{ $match: { a: { b: new Int32(1), c: "x" } } }]);
   assert.throws(() => parse(one('[{ "$match": { "a": { "b": ', new Rel({ collection: "users", id: "u1" }), " } } }]")), encoding);
   assert.throws(() => parse(one('[{ "$match": { "a": [1, ', 2, "] } }]")), encoding);
@@ -112,7 +112,7 @@ test("$match: an embedded document is a literal: no $eq inside it, and no bound 
   assert.deepEqual(elem, { $match: { items: { $elemMatch: { sku: { $eq: "a1" } } } } });
 });
 
-test("expressions: a bound value is { $literal: v }, so a $ string is never a field path and a flag never flips $project (R14)", () => {
+test("expressions: a bound value is { $literal: v }, so a $ string is never a field path and a flag never flips $project (D209)", () => {
   assert.deepEqual(parse(one('[{ "$project": { "code": ', "$secret", " } }]")), [{ $project: { code: { $literal: "$secret" } } }]);
   assert.deepEqual(parse(one('[{ "$addFields": { "x": { "$concat": ["a", ', "$secret", "] } } }]")), [{ $addFields: { x: { $concat: ["a", { $literal: "$secret" }] } } }]);
   assert.deepEqual(parse(one('[{ "$group": { "_id": ', "$$ROOT", " } }]")), [{ $group: { _id: { $literal: "$$ROOT" } } }]);
@@ -128,7 +128,7 @@ test("expressions: a bound value is { $literal: v }, so a $ string is never a fi
   assert.ok((parse(one('[{ "$addFields": { "owner": ', rel, " } }]"))[0] as { $addFields: { owner: { $literal: unknown } } }).$addFields.owner.$literal instanceof DBRef);
 });
 
-test("$$NOW in expressions becomes one instant bound in execute; $$CLUSTER_TIME is refused (R15)", () => {
+test("$$NOW in expressions becomes one instant bound in execute; $$CLUSTER_TIME is refused (D211)", () => {
   const stages = parse(plain([{ $match: { note: "$$NOW", $expr: { $lt: ["$at", "$$NOW"] } } }, { $addFields: { seen: "$$NOW", text: { $literal: "$$NOW" } } }]));
   assert.ok(usesNow(stages));
   assert.ok(!usesNow(parse(plain([{ $match: { note: "$$NOW" } }]))));
@@ -158,7 +158,7 @@ test("$$NOW in expressions becomes one instant bound in execute; $$CLUSTER_TIME 
   assert.throws(() => parse(one('[{ "$fill": { "sortBy": { "at": 1 }, "output": { "z": { "method": ', "linear", " } } } }]")), encoding);
 });
 
-test("$limit and $skip take a bound non-negative integer; other stage arguments take no bound value (R14)", () => {
+test("$limit and $skip take a bound non-negative integer; other stage arguments take no bound value (D209)", () => {
   const stages = parse(text('[{ "$skip": ', { value: 2 }, ' }, { "$limit": ', { value: 5n }, " }]"));
   assert.ok((stages[0] as { $skip: unknown }).$skip instanceof Int32);
   assert.ok((stages[1] as { $limit: unknown }).$limit instanceof Long);
@@ -299,7 +299,7 @@ const FORBIDDEN: Resource[] = [
   { _id: "sample", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$sample": { "size": 2 } }]' },
   { _id: "rand", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$match": { "$expr": { "$lt": [{ "$rand": {} }, 0.5] } } }]' },
 ];
-/** R14 positions, through the Server. */
+/** D209 positions, through the Server. */
 const ANY = (name: string) => ({ type: "object", properties: { [name]: {} } });
 const POSITIONS: Resource[] = [
   { _id: "owner", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$match": { "owner": {{owner}} } }]', params: ANY("owner") },
@@ -314,7 +314,7 @@ const POSITIONS: Resource[] = [
     query: '[{ "$match": { "$expr": { "$lte": ["$at", "$$NOW"] } } }, { "$addFields": { "seen": "$$NOW" } }]',
   },
 ];
-/** R13: pipelines MongoDB refuses while parsing them, and one failing while it runs. */
+/** D212: pipelines MongoDB refuses while parsing them, and one failing while it runs. */
 const BROKEN: Resource[] = [
   { _id: "bad-limit", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$limit": "x" }]' },
   { _id: "bad-operator", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$project": { "a": { "$nope": 1 } } }]' },
@@ -408,7 +408,7 @@ integration(`an aggregating View returns rows; the Client's filter and sort appl
   }
 });
 
-integration(`the Client's filter is guarded over the View's items, not the Collection (R10)${suffix}`, async () => {
+integration(`the Client's filter is guarded over the View's items, not the Collection (D208)${suffix}`, async () => {
   const { client, server } = await rig();
   try {
     // `o5` holds a long total; the paid orders, the View's items, hold numbers only.
@@ -479,7 +479,7 @@ integration(`a View over a composite key at the top level sees the Resources wit
   }
 });
 
-integration(`bound values are values by position: a regex as a Field's condition, literal embedded documents, $project values (R14)${suffix}`, async () => {
+integration(`bound values are values by position: a regex as a Field's condition, literal embedded documents, $project values (D209)${suffix}`, async () => {
   const { client, server } = await rig();
   try {
     // A regex parameter matches the Resource holding that regex, not every owner.
@@ -498,13 +498,13 @@ integration(`bound values are values by position: a regex as a Field's condition
   }
 });
 
-integration(`MongoDB's parse errors of a View are INVALID_INPUT VIEW_QUERY; errors while it runs stay INTERNAL (R16)${suffix}`, async () => {
+integration(`MongoDB's parse errors of a View are INVALID_INPUT VIEW_QUERY; errors while it runs stay INTERNAL (D212)${suffix}`, async () => {
   const { client, server } = await rig();
   try {
     failed(await byView(server, "bad-limit"), "INVALID_INPUT", "VIEW_QUERY");
     failed(await byView(server, "bad-operator"), "INVALID_INPUT", "VIEW_QUERY");
     failed(await byView(server, "bad-query", { params: { count: true } }), "INVALID_INPUT", "VIEW_QUERY");
-    // R16: MongoDB's own parse of the View's stages (explain), whatever the code: 15952, 40600, 40243, 6050202.
+    // D212: MongoDB's own parse of the View's stages (explain), whatever the code: 15952, 40600, 40243, 6050202.
     for (const view of ["bad-accumulator", "facet-in-facet", "bad-buckets", "bad-fill"]) {
       const result = await byView(server, view, { params: { sort: "_id" } });
       assert.ok(!result.ok && result.error.code === "INVALID_INPUT" && result.error.rule === "VIEW_QUERY", `${view}: ${result.ok ? "success" : `${result.error.code} ${result.error.rule}: ${result.error.message}`}`);
@@ -533,7 +533,7 @@ integration(`items equal on the sort keys and identical as a whole page consiste
   }
 });
 
-integration(`$$NOW is one instant for every read of a find: Matched Count and pages agree (R15)${suffix}`, async () => {
+integration(`$$NOW is one instant for every read of a find: Matched Count and pages agree (D211)${suffix}`, async () => {
   const monitored = await MongoClient.connect(mongoUrl() as string, { monitorCommands: true });
   const reads: CommandStartedEvent[] = [];
   monitored.on("commandStarted", (event) => {

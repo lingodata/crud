@@ -18,7 +18,7 @@ export interface TranslateOptions {
 }
 
 /**
- * A query whose first match means MongoDB would compare this filter across types (R10): the Collection must have no
+ * A query whose first match means MongoDB would compare this filter across types (D208): the Collection must have no
  * document it matches, else the filter fails before any data is read (`execute`).
  */
 export interface FilterGuard {
@@ -174,7 +174,7 @@ function checkExact(c: Condition, codec: Codec): void {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Guards (R10). MongoDB compares int32, int64, double and Decimal128 as one family (S14), where the model compares
+// Guards (D208). MongoDB compares int32, int64, double and Decimal128 as one family (`@unquery/mongodb` S14), where the model compares
 // number, bigint and decimal apart (NO_COERCION); and its `$regex` also matches a stored BSON regular expression with
 // the same pattern and options, where `like` and `regex` match strings only. Neither depends on the filter alone, so
 // `prepare` lists, for each numeric operand value and each `like`/`regex`, the places where such a stored value would
@@ -279,7 +279,7 @@ function filterGuards(filter: Filter, codec: Codec): FilterGuard[] {
 }
 
 /**
- * The `$match` document of a filter (SEARCH_QUERY_UNQUERY) and its guards (R10). `operators` first (UNSUPPORTED,
+ * The `$match` document of a filter (SEARCH_QUERY_UNQUERY) and its guards (D208). `operators` first (UNSUPPORTED,
  * OPS_UNSUPPORTED_FAIL), then the operands' own rules, then the provider's exactness checks, then `@unquery/mongodb`
  * with the Server's codec and this provider's native forms (`nativeValue`). An `UnQueryError` becomes a `CrudError`
  * as in the core (`mapUnQueryError`: UNSUPPORTED for what MongoDB cannot do exactly, INVALID_INPUT for an invalid
@@ -300,7 +300,7 @@ export function translateFilter(filter: Filter, codec: Codec, operators: Readonl
   }
 }
 
-/** The error of a guard that found a document (R10): UNSUPPORTED, as the translator's own refusals. */
+/** The error of a guard that found a document (D208): UNSUPPORTED, as the translator's own refusals. */
 export function guardError(guard: FilterGuard): CrudError {
   const what =
     guard.kind === "numeric"
