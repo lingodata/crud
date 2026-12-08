@@ -43,7 +43,9 @@ cd conformance/http
 npx httpyac@6 send "*.http" --all --var baseUrl=http://localhost:3000 --var confirmWrites=true
 # or, with the package installed (npm install -D @crud-api/conformance httpyac):
 npx crud-api-conformance http://localhost:3000 --confirm-writes
-``` Decisions: [`docs/decisions.md`](docs/decisions.md); problems found in the specs: [`docs/spec-issues.md`](docs/spec-issues.md). Design: [`docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md`](docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md).
+```
+
+Decisions: [`docs/decisions.md`](docs/decisions.md); problems found in the specs: [`docs/spec-issues.md`](docs/spec-issues.md). Design: [`docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md`](docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md).
 
 ```sh
 bun install
