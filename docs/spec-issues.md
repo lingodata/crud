@@ -779,3 +779,59 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Interpretation:** every progress write extends `expiresAt` to `updatedAt + retention`. When an operation completes after `expiresAt`, its final state is not stored (the expired document is removed), the state stays `NOT_FOUND`, and no callback is sent, since the state it would carry no longer exists. Hosts set a retention above the longest run of an operation without progress reports (D169).
 - **Proposal:** say in ASYNC_RETENTION whether a Server must keep a running operation's state until it completes, or extend `expiresAt` while it runs, and what a callback carries for an operation that completes after its state expired.
 - **Status:** resolved in the specs on 2026-12-07 (2abe274), author's choice: `ASYNC_RETENTION`, a running state never expires and the retention counts from the completion; `ASYNC_STALLED` (new), an operation without updates for a limit is ended as failed with `INTERNAL`, its callback sent and a later outcome discarded (D184).
+
+## S98 A value whose plain JSON form the Data source cannot hold either
+
+- **Rule:** `REPR_DOWNGRADE`, `REPR_NATIVE_STORAGE` (Base 3); UnQuery `PROVIDER_EXACT_OR_FAIL`.
+- **Problem:** REPR_DOWNGRADE stores a value without a native type in its plain JSON form, which assumes the plain JSON form is always storable. A `bigint` beyond the integers of the Data source (MongoDB: int64) has no native type, and its plain JSON form, a JSON number (ECSON 5.3), is not exact either: MongoDB would store it as a double. Neither rule says what the Provider does then. The vectors used `12345678901234567890` for a native `bigint` and for its downgrade, which only a source with unbounded integers can pass.
+- **Interpretation:** the Provider fails with `UNSUPPORTED` (rule REPR_NATIVE_STORAGE) before writing, never an approximation (D192). The vectors that test the native type and the downgrade of a `bigint` now use 9007199254740993, above 2^53 and within int64 (D214).
+- **Proposal:** state in REPR_DOWNGRADE that a Provider fails with the `UNSUPPORTED` error when neither a native type nor the plain JSON form holds the value exactly, and add a vector for it.
+- **Status:** open.
+
+## S99 References in a Data source without a reference type
+
+- **Rule:** `REL_FIELD` (Relationships 1), `REPR_NATIVE_STORAGE` (Base 3).
+- **Problem:** REL_FIELD requires references in "the native form of the Data source". MongoDB's own convention, the DBRef `{ $ref, $id }`, holds only a collection reference with one ID (and an optional database); the other forms of an ECSON `$rel` (several IDs, `data`, URIs, link objects) have no native form, and storing their ECSON serialization is what REPR_NATIVE_STORAGE forbids. The rule does not say what a Data source without a reference type for a form stores.
+- **Interpretation:** a collection reference with one `id`, no `data` and a collection name without a dot is a DBRef; every other form is the one-member document `{ $rel: <payload> }`, whose nested values are native BSON values, and member names starting with `$` inside it are escaped (D193, D204). Field names never start with `$` (FIELDS_NO_PREFIXES), so the form cannot collide with data, and filters compare references in the same form.
+- **Proposal:** say that a Data source without a native form for a reference stores it in a form of its own that is read back as the same reference and cannot be confused with other values, and that this is not the ECSON serialization REPR_NATIVE_STORAGE forbids.
+- **Status:** open.
+
+## S100 Schema changes a Data source cannot make inside a transaction
+
+- **Rule:** `SCHEMA_SOURCE_APPLY` (Schema 1.5).
+- **Problem:** SCHEMA_SOURCE_APPLY requires the schema write (the `@schema` Resource) and the change of the Data source's own schema to happen both or neither, and names non-transactional schema changes as a reason to fail. MongoDB changes a `$jsonSchema` validator with `collMod`, which cannot run inside a transaction, while the `@schema` Resource is a document; the rule does not say whether a Server may still guarantee both by other means, nor which races remain acceptable.
+- **Interpretation:** the `@schema` Resource of a Collection with its own schema is kept in the validator itself (its `$comment`), so one command changes both and is atomic by itself. It runs after the transaction's callback, when the transaction holds nothing else; a schema change with other writes, of two Collections, or outside a transaction fails with `UNSUPPORTED` before anything changes (D199, D213). Remaining races: a document inserted between the data check and the command (the validator, `validationLevel: "strict"`, still checks every later write), two concurrent schema writes on one Collection (the last command wins), and a command whose outcome is unknown (the Client gets an error for a change that may have happened, the pair still consistent).
+- **Proposal:** state that keeping both changes in one operation of the Data source meets the rule, and whether a concurrent write between the compatibility check (SCHEMA_SOURCE_INCOMPATIBLE) and the change is acceptable when the Data source enforces the new schema from then on.
+- **Status:** open.
+
+## S101 Object queries in native formats whose strings are code
+
+- **Rule:** `VIEW_TEMPLATE_OBJECT`, `VIEW_TEMPLATE_ENCODING`, `VIEW_QUERY_FORMAT` (Views 1).
+- **Problem:** VIEW_TEMPLATE_OBJECT replaces each string that is exactly a tag with the value, "which the Data source receives as a value", in any native JSON format. In a MongoDB aggregation pipeline a string is code in many places (`"$field"` is a field path, `"$$var"` a variable): after the replacement, a bound string such as `"$secret"` in an expression would read another Field, and the Provider cannot tell a bound string from the author's own text. The rule also speaks of `query` as an object, while a pipeline is an array (the Views extension accepts only a string or a plain object).
+- **Interpretation:** in `application/vnd.mongodb.pipeline+json` an object query is refused with `UNSUPPORTED` (rule VIEW_TEMPLATE_ENCODING); Views write the pipeline as a text template, whose value segments the Provider binds by position: a value where MongoDB reads a value, `{ $literal: v }` in expressions, `INVALID_INPUT` anywhere else (D200, D209).
+- **Proposal:** let a native format declare that its object queries are not supported, or require that the values of an object query reach the Data source marked as values (not in place of the tags); and say whether an object query may be a JSON array.
+- **Status:** open.
+
+## S102 One list of native formats for Search Queries and Views
+
+- **Rule:** `SEARCH_QUERY_FORMATS` (Base 3), `VIEW_QUERY_FORMAT` (Views 1); HTTP `Accept-Query`.
+- **Problem:** a native format may serve Views without being a Search Query format: a MongoDB pipeline aggregates and reshapes rows, which a Search Query (a filter over Resources) cannot. The specs know one list of supported formats: a Server that lists the pipeline format advertises it in `Accept-Query` and in the `415` `Accept` of a `QUERY`, and then refuses it as a Search Query; a Server that does not list it cannot accept Views in it.
+- **Interpretation:** the provider declares Search Query formats (`queryFormats`, negotiated and advertised) and View-only formats (`viewFormats`) apart; a View may use either list, a Search Query only the first (D203). The MongoDB provider declares its pipeline format as a View format only.
+- **Proposal:** say in VIEW_QUERY_FORMAT that a Server may support native formats for Views only, which `Accept-Query` and the `Accept` of a `415` do not list.
+- **Status:** open.
+
+## S103 A Resource above a limit of the Data source
+
+- **Rule:** `REPR_NATIVE_STORAGE`, `REPR_DEPTH_LIMIT` (Base 3).
+- **Problem:** REPR_DEPTH_LIMIT covers the Server's own depth limit (`INVALID_INPUT` before writing). A Data source has limits of its own, often lower: MongoDB stores documents of at most 16 MiB of BSON and documents 100 levels of nesting. No rule names the error for a valid Resource the Data source cannot store, nor says that it fails before anything is written.
+- **Interpretation:** the Provider checks both limits in `prepare` (the size again once it set `_id`) and fails with `UNSUPPORTED` (rule REPR_NATIVE_STORAGE), before any write; the Server's limit (999 levels, D108) is checked first and stays `INVALID_INPUT` (D192).
+- **Proposal:** say that a write whose Resources exceed a limit of the Data source (size, depth, number of Fields) fails before anything is written, and with which error: `UNSUPPORTED`, the Server's capability, or `INVALID_INPUT`, as REPR_DEPTH_LIMIT.
+- **Status:** open.
+
+## S104 Filters whose exactness depends on the stored data
+
+- **Rule:** `SEARCH_QUERY_UNQUERY` (Base 3); UnQuery `PROVIDER_EXACT_OR_FAIL`, `NO_COERCION`.
+- **Problem:** PROVIDER_EXACT_OR_FAIL lets a Provider fail a filter it cannot evaluate exactly, which reads as a property of the filter. In MongoDB it also depends on the data: int32, int64, double and Decimal128 compare as one family (`5` matches `5n` and a decimal `5.0`), and `$regex` also matches a stored regular expression with the same pattern and options, so the same filter is exact on a Field holding one numeric type, or only strings, and approximate on another. The specs do not say whether a Provider may refuse at execution, after looking at the data, nor with which error.
+- **Interpretation:** the Provider runs one guard query before reading (does any document hold, where the filter compares, a value MongoDB would match across types?) and fails with `UNSUPPORTED` (rule SEARCH_QUERY_UNQUERY, `data.field`, `data.unqueryCode: "PROVIDER_EXACT_OR_FAIL"`) when one does; Fields with one numeric type run natively (D208). Cost: a scan of the Collection without an index on the path.
+- **Proposal:** state in UnQuery PROVIDER_EXACT_OR_FAIL that the refusal may depend on the stored data and happens before any result is returned, with the same error; and, for `@unquery/mongodb`, emit the type guards in the translation itself.
+- **Status:** open.
