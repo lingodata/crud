@@ -107,10 +107,28 @@ function checkString(text: string, path: readonly string[]): void {
   if (!text.isWellFormed()) throw unsupported(path, "a string that is not well formed (lone surrogate) has no BSON form");
 }
 
-function checkName(name: string, path: readonly string[]): void {
+/** `field`: the path errors name, the member's own path except inside a reference (the Field holding it). */
+function checkName(name: string, field: readonly string[]): void {
   if (!name.isWellFormed() || name.includes("\u0000")) {
-    throw unsupported([...path, name], "a Field name that is not well formed or holds U+0000 has no BSON form");
+    throw unsupported(field, "a Field name that is not well formed or holds U+0000 has no BSON form");
   }
+}
+
+// Member names starting with `$` are legitimate where the core does not check names: reference payloads and the
+// Resources extensions own (JSON Schemas with `$schema`, `$ref`, `$id`; View pipelines with `$match`). Stored as they
+// are, MongoDB and the driver would reinterpret some (`{ $ref, $id }` reads as a DBRef, `{ $rel }` as a reference).
+// Decision: every such name is stored with one more leading `$` (`$ref` as `$$ref`, `$$x` as `$$$x`) and loses one
+// when read; the provider's own DBRef and `{ $rel }` documents keep a single `$`, so they stay unambiguous.
+const escapeName = (name: string): string => (name.startsWith("$") ? `$${name}` : name);
+const unescapeName = (name: string): string => (name.startsWith("$$") ? name.slice(1) : name);
+
+/** A host value with the member names of its plain objects escaped, other values kept (the `nativeValue` payload). */
+function escapeNames(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(escapeNames);
+  if (!isPlainObject(value)) return value;
+  const escaped: Record<string, unknown> = {};
+  for (const name of Object.keys(value)) define(escaped, escapeName(name), escapeNames(value[name]));
+  return escaped;
 }
 
 /** Field names anywhere in a Resource, checked before the core downgrade (its warning path text cannot hold them). */
@@ -124,10 +142,22 @@ function checkNames(value: unknown, path: readonly string[]): void {
   }
   else if (isPlainObject(value)) {
     for (const name of Object.keys(value)) {
-      checkName(name, path);
+      checkName(name, [...path, name]);
       checkNames(value[name], [...path, name]);
     }
   }
+}
+
+/** A value of the Server's codec read by the private BSON codec (another copy of a class, an unknown tag), as UNSUPPORTED when refused. */
+function throughBsonCodec(value: unknown, codec: Codec, path: readonly string[]): unknown {
+  let tree: JsonValue;
+  try {
+    tree = codec.encode(value);
+  } catch (error) {
+    if (error instanceof EcsonError) throw unsupported(path, `the value has no valid ECSON form (${error.message})`, error);
+    throw error;
+  }
+  return decodeTree(BSON_CODEC, tree, path);
 }
 
 /** `codec.decode`, with an ECSON tree MongoDB holds but the codec refuses reported as UNSUPPORTED. */
@@ -188,7 +218,7 @@ function isDbRefPayload(payload: unknown): payload is { collection: string; id: 
 // D193. Decision: the driver turns a DBRef collection name with one dot into database and collection (when writing
 // and when reading), so such a single-id reference takes the `{ $rel }` form, the one that reads back exactly.
 function relToBson(value: unknown, path: readonly string[], walk: Walk): unknown {
-  const rel = value instanceof Rel ? value : (decodeTree(BSON_CODEC, walk.codec.encode(value), path) as Rel);
+  const rel = value instanceof Rel ? value : (throughBsonCodec(value, walk.codec, path) as Rel);
   const codec = value instanceof Rel ? walk.codec : BSON_CODEC;
   // Decision: no per-value downgrade inside a reference: it would change the reference (an id), so it fails.
   const inner: Walk = { codec, storage: walk.storage, nested: true };
@@ -209,7 +239,7 @@ function bsonOnlyToBson(value: unknown, path: readonly string[], walk: Walk): un
     value instanceof EcsonMinKey ||
     value instanceof EcsonMaxKey
       ? value
-      : decodeTree(BSON_CODEC, walk.codec.encode(value), path);
+      : throughBsonCodec(value, walk.codec, path);
   if (host instanceof EcsonObjectId) return new ObjectId(host.toHexString());
   if (host instanceof EcsonDecimal128) return Decimal128.fromString(host.value);
   if (host instanceof EcsonTimestamp) return new Timestamp({ t: host.t, i: host.i });
@@ -219,7 +249,7 @@ function bsonOnlyToBson(value: unknown, path: readonly string[], walk: Walk): un
     // binData subtype 0 is where `$bytes` lives: a `$binary` of subtype 0 would read back as bytes (D192).
     if (host.subType === 0) return downgradeValue(value, path, walk, "binData of subtype 0");
     if (host.subType === BINARY_COLUMN && walk.storage) throw unsupported(path, "binData of subtype 7 (BSON column) is validated by MongoDB and not stored as given");
-    return new Binary(host.bytes, host.subType);
+    return new Binary(new Uint8Array(host.bytes), host.subType);
   }
   throw unsupported(path, "the value has no BSON form");
 }
@@ -237,8 +267,9 @@ function toDriver(value: unknown, path: readonly string[], walk: Walk): unknown 
   if (isPlainObject(value)) {
     const document: Document = {};
     for (const name of Object.keys(value)) {
-      checkName(name, path);
-      define(document, name, toDriver(value[name], walk.nested ? path : [...path, name], walk));
+      const field = walk.nested ? path : [...path, name];
+      checkName(name, field);
+      define(document, escapeName(name), toDriver(value[name], field, walk));
     }
     return document;
   }
@@ -300,6 +331,11 @@ function checkDocument(document: Document): void {
  */
 export function prepareDocument(resource: Resource, native: ReadonlySet<string>, codec: Codec): { document: Document; warnings: DowngradedField[] } {
   checkNames(resource, []);
+  // FIELDS_NO_PREFIXES keeps these out of Resources; escaped, they would still be top-level `$` names, which the driver
+  // refuses in a replacement document, so none is ever produced.
+  for (const name of Object.keys(resource)) {
+    if (name.startsWith("$")) throw unsupported([name], "a top-level Field name starting with $ cannot be stored");
+  }
   const stored = downgrade(resource, native, codec);
   const warnings: DowngradedField[] = stored.fields.map((field) => ({ field, message: `${field} has no native type here: stored in its plain JSON form` }));
   const walk: Walk = {
@@ -333,7 +369,10 @@ function fromDriver(value: unknown, path: readonly string[], codec: Codec): unkn
     const names = Object.keys(value);
     if (names.length === 1 && names[0] === "$rel") return readRef(fromDriver(value.$rel, path, codec), path, codec);
     const resource: Record<string, unknown> = {};
-    for (const name of names) define(resource, name, fromDriver(value[name], [...path, name], codec));
+    for (const name of names) {
+      const member = unescapeName(name);
+      define(resource, member, fromDriver(value[name], [...path, member], codec));
+    }
     return resource;
   }
   if (value instanceof Int32 || value instanceof Double) return value.value;
@@ -410,12 +449,14 @@ export function bsonTypeName(value: unknown): string {
 
 /**
  * The `nativeValue` hook of `@unquery/mongodb` (D193): a reference operand in the form `prepareDocument` stores it,
- * `{ $rel: <payload> }` with nested values encoded by the translator; the single-id DBRef is left to the translator's
+ * `{ $rel: <payload> }` with nested values encoded by the translator and member names starting with `$` escaped as
+ * stored; the single-id DBRef is left to the translator's
  * own default (its D51), which is the same DBRef.
  */
 export const nativeValue: NativeValue = (context) => {
   if (context.tag !== "$rel") return undefined;
-  const payload = context.value instanceof Rel ? context.value.value : (BSON_CODEC.decode({ $rel: context.payload }) as Rel).value;
+  const payload = context.value instanceof Rel ? context.value.value : (decodeTree(BSON_CODEC, { $rel: context.payload }, []) as Rel).value;
   if (isDbRefPayload(payload)) return undefined;
-  return { $rel: context.encode(payload) };
+  // Member names escaped as `prepareDocument` stores them; nested references are the translator's (this hook again).
+  return { $rel: context.encode(escapeNames(payload)) };
 };

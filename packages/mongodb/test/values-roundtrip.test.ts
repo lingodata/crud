@@ -140,3 +140,31 @@ integration(`values store a downgraded value in its plain JSON form and a 100-le
     await cleanup(client);
   }
 });
+
+integration(`values store member names starting with $ escaped, and they read back exactly${suffix}`, async () => {
+  const client = await connect();
+  try {
+    const items = client.db(freshDatabase(client)).collection("items");
+    const resource: Resource = {
+      ref: new Rel({ collection: "u", id: "1", data: { o: { $ref: "x", $id: 1 } } }),
+      rel: new Rel({ collection: "u", id: "1", data: { o: { $rel: "urn:a:1" } } }),
+      notUri: new Rel({ collection: "u", id: "1", data: { o: { $rel: "x" } } }),
+      schema: { $id: "a", $ref: "b", $defs: { $$x: 1 } },
+      pipeline: [{ $match: { a: 1 } }],
+    };
+    const { document } = prepareDocument(resource, MONGO_NATIVE_TAGS, codec);
+    await items.insertOne({ _id: "e1" as never, ...document });
+    const read = await items.findOne({ _id: "e1" as never }, { ...READ_OPTIONS, projection: { _id: 0 } });
+    assert.deepEqual(fromBson(read, codec), resource);
+    assert.deepEqual(codec.encode(fromBson(read, codec)), codec.encode(resource));
+    // Stored escaped, never at the top level, so a replacement with the same document is accepted too.
+    const raw = (await items.findOne({ _id: "e1" as never }, { projection: { _id: 0, schema: 1, pipeline: 1 } })) as Record<string, unknown>;
+    assert.deepEqual(raw, { schema: { $$id: "a", $$ref: "b", $$defs: { $$$x: 1 } }, pipeline: [{ $$match: { a: 1 } }] });
+    assert.ok(Object.keys(document).every((name) => !name.startsWith("$")));
+    await items.replaceOne({ _id: "e1" as never }, document);
+    const replaced = await items.findOne({ _id: "e1" as never }, { ...READ_OPTIONS, projection: { _id: 0 } });
+    assert.deepEqual(fromBson(replaced, codec), resource);
+  } finally {
+    await cleanup(client);
+  }
+});

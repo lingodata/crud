@@ -1,5 +1,5 @@
 import { assert, harness } from "../../../test-support/harness.ts";
-import { CrudError, type Resource } from "@crud-api/core";
+import { CrudError, isPlainObject, type Resource } from "@crud-api/core";
 import { createCodec, Rel, UnknownTag, type Codec } from "@ecson/core";
 import * as ecson from "@ecson/bson";
 import { BSON, Binary, BSONRegExp, BSONSymbol, Code, DBRef, Decimal128, Double, Int32, Long, MaxKey, MinKey, ObjectId, Timestamp } from "mongodb";
@@ -315,6 +315,42 @@ test("values fromBson fails what has no exact host value", () => {
   sameValue(fromBson(new RegExp("a", "i"), codec), /a/i);
 });
 
+/** What MongoDB hands back for a prepared document: BSON bytes read with the read options. */
+const throughBson = (document: BSON.Document): unknown => fromBson(BSON.deserialize(BSON.serialize(document), READ_OPTIONS), codec);
+
+test("values escape member names starting with $ so that they read back exactly", () => {
+  const inputs: Resource[] = [
+    { r: new Rel({ collection: "u", id: "1", data: { o: { $ref: "x", $id: 1 } } }) },
+    { r: new Rel({ collection: "u", id: "1", data: { o: { $rel: "urn:a:1" } } }) },
+    { r: new Rel({ collection: "u", id: "1", data: { o: { $rel: "x" } } }) },
+    { schema: { $id: "a", $ref: "b" } },
+    { pipeline: [{ $match: { a: 1 } }] },
+    { deep: { $$x: { $: 1, a$: 2 } } },
+  ];
+  for (const input of inputs) {
+    const { document, warnings } = prepareDocument(input, ALL, codec);
+    assert.deepEqual(warnings, []);
+    sameValue(throughBson(document), input);
+  }
+  assert.deepEqual(prepareDocument({ schema: { $id: "a", $ref: "b" } }, ALL, codec).document, { schema: { $$id: "a", $$ref: "b" } });
+  assert.deepEqual(prepareDocument({ pipeline: [{ $match: { a: 1 } }] }, ALL, codec).document, { pipeline: [{ $$match: { a: new Int32(1) } }] });
+  assert.deepEqual(prepareDocument({ deep: { $$x: { $: 1, a$: 2 } } }, ALL, codec).document, { deep: { $$$x: { $$: new Int32(1), a$: new Int32(2) } } });
+  // The provider's own forms keep a single $.
+  assert.deepEqual(toBson({ $ref: "x", $id: 1 }, codec), { $$ref: "x", $$id: new Int32(1) });
+  assert.ok(toBson(new Rel({ collection: "u", id: "1" }), codec) instanceof DBRef);
+  assert.deepEqual(Object.keys(toBson(new Rel("urn:a:1"), codec) as object), ["$rel"]);
+  // A top-level name starting with $ is never produced (FIELDS_NO_PREFIXES keeps it out of Resources).
+  assert.throws(() => prepareDocument({ $x: 1 }, ALL, codec), unsupported('"$x"'));
+});
+
+test("values name the Field holding a reference for errors inside it, and copy binData bytes", () => {
+  assert.throws(() => prepareDocument({ r: new Rel({ collection: "c", id: "1", data: { "a\u0000": 1 } }) }, ALL, codec), unsupported("r"));
+  const binary = new ecson.Binary(new Uint8Array([1, 2]), 5);
+  const { document } = prepareDocument({ b: binary }, ALL, codec);
+  binary.bytes[0] = 99;
+  assert.equal((document.b as Binary).buffer[0], 1);
+});
+
 test("values bsonTypeName gives the $type alias of a driver value", () => {
   const cases: [unknown, string][] = [
     [null, "null"],
@@ -347,15 +383,24 @@ test("values bsonTypeName gives the $type alias of a driver value", () => {
   for (const [value, alias] of cases) assert.equal(bsonTypeName(value), alias, String(value));
 });
 
-// A stand-in for the translator's encoder: canonical Extended JSON of what `toBson` maps the value to.
-const encode = (value: unknown): Ejson => BSON.EJSON.serialize(toBson(value, codec), { relaxed: false }) as Ejson;
+// A stand-in for the translator's encoder: arrays and plain objects as they are (names unescaped), every other value as
+// the canonical Extended JSON of what `toBson` maps it to.
+const encode = (value: unknown): Ejson => {
+  if (Array.isArray(value)) return value.map(encode);
+  if (isPlainObject(value)) {
+    const object: { [key: string]: Ejson } = {};
+    for (const name of Object.keys(value)) Object.defineProperty(object, name, { value: encode(value[name]), writable: true, enumerable: true, configurable: true });
+    return object;
+  }
+  return BSON.EJSON.serialize(toBson(value, codec), { relaxed: false }) as Ejson;
+};
 const context = (value: unknown) => {
   const tree = codec.encode(value) as Record<string, Ejson>;
   const tag = Object.keys(tree)[0] as string;
   return { tag, payload: tree[tag] as Ejson, value, encode };
 };
 
-test("values nativeValue gives the stored $rel form and leaves DBRefs and other tags to the translator", () => {
+test("values nativeValue wraps references in the stored $rel form, escaped, and leaves DBRefs and other tags to the translator", () => {
   assert.equal(nativeValue(context(new Rel({ collection: "users", id: "u1" }))), undefined);
   assert.equal(nativeValue(context(new Date(0))), undefined);
   const forms = [
@@ -366,12 +411,15 @@ test("values nativeValue gives the stored $rel form and leaves DBRefs and other 
     new Rel({ href: "https://example.com/u/1", rel: "author" }),
     new Rel(["https://example.com/a", { collection: "p", id: "1" }]),
     new Rel(null),
+    new Rel({ collection: "u", id: "1", data: { o: { $ref: "x", $id: 1 }, p: { $rel: "urn:a:1" }, q: { $$x: [{ $match: { a: 1 } }] } } }),
   ];
   for (const rel of forms) {
     const ejson = nativeValue(context(rel));
     assert.ok(ejson !== undefined);
     assert.deepEqual(BSON.EJSON.deserialize(ejson as BSON.Document, { relaxed: false }), toBson(rel, codec));
   }
+  // A payload the References set refuses is UNSUPPORTED, not a raw ECSON error.
+  assert.throws(() => nativeValue({ tag: "$rel", payload: 5, value: new UnknownTag("$rel", 5), encode }), unsupported());
 });
 
 // Step 2 of Task 3: the translator's operand encoding agrees with what is stored (D193).
