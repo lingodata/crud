@@ -247,8 +247,9 @@ const readsSeveralTimes = (plan: FindPlan): boolean => plan.guards.length > 0 ||
 /**
  * Runs a `find` plan: one aggregation by `_id`, or the statistics pass, then the native or the in-memory sort (D195).
  * Decision (D210): outside a transaction (`session` undefined), a plan that reads several times does so in a snapshot
- * session when `snapshot` resolves true (a replica set or a sharded cluster, whatever `transactions` says), so the guards, the statistics and the page
- * see the data at one point in time; on a standalone server the reads may see writes made between them (documented).
+ * session when `snapshot` resolves true (a replica set or a sharded cluster, whatever `transactions` says), so the
+ * guards, the statistics and the page see the data at one point in time; on a standalone server the reads may see
+ * writes made between them (documented).
  * D212: with a View, MongoDB first parses and plans the View's stages alone (`explain`, nothing executed), so an error
  * there is the View's (INVALID_INPUT, VIEW_QUERY); errors of the later reads (the Client's filter, the data) are not.
  */
