@@ -48,7 +48,7 @@ text: >
 ```
 
 :::note[Rationale]
-Some HTTP implementations refuse to send `Expect` with any value other than `100-continue`, and some servers and intermediaries answer such an expectation with `417` before the application reads the request, as RFC 9110 (section 10.1.1) allows. The preference parameter travels in `Prefer`, which they pass through unchanged. `417` describes an expectation that failed, so it is used only when the request carried one.
+Some HTTP implementations refuse to send `Expect` with any value other than `100-continue`, and some servers and intermediaries answer such an expectation with `417` before the application reads the request, as RFC 9110 ([section 10.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1)) allows. The preference parameter travels in `Prefer`, which they pass through unchanged. `417` describes an expectation that failed, so it is used only when the request carried one.
 :::
 
 :::tip[Example]
