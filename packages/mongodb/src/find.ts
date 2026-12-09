@@ -247,13 +247,13 @@ const readsSeveralTimes = (plan: FindPlan): boolean => plan.guards.length > 0 ||
 /**
  * Runs a `find` plan: one aggregation by `_id`, or the statistics pass, then the native or the in-memory sort (D195).
  * Decision (D210): outside a transaction (`session` undefined), a plan that reads several times does so in a snapshot
- * session when `snapshot` is set (a replica set or a sharded cluster, D197), so the guards, the statistics and the page
+ * session when `snapshot` resolves true (a replica set or a sharded cluster, whatever `transactions` says), so the guards, the statistics and the page
  * see the data at one point in time; on a standalone server the reads may see writes made between them (documented).
  * D212: with a View, MongoDB first parses and plans the View's stages alone (`explain`, nothing executed), so an error
  * there is the View's (INVALID_INPUT, VIEW_QUERY); errors of the later reads (the Client's filter, the data) are not.
  */
-export async function executeFind(plan: FindPlan, db: Db, session: ClientSession | undefined, ctx: ExecCtx, snapshot = false): Promise<PrimitiveResult> {
-  const own = session === undefined && snapshot && readsSeveralTimes(plan) ? db.client.startSession({ snapshot: true }) : undefined;
+export async function executeFind(plan: FindPlan, db: Db, session: ClientSession | undefined, ctx: ExecCtx, snapshot: () => Promise<boolean> = () => Promise.resolve(false)): Promise<PrimitiveResult> {
+  const own = session === undefined && readsSeveralTimes(plan) && (await snapshot()) ? db.client.startSession({ snapshot: true }) : undefined;
   try {
     return await executeIn(plan, db, session ?? own, ctx);
   } finally {

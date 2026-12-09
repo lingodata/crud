@@ -477,38 +477,43 @@ test("prepare find: page checks and refusals as @crud-api/memory, before any I/O
   await offline({ sortInMemoryLimit: 0 });
 });
 
-integration(`D210: a find that reads several times does so in one snapshot session on a replica set; one read, or a standalone server, reads plainly${suffix}`, async () => {
+integration(`D210: a find that reads several times does so in one snapshot session on a replica set, also with transactions: false; one read, or a standalone server, reads plainly${suffix}`, async () => {
   const shared = await connect();
   const database = freshDatabase(shared);
   const monitored = await MongoClient.connect(mongoUrl() as string, { monitorCommands: true });
   try {
     const replicaSet = typeof (await monitored.db("admin").command({ hello: 1 })).setName === "string";
-    const provider = await createMongoProvider({ client: monitored, database });
-    await insert(provider, "s", [{ _id: "a", v: 2 }, { _id: "b", v: 1 }, { _id: "c", v: 3 }]);
     const reads: CommandStartedEvent[] = [];
     monitored.on("commandStarted", (event) => {
       if (event.commandName === "aggregate" || event.commandName === "find") reads.push(event);
     });
     const level = (event: CommandStartedEvent): unknown => (event.command.readConcern as { level?: unknown } | undefined)?.level;
-    // Statistics, then the page: two reads.
-    const sorted = await find(provider, "s", { sort: sortKeys([{ path: ["v"], modifier: false }], ID_KEY), count: true });
-    assert.deepEqual(ids(sorted.resources), ["b", "a", "c"]);
-    assert.equal(sorted.matchedCount, 3);
-    assert.ok(reads.length >= 2, `${reads.length} reads`);
-    const sessions = new Set(reads.map((event) => JSON.stringify(event.command.lsid)));
-    if (replicaSet) {
-      assert.deepEqual(reads.map(level), reads.map(() => "snapshot"));
-      assert.equal(sessions.size, 1, "one session for every read");
-      const atClusterTime = reads.map((event) => (event.command.readConcern as { atClusterTime?: { toString(): string } }).atClusterTime?.toString());
-      assert.ok(atClusterTime.slice(1).every((time) => time !== undefined && time === atClusterTime[1]), "the later reads at the first one's time");
-    } else {
-      assert.ok(reads.every((event) => level(event) === undefined), "no snapshot on a standalone server");
+    // Snapshot sessions need no transactions: the topology decides, not the `transactions` option.
+    for (const transactions of [undefined, false]) {
+      const provider = await createMongoProvider({ client: monitored, database, ...(transactions === undefined ? {} : { transactions }) });
+      assert.equal(provider.capabilities().transactions, transactions === undefined && replicaSet);
+      await insert(provider, transactions === undefined ? "s" : "t", [{ _id: "a", v: 2 }, { _id: "b", v: 1 }, { _id: "c", v: 3 }]);
+      // Statistics, then the page: two reads.
+      reads.length = 0;
+      const sorted = await find(provider, transactions === undefined ? "s" : "t", { sort: sortKeys([{ path: ["v"], modifier: false }], ID_KEY), count: true });
+      assert.deepEqual(ids(sorted.resources), ["b", "a", "c"]);
+      assert.equal(sorted.matchedCount, 3);
+      assert.ok(reads.length >= 2, `${reads.length} reads`);
+      const sessions = new Set(reads.map((event) => JSON.stringify(event.command.lsid)));
+      if (replicaSet) {
+        assert.deepEqual(reads.map(level), reads.map(() => "snapshot"));
+        assert.equal(sessions.size, 1, "one session for every read");
+        const atClusterTime = reads.map((event) => (event.command.readConcern as { atClusterTime?: { toString(): string } }).atClusterTime?.toString());
+        assert.ok(atClusterTime.slice(1).every((time) => time !== undefined && time === atClusterTime[1]), "the later reads at the first one's time");
+      } else {
+        assert.ok(reads.every((event) => level(event) === undefined), "no snapshot on a standalone server");
+      }
+      // One read (no sort, no count, no guards): no snapshot session.
+      reads.length = 0;
+      assert.equal((await find(provider, transactions === undefined ? "s" : "t")).resources.length, 3);
+      assert.equal(reads.length, 1);
+      assert.equal(level(reads[0] as CommandStartedEvent), undefined);
     }
-    // One read (no sort, no count, no guards): no snapshot session.
-    reads.length = 0;
-    assert.equal((await find(provider, "s")).resources.length, 3);
-    assert.equal(reads.length, 1);
-    assert.equal(level(reads[0] as CommandStartedEvent), undefined);
   } finally {
     await monitored.close();
     await cleanup(shared);

@@ -85,7 +85,7 @@ interface MongoPrepared extends Prepared {
 
 const codecOf = (ctx: PrepareCtx | ExecCtx): Codec => ctx.codec ?? DEFAULT_CODEC;
 
-/** D197: transactions need a replica set or a sharded cluster (`mongos`), as `hello` reports them. */
+/** D197, D210: transactions and snapshot sessions need a replica set or a sharded cluster (`mongos`), as `hello` reports them. */
 async function detectTransactions(client: MongoClient): Promise<boolean> {
   const hello = await client.db("admin").command({ hello: 1 });
   return typeof hello.setName === "string" || hello.msg === "isdbgrid";
@@ -119,16 +119,27 @@ function lookup(ids: readonly ResourceId[], key: KeySpec, codec: Codec): { ids: 
   return { ids: [...seen.keys()], targets: [...seen.values()] };
 }
 
-/** Creates a provider over `options.database`. Detects transactions with `hello` unless `options.transactions` is false (D197). */
+/**
+ * Creates a provider over `options.database`. Detects transactions with `hello` unless `options.transactions` is false
+ * (D197); then the first `find` that reads several times detects the topology for its snapshot session (D210).
+ */
 export async function createMongoProvider(options: MongoProviderOptions & { readonly testing: true }): Promise<MongoProvider & { readonly testing: MongoTestHarness }>;
 export async function createMongoProvider(options: MongoProviderOptions): Promise<MongoProvider>;
 export async function createMongoProvider(options: MongoProviderOptions): Promise<MongoProvider> {
   const settings = resolveOptions(options);
   let transactions = false;
+  /** D210: whether the deployment has snapshot sessions, detected once (also with `transactions: false`). */
+  let topology: Promise<boolean> | undefined;
   if (options.transactions !== false) {
     transactions = await detectTransactions(options.client);
     if (options.transactions === true && !transactions) throw new RangeError("transactions: true needs a replica set or a sharded cluster (D197)");
+    topology = Promise.resolve(transactions);
   }
+  const snapshots = (): Promise<boolean> =>
+    (topology ??= detectTransactions(options.client).catch((error: unknown) => {
+      topology = undefined; // detected again by the next find
+      throw error;
+    }));
   const capabilities = capabilitiesOf(options, settings, transactions);
   const db: Db = options.client.db(settings.database);
   const { generator, nativeTypes, failWrites, systemCollections } = settings;
@@ -308,7 +319,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
         await schemaSource.apply(request, p.jsonSchema as Document, codec, ctx, scope);
         return { kind: "applySchema" };
       case "find": {
-        if (request.collection !== SCHEMA_COLLECTION) return executeFind(p.find as FindPlan, db, session, ctx, capabilities.transactions); // D210: snapshot reads where transactions are
+        if (request.collection !== SCHEMA_COLLECTION) return executeFind(p.find as FindPlan, db, session, ctx, snapshots); // D210: snapshot reads by topology
         // D199: the union of the `@schema` collection and the Resources kept in validators, these over those.
         const all = new Map<ResourceId, Resource>();
         for (const document of await collection.find({}, read).toArray()) {

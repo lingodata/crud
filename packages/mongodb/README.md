@@ -33,7 +33,7 @@ const result = await server.execute({ operation: "get", collection: "books", id:
 await client.close(); // the provider never closes the client
 ```
 
-The client is owned by the caller: connect it, choose its pool and timeouts, and close it; the provider only runs commands on `client.db(database)`. `createMongoProvider` is asynchronous: unless `transactions` is `false`, it runs `hello` once to learn whether the deployment has transactions. Each MongoDB collection of the database is a Collection; a declared Collection exists before its collection does (reads see it empty).
+The client is owned by the caller: connect it, choose its pool and timeouts, and close it; the provider only runs commands on `client.db(database)`. `createMongoProvider` is asynchronous: unless `transactions` is `false`, it runs `hello` once to learn whether the deployment has transactions. With `transactions: false`, the first `find` that reads several times runs `hello` instead, for its snapshot session. Each MongoDB collection of the database is a Collection; a declared Collection exists before its collection does (reads see it empty).
 
 ## Options
 
@@ -42,7 +42,7 @@ The client is owned by the caller: connect it, choose its pool and timeouts, and
 | `client` | required | The connected `MongoClient`, never closed by the provider. |
 | `database` | required | The database whose collections are the Collections. |
 | `name` | `"mongodb"` | Provider name. |
-| `transactions` | detected | `transaction` available: detected with `hello` (replica set or `mongos`); `false` skips the detection; `true` on a standalone server is a `RangeError` at creation. |
+| `transactions` | detected | `transaction` available: detected with `hello` (replica set or `mongos`); `false` turns transactions off and skips the detection at creation (snapshot reads of a `find` still follow the topology); `true` on a standalone server is a `RangeError` at creation. |
 | `count` | `true` | Matched Count on `find`. |
 | `offset` | `true` | Offset pages. |
 | `cursor` | `true` | Cursor pages. |
@@ -73,7 +73,7 @@ The client is owned by the caller: connect it, choose its pool and timeouts, and
 | Atomic writes of several Resources (`atomic` Collections, strict preference) | no | yes |
 | Implicit creation undone when the `create` fails (COLLECTION_CREATE_IMPLICIT) | no: the empty Collection stays | yes: created inside the transaction |
 | Own-schema changes (`applySchema`, the `@schema` Resource of such a Collection) | `UNSUPPORTED` | yes, one Collection per transaction |
-| Reads of one `find` (guards, statistics, page) | separate reads | one snapshot |
+| Reads of one `find` (guards, statistics, page) | separate reads | one snapshot (also with `transactions: false`) |
 
 Every other capability is the same: `conditionalWrite` is `false` (no `ifVersion`), `queryFormats` is empty, `viewFormats` is `["application/vnd.mongodb.pipeline+json"]` and `nativeCombination` is `{ filter: true, sort: true }`.
 
@@ -216,7 +216,7 @@ CRUD_MONGODB_URL=mongodb://localhost:27017 node --conditions=@crud-api/source --
 ## Limitations
 
 - Standalone servers have no transactions: no atomic writes of several Resources, no own-schema changes, and a `create` that fails after creating its Collection implicitly leaves it empty.
-- On a standalone server a `find` reads several times (guards, statistics, page) without a snapshot, so writes made between the reads can make the Matched Count disagree with the page or let a guard miss a value. Replica sets read one snapshot.
+- On a standalone server a `find` reads several times (guards, statistics, page) without a snapshot, so writes made between the reads can make the Matched Count disagree with the page or let a guard miss a value. Replica sets and `mongos` read one snapshot, whatever the `transactions` option says.
 - A `list` sorted only by `_id` trusts that `_id`s are strings (MongoDB sorts an `ObjectId` `_id` another tool wrote after every string). Documents another tool wrote that the provider cannot read (an `ObjectId` `_id`, a DBRef with `$db`) are counted in the Matched Count, and fail the `list` only when they fall on the returned page.
 - The in-memory sort fallback is bounded by `sortInMemoryLimit`.
 - `bigint` values outside int64 are `UNSUPPORTED` (S98).
