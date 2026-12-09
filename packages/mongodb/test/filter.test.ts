@@ -4,7 +4,7 @@ import * as ecson from "@ecson/bson";
 import { createCodec, Rel, type Codec } from "@ecson/core";
 import { and, condition, createMatcher, elementCondition, nor, not, or, toModelJson, type Filter, type Operator, type Path } from "@unquery/core";
 import { supportedOperators } from "@unquery/mongodb";
-import type { MongoClient } from "mongodb";
+import { BSON, type MongoClient } from "mongodb";
 import { translateFilter } from "../src/filter.ts";
 import { createMongoProvider, type MongoProvider } from "../src/index.ts";
 import { cleanup, connect, freshDatabase, skipReason } from "./support.ts";
@@ -39,7 +39,6 @@ const label = (filter: Filter): string => {
 };
 
 const translate = (filter: Filter, hiddenId = false) => translateFilter(filter, codec, supportedOperators, { hiddenId }).match;
-const guards = (filter: Filter, hiddenId = false) => translateFilter(filter, codec, supportedOperators, { hiddenId }).guards.map((guard) => guard.query);
 
 // ---------------------------------------------------------------------------------------------------------------
 // Without a server
@@ -123,33 +122,21 @@ test("filter: with a hidden `_id`, conditions on `_id` are the constant the eval
   assert.throws(() => translate({ type: "condition", path: ["_id"], op: "gt", operand: {} }, true), (error: unknown) => error instanceof CrudError && error.code === "INVALID_INPUT");
 });
 
-test("filter: guards list where MongoDB would compare across numeric types or match stored regexps (D208)", () => {
-  const NOT_NUMBER = ["long", "decimal"];
-  assert.deepEqual(guards(c("n", "eq", 5)), [{ n: { $type: NOT_NUMBER } }]);
-  assert.deepEqual(guards(c("n", "gt", 1.5)), [{ n: { $type: NOT_NUMBER } }]);
-  assert.deepEqual(guards(c("n", "eq", 5n)), [{ n: { $type: ["int", "double", "decimal"] } }]);
-  assert.deepEqual(guards(c("n", "lt", new ecson.Decimal128("5"))), [{ n: { $type: ["int", "long", "double"] } }]);
-  // One per distinct guard; strings, dates, null and booleans need none.
-  assert.deepEqual(guards(and([c("n", "eq", 1), c("n", "ne", 2), c("n", "in", [3, "x", null])])), [{ n: { $type: NOT_NUMBER } }]);
-  assert.deepEqual(guards(and([c("s", "eq", "x"), c("t", "gt", new Date(0)), c("m", "eq", null), c("o.a", "exists", true), c("arr", "size", 2)])), []);
-  // Numbers inside operands: members by dotted path, elements one or two array levels down; DBRef ids at `$id`.
-  assert.deepEqual(guards(c("o", "eq", { a: 1 })), [{ "o.a": { $type: NOT_NUMBER } }]);
-  assert.deepEqual(guards(c("a", "eq", [1])), [{ $or: [{ a: { $elemMatch: { $type: NOT_NUMBER } } }, { a: { $elemMatch: { $elemMatch: { $type: NOT_NUMBER } } } }] }]);
-  assert.deepEqual(guards(c("r", "eq", new Rel({ collection: "users", id: 5 }))), [{ "r.$id": { $type: NOT_NUMBER } }]);
-  assert.deepEqual(guards(c("r", "in", [new Rel({ collection: "users", id: 5n })])), [{ "r.$id": { $type: ["int", "double", "decimal"] } }]);
-  assert.deepEqual(guards(c("r", "eq", new Rel({ collection: "users", id: "u1" }))), []);
-  // A Timestamp (a Long subclass in js-bson) is no number for MongoDB: no guard.
-  assert.deepEqual(guards(c("x", "eq", new ecson.Timestamp({ t: 1, i: 2 }))), []);
-  // A DBRef id inside an array operand has no guard MongoDB can read: refused.
-  assert.throws(() => guards(c("r", "eq", [new Rel({ collection: "users", id: 5 })])), unsupported("PROVIDER_EXACT_OR_FAIL"));
-  // elemMatch: the value form one step into the array, the document form under `$elemMatch`.
-  assert.deepEqual(guards(c("a", "elemMatch", e("", "gt", 1))), [{ $or: [{ a: { $elemMatch: { $type: NOT_NUMBER } } }, { a: { $elemMatch: { $elemMatch: { $type: NOT_NUMBER } } } }] }]);
-  assert.deepEqual(guards(c("a", "elemMatch", e("b.c", "eq", 1))), [{ a: { $elemMatch: { "b.c": { $type: NOT_NUMBER } } } }]);
-  // like and regex: stored regular expressions.
-  assert.deepEqual(guards(or([c("s", "like", "a%"), c("s", "regex", /a/)])), [{ s: { $type: ["regex"] } }]);
-  assert.deepEqual(guards(c("a", "elemMatch", e("", "like", "a%"))), [{ $or: [{ a: { $elemMatch: { $type: ["regex"] } } }, { a: { $elemMatch: { $elemMatch: { $type: ["regex"] } } } }] }]);
-  // A folded `_id` condition (hidden `_id`) is a constant: no guard.
-  assert.deepEqual(guards(and([c("_id.n", "eq", 5), c("_id", "like", "%")]), true), []);
+test("filter: comparisons are restricted to the operand's BSON types by the translator, with no guard query (D224)", () => {
+  // The translator's own form (its D53): the type and the value hold for the same element.
+  assert.deepEqual(BSON.EJSON.serialize(translate(c("n", "eq", 5n)), { relaxed: false }), {
+    $or: [{ n: { $elemMatch: { $eq: { $numberLong: "5" }, $type: ["long"] } } }, { n: { $eq: { $numberLong: "5" }, $type: ["long"], $not: { $type: "array" } } }],
+  });
+  assert.deepEqual(translate(c("s", "like", "a%")).$or[0].s.$elemMatch.$type, ["string"]);
+  // A DBRef id inside an array operand: the plain condition and an `$expr` on the type of `$id`.
+  const ref = translate(c("r", "eq", [new Rel({ collection: "users", id: 5 })]));
+  assert.ok(Array.isArray(ref.$and) && "$expr" in ref.$and[1]);
+  // A folded `_id` condition (hidden `_id`) is a constant.
+  assert.deepEqual(translate(and([c("_id.n", "eq", 5), c("_id", "like", "%")]), true), { $and: [{ $nor: [{}] }, { $nor: [{}] }] });
+  // Refused by the filter alone (never by the data): such operands inside elemMatch, and paths of more than six segments.
+  assert.throws(() => translate(c("a", "elemMatch", e("r", "eq", new Rel({ collection: "users", id: 5 })))), unsupported("PROVIDER_EXACT_OR_FAIL"));
+  assert.throws(() => translate(c("a", "elemMatch", e("", "eq", [5]))), unsupported("PROVIDER_EXACT_OR_FAIL"));
+  assert.throws(() => translate(c("a.b.c.d.e.f.g", "eq", 1)), unsupported("PROVIDER_EXACT_OR_FAIL"));
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -288,7 +275,7 @@ const CORE: Filter[] = [
   c("arr", "eq", [{ a: 1 }]),
   c("arr", "in", [[1, 2], 3]),
   c("x", "eq", new ecson.Timestamp({ t: 1, i: 2 })),
-  c("m", "eq", new ecson.Timestamp({ t: 1, i: 2 })), // `m` holds numbers too: no numeric guard, runs
+  c("m", "eq", new ecson.Timestamp({ t: 1, i: 2 })), // `m` holds numbers too: a Timestamp is no number for MongoDB
   c("m", "ne", new ecson.Timestamp({ t: 1, i: 2 })),
   c("x", "eq", new ecson.MinKey()),
   c("x", "in", [new ecson.MaxKey(), new ecson.Binary(new Uint8Array([1]), 5)]),
@@ -367,7 +354,7 @@ const MORE: Filter[] = [
   c("n", "elemMatch", e("", "gt", 5)),
   c("arr", "elemMatch", e("", "eq", 3)),
   c("arr", "elemMatch", and([e("", "gte", 1), e("", "lt", 3)])),
-  c("arr", "elemMatch", e("", "eq", [1, 2])),
+  c("arr", "elemMatch", e("", "eq", ["x", "y"])), // with numbers inside elemMatch: refused (D224)
   c("o", "elemMatch", e("a", "eq", 3)),
   c("arr", "elemMatch", e("a", "eq", 1)),
   c("arr", "elemMatch", e("a", "eq", 2)),
@@ -462,7 +449,7 @@ integration(`filter: values downgraded by nativeTypes are compared in their stor
   }
 });
 
-integration(`filter: Fields mixing numeric types or holding regexps fail UNSUPPORTED before reading (D208)${suffix}`, async () => {
+integration(`filter: Fields mixing numeric types or holding regexps are filtered exactly, with no read before (D224)${suffix}`, async () => {
   const { client, provider } = await fresh();
   try {
     await insert(provider, "mixed", [
@@ -477,12 +464,13 @@ integration(`filter: Fields mixing numeric types or holding regexps fail UNSUPPO
       { _id: "nested", a: [[5n]], o: [{ x: 1 }, { x: [2n] }] },
       { _id: "flat", a: [1], o: { x: 3 } },
     ]);
-    const refused = [
+    // Each filter selects exactly what the evaluator selects (S104's examples: `5` never matches `5n`, `ne 5` matches it).
+    await assertOracle(provider, "mixed", [
       c("v", "eq", 5),
       c("v", "gt", 4),
       c("v", "eq", 5n),
       c("v", "eq", new ecson.Decimal128("5")),
-      c("v", "ne", 5), // the guard looks at every document, not only matched ones
+      c("v", "ne", 5),
       c("v", "nin", [5n]),
       not(c("v", "lt", 0)),
       c("w", "regex", /abc/),
@@ -492,19 +480,19 @@ integration(`filter: Fields mixing numeric types or holding regexps fail UNSUPPO
       c("a", "elemMatch", e("", "eq", 5)),
       c("o", "elemMatch", e("x", "eq", 2)),
       c("o.x", "eq", 1),
-    ];
-    // Several guards, one query; on a hit the error names the Field whose guard matched.
-    await assert.rejects(find(provider, "mixed", ID_KEY, and([c("s", "eq", 1), c("v", "eq", 5)])), (error: unknown) => error instanceof CrudError && error.data.field === "v");
-    for (const filter of refused) {
-      await assert.rejects(find(provider, "mixed", ID_KEY, filter), (error: unknown) => {
-        assert.ok(error instanceof CrudError, String(error));
-        assert.equal(error.code, "UNSUPPORTED");
-        assert.equal(error.rule, "SEARCH_QUERY_UNQUERY");
-        assert.equal(error.data.unqueryCode, "PROVIDER_EXACT_OR_FAIL");
-        assert.equal(typeof error.data.field, "string");
-        return true;
-      }, label(filter));
-    }
+      c("o.x", "eq", 2n),
+      c("v", "eq", 5n),
+      c("v", "in", [5n, new ecson.Decimal128("5")]),
+      c("v", "gte", new ecson.Decimal128("5")),
+      c("r", "eq", new Rel({ collection: "users", id: 5n })),
+      c("r", "ne", new Rel({ collection: "users", id: 5 })),
+      c("r", "in", [new Rel({ collection: "users", id: 5n }), new Rel({ collection: "users", id: "u1" })]),
+      c("a", "eq", [[5n]]),
+      not(c("w", "like", "abc")),
+      and([c("s", "eq", 1), c("v", "eq", 5)]),
+    ]);
+    // An array operand holding numbers inside elemMatch has no exact single query: refused by the filter alone.
+    await assert.rejects(find(provider, "mixed", ID_KEY, c("a", "elemMatch", e("", "eq", [5n]))), unsupported("PROVIDER_EXACT_OR_FAIL"));
     // The same kinds of filters on Fields of one type run, and equal the evaluator.
     await insert(provider, "single", [
       { _id: "a", v: 5, b: 5n, d: new ecson.Decimal128("5"), w: "abc", r: new Rel({ collection: "users", id: 5 }), a: [[5]] },

@@ -1,6 +1,6 @@
 # @crud-api/mongodb
 
-`@crud-api/mongodb` is the MongoDB provider of the CRUD API reference implementation: the whole provider contract of `@crud-api/core` (primitives, transactions, system Collections, own schema, native Views, the testing harness) over the collections of one database of a MongoDB server, through the official `mongodb` driver. It is exact or fails explicitly: a value, filter, sort or View that MongoDB cannot store or evaluate exactly fails with `UNSUPPORTED` (or is downgraded with a `TYPE_DOWNGRADED` Warning where Base REPR_DOWNGRADE says so), never an approximation. Decisions D190 to D217 of `docs/decisions.md` record the choices, and S98 to S104 of `docs/spec-issues.md` the gaps of the specifications found on the way.
+`@crud-api/mongodb` is the MongoDB provider of the CRUD API reference implementation: the whole provider contract of `@crud-api/core` (primitives, transactions, system Collections, own schema, native Views, the testing harness) over the collections of one database of a MongoDB server, through the official `mongodb` driver. It is exact or fails explicitly: a value, filter, sort or View that MongoDB cannot store or evaluate exactly fails with `UNSUPPORTED` (or is downgraded with a `TYPE_DOWNGRADED` Warning where Base REPR_DOWNGRADE says so), never an approximation. Decisions D190 to D217 and D224 to D226 of `docs/decisions.md` record the choices, and S98 to S104 of `docs/spec-issues.md` the gaps of the specifications found on the way.
 
 ESM only, requires Node 24 or later (also runs on Bun and Deno) and MongoDB 8. Apache-2.0.
 
@@ -73,7 +73,7 @@ The client is owned by the caller: connect it, choose its pool and timeouts, and
 | Atomic writes of several Resources (`atomic` Collections, strict preference) | no | yes |
 | Implicit creation undone when the `create` fails (COLLECTION_CREATE_IMPLICIT) | no: the empty Collection stays | yes: created inside the transaction |
 | Own-schema changes (`applySchema`, the `@schema` Resource of such a Collection) | `UNSUPPORTED` | yes, one Collection per transaction |
-| Reads of one `find` (guards, statistics, page) | separate reads | one snapshot (also with `transactions: false`) |
+| Reads of one `find` (statistics, page) | separate reads | one snapshot (also with `transactions: false`) |
 
 Every other capability is the same: `conditionalWrite` is `false` (no `ifVersion`), `queryFormats` is empty, `viewFormats` is `["application/vnd.mongodb.pipeline+json"]` and `nativeCombination` is `{ filter: true, sort: true }`.
 
@@ -134,8 +134,7 @@ Search Query filters (UnQuery) are translated by `@unquery/mongodb` with the Ser
 - Every compared operand must have the same BSON bytes as the stored value, so an operand stored in another form fails instead of matching something else.
 - `in` and `nin` elements that are regular expressions or `{ $rel }` references, and `ne` with a regular expression, are rewritten to equalities with the same meaning.
 - Equality with `null` on a path of several segments (`a.b`) fails: MongoDB does not match `a: []` and arrays of non-documents, where the model reads `a.b` as missing.
-- Guards: MongoDB compares int32, int64, double and Decimal128 as one family, and its `$regex` also matches stored regular expressions. Before reading, one query checks whether any document holds, where the filter compares, a value of another numeric type (or a stored regular expression for `like` and `regex`); if one does, the filter fails `UNSUPPORTED` with `data.field` (S104). Fields that hold one numeric type run natively. Without an index on the path, that query scans the Collection.
-- A numeric reference ID inside an array operand cannot be guarded and fails `UNSUPPORTED`.
+- Exact types (D224): MongoDB compares int32, int64, double and Decimal128 as one family, and its `$regex` also matches stored regular expressions. `@unquery/mongodb` restricts each numeric comparison to the operand's BSON types (a number to `int` and `double`, a `bigint` to `long`, a decimal to `decimal`) and each `like` and `regex` to strings, for the same value it compares (`$elemMatch` per array on the path), so one query returns what the model matches, whatever the Fields hold: `5` never matches `5n`, and `ne 5` matches it. No read of the data comes before, and no refusal depends on it. Array and object operands holding numbers (references with numeric IDs among them) add an `$expr` with the types at each position. Inside `elemMatch` such operands fail `UNSUPPORTED`, as do numeric, `like` and `regex` conditions on paths of more than six segments.
 - Every comparison uses the simple collation, whatever the collection's default collation.
 
 ## Transactions
@@ -217,11 +216,11 @@ CRUD_MONGODB_URL=mongodb://localhost:27017 node --conditions=@crud-api/source --
 ## Limitations
 
 - Standalone servers have no transactions: no atomic writes of several Resources, no own-schema changes, and a `create` that fails after creating its Collection implicitly leaves it empty.
-- On a standalone server a `find` reads several times (guards, statistics, page) without a snapshot, so writes made between the reads can make the Matched Count disagree with the page or let a guard miss a value. Replica sets and `mongos` read one snapshot, whatever the `transactions` option says.
+- On a standalone server a `find` reads twice (statistics, page) without a snapshot, so writes made between the reads can make the Matched Count disagree with the page. Replica sets and `mongos` read one snapshot, whatever the `transactions` option says.
 - A `list` sorted only by `_id` trusts that `_id`s are strings (MongoDB sorts an `ObjectId` `_id` another tool wrote after every string). Documents another tool wrote that the provider cannot read (an `ObjectId` `_id`, a DBRef with `$db`) are counted in the Matched Count, and fail the `list` when they fall on the returned page, or on any page when the sort runs in memory (see Sorting: decimals, documents, more than 15 sort keys...), since every matched document is then read.
 - The in-memory sort fallback is bounded by `sortInMemoryLimit`.
 - `bigint` values outside int64 are `UNSUPPORTED` (S98).
-- Filters: equality with `null` on multi-segment paths is `UNSUPPORTED`; the guards may scan the Collection.
+- Filters: equality with `null` on multi-segment paths is `UNSUPPORTED`, and so are an array or object operand holding numbers inside `elemMatch` and a numeric, `like` or `regex` condition on a path of more than six segments (D224).
 - Views: items equal for MongoDB but distinct for the CRUD model (`1` and `1n`, an int and a double) tie, and their order may differ between the reads of one `list`, so offset pages over such ties may repeat or skip one; on a standalone server a tied `$sort` or `$limit` inside a View may also differ between reads; a parameter used as a Field name (`$getField: { field: {{f}} }`) lets Clients pick the Field read, which is the author's choice; each `list` by View costs one more round trip (`explain`).
 - Own schema: the races listed above; one Collection per transaction.
 - Member names starting with `$` are stored escaped (`$$name`), which other tools and a View's stages see.

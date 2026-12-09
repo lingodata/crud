@@ -508,7 +508,7 @@ integration(`D210: a find that reads several times does so in one snapshot sessi
       } else {
         assert.ok(reads.every((event) => level(event) === undefined), "no snapshot on a standalone server");
       }
-      // One read (no sort, no count, no guards): no snapshot session.
+      // One read (no sort, no count): no snapshot session.
       reads.length = 0;
       assert.equal((await find(provider, transactions === undefined ? "s" : "t")).resources.length, 3);
       assert.equal(reads.length, 1);

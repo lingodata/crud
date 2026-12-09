@@ -408,14 +408,19 @@ integration(`an aggregating View returns rows; the Client's filter and sort appl
   }
 });
 
-integration(`the Client's filter is guarded over the View's items, not the Collection (D208)${suffix}`, async () => {
+integration(`the Client's filter is exact over the View's items, whatever their numeric types (D224)${suffix}`, async () => {
   const { client, server } = await rig();
   try {
-    // `o5` holds a long total; the paid orders, the View's items, hold numbers only.
+    // The paid orders, the View's items, hold numbers only.
     const narrowed = items(await byView(server, "by-status", { viewParams: { status: "paid" }, query: { format: UNQUERY_JSON, text: '{ "total": { "@gt": 15 } }' }, params: { sort: "_id" } }));
     assert.deepEqual(ids(narrowed.resources), ["o2", "o4"]);
-    // Over the open orders, a number and a long: MongoDB would compare across types, so the filter fails.
-    failed(await byView(server, "by-status", { viewParams: { status: "open" }, query: { format: UNQUERY_JSON, text: '{ "total": { "@gt": 6 } }' } }), "UNSUPPORTED", "SEARCH_QUERY_UNQUERY");
+    // The open orders mix a number (`o3`, 5) and a long (`o5`, 7n): a number range never matches the long, a bigint one does.
+    const numbers = items(await byView(server, "by-status", { viewParams: { status: "open" }, query: { format: UNQUERY_JSON, text: '{ "total": { "@gt": 4 } }' }, params: { sort: "_id" } }));
+    assert.deepEqual(ids(numbers.resources), ["o3"]);
+    const bigints = items(await byView(server, "by-status", { viewParams: { status: "open" }, query: { format: UNQUERY_JSON, text: '{ "total": { "@gt": { "$bigint": "4" } } }' }, params: { sort: "_id" } }));
+    assert.deepEqual(ids(bigints.resources), ["o5"]);
+    const others = items(await byView(server, "by-status", { viewParams: { status: "open" }, query: { format: UNQUERY_JSON, text: '{ "total": { "@ne": 5 } }' }, params: { sort: "_id" } }));
+    assert.deepEqual(ids(others.resources), ["o5"]);
   } finally {
     await cleanup(client);
   }

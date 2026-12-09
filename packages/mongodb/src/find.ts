@@ -21,7 +21,7 @@ import {
 import { createCodec, type Codec } from "@ecson/core";
 import type { ClientSession, Db, Document } from "mongodb";
 import { viewPipelineError } from "./errors.ts";
-import { guardError, translateFilter, type FilterGuard } from "./filter.ts";
+import { translateFilter } from "./filter.ts";
 import { keyShape, toResource } from "./keys.ts";
 import { crossesArrayExpression, planSort, rankExpression, resolveExpression } from "./sort.ts";
 import { fromBson, READ_OPTIONS } from "./values.ts";
@@ -51,8 +51,6 @@ export interface FindPlan {
   readonly view: boolean;
   /** Whether the View's stages use `$$NOW`, bound to one instant in `execute` (D211). */
   readonly now: boolean;
-  /** The filter's guards (D208), run over the View's items or else the whole Collection, before any read. */
-  readonly guards: readonly FilterGuard[];
   readonly offset: number;
   readonly limit: number | null;
   /** Matched Count asked and declared (META_MATCHED_COUNT). */
@@ -125,17 +123,17 @@ function viewStages(request: FindRequest, codec: Codec, deps: FindDeps): Documen
  * the View's items when there is one (VIEW_COMBO_QUERY). Decision: the pipeline format is declared for Views only
  * (`viewFormats`, D203), so the core never negotiates a native Search Query; one that still arrives fails.
  */
-function sourceStages(request: FindRequest, codec: Codec, deps: FindDeps): { rows: Document[]; stages: Document[]; guards: readonly FilterGuard[] } {
+function sourceStages(request: FindRequest, codec: Codec, deps: FindDeps): { rows: Document[]; stages: Document[] } {
   if (request.native !== undefined) {
     throw new CrudError("UNSUPPORTED", `the Search Query format ${request.native.format} is not supported (${MONGO_PIPELINE_FORMAT} is a View format only)`, {
       rule: "SEARCH_QUERY_FORMATS",
     });
   }
   const rows = viewStages(request, codec, deps);
-  if (request.filter === null) return { rows, stages: rows, guards: [] };
+  if (request.filter === null) return { rows, stages: rows };
   const hiddenId = request.view === undefined && keyShape(request.key) === "top"; // D194; a View's items show their own `_id`
-  const { match, guards } = translateFilter(request.filter, codec, deps.capabilities.operators, { hiddenId, implementation: deps.name });
-  return { rows, stages: [...rows, { $match: match }], guards };
+  const { match } = translateFilter(request.filter, codec, deps.capabilities.operators, { hiddenId, implementation: deps.name });
+  return { rows, stages: [...rows, { $match: match }] };
 }
 
 /** A top-level Field name `$project` takes as it is: not a path, not an operator. */
@@ -161,7 +159,7 @@ function pushedProjection(request: FindRequest, enabled: boolean): Document[] {
 /** The `find` of a request (D195, D196): pipelines and page checks as `@crud-api/memory`'s `prepareFind`. Pure. */
 export function prepareFind(request: FindRequest, ctx: PrepareCtx, deps: FindDeps): FindPlan {
   const { capabilities } = deps;
-  const { rows, stages: source, guards } = sourceStages(request, ctx.codec ?? DEFAULT_CODEC, deps);
+  const { rows, stages: source } = sourceStages(request, ctx.codec ?? DEFAULT_CODEC, deps);
   const view = request.view !== undefined;
   const page = request.page;
   const maxLimit = capabilities.pagination.maxLimit;
@@ -217,7 +215,6 @@ export function prepareFind(request: FindRequest, ctx: PrepareCtx, deps: FindDep
     rows: Object.freeze(rows),
     view,
     now: usesNow(rows),
-    guards,
     offset,
     limit: page.limit,
     count,
@@ -241,15 +238,15 @@ const pageStages = (offset: number, limit: number | null): Document[] => [
   ...(limit === null ? [] : [{ $limit: limit }]),
 ];
 
-/** Whether a plan reads more than once (guards, then statistics, then the page). */
-const readsSeveralTimes = (plan: FindPlan): boolean => plan.guards.length > 0 || !plan.direct;
+/** Whether a plan reads more than once (the statistics pass, then the page). */
+const readsSeveralTimes = (plan: FindPlan): boolean => !plan.direct;
 
 /**
  * Runs a `find` plan: one aggregation by `_id`, or the statistics pass, then the native or the in-memory sort (D195).
  * Decision (D210): outside a transaction (`session` undefined), a plan that reads several times does so in a snapshot
  * session when `snapshot` resolves true (a replica set or a sharded cluster, whatever `transactions` says), so the
- * guards, the statistics and the page see the data at one point in time; on a standalone server the reads may see
- * writes made between them (documented).
+ * statistics and the page see the data at one point in time; on a standalone server the reads may see writes made
+ * between them (documented). The filter needs no read of its own (D224).
  * D212: with a View, MongoDB first parses and plans the View's stages alone (`explain`, nothing executed), so an error
  * there is the View's (INVALID_INPUT, VIEW_QUERY); errors of the later reads (the Client's filter, the data) are not.
  */
@@ -299,7 +296,7 @@ async function executeIn(plan: FindPlan, db: Db, session: ClientSession | undefi
     ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
     ...(session === undefined ? {} : { session }),
   };
-  // D211: `$$NOW` is one instant for every read of this find (the guards, the statistics and the page).
+  // D211: `$$NOW` is one instant for every read of this find (the statistics and the page).
   const now = new Date();
   const source = plan.now ? (withNow(plan.source, now) as Document[]) : plan.source;
   const rows = plan.now ? (withNow(plan.rows, now) as Document[]) : plan.rows;
@@ -322,26 +319,6 @@ async function executeIn(plan: FindPlan, db: Db, session: ClientSession | undefi
   const read = (documents: readonly Document[]): Resource[] =>
     documents.map((document) => (plan.view ? (fromBson(document, codec) as Resource) : toResource(document, request.key, codec)));
   const result = (resources: Resource[], total: number | undefined, next: number | null): PrimitiveResult => pageResult(plan, resources, total, next);
-
-  // D208: a guard's first match means MongoDB would compare across types; over every document (`ne` and `nin` match
-  // the others too), before any read of the data. One query for all guards; on a hit, one per guard names the Field.
-  // With a View, the filter applies to its items (VIEW_COMBO_QUERY), so the guards run over them.
-  if (plan.guards.length > 0) {
-    const guardOptions = {
-      collation: SIMPLE,
-      ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
-      ...(session === undefined ? {} : { session }),
-    };
-    const hit = async (query: Document): Promise<boolean> =>
-      plan.view
-        ? (await collection.aggregate([...rows, { $match: query }, { $limit: 1 }, { $project: { _id: 1 } }], { ...guardOptions, allowDiskUse: true }).toArray()).length > 0
-        : (await collection.findOne(query, { ...guardOptions, projection: { _id: 1 } })) !== null;
-    const any = plan.guards.length === 1 ? (plan.guards[0] as FilterGuard).query : { $or: plan.guards.map((guard) => guard.query) };
-    if (await hit(any)) {
-      for (const guard of plan.guards) if (await hit(guard.query)) throw guardError(guard);
-      throw guardError(plan.guards[0] as FilterGuard); // the documents changed between the two reads: still refused
-    }
-  }
 
   if (plan.direct) {
     // One more document than the page tells whether a next page exists.

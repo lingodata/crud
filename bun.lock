@@ -137,11 +137,11 @@
     },
     "packages/mongodb": {
       "name": "@crud-api/mongodb",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@unquery/core": "^0.2.0",
-        "@unquery/mongodb": "^0.2.0",
+        "@unquery/mongodb": "^0.3.0",
       },
       "devDependencies": {
         "@crud-api/conformance": "workspace:^",

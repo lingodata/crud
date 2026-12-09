@@ -14,7 +14,7 @@ export const MONGO_PIPELINE_FORMAT = "application/vnd.mongodb.pipeline+json";
 
 /**
  * D200: the stages a View may use by default (option `viewStages` replaces the list). Decision (D209): without `$sample`,
- * which D200 lists: `find` reads a View several times (guards, statistics, page), and a random sample differs each time.
+ * which D200 lists: `find` reads a View several times (statistics, page), and a random sample differs each time.
  */
 export const VIEW_STAGES: ReadonlySet<string> = Object.freeze(
   new Set([

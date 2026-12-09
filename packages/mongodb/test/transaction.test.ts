@@ -263,22 +263,22 @@ onReplicaSet(`transaction: writes are invisible outside until the commit, visibl
   }
 });
 
-onReplicaSet(`transaction: a filter's guard reads in the session, so it sees the transaction's own writes (D208)${rs}`, async () => {
+onReplicaSet(`transaction: a filter reads in the session, and stays exact over the transaction's own writes of another numeric type (D224)${rs}`, async () => {
   const { client, provider } = await fresh();
   try {
     await insert(provider, "items", [{ _id: "a", n: 1 }, { _id: "b", n: 2 }]);
-    const byFilter = async (io: MongoProvider | ProviderTx): Promise<unknown[]> => {
-      const result = await run(io, { kind: "find", collection: "items", key: ID_KEY, filter: condition(["n"], "eq", 1), sort: [], page: { kind: "offset", offset: 0, limit: null }, projection: null, count: false });
+    const byFilter = async (io: MongoProvider | ProviderTx, operand: unknown): Promise<unknown[]> => {
+      const result = await run(io, { kind: "find", collection: "items", key: ID_KEY, filter: condition(["n"], "gte", operand), sort: [], page: { kind: "offset", offset: 0, limit: null }, projection: null, count: false });
       return result.kind === "find" ? result.resources.map((resource) => resource._id) : [];
     };
     await transactionOf(provider)(async (tx) => {
       await insert(tx, "items", [{ _id: "c", n: 3n }]); // `n` now mixes number and bigint, inside the transaction only
-      const error = await caught(byFilter(tx));
-      assert.ok(error instanceof CrudError && error.code === "UNSUPPORTED" && error.data.unqueryCode === "PROVIDER_EXACT_OR_FAIL", String(error));
-      assert.deepEqual(await byFilter(provider), ["a"]); // outside, the uncommitted bigint is not seen
+      assert.deepEqual(await byFilter(tx, 1), ["a", "b"]); // the long never matches a number
+      assert.deepEqual(await byFilter(tx, 1n), ["c"]); // the transaction's own write is seen
+      assert.deepEqual(await byFilter(provider, 1n), []); // outside, the uncommitted bigint is not seen
     }, {});
-    const error = await caught(byFilter(provider)); // committed: seen by every read
-    assert.ok(error instanceof CrudError && error.code === "UNSUPPORTED", String(error));
+    assert.deepEqual(await byFilter(provider, 1n), ["c"]); // committed: seen by every read
+    assert.deepEqual(await byFilter(provider, 1), ["a", "b"]);
   } finally {
     await cleanup(client);
   }
