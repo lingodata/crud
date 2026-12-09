@@ -405,6 +405,8 @@ function fromDriver(value: unknown, path: readonly string[], codec: Codec): unkn
     if (value.db !== undefined || Object.keys(value.fields).length > 0) throw unsupported(path, "a DBRef with $db or other members has no reference form");
     return readRef({ collection: value.collection, id: fromDriver(value.oid, path, codec) }, path, codec);
   }
+  // BSON undefined, written by another tool: no `null` either, since MongoDB's `$eq: null` does not match it (D192).
+  if (value === undefined) throw unsupported(path, "BSON undefined has no host value");
   throw unsupported(path, `the BSON type ${bsonTypeName(value)} has no host value`);
 }
 

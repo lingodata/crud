@@ -307,7 +307,8 @@ test("values fromBson fails what has no exact host value", () => {
   assert.throws(() => fromBson(new BSONRegExp("a", "x"), codec), unsupported());
   assert.throws(() => fromBson(new Code("1"), codec), unsupported());
   assert.throws(() => fromBson(new BSONSymbol("s"), codec), unsupported());
-  assert.throws(() => fromBson({ a: undefined }, codec), unsupported("a"));
+  // BSON undefined (the driver reads it as `undefined`) is no `null`: MongoDB's `$eq: null` does not match it.
+  assert.throws(() => fromBson({ a: undefined }, codec), (error) => unsupported("a")(error) && /: BSON undefined has no host value$/.test((error as Error).message));
   assert.throws(() => fromBson({ a: new Date(Number.NaN) }, codec), unsupported("a"));
   assert.throws(() => fromBson({ $rel: 5 }, codec), unsupported());
   // A document whose only member is $rel is a reference; with other members it is a document.
