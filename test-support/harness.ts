@@ -1,7 +1,10 @@
 import nodeAssert from 'node:assert/strict';
 
 type TestFn = (name: string, fn: () => void | Promise<void>) => void;
-/** A test with its own timeout in milliseconds (Bun's default is 5 s; node:test and Deno have none). */
+/**
+ * A test with its own timeout in milliseconds (Bun's default is 5 s; node:test and Deno have none). Deno's node:test
+ * ignores the `timeout` option, so there the test runs without one (D214).
+ */
 type TimedTestFn = (name: string, timeout: number, fn: () => void | Promise<void>) => void;
 type SuiteFn = (name: string, fn: () => void) => void;
 interface Harness {
