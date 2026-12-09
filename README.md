@@ -46,7 +46,7 @@ npx httpyac@6 send "*.http" --all --var baseUrl=http://localhost:3000 --var conf
 npx crud-api-conformance http://localhost:3000 --confirm-writes
 ```
 
-Decisions: [`docs/decisions.md`](docs/decisions.md); problems found in the specs: [`docs/spec-issues.md`](docs/spec-issues.md). Design: [`docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md`](docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md).
+Building a new provider (PostgreSQL, Notion...): [`docs/building-a-provider.md`](docs/building-a-provider.md), with `scripts/test-db.sh` to start its Data source in Docker. Decisions: [`docs/decisions.md`](docs/decisions.md); problems found in the specs: [`docs/spec-issues.md`](docs/spec-issues.md). Design: [`docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md`](docs/superpowers/specs/2026-11-30-crud-reference-implementation-design.md).
 
 ```sh
 bun install
