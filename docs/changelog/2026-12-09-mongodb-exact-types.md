@@ -38,9 +38,9 @@ MongoDB compares int32, int64, double and Decimal128 as one numeric family (`5` 
 
 - `bun run verify` (link-local with the unquery worktree): build, typecheck, `test:node` 8589 tests (8510 pass, 79 skipped without a MongoDB URL), `test:bun` 8510 pass, `test:deno` 4305 passed, vectors and notebooks checks, notebooks on memory (1797 tests, 0 failures), coverage check.
 - MongoDB 8.3 (Docker), `packages/mongodb` tests on Node: standalone 1243 tests (1222 pass, 21 skipped), replica set 1243 (1241 pass, 2 skipped, 0 failures); the conformance kit (its own report): standalone 970 passed, 0 failed, 130 skipped; replica set 979 passed, 0 failed, 121 skipped; the same on Bun (both deployments) and Deno (replica set, 1241 tests passed); the kit of `@crud-api/conformance` 0.11.0 has more cases than the 967 and 976 of 2026-12-08. `run-notebooks.ts --provider mongodb`: 1797 tests, 0 failures, on both deployments; with `--clock` (standalone): 1806 tests, 0 failures.
-- `bun install --frozen-lockfile` cannot pass until `@unquery/mongodb` 0.3.0 is on npm: `bun.lock` has the workspace at 0.2.0 with `^0.3.0`, and still resolves 0.2.0. The coordinator fixes the lock after publication.
+- `@unquery/mongodb` 0.3.0 was published first (trusted publishing, no token); `bun.lock` then resolved it. Bun kept the 0.2.0 entry under a `^0.3.0` range until that entry was removed by hand.
 
 ## Gaps and next steps
 
-- Publish `@unquery/mongodb` 0.3.0, then `bun install` here to lock it, then publish `@crud-api/mongodb` 0.2.0.
+- Publish `@crud-api/mongodb` 0.2.0 with `@crud-api/memory` 0.9.0 and `@crud-api/conformance` 0.11.0.
 - Local note: `link-local` links ECSON from the sibling checkout while the unquery worktree had ECSON from npm, giving two copies of `@ecson/core` (`values.test.ts` and kit schema cases fail with "no storage mapping for unknown-tag"); linking both to the same ECSON checkout fixed it. Not a code issue.
