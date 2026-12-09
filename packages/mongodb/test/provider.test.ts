@@ -3,7 +3,7 @@ import { CrudError, ID_KEY, type ExecCtx, type KeySpec, type PrimitiveRequest, t
 import * as ecson from "@ecson/bson";
 import { createCodec, type Codec } from "@ecson/core";
 import { supportedOperators } from "@unquery/mongodb";
-import { BSON, Code, MongoBulkWriteError, MongoClient, MongoServerError } from "mongodb";
+import { BSON, Code, Decimal128, Long, MongoBulkWriteError, MongoClient, MongoServerError } from "mongodb";
 import { createMongoProvider, type MongoProvider, type MongoProviderOptions } from "../src/index.ts";
 import { MAX_BSON_SIZE } from "../src/values.ts";
 import { cleanup, connect, freshDatabase, skipReason } from "./support.ts";
@@ -244,6 +244,49 @@ integration(`a composite key inside _id is stored in key order and read by its R
       assert.equal(error.code, "UNSUPPORTED");
       assert.equal(error.rule, "ID_KEY");
     });
+  } finally {
+    await cleanup(client);
+  }
+});
+
+integration(`D205: replace, remove and findByIds by a composite _id never reach a numeric-type twin, without a read first${suffix}`, async () => {
+  const KEY: KeySpec = Object.freeze({ kind: "composite", paths: [["_id", "a"]] });
+  const failure = new CrudError("INTERNAL", "never called");
+  const { client, database } = await fresh();
+  try {
+    // MongoDB's `_id` equality finds `{ a: 12 }` equal to each of these; the model reads three other Resource IDs.
+    const raw = client.db(database).collection("twins");
+    const twins = [
+      { _id: { a: Long.fromBigInt(12n) }, kind: "long" },
+      { _id: { a: Decimal128.fromString("13") }, kind: "decimal" },
+      { _id: { a: [Long.fromBigInt(14n)] }, kind: "array of long" },
+      { _id: { a: { b: Long.fromBigInt(15n) } }, kind: "document of long" },
+    ];
+    await raw.insertMany(twins as never[]);
+    const targets = ["_id.a=12", "_id.a=13", "_id.a=[14]", '_id.a={"b":15}'];
+    // Every path of the provider: the plain one, failWrites (checks the stored Resources first), progress (one by one).
+    const paths: [Partial<MongoProviderOptions>, Partial<ExecCtx>][] = [[{}, {}], [{ failWrites: () => undefined }, {}], [{}, { progress: () => {} }]];
+    for (const [options, extra] of paths) {
+      const provider: MongoProvider = await createMongoProvider({ client, database, collections: { twins: { key: KEY } }, ...options });
+      const ctx = ctxOf(extra);
+      assert.deepEqual(await ids(provider, "twins", KEY, targets), []);
+      assert.deepEqual(await run(provider, { kind: "remove", collection: "twins", key: KEY, ids: targets }, ctx), { kind: "remove", removed: 0 });
+      for (const id of targets) {
+        await rejects(run(provider, { kind: "replace", collection: "twins", key: KEY, id, resource: { kind: "replaced" } }, ctx), (error) => assert.equal(error.code, "NOT_FOUND"));
+      }
+    }
+    const strict = await createMongoProvider({ client, database, collections: { twins: { key: KEY } }, failWrites: () => failure });
+    assert.deepEqual(await run(strict, { kind: "remove", collection: "twins", key: KEY, ids: targets }), { kind: "remove", removed: 0 });
+    assert.deepEqual(await raw.find({}, { projection: { _id: 0, kind: 1 } }).toArray(), twins.map(({ kind }) => ({ kind })));
+
+    // The twins themselves, by their own Resource IDs: found, replaced and removed.
+    const provider = await createMongoProvider({ client, database, collections: { twins: { key: KEY } } });
+    const own = ["_id.a=" + codec.stringify(12n), "_id.a=" + codec.stringify(new ecson.Decimal128("13"))];
+    assert.deepEqual((await ids(provider, "twins", KEY, own)).map((resource) => resource.kind), ["long", "decimal"]);
+    const replaced = await run(provider, { kind: "replace", collection: "twins", key: KEY, id: own[0] as string, resource: { kind: "replaced" } });
+    assert.deepEqual(replaced, { kind: "replace", resource: { _id: { a: 12n }, kind: "replaced" } });
+    assert.deepEqual(await run(provider, { kind: "remove", collection: "twins", key: KEY, ids: own }), { kind: "remove", removed: 2 });
+    assert.equal(await raw.countDocuments({}), 2);
   } finally {
     await cleanup(client);
   }

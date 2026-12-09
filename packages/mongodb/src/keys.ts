@@ -6,7 +6,7 @@
 import { canonicalId, CrudError, downgrade, idOf, isIdString, isPlainObject, parseCompositeId, type KeySpec, type Path, type Resource, type ResourceId } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
 import { formatPath } from "@unquery/core";
-import type { Document } from "mongodb";
+import { DBRef, Decimal128, Double, Int32, Long, Timestamp, type Document } from "mongodb";
 import { foreignId } from "./errors.ts";
 import { fromBson, MONGO_NATIVE_TAGS, toBson } from "./values.ts";
 
@@ -172,12 +172,53 @@ export function idValue(id: ResourceId, key: KeySpec, codec: Codec): unknown {
   return idDocument(treeOf(key.paths), key.paths, values);
 }
 
+/** The member `name` of the document `input` evaluates to, as an aggregation expression (`$` names too). */
+const fieldOf = (input: unknown, name: string): Document => ({ $getField: { field: { $literal: name }, input } });
+
+/**
+ * D205: MongoDB's equality compares numbers across types (12, 12.0, `12n` and the decimal 12 are equal, also inside
+ * documents and arrays), where the model tells `number`, `bigint` and decimals apart. One condition per numeric value
+ * inside a key value pins the host type it reads as (`int` or `double` for a number, `long` for a bigint, `decimal`
+ * for a decimal), on the value `at` evaluates to: paths go through `$getField` and `$arrayElemAt`, so no array is
+ * traversed implicitly and no member name is read as a path.
+ */
+function numericTypes(value: unknown, at: unknown, checks: Document[]): void {
+  if (value instanceof Timestamp) return; // a subclass of Long, compared apart from numbers
+  if (typeof value === "number" || value instanceof Int32 || value instanceof Double) checks.push({ $in: [{ $type: at }, ["int", "double"]] });
+  else if (typeof value === "bigint" || value instanceof Long) checks.push({ $eq: [{ $type: at }, "long"] });
+  else if (value instanceof Decimal128) checks.push({ $eq: [{ $type: at }, "decimal"] });
+  else if (value instanceof DBRef) numericTypes(value.oid, fieldOf(at, "$id"), checks);
+  else if (Array.isArray(value)) value.forEach((element, i) => numericTypes(element, { $arrayElemAt: [at, i] }, checks));
+  else if (isPlainObject(value)) for (const name of Object.keys(value)) numericTypes(value[name], fieldOf(at, name), checks);
+}
+
+/** `condition`, with the numeric type conditions of `checks` when there are any. */
+const withTypes = (condition: Document, checks: readonly Document[]): Document => (checks.length === 0 ? condition : { ...condition, $expr: { $and: [...checks] } });
+
+/**
+ * D205: the stored documents whose `_id` is exactly one of `targets` (MongoDB `_id`s as `idValue` gives them):
+ * `_id` equality, and for a key inside `_id` the numeric type conditions of `numericTypes`, so that a replace or a
+ * remove never reaches a document whose `_id` differs only by numeric type (another Resource ID), even without a read
+ * first.
+ */
+export function exactIdFilter(targets: readonly unknown[], key: KeySpec): Document {
+  if (keyShape(key) !== "inside") return { _id: { $in: [...targets] } };
+  const branches = targets.map((target) => {
+    const checks: Document[] = [];
+    numericTypes(target, "$_id", checks);
+    return withTypes({ _id: target }, checks);
+  });
+  if (branches.every((branch) => branch.$expr === undefined)) return { _id: { $in: [...targets] } };
+  return branches.length === 1 ? (branches[0] as Document) : { $or: branches };
+}
+
 /**
  * The filter of the stored documents that may hold the given Resource IDs (valid IDs of the key): `_id` equality for
  * `_id` keys and top-level composite keys (canonical text), and for keys inside `_id` equalities on the dotted member
  * paths, so that an `_id` written in another member order is found, and refused by `toResource`, rather than missed.
- * Dotted equalities also match inside arrays and across numeric types: callers keep the documents whose `readId` is
- * one of the IDs. `$eq` keeps a regular expression or a document a value, never a pattern or an operator.
+ * Dotted equalities also match inside arrays and across numeric types: the numeric type conditions of D205 leave out
+ * the numeric twins, and callers keep the documents whose `readId` is one of the IDs. `$eq` keeps a regular
+ * expression or a document a value, never a pattern or an operator.
  */
 export function idFilter(ids: readonly ResourceId[], key: KeySpec, codec: Codec): Document {
   const shape = keyShape(key);
@@ -187,8 +228,13 @@ export function idFilter(ids: readonly ResourceId[], key: KeySpec, codec: Codec)
     $or: ids.map((id) => {
       const values = parseCompositeId(id, key.paths, { codec });
       const condition: Document = {};
-      key.paths.forEach((path, i) => define(condition, path.join("."), { $eq: toBson(values[i], codec) }));
-      return condition;
+      const checks: Document[] = [];
+      key.paths.forEach((path, i) => {
+        const value = toBson(values[i], codec);
+        define(condition, path.join("."), { $eq: value });
+        numericTypes(value, path.slice(1).reduce<unknown>((at, name) => fieldOf(at, name), "$_id"), checks);
+      });
+      return withTypes(condition, checks);
     }),
   };
 }

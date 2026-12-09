@@ -31,7 +31,7 @@ import { createCodec, type Codec } from "@ecson/core";
 import { BSON, ObjectId, type Collection, type Db, type Document, type MongoClient } from "mongodb";
 import { conflict, NAMESPACE_EXISTS, serverCode, writeError } from "./errors.ts";
 import { executeFind, findAmong, prepareFind, type FindDeps, type FindPlan } from "./find.ts";
-import { idFilter, idValue, keyShape, readId, storedId, toResource } from "./keys.ts";
+import { exactIdFilter, idFilter, idValue, keyShape, readId, storedId, toResource } from "./keys.ts";
 import { isMongoSystemName, isDataCollectionName, isSystemCollection } from "./names.ts";
 import { capabilitiesOf, collectionInfo, resolveOptions, type MongoProviderOptions, type WriteRequest } from "./options.ts";
 import { createSchemaSource, SCHEMA_COLLECTION, validatorSchema } from "./schema.ts";
@@ -84,9 +84,6 @@ interface MongoPrepared extends Prepared {
 }
 
 const codecOf = (ctx: PrepareCtx | ExecCtx): Codec => ctx.codec ?? DEFAULT_CODEC;
-
-/** The documents whose `_id` is one of `targets` (exact `_id` equality). */
-const byIds = (targets: readonly unknown[]): Document => ({ _id: { $in: [...targets] } });
 
 /** D197: transactions need a replica set or a sharded cluster (`mongos`), as `hello` reports them. */
 async function detectTransactions(client: MongoClient): Promise<boolean> {
@@ -203,7 +200,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
       }
       case "remove": {
         const { ids, targets } = lookup(request.ids, request.key, codec);
-        return Object.freeze({ ...base, ids: Object.freeze(ids), targets: Object.freeze(targets), filter: byIds(targets) });
+        return Object.freeze({ ...base, ids: Object.freeze(ids), targets: Object.freeze(targets), filter: exactIdFilter(targets, request.key) });
       }
       case "insert": {
         for (const resource of request.resources) {
@@ -293,7 +290,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
     /** The stored documents among `targets` (exact `_id`s), by the Resource ID they hold, once each. */
     const stored = async (targets: readonly unknown[], wanted: ReadonlySet<ResourceId>, projection?: Document): Promise<Map<ResourceId, Document>> => {
       const found = new Map<ResourceId, Document>();
-      const documents = await collection.find(byIds(targets), { ...read, ...(projection === undefined ? {} : { projection }) }).toArray();
+      const documents = await collection.find(exactIdFilter(targets, request.key), { ...read, ...(projection === undefined ? {} : { projection }) }).toArray();
       for (const document of documents) {
         const id = readId(document, request.key, codec);
         if (id !== undefined && wanted.has(id) && !found.has(id)) found.set(id, document);
@@ -391,7 +388,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
       case "replace": {
         const id = (p.ids as readonly ResourceId[])[0] as ResourceId;
         const document = p.document as Document;
-        const filter = { _id: document._id };
+        const filter = exactIdFilter([document._id], request.key);
         const resource = toResource(document, request.key, codec);
         if (failWrites !== undefined) {
           // RES_MATCHING_REQUIRED before the simulated failure, as `@crud-api/memory`.
@@ -419,12 +416,12 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
         const existing = ids.flatMap((id, i) => (found.has(id) ? [{ id, target: targets[i] }] : []));
         if (failWrites !== undefined) for (const { id } of existing) fail(request, toResource(found.get(id) as Document, request.key, codec));
         if (ctx.progress === undefined) {
-          const result = await collection.deleteMany(byIds(existing.map((entry) => entry.target)), { collation: SIMPLE, ...write });
+          const result = await collection.deleteMany(exactIdFilter(existing.map((entry) => entry.target), request.key), { collation: SIMPLE, ...write });
           return { kind: "remove", removed: result.deletedCount };
         }
         let removed = 0;
         for (const [i, { target }] of existing.entries()) {
-          removed += (await collection.deleteOne(byIds([target]), { collation: SIMPLE, ...write })).deletedCount;
+          removed += (await collection.deleteOne(exactIdFilter([target], request.key), { collation: SIMPLE, ...write })).deletedCount;
           if (existing.length > 1) ctx.progress(i + 1, existing.length); // ASYNC_PROGRESS (D167)
         }
         return { kind: "remove", removed };

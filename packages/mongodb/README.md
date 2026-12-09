@@ -110,7 +110,7 @@ A collection reference with one `id`, no `data` and a collection name without a 
 - Composite key at the top level (`["store", "sku"]`): MongoDB's `_id` holds the canonical ID text, so its unique index makes Resource IDs unique; it is never returned in Resources, and a filter or sort on `_id` sees it missing.
 - Refused keys (`UNSUPPORTED`, rule ID_COMP_KEY, or a `RangeError` for a declared Collection): paths both inside `_id` and at the top level, `_id` itself as a path, overlapping paths, member names with a dot or a leading `$`. Key values must be stored exactly: one that would be downgraded fails.
 - A stored document whose `_id` does not follow the Collection's key (an `ObjectId` written by another tool) fails reads with `UNSUPPORTED` (rule ID_KEY).
-- MongoDB compares `_id` values across numeric types, so composite IDs that differ only by numeric type (`12` and `12n`) collide as `CONFLICT`.
+- MongoDB compares `_id` values across numeric types, so composite IDs that differ only by numeric type (`12` and `12n`) collide as `CONFLICT`. Reads, replaces and removes by ID add the numeric types to the match, so they never reach the other one.
 
 ## Sorting
 
