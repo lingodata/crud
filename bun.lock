@@ -141,6 +141,7 @@
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@unquery/core": "^0.2.0",
+        "@unquery/mongodb": "^0.2.0",
       },
       "devDependencies": {
         "@crud-api/conformance": "workspace:^",
@@ -379,6 +380,8 @@
     "@typescript/typescript-win32-x64": ["@typescript/typescript-win32-x64@7.0.2", "", { "os": "win32", "cpu": "x64" }, "sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g=="],
 
     "@unquery/core": ["@unquery/core@0.2.0", "", { "dependencies": { "@ecson/core": "^0.2.0" } }, "sha512-mdZejf1GoEx62VmzvOlxU8ZsAPhylzLMvK4FdZ//MfL/TN7wc31+hQepybCVnKXzdb34CX/CUXJBSj+biV8JLA=="],
+
+    "@unquery/mongodb": ["@unquery/mongodb@0.2.0", "", { "dependencies": { "@ecson/bson": "^0.2.0", "@ecson/core": "^0.2.0", "@unquery/core": "^0.2.0" } }, "sha512-JIa3QOyFBd8Nhe3qhpaBgi68B9CznvBjU1GOspd6N9I3TwvaCH52mV96W/oWApVwu6RXFarI1N8o2x/zyQOxVg=="],
 
     "@xmldom/xmldom": ["@xmldom/xmldom@0.9.12", "", {}, "sha512-5AXjrcMClTryPe9LgZrygpB1lj7s0S9E0+W+AHaVKAVyHanafK86iPSvG5xHVSp/jC+VH1UXu0TAEmY279xH7A=="],
 
