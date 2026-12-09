@@ -131,6 +131,19 @@ describe("capabilities (MemoryOptions)", () => {
     assert.throws(() => createMemoryProvider({ maxLimit: 0 }), RangeError);
     assert.throws(() => createMemoryProvider({ defaultLimit: 1.5 }), RangeError);
   });
+
+  test("REPR_DOWNGRADE (D218): with integers int64, a bigint outside int64 fails in prepare, native or downgraded", () => {
+    assert.throws(() => createMemoryProvider({ integers: "int32" as "int64" }), RangeError);
+    const unsupported = (field: string) => (e: unknown) =>
+      e instanceof CrudError && e.code === "UNSUPPORTED" && e.rule === "REPR_NATIVE_STORAGE" && (e.data as { field?: string }).field === field;
+    for (const nativeTypes of ["all", []] as const) {
+      const p = createMemoryProvider({ integers: "int64", nativeTypes, collections: { items: {} } });
+      assert.throws(() => p.prepare(insert("items", [{ _id: "a", n: 2n ** 63n }]), sink()), unsupported("n"));
+      assert.throws(() => p.prepare(replace("items", "a", { _id: "a", deep: { m: new Map([[1n, -(2n ** 63n) - 1n]]) } }), sink()), unsupported("deep.m"));
+      p.prepare(insert("items", [{ _id: "a", n: 2n ** 63n - 1n, list: [new Set([-(2n ** 63n)])] }]), sink());
+    }
+    createMemoryProvider().prepare(insert("items", [{ _id: "a", n: 2n ** 64n }]), sink());
+  });
 });
 
 describe("Collections (COLLECTION_NOT_FOUND, COLLECTION_CREATE_IMPLICIT, design 6.10)", () => {

@@ -31,7 +31,7 @@
     },
     "packages/conformance": {
       "name": "@crud-api/conformance",
-      "version": "0.10.0",
+      "version": "0.11.0",
       "bin": {
         "crud-api-conformance": "bin/crud-api-conformance.mjs",
       },
@@ -112,7 +112,7 @@
     },
     "packages/memory": {
       "name": "@crud-api/memory",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@unquery/core": "^0.2.0",

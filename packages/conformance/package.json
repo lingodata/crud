@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/conformance",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Conformance kit of the CRUD API reference implementation: the host value description language, the vector comparisons and engine case runner, shared by provider conformance tests and Protocol adapter vectors, and the HTTP conformance notebooks (httpyac) that test any running CRUD API server",
   "keywords": [
     "crud",

@@ -34,10 +34,11 @@ const SET_MEMBERS: Readonly<Record<string, (c: ProviderCapabilities) => readonly
 };
 
 /**
- * Members that only the factory can honour (a function in the JavaScript options, or a declarative form the
- * factory translates): met when `createProvider` returned a provider for the configuration (D90).
+ * Members that only the factory can honour (a function in the JavaScript options, a declarative form the factory
+ * translates, or a property of the Data source such as `integers`, D218): met when `createProvider` returned a provider
+ * for the configuration (D90).
  */
-const CONFIGURABLE_MEMBERS = new Set(["failWrites", "nativeQuery"]);
+const CONFIGURABLE_MEMBERS = new Set(["failWrites", "nativeQuery", "integers"]);
 
 /** The media type of the `pipeline` format of `@crud-api/memory` (D162); the kit does not depend on memory at runtime, so it is repeated. */
 const PIPELINE_FORMAT = "application/vnd.crud-api.memory-pipeline+json";

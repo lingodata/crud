@@ -24,6 +24,7 @@ export const SKIP_REASONS: Readonly<Record<string, string>> = Object.freeze({
   pipeline: "pipeline: the in-memory test format application/vnd.crud-api.memory-pipeline+json; the MongoDB pipeline format has its own tests (D200)",
   schema: "schema: the in-memory dbType vocabulary (D149); MongoDB's is the $jsonSchema bsonType aliases (D199)",
   nativeTypes: "nativeTypes: a tag MongoDB has no type for ($set, $map, $undefined, Temporal tags, $symbol; D192)",
+  integers: 'integers: "unbounded": MongoDB holds integers within int64 only (D192, D218)',
   atomic: "collections.<slug>.atomic: true without transactions: MongoDB makes several writes atomic only in a transaction",
   transactions: "transactions: true on a standalone server: MongoDB has transactions only on a replica set or mongos (D197)",
   nativeTypesIncluding: "nativeTypesIncluding: the case needs a tag MongoDB has no type for ($set, application tags); the kit skips it as an unmet requirement (D124)",
@@ -43,6 +44,7 @@ export function skipReasonOf(config: ProviderConfig, env: Pick<KitEnv, "transact
   if (config.lateWarnings === true) return "lateWarnings";
   if (config.pipeline !== undefined) return "pipeline";
   if (config.schema !== undefined) return "schema";
+  if (config.integers === "unbounded") return "integers";
   if (Array.isArray(config.nativeTypes) && config.nativeTypes.some((tag) => !MONGO_NATIVE_TAGS.has(tag as string))) return "nativeTypes";
   const transactions = resolvedTransactions(config, env);
   if (config.transactions === true && !env.transactionsAvailable) return "transactions";
@@ -73,7 +75,8 @@ function collectionsOf(value: unknown): Record<string, MongoCollectionOptions> |
  */
 export async function mongoProviderFor(config: ProviderConfig, env: KitEnv): Promise<MongoProvider | null> {
   if (skipReasonOf(config, env) !== undefined) return null;
-  const { failWrites, collections, nativeTypesIncluding: _including, queryFormats: _formats, transactions: _transactions, ...rest } = config;
+  // D218: `integers: "int64"` is what MongoDB holds anyway (D192).
+  const { failWrites, collections, nativeTypesIncluding: _including, queryFormats: _formats, transactions: _transactions, integers: _integers, ...rest } = config;
   const options: Record<string, unknown> = { ...rest };
   const fail = failWritesOf(failWrites);
   if (fail !== undefined) options.failWrites = fail;

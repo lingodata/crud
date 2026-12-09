@@ -36,7 +36,7 @@ import {
   type Warning,
 } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
-import { createMatcher, evaluatorOperators, UnQueryError, type Filter, type Operator } from "@unquery/core";
+import { createMatcher, evaluatorOperators, formatPath, UnQueryError, type Filter, type Operator } from "@unquery/core";
 import { DEFAULT_CODEC, groupRows, MEMORY_PIPELINE_FORMAT, parsePipeline, type Group } from "./pipeline.ts";
 
 
@@ -89,6 +89,12 @@ export interface MemoryOptions {
   readonly idKinds?: readonly IdKind[];
   /** ECSON tags stored natively (such as `$date`), or `all` (default); other values are downgraded (REPR_DOWNGRADE). */
   readonly nativeTypes?: "all" | Iterable<string>;
+  /**
+   * Integers the simulated Data source holds exactly; default `unbounded`. With `int64` (D218), a `bigint` outside int64 has
+   * no native type and its plain JSON form, a JSON number, no exact one either, so its write fails with UNSUPPORTED
+   * before anything is written (REPR_DOWNGRADE, REPR_NATIVE_STORAGE), as in MongoDB.
+   */
+  readonly integers?: "unbounded" | "int64";
   /** Collections created on the first `create` (COLLECTION_CREATE_IMPLICIT); default false. */
   readonly implicitCollections?: boolean;
   /** System Collections (`@schema`, `@operations`, `<slug>/@views`) accepted; default true. */
@@ -280,6 +286,8 @@ function inferDbType(field: Readonly<Record<string, unknown>>): string {
 
 /** The Field that holds the Resource ID of a Collection with an `id` key; the column of the ID is always `text`. */
 const ID_KEY_FIELD = "_id";
+const INT64_MIN = -(2n ** 63n);
+const INT64_MAX = 2n ** 63n - 1n;
 
 /** The columns of a schema being applied: the top-level properties with a `dbType`, but the Resource ID (D149). */
 function columnsOf(schema: Record<string, unknown>): Map<string, string> {
@@ -363,6 +371,8 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
   const nativeTypes: ReadonlySet<string> | "all" =
     options.nativeTypes === undefined || options.nativeTypes === "all" ? "all" : Object.freeze(new Set(options.nativeTypes));
   const generator = options.generator ?? "core";
+  if (options.integers !== undefined && options.integers !== "unbounded" && options.integers !== "int64") throw new RangeError(`integers must be "unbounded" or "int64"`);
+  const int64 = options.integers === "int64";
   const lateWarnings = options.lateWarnings ?? false;
   const systemCollections = options.systemCollections ?? true;
   const pushProjection = options.projection ?? false;
@@ -504,9 +514,27 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
     return { pipeline: piped, matcher, offset: page.cursor === null ? 0 : decodeCursor(page.cursor), limit: page.limit };
   }
 
+  // D218: a `bigint` outside int64, native or downgraded, anywhere in the Resource (in lists, sets and maps too).
+  function assertInt64(value: unknown, path: readonly string[]): void {
+    if (typeof value === "bigint") {
+      if (value >= INT64_MIN && value <= INT64_MAX) return;
+      const field = formatPath(path);
+      throw new CrudError("UNSUPPORTED", `${field}: an integer outside int64 has no exact form here`, { rule: "REPR_NATIVE_STORAGE", data: { field } });
+    }
+    if (isPlainObject(value)) for (const name of Object.keys(value)) assertInt64(value[name], [...path, name]);
+    else if (Array.isArray(value) || value instanceof Set) for (const element of value) assertInt64(element, path);
+    else if (value instanceof Map) {
+      for (const [k, v] of value) {
+        assertInt64(k, path);
+        assertInt64(v, path);
+      }
+    }
+  }
+
   function downgraded(resources: readonly Resource[], key: KeySpec, ctx: PrepareCtx): { resources: Resource[]; warnings: Warning[] } {
     const warnings: Warning[] = [];
     const out = resources.map((resource) => {
+      if (int64) assertInt64(resource, []);
       const result = downgrade(resource, nativeTypes, ctx.codec);
       const id = idOf(result.resource, key, codecOf(ctx));
       for (const field of result.fields) {
