@@ -140,18 +140,20 @@
       "version": "0.1.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
-        "@ecson/bson": "^0.2.0",
         "@unquery/core": "^0.2.0",
-        "mongodb": "^7.10.0",
       },
       "devDependencies": {
         "@crud-api/conformance": "workspace:^",
         "@crud-api/metadata": "workspace:^",
         "@crud-api/schema": "workspace:^",
         "@crud-api/views": "workspace:^",
+        "@ecson/bson": "^0.2.0",
+        "mongodb": "^7.10.0",
       },
       "peerDependencies": {
+        "@ecson/bson": "^0.2.0",
         "@ecson/core": "^0.2.0",
+        "mongodb": "^7.10.0",
       },
     },
     "packages/relationships": {

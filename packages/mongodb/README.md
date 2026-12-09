@@ -1,6 +1,6 @@
 # @crud-api/mongodb
 
-`@crud-api/mongodb` is the MongoDB provider of the CRUD API reference implementation: the whole provider contract of `@crud-api/core` (primitives, transactions, system Collections, own schema, native Views, the testing harness) over the collections of one database of a MongoDB server, through the official `mongodb` driver. It is exact or fails explicitly: a value, filter, sort or View that MongoDB cannot store or evaluate exactly fails with `UNSUPPORTED` (or is downgraded with a `TYPE_DOWNGRADED` Warning where Base REPR_DOWNGRADE says so), never an approximation. Decisions D190 to D216 of `docs/decisions.md` record the choices, and S98 to S104 of `docs/spec-issues.md` the gaps of the specifications found on the way.
+`@crud-api/mongodb` is the MongoDB provider of the CRUD API reference implementation: the whole provider contract of `@crud-api/core` (primitives, transactions, system Collections, own schema, native Views, the testing harness) over the collections of one database of a MongoDB server, through the official `mongodb` driver. It is exact or fails explicitly: a value, filter, sort or View that MongoDB cannot store or evaluate exactly fails with `UNSUPPORTED` (or is downgraded with a `TYPE_DOWNGRADED` Warning where Base REPR_DOWNGRADE says so), never an approximation. Decisions D190 to D217 of `docs/decisions.md` record the choices, and S98 to S104 of `docs/spec-issues.md` the gaps of the specifications found on the way.
 
 ESM only, requires Node 24 or later (also runs on Bun and Deno) and MongoDB 8. Apache-2.0.
 
@@ -10,7 +10,7 @@ ESM only, requires Node 24 or later (also runs on Bun and Deno) and MongoDB 8. A
 npm install @crud-api/core @crud-api/mongodb @ecson/core @ecson/bson mongodb
 ```
 
-The driver you connect with must be `mongodb` 7.10 or a later 7.x, the version the provider depends on: the client's `bson` 7 serializes the values the provider builds, and refuses values of another major version.
+`mongodb` (7.10 or a later 7.x) and `@ecson/bson` are peer dependencies: the provider must share the caller's copy of each. The client you pass serializes the values the provider builds and deserializes the documents it reads, and the provider recognizes those values by their classes (an `ObjectId` of another copy of `bson` would fail the read with `UNSUPPORTED`); likewise the Server's codec is built with your `@ecson/bson`, whose values the provider's schema hooks recognize by class. Install them once, next to the provider, as above (D217).
 
 `@unquery/mongodb` 0.2.0, the filter translator this package depends on, is not on npm yet; until it is, the package is only installable inside this repository (`scripts/link-local.sh`).
 
