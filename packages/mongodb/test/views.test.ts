@@ -8,8 +8,8 @@ import { views } from "@crud-api/views";
 import * as ecson from "@ecson/bson";
 import { createCodec, Rel, type Codec } from "@ecson/core";
 import { BSONRegExp, DBRef, Double, Int32, Long, MongoClient, type CommandStartedEvent } from "mongodb";
-import { createMongoProvider, MONGO_PIPELINE_FORMAT, parsePipeline, VIEW_STAGES, type MongoProvider, type MongoTestHarness } from "../src/index.ts";
-import { usesNow, withNow } from "../src/views.ts";
+import { createMongoProvider, MONGO_PIPELINE_FORMAT, VIEW_STAGES, type MongoProvider, type MongoTestHarness } from "../src/index.ts";
+import { parsePipeline, usesNow, withNow } from "../src/views.ts";
 import { cleanup, connect, freshDatabase, mongoUrl, skipReason } from "./support.ts";
 
 const { test } = harness(import.meta.url);
