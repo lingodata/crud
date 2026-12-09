@@ -34,8 +34,17 @@ text: >
   A relationship is a Field whose value is a reference ([ECSON `$rel`](/ecson/extension-types/#42-references-type-set)).
   Servers MUST store references in the native form of the Data source
   (Base `REPR_NATIVE_STORAGE`), return them as references, and MUST NOT
-  convert other values into relationships.
+  convert other values into relationships. When the Data source has no
+  native form for a reference, or for some of its forms, the Provider
+  MUST store it in a form of its own, made of native values of the Data
+  source, that is read back as the same reference and cannot be confused
+  with any other stored value. Such a form is not the ECSON serialization
+  that Base `REPR_NATIVE_STORAGE` forbids.
 ```
+
+:::tip[Example]
+MongoDB's DBRef (`{ $ref, $id }`) holds a collection reference with one ID. A Provider may store it so, and store the other forms (several IDs, URIs, link objects) as a document with one member of its own, such as `$rel`, whose nested values are native BSON values (a date as a BSON date, not as `{ "$date": "..." }` text). Field names never start with `$` (Base `FIELDS_NO_PREFIXES`), so no Resource value has that shape, and filters compare references in the same form.
+:::
 
 :::note
 In the plain JSON Representation, a reference travels in its plain JSON form (ECSON section 5.3), such as a plain collection object or a URI string, and a value read as plain JSON is never a reference (Base `REPR_NO_CONVERSION`). Clients that create relationships use ECSON, or a schema with `refCollection` (Schema extension).

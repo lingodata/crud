@@ -320,7 +320,12 @@ code: REPR_NATIVE_STORAGE
 requirement: MUST
 text: >
   Providers MUST store values in the native types of the Data source, and
-  MUST NOT store their ECSON serialization.
+  MUST NOT store their ECSON serialization. A write whose Resources exceed
+  a limit of the Data source, such as the size of a Resource, its nesting
+  depth or its number of Fields, MUST fail with the `UNSUPPORTED` error
+  before anything is written. The Server's own depth limit is checked
+  first and stays an `INVALID_INPUT` error (`REPR_DEPTH_LIMIT`), so a
+  Resource over both limits fails as over the Server's.
 ```
 
 ```yaml rule
@@ -329,11 +334,14 @@ requirement: MUST
 text: >
   When the Data source has no native type for a value, the Provider MUST
   store its plain JSON form, and the Server MUST report the
-  `TYPE_DOWNGRADED` Warning, with the `field`.
+  `TYPE_DOWNGRADED` Warning, with the `field`. When neither a native type
+  nor the plain JSON form holds the value exactly, the write MUST fail
+  with the `UNSUPPORTED` error before anything is written: a Provider
+  never stores an approximation.
 ```
 
 :::tip[Example]
-A date is stored as a `Date` in MongoDB, a `timestamptz` in PostgreSQL, a `DATETIME` in MySQL and a date property in Notion or a date field in Airtable. A `$set` sent to a Notion number property has no native equivalent: it is stored in its plain JSON form, with the `TYPE_DOWNGRADED` Warning.
+A date is stored as a `Date` in MongoDB, a `timestamptz` in PostgreSQL, a `DATETIME` in MySQL and a date property in Notion or a date field in Airtable. A `$set` sent to a Notion number property has no native equivalent: it is stored in its plain JSON form, with the `TYPE_DOWNGRADED` Warning. A `$bigint` above the int64 range of MongoDB has no native type there, and its plain JSON form, a JSON number, would be stored as a double that loses digits: the write fails with the `UNSUPPORTED` error.
 :::
 
 ```yaml rule

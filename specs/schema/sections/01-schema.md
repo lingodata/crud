@@ -427,8 +427,18 @@ text: >
   the schema of the Data source accordingly. Both changes MUST happen, or
   neither. A Server that cannot guarantee this for the Collection, for
   example because schema changes in the Data source are not transactional,
-  MUST fail with the `UNSUPPORTED` error before changing either.
+  MUST fail with the `UNSUPPORTED` error before changing either. Making
+  both changes in one operation of the Data source, such as keeping the
+  schema Resource in the schema of the Data source itself, meets this
+  rule. A write to the Collection made between the compatibility check
+  (`SCHEMA_SOURCE_INCOMPATIBLE`) and the change does not make the change
+  fail, provided that the Data source enforces the new schema on every
+  write after the change.
 ```
+
+:::note
+In MongoDB, a `$jsonSchema` validator is changed with `collMod`, which cannot run inside a transaction. A Provider that keeps the `@schema` Resource in the validator (for example in its `$comment`) changes both with one command. A Resource written between the check of the existing data and the command was checked against the previous schema only, and stays stored; with `validationLevel: "strict"`, every later write is checked against the new one.
+:::
 
 ```yaml rule
 code: SCHEMA_SOURCE_INCOMPATIBLE

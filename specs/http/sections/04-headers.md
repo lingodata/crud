@@ -88,7 +88,11 @@ requirement: SHOULD
 text: >
   Servers that support the `QUERY` method SHOULD advertise the Search
   Query formats they accept in the `Accept-Query` response header field
-  ([RFC 10008](https://www.rfc-editor.org/rfc/rfc10008)).
+  ([RFC 10008](https://www.rfc-editor.org/rfc/rfc10008)). Formats that a
+  Server supports for Views only (Views `VIEW_QUERY_FORMAT`) are not
+  Search Query formats: they MUST NOT be listed in `Accept-Query`, nor in
+  the `Accept` field of a `415 Unsupported Media Type` response to a
+  `QUERY` request.
 ```
 
 ```yaml rule

@@ -122,10 +122,17 @@ requirement: MUST
 text: >
   `query` MUST be a Search Query in a format that `list` accepts (Base
   `SEARCH_QUERY_UNQUERY` and `SEARCH_QUERY_FORMATS`), including the native
-  query language of the Data source, written as a template (section 1.3).
-  A View without `query` matches every Resource of the Collection, as
-  `list` without a Search Query.
+  query language of the Data source, or a query in a native format the
+  Server supports for Views only (`VIEW_QUERY_FORMAT`), written as a
+  template (section 1.3). `query` MUST be a string or an object; a View
+  written with another value, an array included, MUST fail with the
+  `INVALID_INPUT` error. A View without `query` matches every Resource of
+  the Collection, as `list` without a Search Query.
 ```
+
+:::note
+A native query whose JSON form is an array, such as a MongoDB aggregation pipeline, is written as a string template, with `queryFormat`.
+:::
 
 ```yaml rule
 code: VIEW_QUERY_FORMAT
@@ -137,6 +144,12 @@ text: >
   be present without `query`: the Server MUST fail with the
   `INVALID_INPUT` error when a View is written with it. The Server MUST
   fail with the `NEGOTIATION` error when it does not support the format.
+  A Server MAY support native formats for Views only, such as a query
+  language that reshapes or aggregates rows, which a Search Query, a
+  filter over Resources, cannot express. Such a format is not a Search
+  Query format: a Search Query in it fails as in a format the Server
+  does not support, and Protocols do not list it among the Search Query
+  formats they advertise (HTTP `HTTP_ACCEPT_QUERY`).
 ```
 
 ```yaml rule
@@ -229,6 +242,12 @@ text: >
   grammar accepts a list: as the whole operand right after `IN` or
   `NOT IN`. A list in any other place, an empty list, a list that has a
   list or another value that is not a scalar as an item have no encoding.
+  The definition of a native format MAY state that its object queries
+  (`VIEW_TEMPLATE_OBJECT`) are not supported, for example because strings
+  in it can be code, such as field paths, that a value inserted in place
+  of a tag could not be told apart from. The execution of a View with an
+  object query in such a format MUST fail with the `UNSUPPORTED` error
+  before the query runs; its Views are written as string templates.
 ```
 
 :::tip[Example]
@@ -243,9 +262,10 @@ Parameter values come from Clients. Encoding them for the query format, or bindi
 code: VIEW_TEMPLATE_OBJECT
 requirement: MUST
 text: >
-  When `query` is an object, in any format (the UnQuery JSON syntax and
-  native JSON formats), each string that is exactly an interpolation tag,
-  such as `"{{year}}"`, MUST be replaced by the parameter value with its
+  When `query` is an object, in the UnQuery JSON syntax or a native JSON
+  format whose definition does not exclude object queries
+  (`VIEW_TEMPLATE_ENCODING`), each string that is exactly an interpolation
+  tag, such as `"{{year}}"`, MUST be replaced by the parameter value with its
   type, which the Data source receives as a value. A tag whose parameter
   has no value MUST fail the execution with the `INVALID_INPUT` error,
   and the error data MAY include `parameter`; a `null` value is inserted
