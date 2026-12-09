@@ -204,14 +204,17 @@ A case is skipped only for a configuration MongoDB cannot honour, each with its 
 
 The HTTP notebooks also run against a reference Server on this provider (`bun run notebooks:mongodb`, `CRUD_MONGODB_URL` set): 1797 checks with 0 failures (1806 with `--clock`), on both topologies. CI runs both in `.github/workflows/mongodb.yml`.
 
-Tests need a MongoDB 8 server; without `CRUD_MONGODB_URL` the integration tests are skipped:
+Tests need a MongoDB 8 server; without `CRUD_MONGODB_URL` the integration tests are skipped. `scripts/test-db.sh` starts one with Docker (public `mongo:8` image, nothing built), the same way CI does: a standalone server on `localhost:27117`, or a single-node replica set on `localhost:27118` (needed for transactions). From the repository root:
 
 ```sh
-docker run -d --name crud-mongo -p 27017:27017 mongo:8
-CRUD_MONGODB_URL=mongodb://localhost:27017 node --conditions=@crud-api/source --test "packages/mongodb/test/**/*.test.ts"
-# replica set: mongo:8 --replSet rs0, rs.initiate(), then
-# CRUD_MONGODB_URL='mongodb://localhost:27017/?replicaSet=rs0&directConnection=true'
+scripts/test-db.sh mongodb up replica-set        # idempotent; waits until the set is PRIMARY
+export CRUD_MONGODB_URL="$(scripts/test-db.sh mongodb url replica-set)"
+node --conditions=@crud-api/source --test "packages/mongodb/test/**/*.test.ts"
+bun run notebooks:mongodb
+scripts/test-db.sh mongodb down                  # removes both topologies' containers
 ```
+
+Without a topology, `up` and `url` mean `standalone`.
 
 ## Limitations
 

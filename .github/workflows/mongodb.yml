@@ -1,14 +1,13 @@
 # Runs the MongoDB provider's tests and the HTTP notebooks against a real MongoDB server (D202), on Node, Bun and Deno.
 # Selective by path: the main `ci` workflow never needs MongoDB (its tests skip without CRUD_MONGODB_URL), and this one
 # runs only when the provider, the core, the conformance kit, the vectors or the specs change (or the notebook scripts,
-# the shared test tools, the root manifest, the lockfile and this file). Other packages the tests load (views, schema,
-# metadata, http, async, relationships) are left out on purpose: a change there alone does not run it (D202).
-# `standalone` is a single server (service container); `replica-set` is a single-node replica set started with
-# `docker run`, because service containers take no command (and transactions need a replica set).
-#
-# Known limitation: `@unquery/mongodb` 0.2.0 is not on npm yet, so `bun install --frozen-lockfile` fails in every
-# workflow (ci.yml too) until it is published and `bun.lock` is regenerated with its entry and committed.
-# Each job stops after 30 minutes (the default is 360), and the replica set start gives up after 60 tries.
+# the test database script, the shared test tools, the root manifest, the lockfile and this file). Other packages the
+# tests load (views, schema, metadata, http, async, relationships) are left out on purpose: a change there alone does
+# not run it (D202).
+# Both jobs start MongoDB with `scripts/test-db.sh` (D227), the script developers run locally: `standalone` is a single
+# server, `replica-set` a single-node replica set (transactions need one), both `mongo:8`. `up` waits until the server
+# answers (and, for the replica set, until it is PRIMARY) and appends CRUD_MONGODB_URL to $GITHUB_ENV.
+# Each job stops after 30 minutes (the default is 360), and each wait of the start gives up after 60 tries.
 name: mongodb
 
 on:
@@ -21,6 +20,7 @@ on:
       - specs/**
       - scripts/notebooks-server.ts
       - scripts/run-notebooks.ts
+      - scripts/test-db.sh
       - test-support/**
       - package.json
       - bun.lock
@@ -35,6 +35,7 @@ on:
       - specs/**
       - scripts/notebooks-server.ts
       - scripts/run-notebooks.ts
+      - scripts/test-db.sh
       - test-support/**
       - package.json
       - bun.lock
@@ -47,19 +48,11 @@ jobs:
   standalone:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    services:
-      mongo:
-        image: mongo:8
-        ports: ["27017:27017"]
-        options: >-
-          --health-cmd "echo 'db.adminCommand(\"ping\").ok' | mongosh --quiet"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-    env:
-      CRUD_MONGODB_URL: mongodb://localhost:27017
     steps:
       - uses: actions/checkout@v4
+
+      - name: Start a standalone server
+        run: scripts/test-db.sh mongodb up standalone >> "$GITHUB_ENV"
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -89,26 +82,11 @@ jobs:
   replica-set:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      CRUD_MONGODB_URL: mongodb://localhost:27017/?replicaSet=rs0&directConnection=true
     steps:
       - uses: actions/checkout@v4
 
       - name: Start a single-node replica set
-        run: |
-          # Runs a command once a second until it succeeds, at most 60 times.
-          wait_for() {
-            for _ in $(seq 60); do
-              if "$@"; then return 0; fi
-              sleep 1
-            done
-            echo "gave up after 60 tries: $*" >&2
-            return 1
-          }
-          docker run -d --name mongo -p 27017:27017 mongo:8 --replSet rs0 --bind_ip_all
-          wait_for docker exec mongo mongosh --quiet --eval "db.adminCommand('ping')"
-          docker exec mongo mongosh --quiet --eval 'rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "localhost:27017" }] })'
-          wait_for sh -c '[ "$(docker exec mongo mongosh --quiet --eval "db.hello().isWritablePrimary")" = "true" ]'
+        run: scripts/test-db.sh mongodb up replica-set >> "$GITHUB_ENV"
 
       - uses: oven-sh/setup-bun@v2
         with:
