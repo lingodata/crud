@@ -182,12 +182,12 @@ A Collection has a schema of its own (Schema extension, section 1.5) when its co
 
 ## Conformance
 
-The provider conformance kit (`packages/mongodb/test/conformance.test.ts`, `CRUD_MONGODB_URL` set) runs the 1097 cases of `@crud-api/conformance` 0.10.0 against a fresh database per case. On MongoDB 8.3.17:
+The provider conformance kit (`packages/mongodb/test/conformance.test.ts`, `CRUD_MONGODB_URL` set) runs the 1100 cases of `@crud-api/conformance` 0.11.0 against a fresh database per case. On MongoDB 8.3.17:
 
 | Topology | Passed | Failed | Skipped |
 | --- | --- | --- | --- |
-| Standalone server | 967 | 0 | 130 |
-| Single-node replica set | 976 | 0 | 121 |
+| Standalone server | 970 | 0 | 130 |
+| Single-node replica set | 979 | 0 | 121 |
 
 A case is skipped only for a configuration MongoDB cannot honour, each with its reason (`SKIP_REASONS` in `test/kit-config.ts`); the run fails on any other skip.
 
@@ -201,6 +201,7 @@ A case is skipped only for a configuration MongoDB cannot honour, each with its 
 | `implicitCollections: true` with `failWrites` and no transactions: a `create` that fails must remove the Collection it created, and MongoDB has no conditional drop, so the provider has no `dropEmptyCollection` (D197) | 4 | 2 |
 | `collections.<slug>.atomic: true` without transactions: MongoDB makes several writes atomic only in a transaction | 3 | 3 |
 | `nativeTypesIncluding`: the case needs a tag MongoDB has no type for (`$set`, application tags); the kit skips it as an unmet requirement (D124) | 3 | 3 |
+| `integers: "unbounded"`: MongoDB holds integers within int64 only (D192, D218) | 0 | 0 |
 
 The HTTP notebooks also run against a reference Server on this provider (`bun run notebooks:mongodb`, `CRUD_MONGODB_URL` set): 1797 checks with 0 failures (1806 with `--clock`), on both topologies. CI runs both in `.github/workflows/mongodb.yml`.
 
