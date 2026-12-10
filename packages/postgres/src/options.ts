@@ -83,6 +83,9 @@ export interface Settings {
   readonly projection: boolean;
   readonly implicitCollections: boolean;
   readonly systemCollections: boolean;
+  /** D235: create the `_meta` types at creation; give the tables the provider creates a `_meta` column. */
+  readonly setup: boolean;
+  readonly metaColumn: boolean;
   /** D240: `transaction(fn)` offered and declared. */
   readonly transactions: boolean;
   readonly sortInMemoryLimit: number;
@@ -131,6 +134,8 @@ export function resolveOptions(options: PostgresProviderOptions): Settings {
     implicitCollections: options.implicitCollections ?? false,
     systemCollections: options.systemCollections ?? true,
     transactions: options.transactions ?? true,
+    setup: options.setup ?? true,
+    metaColumn: options.metaColumn ?? true,
     sortInMemoryLimit: nonNegativeInteger(options.sortInMemoryLimit, "sortInMemoryLimit") ?? DEFAULT_SORT_IN_MEMORY_LIMIT,
     operators: Object.freeze(operators),
     failWrites: options.failWrites,

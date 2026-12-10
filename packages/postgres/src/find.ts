@@ -28,7 +28,7 @@ import type { Catalog, Column } from "./catalog.ts";
 import { decodeRow } from "./decode.ts";
 import { translateFilter } from "./filter.ts";
 import { keyCondition } from "./keys.ts";
-import { assertInMemory, crossingExpression, deepPaths, keyMode, orderItems, tieBreakItems, type KeyMode } from "./sort.ts";
+import { assertInMemory, crossingExpression, deepPaths, keyMode, nativeOrderItems, tieBreakItems, type KeyMode } from "./sort.ts";
 import { Params, quoteIdentifier, run, type Statement } from "./sql.ts";
 
 export type FindRequest = Extract<PrimitiveRequest, { kind: "find" }>;
@@ -62,12 +62,12 @@ export function findByIdsStatement(catalog: Catalog, columns: readonly string[],
 }
 
 /** Runs a findByIds statement: the Resources of `ids` that exist, in the order of `ids`, projected when `projection` is given. */
-export async function executeFindByIds(client: ClientBase, statement: Statement, ids: readonly ResourceId[], key: KeySpec, projection: Projection | null, codec: Codec): Promise<Resource[]> {
+export async function executeFindByIds(client: ClientBase, statement: Statement, ids: readonly ResourceId[], key: KeySpec, projection: Projection | null, codec: Codec, metaOid?: number): Promise<Resource[]> {
   if (ids.length === 0) return [];
   const result = await run(client, statement);
   const found = new Map<ResourceId, Resource>();
   for (const row of result.rows) {
-    const resource = decodeRow(result.fields, row, codec) as Resource;
+    const resource = decodeRow(result.fields, row, codec, metaOid) as Resource;
     found.set(idOf(resource, key, { codec }) as ResourceId, projection === null ? resource : applyProjection(resource, projection));
   }
   return ids.flatMap((id) => {
@@ -109,6 +109,8 @@ export interface FindDeps {
   readonly capabilities: ProviderCapabilities;
   /** D238: the most matched Resources sorted in memory. */
   readonly sortInMemoryLimit: number;
+  /** D235: the OID of the provider's `crud_meta`, so that `_meta` reads back. */
+  readonly metaOid?: number;
 }
 
 /** A prepared `find`: every statement built, nothing read yet. */
@@ -137,6 +139,8 @@ export interface FindPlan {
   /** With projection push-down, the Projection applied to the Resources returned; else null. */
   readonly projection: Projection | null;
   readonly sortInMemoryLimit: number;
+  /** D235: the OID of the provider's `crud_meta`, so that `_meta` reads back. */
+  readonly metaOid?: number;
 }
 
 /**
@@ -204,7 +208,7 @@ export function prepareFind(request: FindRequest, catalog: Catalog, codec: Codec
   const statistics = count || memory || crossing.length > 0 ? statement(`SELECT ${["count(*)", ...crossings].join(", ")} FROM ${catalog.qualified}${where}`, statsParams) : null;
 
   const pageParams = new Params(first);
-  const order = [...(memory ? [] : keys.flatMap((key, i) => (modes[i] === "native" ? orderItems(catalog.byName.get(key.path[0] as string) as Column, key.direction) : []))), ...tieBreakItems(catalog)];
+  const order = [...(memory ? [] : keys.flatMap((key, i) => (modes[i] === "native" ? nativeOrderItems(catalog, key.path, key.direction) : []))), ...tieBreakItems(catalog)];
   let text = `SELECT ${columns.map(quoteIdentifier).join(", ")} FROM ${catalog.qualified}${where} ORDER BY ${order.join(", ")}`;
   if (!memory) {
     if (offset > 0) text += ` OFFSET ${pageParams.add(String(offset), "int8")}`;
@@ -223,6 +227,7 @@ export function prepareFind(request: FindRequest, catalog: Catalog, codec: Codec
     page: statement(text, pageParams),
     projection,
     sortInMemoryLimit: deps.sortInMemoryLimit,
+    ...(catalog.meta === undefined ? {} : { metaOid: catalog.meta.oid }),
   });
 }
 
@@ -247,7 +252,7 @@ export async function executeFind(client: ClientBase, plan: FindPlan, ctx: ExecC
   const { request, offset, limit } = plan;
   const read = async (): Promise<Resource[]> => {
     const result = await run(client, plan.page);
-    return result.rows.map((row) => decodeRow(result.fields, row, codec) as Resource);
+    return result.rows.map((row) => decodeRow(result.fields, row, codec, plan.metaOid) as Resource);
   };
 
   if (plan.statistics === null) {

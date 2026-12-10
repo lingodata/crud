@@ -1,8 +1,11 @@
 // D230: the column types PostgreSQL stores exactly, each read back as exactly one model type, and the column kinds
 // they make (type, array, length, precision). Everything else is unsupported, with the reason in the error message.
 
-/** The model type a column holds (D230); the `type` of the translator's field mapping (unquery D55). */
-export type ModelType = "string" | "number" | "bigint" | "decimal" | "boolean" | "bytes" | "date" | "plaindate" | "plaindatetime" | "plaintime" | "json";
+/**
+ * The model type a column holds (D230); the `type` of the translator's field mapping (unquery D55). `meta` is the
+ * `_meta` column of the provider's `crud_meta` type (D235), whose members the translator maps one by one.
+ */
+export type ModelType = "string" | "number" | "bigint" | "decimal" | "boolean" | "bytes" | "date" | "plaindate" | "plaindatetime" | "plaintime" | "json" | "meta";
 
 /** The supported PostgreSQL base types, by their canonical names. */
 export type ScalarName =
@@ -21,7 +24,9 @@ export type ScalarName =
   | "date"
   | "timestamp"
   | "time"
-  | "jsonb";
+  | "jsonb"
+  /** D235: the provider's composite type of the Metadata member `_meta` (not a Field type). */
+  | "crud_meta";
 
 interface Scalar {
   readonly name: ScalarName;
@@ -166,4 +171,12 @@ export function sqlTypeOf(kind: ColumnKind): string {
   else if (kind.precision !== undefined) text += `(${kind.precision},${kind.scale ?? 0})`;
   else if (kind.fractionDigits !== undefined && kind.fractionDigits !== 6) text += `(${kind.fractionDigits})`;
   return kind.array ? `${text}[]` : text;
+}
+
+/**
+ * D235: the kind of a `_meta` column of the provider's `crud_meta` composite type; `cast` is the type's qualified name
+ * (`"schema".crud_meta`), so a `_meta` value binds as one composite literal.
+ */
+export function metaKind(cast: string): ColumnKind {
+  return Object.freeze({ model: "meta", scalar: "crud_meta", array: false, cast });
 }

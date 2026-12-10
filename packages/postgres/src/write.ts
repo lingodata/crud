@@ -15,6 +15,7 @@ import { OMITTED_STORES_NULL } from "./nulls.ts";
 import { MAX_PARAMETERS, Params, quoteIdentifier, run, type Statement } from "./sql.ts";
 import { isSupported } from "./types.ts";
 import { checkIdentifier, encodeValue, unsupported } from "./values.ts";
+import { addMetaColumn, encodeMeta, META_FIELD } from "./meta.ts";
 
 /** One column of a row: a bound parameter text with its cast, or a keyword. */
 export type Cell = { readonly text: string; readonly cast: string } | "NULL" | "DEFAULT";
@@ -52,6 +53,8 @@ export function encodeRow(resource: Resource, catalog: Catalog, key: KeySpec, na
     const column = catalog.byName.get(name);
     if (column === undefined) {
       checkIdentifier(name, [name]);
+      // D235: the Metadata member needs the `_meta` column the provider gives the tables it creates.
+      if (name === META_FIELD) throw unsupported([name], `the table ${catalog.qualified} has no _meta column (D235); add it with: ${addMetaColumn(catalog.qualified, catalog.schema)} (see the README)`);
       throw unsupported([name], `the table ${catalog.qualified} has no column for this Field (D232)`);
     }
     if (!column.writable) throw unsupported([name], `the column is computed by PostgreSQL and cannot be written`);
@@ -63,6 +66,10 @@ export function encodeRow(resource: Resource, catalog: Catalog, key: KeySpec, na
     if (!isSupported(column.kind)) {
       if (value === null) return "NULL"; // NULL needs no type (D231)
       throw unsupported([column.name], `the column has the type ${column.typeName}, which this provider cannot write exactly: ${column.kind.unsupported}`);
+    }
+    if (column.kind.model === "meta") {
+      const text = encodeMeta(value, native, codec); // D235
+      return text === null ? "NULL" : { text, cast: column.kind.cast };
     }
     const encoded = encodeValue(value, column.kind, [column.name], codec, native);
     for (const warning of encoded.warnings) warn(warning.field, warning.message);
@@ -130,13 +137,15 @@ export interface WriteDeps {
   /** The `failWrites` hook (WRITE_PARTIAL simulation), applied to each Resource before the transaction commits. */
   readonly fail: (resource: Resource) => void;
   readonly progress?: (done: number, total: number) => void;
+  /** D235: the OID of the provider's `crud_meta`, so that `_meta` reads back. */
+  readonly metaOid?: number;
 }
 
 /** The Resources of returned rows (`RETURNING *`), by Resource ID. */
 function returned(fields: Parameters<typeof decodeRow>[0], rows: readonly (readonly (string | null)[])[], deps: WriteDeps): Map<ResourceId, Resource> {
   const resources = new Map<ResourceId, Resource>();
   for (const row of rows) {
-    const resource = decodeRow(fields, row, deps.codec) as Resource;
+    const resource = decodeRow(fields, row, deps.codec, deps.metaOid) as Resource;
     resources.set(idOf(resource, deps.key, { codec: deps.codec }) as ResourceId, resource);
   }
   return resources;

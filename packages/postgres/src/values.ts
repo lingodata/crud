@@ -254,6 +254,8 @@ function scalarText(value: unknown, kind: ColumnKind, path: readonly string[], c
       return tagOf(value, codec) === `$${kind.model}` ? plainText(value, kind, path, codec) : mismatch(value, kind, path, codec);
     case "json":
       throw new TypeError("scalarText: jsonb values go through encodeJson");
+    case "meta":
+      throw new TypeError("scalarText: _meta goes through encodeMeta (D235)");
   }
 }
 

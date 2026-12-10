@@ -8,6 +8,7 @@
 import { CrudError, formatFieldPath, samePath, type SortKey, type SortPath } from "@crud-api/core";
 import type { Catalog, Column } from "./catalog.ts";
 import { escapeName } from "./json.ts";
+import { metaMember } from "./meta.ts";
 import { quoteIdentifier, type Params } from "./sql.ts";
 import { isSupported, type ColumnKind } from "./types.ts";
 
@@ -40,6 +41,13 @@ export function keyMode(catalog: Pick<Catalog, "byName">, path: SortPath): KeyMo
   if (!isSupported(kind)) {
     throw new CrudError("UNSUPPORTED", `${formatFieldPath(path)}: the column has the type ${column.typeName}, which this provider cannot read: ${kind.unsupported}`, { rule: "SORTING_TYPES" });
   }
+  if (kind.model === "meta") {
+    // D235: `_meta.version`, `_meta.hash` and `_meta.status` are typed composite members, sorted natively (NULL is
+    // missing, lowest as SORTING_NULLS says); below them the path is missing; `_meta` itself, `events` and the
+    // references sort in memory.
+    if (path.length >= 2 && typeof path[1] === "string" && metaMember(path[1]) !== undefined) return path.length === 2 ? "native" : "missing";
+    return "memory";
+  }
   if (path.length === 1) return sortsNatively(kind) ? "native" : "memory";
   if (kind.model === "json") return "memory";
   if (kind.array && typeof path[1] === "number" && path.length === 2) return "memory";
@@ -52,9 +60,21 @@ export function keyMode(catalog: Pick<Catalog, "byName">, path: SortPath): KeyMo
  * within the numbers (PostgreSQL puts it above every number), `NULLS FIRST` ascending and `NULLS LAST` descending
  * (SORTING_NULLS). `-0` and `0`, `1.0` and `1.00`, tie as in `compareResources`.
  */
-export function orderItems(column: Column, direction: SortKey["direction"]): string[] {
-  const kind = column.kind as ColumnKind;
-  const name = quoteIdentifier(column.name);
+export function orderItems(column: Pick<Column, "name" | "kind">, direction: SortKey["direction"]): string[] {
+  return orderItemsOf(quoteIdentifier(column.name), column.kind as ColumnKind, direction);
+}
+
+/** The ORDER BY items of a native key `path` (`keyMode` gave `native`): its column, or a `_meta` member (D235). */
+export function nativeOrderItems(catalog: Pick<Catalog, "byName">, path: SortPath, direction: SortKey["direction"]): string[] {
+  const column = columnAt(catalog, path) as Column;
+  if (isSupported(column.kind) && column.kind.model === "meta") {
+    const member = metaMember(path[1] as string) as NonNullable<ReturnType<typeof metaMember>>;
+    return orderItemsOf(member.expression, member.kind, direction);
+  }
+  return orderItems(column, direction);
+}
+
+function orderItemsOf(name: string, kind: ColumnKind, direction: SortKey["direction"]): string[] {
   const nulls = direction === "asc" ? "ASC NULLS FIRST" : "DESC NULLS LAST";
   const items: string[] = [];
   const nan = kind.scalar === "float4" || kind.scalar === "float8" ? "'NaN'::float8" : kind.scalar === "numeric" ? "'NaN'::numeric" : undefined;
@@ -92,6 +112,7 @@ export function crossingExpression(catalog: Pick<Catalog, "byName">, path: SortP
   if (column === undefined || !isSupported(column.kind) || path.length < 2) return null;
   const name = quoteIdentifier(column.name);
   if (column.kind.array) return typeof path[1] === "string" ? `${name} IS NOT NULL` : null;
+  // D235: a `_meta` read back holds no array (`events` is an object of events), so no `_meta` path crosses one.
   if (column.kind.model !== "json") return null;
   // An index no array can have selects nothing: below it the path is missing. Only the steps before the last name
   // matter after that: a crossing is checked on the value before its name.

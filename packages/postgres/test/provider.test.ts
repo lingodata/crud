@@ -221,7 +221,7 @@ integration(`constraint violations are INVALID_INPUT with the Resource ID (D232)
   }
 });
 
-integration(`implicit creation: off is NOT_FOUND; on creates an _id-only table, and a create with another Field creates nothing${suffix}`, 30_000, async () => {
+integration(`implicit creation: off is NOT_FOUND; on creates an _id (and _meta) table, and a create with another Field creates nothing${suffix}`, 30_000, async () => {
   try {
     const off = await setup("");
     const offServer = createCrudServer({ provider: off.provider, codec });
@@ -237,7 +237,12 @@ integration(`implicit creation: off is NOT_FOUND; on creates an _id-only table, 
     assert.equal(created.ok, true, JSON.stringify(created));
     assert.deepEqual(await on.provider.listCollections({}), ["fresh"]);
     const columns = await on.sql(`SELECT attname, format_type(atttypid, atttypmod) AS type, attcollation::regcollation::text AS coll FROM pg_attribute WHERE attrelid = '$schema.fresh'::regclass AND attnum > 0`);
-    assert.deepEqual(columns.rows, [{ attname: "_id", type: "text", coll: '"C"' }]);
+    // D235: plus the nullable `_meta` column (metaColumn, default true); a Resource without `_meta` reads without it.
+    assert.deepEqual(columns.rows, [
+      { attname: "_id", type: "text", coll: '"C"' },
+      { attname: "_meta", type: `${on.schema}.crud_meta`, coll: "-" },
+    ]);
+    assert.deepEqual(created.ok && created.resources, [{ _id: "a" }]);
     assert.deepEqual(await on.provider.createCollection("fresh", {}), { slug: "fresh", key: ID_KEY, atomic: true }); // idempotent
     await rejectsWith(on.provider.createCollection("x".repeat(64), {}), "UNSUPPORTED");
   } finally {

@@ -31,6 +31,7 @@ import { executeFind, executeFindByIds, findByIdsStatement, prepareFind, readsSe
 import { assertKey, keyCondition, lookup } from "./keys.ts";
 import { capabilitiesOf, resolveOptions, type PostgresProviderOptions, type WriteRequest } from "./options.ts";
 import { inTransaction, Params, run, type Access, type Scope, type Statement } from "./sql.ts";
+import { inspectMeta, setupMeta } from "./meta.ts";
 import { transactionOf } from "./transaction.ts";
 import { encodeRow, executeInsert, executeRemove, executeReplace, type Row, type WriteDeps } from "./write.ts";
 
@@ -79,7 +80,10 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
   if (rows[0]?.[1] !== "t") throw new RangeError(`the schema ${JSON.stringify(settings.schema)} does not exist`);
   const capabilities = capabilitiesOf(options, settings);
   const { nativeTypes, failWrites } = settings;
-  const deps: CollectionsDeps = { pool, schema: settings.schema, catalogs: new Map<string, Catalog>() };
+  // D235: the `_meta` composite types, created idempotently unless `setup: false`, then checked (shape and OID).
+  if (settings.setup) await setupMeta(pool, settings.schema);
+  const meta = await inspectMeta(pool, settings.schema);
+  const deps: CollectionsDeps = { pool, schema: settings.schema, catalogs: new Map<string, Catalog>(), ...(meta === undefined ? {} : { meta }), metaColumn: settings.metaColumn };
 
   // ---- prepare: pure, synchronous, no I/O; reads the request, the options and the catalog snapshot only ----
 
@@ -91,7 +95,7 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
   function snapshotOf(request: PrimitiveRequest): Catalog {
     const catalog = deps.catalogs.get(request.collection);
     if (catalog !== undefined) return catalog;
-    if (request.kind === "insert" && settings.implicitCollections) return implicitCatalog(settings.schema, request.collection);
+    if (request.kind === "insert" && settings.implicitCollections) return implicitCatalog(settings.schema, request.collection, meta, settings.metaColumn);
     throw new TypeError(`prepare: the Collection ${request.collection} was not loaded (call collection() first)`);
   }
 
@@ -158,6 +162,7 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
         if (error !== undefined) throw error;
       },
       ...(ctx.progress === undefined ? {} : { progress: (done: number, total: number) => ctx.progress?.(done, total) }),
+      ...(p.catalog.meta === undefined ? {} : { metaOid: p.catalog.meta.oid }),
     });
     try {
       return await inTransaction(pool, scope, access, async (client: ClientBase): Promise<PrimitiveResult> => {
@@ -168,7 +173,7 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
             return executeFind(client, p.find as FindPlan, ctx, codec);
           case "findByIds": {
             const projection = settings.projection ? request.projection : null;
-            return { kind: "findByIds", resources: await executeFindByIds(client, p.statement as Statement, p.ids ?? [], request.key, projection, codec) };
+            return { kind: "findByIds", resources: await executeFindByIds(client, p.statement as Statement, p.ids ?? [], request.key, projection, codec, p.catalog.meta?.oid) };
           }
           case "insert":
             return { kind: "insert", resources: await executeInsert(client, p.catalog, p.rows ?? [], writeDeps(request)) };

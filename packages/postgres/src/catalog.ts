@@ -8,7 +8,12 @@ import type { ClientBase } from "pg";
 import { catalogChanged, sqlState, UNDEFINED_TABLE } from "./errors.ts";
 import { keyOf, type KeyOf } from "./keys.ts";
 import { qualified, run } from "./sql.ts";
-import { columnKind, type ColumnKind, type UnsupportedKind } from "./types.ts";
+import type { MetaTypes } from "./meta.ts";
+import { columnKind, isSupported, metaKind, type ColumnKind, type UnsupportedKind } from "./types.ts";
+
+/** D235: the Metadata member and the provider's composite type (as `meta.ts` names them). */
+const META_FIELD = "_meta";
+const META_TYPE = "crud_meta";
 
 /** A column of a table, as the catalog describes it. */
 export interface Column {
@@ -39,6 +44,10 @@ export interface Catalog {
   readonly key: KeyOf;
   /** PostgreSQL's fingerprint of the table definition (D229); `null` for the shape implicit creation will make. */
   readonly fingerprint: string | null;
+  /** D235: the provider's `crud_meta` type, if it exists: the type of the `_meta` column and how reads recognize it. */
+  readonly meta?: MetaTypes;
+  /** D235: the table has a `_meta` column of `crud_meta` (`meta`). */
+  readonly hasMeta: boolean;
 }
 
 /** Something that runs a query: a client, or the pool (which checks one out for the query). */
@@ -72,8 +81,10 @@ const FINGERPRINT_QUERY = `SELECT ${FINGERPRINT} ${RELATION}`;
 type ColumnRow = [number, string, number, number, boolean, boolean, boolean, string];
 
 /** The catalog snapshot of `columns` and `primaryKey`; `fingerprint` as PostgreSQL computed it. */
-export function catalogOf(schema: string, table: string, columns: readonly Column[], primaryKey: readonly string[], primaryKeyName: string | null, fingerprint: string | null): Catalog {
+export function catalogOf(schema: string, table: string, columns: readonly Column[], primaryKey: readonly string[], primaryKeyName: string | null, fingerprint: string | null, meta?: MetaTypes): Catalog {
   return Object.freeze({
+    ...(meta === undefined ? {} : { meta }),
+    hasMeta: columns.some((column) => column.name === META_FIELD && isSupported(column.kind) && column.kind.model === "meta"),
     schema,
     table,
     qualified: qualified(schema, table),
@@ -87,27 +98,56 @@ export function catalogOf(schema: string, table: string, columns: readonly Colum
 }
 
 /** Loads the catalog of `schema.table`, or `null` when no such table exists (D229, D237). */
-export async function loadCatalog(on: Queryable, schema: string, table: string): Promise<Catalog | null> {
+export async function loadCatalog(on: Queryable, schema: string, table: string, meta?: MetaTypes): Promise<Catalog | null> {
   const { rows } = await run(on, { text: CATALOG_QUERY, values: [schema, table] });
   const row = rows[0];
   if (row === undefined) return null;
   const [fingerprint, primaryKeyName, keyJson, columnsJson] = row;
   const columns = (JSON.parse(columnsJson ?? "[]") as ColumnRow[]).map(([attnum, name, typeOid, typmod, notNull, deterministic, writable, typeName]) =>
-    Object.freeze({ name, attnum, typeOid, typmod, typeName, notNull, writable, kind: Object.freeze(columnKind(typeOid, typmod, deterministic)) }),
+    Object.freeze({ name, attnum, typeOid, typmod, typeName, notNull, writable, kind: kindOf(name, typeOid, typmod, deterministic, meta) }),
   );
-  return catalogOf(schema, table, columns, JSON.parse(keyJson ?? "[]") as string[], primaryKeyName ?? null, fingerprint as string);
+  return catalogOf(schema, table, columns, JSON.parse(keyJson ?? "[]") as string[], primaryKeyName ?? null, fingerprint as string, meta);
 }
 
-/** D237: the table implicit creation and `createCollection` make: `_id text COLLATE "C" PRIMARY KEY`. */
-export function implicitCatalog(schema: string, table: string): Catalog {
+/**
+ * D230, D235: the kind of a column. `_meta` is the Metadata member, never a Field: only a column of the provider's
+ * `crud_meta` type holds it; `crud_meta` holds nothing else.
+ */
+function kindOf(name: string, typeOid: number, typmod: number, deterministic: boolean, meta: MetaTypes | undefined): ColumnKind | UnsupportedKind {
+  const isMetaType = meta !== undefined && typeOid === meta.oid;
+  if (name === META_FIELD) return isMetaType ? metaKind(meta.cast) : Object.freeze({ unsupported: `the Metadata member _meta is kept in a column of the provider's ${META_TYPE} type (D235)` });
+  if (isMetaType) return Object.freeze({ unsupported: `${META_TYPE} is the type of the _meta column only (D235)` });
+  return Object.freeze(columnKind(typeOid, typmod, deterministic));
+}
+
+/**
+ * D237, D235: the table implicit creation and `createCollection` make: `_id text COLLATE "C" PRIMARY KEY`, plus
+ * `_meta crud_meta` when `metaColumn` (the `meta` argument: the provider's checked types).
+ */
+export function implicitCatalog(schema: string, table: string, meta?: MetaTypes, metaColumn = meta !== undefined): Catalog {
   const id: Column = Object.freeze({ name: "_id", attnum: 1, typeOid: 25, typmod: -1, typeName: "text", notNull: true, writable: true, kind: Object.freeze(columnKind(25, -1, true)) });
-  return catalogOf(schema, table, [id], ["_id"], null, null);
+  const columns = [id];
+  if (meta !== undefined && metaColumn) columns.push(Object.freeze({ name: META_FIELD, attnum: 2, typeOid: meta.oid, typmod: -1, typeName: META_TYPE, notNull: false, writable: true, kind: metaKind(meta.cast) }));
+  return catalogOf(schema, table, columns, ["_id"], null, null, meta);
 }
 
-/** Whether a loaded catalog has exactly the shape of `implicitCatalog` (no other column, `_id` text, primary key). */
+/**
+ * Whether a loaded catalog has the shape `createCollection` makes, with or without the `_meta` column (D237, D235):
+ * only such a table is ever dropped.
+ */
 export function hasImplicitShape(catalog: Catalog): boolean {
   const [id, ...others] = catalog.columns;
-  return others.length === 0 && id?.name === "_id" && id.typeOid === 25 && id.typmod === -1 && catalog.primaryKey.length === 1 && catalog.primaryKey[0] === "_id";
+  const metaOnly = others.length === 0 || (others.length === 1 && catalog.hasMeta);
+  return metaOnly && id?.name === "_id" && id.typeOid === 25 && id.typmod === -1 && catalog.primaryKey.length === 1 && catalog.primaryKey[0] === "_id";
+}
+
+/** Whether two catalogs have the same columns (names, types, modifiers, in order) and the same primary key. */
+export function sameShape(a: Catalog, b: Catalog): boolean {
+  return (
+    a.columns.length === b.columns.length &&
+    a.columns.every((column, i) => column.name === b.columns[i]?.name && column.typeOid === b.columns[i]?.typeOid && column.typmod === b.columns[i]?.typmod) &&
+    a.primaryKey.join("\u0000") === b.primaryKey.join("\u0000")
+  );
 }
 
 /** A column as a statement's RowDescription reports it (`pg`'s FieldDef members the check reads). */
@@ -165,8 +205,8 @@ export async function lockAndCheck(client: ClientBase, catalog: Catalog, mode: "
     return;
   }
   if (catalog.fingerprint === null) {
-    const current = await loadCatalog(client, catalog.schema, catalog.table);
-    if (current === null || !hasImplicitShape(current)) throw catalogChanged(catalog.qualified);
+    const current = await loadCatalog(client, catalog.schema, catalog.table, catalog.meta);
+    if (current === null || !sameShape(current, catalog)) throw catalogChanged(catalog.qualified);
     return;
   }
   const { rows } = await run(client, { text: FINGERPRINT_QUERY, values: [catalog.schema, catalog.table] });

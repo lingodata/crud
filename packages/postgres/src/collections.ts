@@ -8,7 +8,8 @@ import type { ClientBase, Pool } from "pg";
 import { describeColumns, hasImplicitShape, implicitCatalog, loadCatalog, sameColumns, type Catalog } from "./catalog.ts";
 import { sqlState, UNDEFINED_TABLE } from "./errors.ts";
 import { checkTableName, isDataTableName } from "./names.ts";
-import { inTransaction, qualified, run, type Scope } from "./sql.ts";
+import { META_FIELD, type MetaTypes } from "./meta.ts";
+import { inTransaction, qualified, quoteIdentifier, run, type Scope } from "./sql.ts";
 
 const ID_KEY = Object.freeze({ kind: "id" as const });
 
@@ -17,6 +18,10 @@ export interface CollectionsDeps {
   readonly schema: string;
   /** D229: the catalog snapshot of each Collection, read by `prepare`. */
   readonly catalogs: Map<string, Catalog>;
+  /** D235: the provider's checked `crud_meta` types, if they exist. */
+  readonly meta?: MetaTypes;
+  /** D235: tables the provider creates get `_meta crud_meta` (option `metaColumn`, when the types exist). */
+  readonly metaColumn: boolean;
 }
 
 /**
@@ -36,7 +41,7 @@ export function infoOf(catalog: Catalog): CollectionInfo {
 
 /** The Collection `slug`, its catalog loaded into the cache, or null when no such table exists (COLLECTION_NOT_FOUND). */
 export async function collectionOf(deps: CollectionsDeps, slug: string): Promise<CollectionInfo | null> {
-  const catalog = await loadCatalog(deps.pool, deps.schema, slug);
+  const catalog = await loadCatalog(deps.pool, deps.schema, slug, deps.meta);
   if (catalog === null) {
     deps.catalogs.delete(slug);
     return null;
@@ -63,14 +68,15 @@ export async function listCollections(deps: CollectionsDeps): Promise<string[]> 
 export async function createTable(client: ClientBase, deps: CollectionsDeps, slug: string, stale = false): Promise<CollectionInfo> {
   checkTableName(slug);
   await run(client, { text: "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", values: [`@crud-api/postgres ${deps.schema}`, slug] });
-  await client.query(`CREATE TABLE IF NOT EXISTS ${qualified(deps.schema, slug)} ("_id" text COLLATE "C" PRIMARY KEY)`);
-  let catalog = await loadCatalog(client, deps.schema, slug);
+  const meta = deps.meta !== undefined && deps.metaColumn ? `, ${quoteIdentifier(META_FIELD)} ${deps.meta.cast}` : "";
+  await client.query(`CREATE TABLE IF NOT EXISTS ${qualified(deps.schema, slug)} ("_id" text COLLATE "C" PRIMARY KEY${meta})`);
+  let catalog = await loadCatalog(client, deps.schema, slug, deps.meta);
   if (catalog === null && stale) {
     // D240: inside a caller's REPEATABLE READ transaction whose snapshot predates a creation committed by another
     // session while this one waited for the advisory lock, `pg_catalog` does not show the table yet, but statements
     // reach it. It is used when its current columns are the ones this creation makes (`lockAndCheck` checks them
     // again before each statement); otherwise the data changed under the transaction (INTERNAL, as D179).
-    const implicit = implicitCatalog(deps.schema, slug);
+    const implicit = implicitCatalog(deps.schema, slug, deps.meta, deps.metaColumn);
     if (!sameColumns(await describeColumns(client, implicit), implicit.columns)) throw new Error(`postgres provider: ${implicit.qualified} was created with other columns while the transaction ran; rolled back`);
     catalog = implicit;
   }
@@ -93,7 +99,7 @@ export async function dropEmptyCollection(deps: CollectionsDeps, slug: string): 
   try {
     return await inTransaction(deps.pool, undefined, "write", async (client) => {
       await client.query(`LOCK TABLE ${qualified(deps.schema, slug)} IN ACCESS EXCLUSIVE MODE`);
-      const catalog = await loadCatalog(client, deps.schema, slug);
+      const catalog = await loadCatalog(client, deps.schema, slug, deps.meta);
       if (catalog === null || !hasImplicitShape(catalog)) return false;
       const { rows } = await run(client, { text: `SELECT EXISTS (SELECT FROM ${catalog.qualified})`, values: [] });
       if (rows[0]?.[0] !== "f") return false;

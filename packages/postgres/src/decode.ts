@@ -319,11 +319,118 @@ export interface ResultField {
   readonly dataTypeID: number;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// `_meta` (D235)
+
+/**
+ * The field texts of a composite literal as PostgreSQL writes it (`(1,"a b",,"x""y")`): an unquoted empty field is
+ * NULL, a quoted one may be empty; inside quotes `""` is a quote; a backslash escapes the next character anywhere.
+ */
+export function parseRecord(text: string, path: readonly string[] = []): (string | null)[] {
+  if (!text.startsWith("(") || !text.endsWith(")")) throw unsupported(path, `the composite ${JSON.stringify(text.slice(0, 40))} is not one PostgreSQL writes`);
+  const end = text.length - 1;
+  const fields: (string | null)[] = [];
+  let at = 1;
+  for (;;) {
+    let value = "";
+    let quoted = false;
+    while (at < end && text[at] !== ",") {
+      const char = text[at] as string;
+      if (char === '"') {
+        quoted = true;
+        at++;
+        for (;;) {
+          if (at >= end) throw unsupported(path, "an unterminated quoted composite field");
+          const inner = text[at] as string;
+          if (inner === '"' && text[at + 1] === '"') {
+            value += '"';
+            at += 2;
+          } else if (inner === '"') {
+            at++;
+            break;
+          } else if (inner === "\\") {
+            value += text[at + 1] ?? "";
+            at += 2;
+          } else {
+            value += inner;
+            at++;
+          }
+        }
+      } else if (char === "\\") {
+        value += text[at + 1] ?? "";
+        at += 2;
+      } else {
+        value += char;
+        at++;
+      }
+    }
+    fields.push(!quoted && value === "" ? null : value);
+    if (at >= end) return fields;
+    at++; // the comma
+  }
+}
+
+const META_MEMBERS = ["version", "hash", "status", "events", "ancestor", "origin"] as const;
+const EVENT_MEMBERS = ["timestamp", "author", "reason", "comments"] as const;
+
+/**
+ * D235: a `crud_meta` value read: members in the order of the type, NULL members left out (the Decision in
+ * `meta.ts`), `events` back to an object in stored order, event timestamps as Dates, `ancestor` and `origin` as
+ * references (D234).
+ */
+export function decodeMeta(text: string, codec: Codec, path: readonly string[] = ["_meta"]): Record<string, unknown> {
+  const fields = parseRecord(text, path);
+  if (fields.length !== META_MEMBERS.length) throw unsupported(path, `the stored crud_meta has ${fields.length} members, not ${META_MEMBERS.length}`);
+  const meta: Record<string, unknown> = {};
+  META_MEMBERS.forEach((member, i) => {
+    const field = fields[i] as string | null;
+    if (field === null) return;
+    const at = [...path, member];
+    switch (member) {
+      case "version":
+        return define(meta, member, decodeNumber(field, at));
+      case "hash":
+      case "status":
+        checkText(field, at);
+        return define(meta, member, field);
+      case "events": {
+        const events: Record<string, unknown> = {};
+        for (const element of parseArrayLiteral(field, at)) {
+          const record = element === null ? null : parseRecord(element, at);
+          const name = record?.[0];
+          if (record === null || record.length !== EVENT_MEMBERS.length + 1 || name === null || name === undefined) throw unsupported(at, "a stored event has no name");
+          checkText(name, at, "an event name");
+          if (Object.hasOwn(events, name)) throw unsupported(at, `the stored event ${JSON.stringify(name)} appears twice`);
+          const event: Record<string, unknown> = {};
+          EVENT_MEMBERS.forEach((eventMember, j) => {
+            const value = record[j + 1] as string | null;
+            if (value === null) return;
+            if (eventMember === "timestamp") return define(event, eventMember, decodeTimestamptz(value, [...at, name, eventMember]));
+            checkText(value, [...at, name, eventMember]);
+            define(event, eventMember, value);
+          });
+          define(events, name, event);
+        }
+        return define(meta, member, events);
+      }
+      default:
+        return define(meta, member, decodeJson(field, codec, at));
+    }
+  });
+  return meta;
+}
+
 /** A row read in array mode as a Resource: every column a Field (D231), in column order. */
-export function decodeRow(fields: readonly ResultField[], row: readonly (string | null)[], codec: Codec): Record<string, unknown> {
+export function decodeRow(fields: readonly ResultField[], row: readonly (string | null)[], codec: Codec, metaOid?: number): Record<string, unknown> {
   const resource: Record<string, unknown> = {};
   fields.forEach((field, i) => {
-    const value = decodeValue(row[i] ?? null, field.dataTypeID, codec, [field.name]);
+    const text = row[i] ?? null;
+    if (metaOid !== undefined && field.dataTypeID === metaOid && field.name === "_meta") {
+      // D235: a control member, not a Field: NULL leaves it out.
+      if (text !== null) define(resource, field.name, decodeMeta(text, codec, [field.name]));
+      return;
+    }
+    const value = decodeValue(text, field.dataTypeID, codec, [field.name]);
     if (value !== OMIT) define(resource, field.name, value); // D231
   });
   return resource;
