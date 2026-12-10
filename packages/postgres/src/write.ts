@@ -79,12 +79,17 @@ export function encodeRow(resource: Resource, catalog: Catalog, key: KeySpec, na
 }
 
 /** `INSERT ... ON CONFLICT (<key>) DO NOTHING RETURNING *` of `rows`: a duplicate key is skipped and detected by its missing row. */
-export function insertStatement(catalog: Catalog, rows: readonly Row[]): Statement {
+export function insertStatement(catalog: Catalog, rows: readonly Row[], replace = false): Statement {
   const params = new Params();
-  const columns = writableColumns(catalog).map((column) => quoteIdentifier(column.name)).join(", ");
+  const writable = writableColumns(catalog);
+  const columns = writable.map((column) => quoteIdentifier(column.name)).join(", ");
   const tuples = rows.map((row) => `(${row.cells.map((cell) => bind(cell, params)).join(", ")})`);
   const key = catalog.primaryKey.map(quoteIdentifier).join(", ");
-  return { text: `INSERT INTO ${catalog.qualified} (${columns}) VALUES ${tuples.join(", ")} ON CONFLICT (${key}) DO NOTHING RETURNING *`, values: params.values };
+  // `replace` (the testing harness's seed): an existing key takes the row's values instead.
+  const keys = new Set(catalog.primaryKey);
+  const sets = writable.filter((column) => !keys.has(column.name)).map((column) => `${quoteIdentifier(column.name)} = EXCLUDED.${quoteIdentifier(column.name)}`);
+  const action = replace && sets.length > 0 ? `DO UPDATE SET ${sets.join(", ")}` : "DO NOTHING";
+  return { text: `INSERT INTO ${catalog.qualified} (${columns}) VALUES ${tuples.join(", ")} ON CONFLICT (${key}) ${action} RETURNING *`, values: params.values };
 }
 
 /** D230: rows split into statements of at most 65 535 bound parameters each, run inside one transaction. */

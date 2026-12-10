@@ -34,10 +34,13 @@ import { inTransaction, Params, run, type Access, type Scope, type Statement } f
 import { inspectMeta, setupMeta } from "./meta.ts";
 import { checkTableName } from "./names.ts";
 import { createSystemTable, isSystemTable, systemCatalog, systemInfo, tableExists } from "./system.ts";
+import { createTestHarness, type PostgresTestHarness } from "./testing.ts";
 import { transactionOf } from "./transaction.ts";
 import { encodeRow, executeInsert, executeRemove, executeReplace, type Row, type WriteDeps } from "./write.ts";
 
 export interface PostgresProvider extends Provider {
+  /** The testing harness, with `testing: true` (D244). */
+  readonly testing?: PostgresTestHarness;
   capabilities(): ProviderCapabilities;
   listCollections(ctx: Ctx): Promise<string[]>;
   createCollection(slug: string, ctx: Ctx): Promise<CollectionInfo>;
@@ -85,6 +88,8 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
   // D235: the `_meta` composite types, created idempotently unless `setup: false`, then checked (shape and OID).
   if (settings.setup) await setupMeta(pool, settings.schema);
   const meta = await inspectMeta(pool, settings.schema);
+  /** The Server's codec, from the context of the last executed primitive (design 6.4), for the testing harness. */
+  let serverCodec: Codec = DEFAULT_CODEC;
   /** D241: the fixed catalogs of the system tables, by name (pure, so kept once built). */
   const systemCatalogs = new Map<string, Catalog>();
   const deps: CollectionsDeps = { pool, schema: settings.schema, catalogs: new Map<string, Catalog>(), ...(meta === undefined ? {} : { meta }), metaColumn: settings.metaColumn };
@@ -177,6 +182,7 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
     const p = prepared as PostgresPrepared;
     const request = p.request;
     const codec = codecOf(ctx);
+    serverCodec = codec; // the testing harness reads and writes with the Server's codec, as memory's
     const write = request.kind === "insert" || request.kind === "replace" || request.kind === "remove";
     // D239: a find that reads more than once sees one snapshot; inside a caller's transaction (REPEATABLE READ, D240) it is that one's.
     const access: Access = write ? "write" : p.find !== undefined && readsSeveralTimes(p.find) ? "snapshot" : "read";
@@ -255,6 +261,9 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
 
     execute: (prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult> => executeOn(prepared, ctx),
   };
+  if (options.testing === true) {
+    (provider as { testing?: PostgresTestHarness }).testing = createTestHarness({ pool, collections: deps, native: nativeTypes, systemCollections: settings.systemCollections, codec: () => serverCodec });
+  }
   // D240: WRITE_ATOMIC_TRANSACTIONAL, unless `transactions: false`, which removes it as memory's option does.
   if (settings.transactions) {
     provider.transaction = transactionOf({ pool, prepare, execute: executeOn, createCollection: (slug, scope) => createCollection(deps, slug, scope) });
