@@ -1,0 +1,82 @@
+# Runs the PostgreSQL provider's tests and the HTTP notebooks against a real PostgreSQL server (D202, D246), on Node,
+# Bun and Deno. Selective by path: the main `ci` workflow never needs PostgreSQL (its tests skip without
+# CRUD_POSTGRES_URL), and this one runs only when the provider, the core, the conformance kit, the vectors or the specs
+# change (or the notebook scripts, the test database script, the shared test tools, the root manifest, the lockfile and
+# this file). Other packages the tests load (views, schema, metadata, http, async, relationships) are left out on
+# purpose: a change there alone does not run it (D202).
+# One job, one topology: `scripts/test-db.sh` (D227), the script developers run locally, starts `postgres:18` (the
+# grammar of the View parser, D246), waits until `pg_isready` answers, creates the non-superuser role `crud_views` the
+# native SQL Views run as once, and appends CRUD_POSTGRES_URL to $GITHUB_ENV.
+# Until `@unquery/postgres` 0.2.0 is published, `bun install --frozen-lockfile` fails: the lockfile cannot resolve the
+# translator yet (docs/building-a-provider.md, section 5.9; D226 publishes the translator first).
+# The job stops after 30 minutes (the default is 360).
+name: postgres
+
+on:
+  pull_request:
+    paths:
+      - packages/postgres/**
+      - packages/core/**
+      - packages/conformance/**
+      - conformance/**
+      - specs/**
+      - scripts/notebooks-server.ts
+      - scripts/run-notebooks.ts
+      - scripts/test-db.sh
+      - test-support/**
+      - package.json
+      - bun.lock
+      - .github/workflows/postgres.yml
+  push:
+    branches: [main]
+    paths:
+      - packages/postgres/**
+      - packages/core/**
+      - packages/conformance/**
+      - conformance/**
+      - specs/**
+      - scripts/notebooks-server.ts
+      - scripts/run-notebooks.ts
+      - scripts/test-db.sh
+      - test-support/**
+      - package.json
+      - bun.lock
+      - .github/workflows/postgres.yml
+
+permissions:
+  contents: read
+
+jobs:
+  standalone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start a PostgreSQL server
+        run: scripts/test-db.sh postgres up >> "$GITHUB_ENV"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.19
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - name: PostgreSQL tests on Node
+        run: node --conditions=@crud-api/source --test "packages/postgres/test/**/*.test.ts"
+      - name: PostgreSQL tests on Bun
+        run: bun test --conditions=@crud-api/source packages/postgres
+      - name: PostgreSQL tests on Deno
+        run: deno test -A --no-check --conditions=@crud-api/source "packages/postgres/test/**/*.test.ts"
+      - name: HTTP notebooks against PostgreSQL
+        run: bun run notebooks:postgres
+      - name: HTTP notebooks against PostgreSQL (cases that wait for the clock)
+        run: bun run notebooks:postgres -- --clock
