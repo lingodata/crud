@@ -36,7 +36,7 @@ const columnsOf = async (sql: (text: string) => Promise<pg.QueryResult>, table: 
   (await sql(`SELECT attname, format_type(atttypid, atttypmod) AS type FROM pg_attribute WHERE attrelid = '$schema."${table}"'::regclass AND attnum > 0 ORDER BY attnum`)).rows.map((row) => `${row.attname} ${row.type}`);
 
 test("testing: the provision reasons are a closed, explained list", () => {
-  assert.deepEqual(Object.keys(PROVISION_REASONS).sort(), ["fieldName", "keyType", "mixedTypes", "nestedKey", "nestedNonJson"]);
+  assert.deepEqual(Object.keys(PROVISION_REASONS).sort(), ["fieldName", "inexactJson", "keyType", "mixedTypes", "nestedKey", "nestedNonJson"]);
   assert.ok(Object.isFrozen(PROVISION_REASONS));
 });
 
@@ -83,23 +83,46 @@ integration(`testing.provision: one column per Field typed as D230 stores its va
 integration(`testing.provision: content it cannot honour gives its reason and creates nothing${suffix}`, 30_000, async () => {
   try {
     const { provider } = await fresh();
-    const reason = async (resources: Resource[], info?: { key: KeySpec }) => (await provider.testing.provision("t", resources, info))?.reason;
+    const reason = async (resources: Resource[], info?: { key: KeySpec; idKinds?: ["slug"] }) => (await provider.testing.provision("t", resources, info))?.reason;
     assert.equal(await reason([{ _id: "a", n: 1 }, { _id: "b", n: "1" }]), "mixedTypes");
     assert.equal(await reason([{ _id: "a", n: 1 }, { _id: "b", n: [1] }]), "mixedTypes");
     assert.equal(await reason([{ _id: "a", n: [1] }, { _id: "b", n: ["x"] }]), "mixedTypes");
     assert.equal(await reason([{ _id: "a", n: new Date(0) }, { _id: "b", n: { x: 1 } }]), "mixedTypes");
     assert.equal(await reason([{ _id: { store: 1, number: 2 } }], { key: { kind: "composite", paths: [["_id", "store"], ["_id", "number"]] } }), "nestedKey");
     assert.equal(await reason([{ store: 1.5, number: "a" }], { key: TOP }), "keyType");
-    assert.equal(await reason([{ store: 1 }], { key: TOP }), "keyType");
-    assert.equal(await reason([{ _id: 5 }]), "keyType");
+    assert.equal(await reason([{ _id: "a" }], { key: ID_KEY, idKinds: ["slug"] }), "keyType");
     assert.equal(await reason([{ _id: "a", doc: { at: new Date(0) } }]), "nestedNonJson");
     assert.equal(await reason([{ _id: "a", list: [1, "x", 5n] }]), "nestedNonJson");
     assert.equal(await reason([{ _id: "a", ["x".repeat(64)]: 1 }]), "fieldName");
+    assert.equal(await reason([{ _id: "a", "": 1 }]), "fieldName");
     assert.equal(await provider.collection("t", {}), null);
     // null fits any column: a number Field with nulls is float8.
     assert.equal(await reason([{ _id: "a", n: 1 }, { _id: "b", n: null }]), undefined);
     // System Collections have their fixed tables (D241).
     assert.equal(await provider.testing.provision("@schema", [{ _id: "x", anything: 1 }]), null);
+  } finally {
+    await cleanup(pool());
+  }
+});
+
+integration(`testing.provision: keys from the IDs the core passes, ID kinds, declared columns, downgraded values${suffix}`, 30_000, async () => {
+  try {
+    const { provider, sql } = await fresh();
+    // ID_STRING, ID_COMP_KEY: the core refuses a non-string _id and a missing key member before writing, so they need no column.
+    assert.equal(await provider.testing.provision("ids", [{ _id: "a" }, { _id: 5 }, { n: 1 }, { _id: null }]), null);
+    assert.deepEqual((await columnsOf(sql, "ids")).slice(0, 2), ["_id text", "n double precision"]);
+    assert.equal(await provider.testing.provision("stock", [{ store: 1, number: "a" }, { store: 2 }, { number: null }], { key: TOP }), null);
+    assert.deepEqual((await columnsOf(sql, "stock")).slice(0, 2), ["store integer", "number text"]);
+    // A Collection of UUIDs: the catalog reads the kinds back from the uuid key column (D236).
+    assert.equal(await provider.testing.provision("cities", [{ _id: "0192f0c4-7a1e-7b3d-9c2a-1f2e3d4c5b6a" }], { key: ID_KEY, idKinds: ["uuid-hex"] }), null);
+    assert.deepEqual((await provider.collection("cities", {}))?.idKinds, ["uuid-hex"]);
+    // Declared columns win over the values (a registered schema applied).
+    assert.equal(await provider.testing.provision("orders", [{ _id: "o1", at: "2026-01-02T03:04:05.000Z" }], undefined, { at: "timestamptz(3)", n: "int8" }), null);
+    assert.deepEqual((await columnsOf(sql, "orders")).slice(0, 3), ["_id text", "at timestamp(3) with time zone", "n bigint"]);
+    await assert.rejects(provider.testing.provision("bad", [{ _id: "a" }], undefined, { x: "money" }), TypeError);
+    // D233: a downgraded bigint beyond 2^53 has no exact plain JSON form in jsonb.
+    const plain = (await fresh({ nativeTypes: ["$date"] })).provider;
+    assert.equal((await plain.testing.provision("t", [{ _id: "a", v: 9007199254740993n }]))?.reason, "inexactJson");
   } finally {
     await cleanup(pool());
   }

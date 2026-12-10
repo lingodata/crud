@@ -17,6 +17,7 @@ import { checkTableName, isSystemCollection } from "./names.ts";
 import { inTransaction, Params, qualified, quoteIdentifier, run } from "./sql.ts";
 import { createSystemTable, systemCatalog, systemKind, tableExists } from "./system.ts";
 import { arrayLiteral, checkIdentifier } from "./values.ts";
+import { parseDbType } from "./types.ts";
 import { batchRows, encodeRow, insertStatement } from "./write.ts";
 
 /**
@@ -26,20 +27,26 @@ import { batchRows, encodeRow, insertStatement } from "./write.ts";
  *   arrays of two element types, or a typed value beside one only `jsonb` holds); `null` fits any column (it stores
  *   NULL, D231).
  * - `nestedKey`: a key member inside an object (`_id.store`): PostgreSQL keys are columns (D236).
- * - `keyType`: a key member whose values no key column compares exactly (a fractional or `-0` number, a decimal, a
- *   structured value, a missing or `null` member), or an `_id` that is not a string (D236).
+ * - `keyType`: a composite key member whose values no key column compares exactly (a fractional or `-0` number, a
+ *   decimal, a structured value), or Collection ID kinds no key column restricts IDs to (D236). Values the core refuses
+ *   before any write (a missing or `null` key member, an `_id` that is not a string: ID_STRING, ID_COMP_KEY) need no
+ *   column and are left out.
  * - `nestedNonJson`: a value with an ECSON tag stored natively elsewhere (a date, a `bigint`, bytes, a decimal, a
  *   Temporal value, `NaN`...) inside an object or a mixed array, which a `jsonb` column holds only downgraded or not
  *   at all (D233), where the case expects it native.
- * - `fieldName`: a Field name no column can have (over 63 bytes, U+0000, a lone surrogate).
+ * - `inexactJson`: a value bound for `jsonb` (an object, a mixed array, a downgraded value) whose plain JSON form
+ *   `jsonb` does not hold exactly: a number no double holds exactly (a downgraded `bigint` beyond 2^53), `-0`, `NaN`,
+ *   `±Infinity` (D233).
+ * - `fieldName`: a Field name no column can have (empty, over 63 bytes, U+0000, a lone surrogate).
  */
-export type ProvisionReason = "mixedTypes" | "nestedKey" | "keyType" | "nestedNonJson" | "fieldName";
+export type ProvisionReason = "mixedTypes" | "nestedKey" | "keyType" | "nestedNonJson" | "inexactJson" | "fieldName";
 
 export const PROVISION_REASONS: Readonly<Record<ProvisionReason, string>> = Object.freeze({
   mixedTypes: "a Field holds values that need two different column types (D230, D244)",
   nestedKey: "a key member lies inside an object; PostgreSQL keys are columns (D236)",
   keyType: "a key member has values no key column compares exactly (D236)",
   nestedNonJson: "a typed value lies inside an object or a mixed array, which jsonb holds only in plain JSON form (D233)",
+  inexactJson: "a value bound for jsonb has a plain JSON form jsonb does not hold exactly (D233)",
   fieldName: "a Field name has no PostgreSQL column name (D230)",
 });
 
@@ -57,9 +64,17 @@ export interface PostgresTestHarness extends TestHarness {
   /**
    * D244, test-only DDL: creates the table of a data Collection with the key of `info` (default `_id`) and one column
    * per top-level Field of `resources`, typed as D230 stores every value it holds (after the `nativeTypes` downgrade),
-   * plus `_meta` (D235); `null` when done (nothing to do for a system Collection), else why not.
+   * plus `_meta` (D235); `null` when done (nothing to do for a system Collection), else why not. `info.idKinds`
+   * `["uuid-hex"]` makes `_id` a `uuid` column (the kinds the catalog reads back from it). `columns` gives the type of
+   * some Fields outright (a `dbType` of D242, such as one `inferDbType` gives for a registered schema), whatever their
+   * values.
    */
-  provision(collection: string, resources: readonly Resource[], info?: Partial<Omit<CollectionInfo, "slug">>): Promise<ProvisionSkip | null>;
+  provision(
+    collection: string,
+    resources: readonly Resource[],
+    info?: Partial<Omit<CollectionInfo, "slug">>,
+    columns?: Readonly<Record<string, string>>,
+  ): Promise<ProvisionSkip | null>;
 }
 
 /** What the harness needs from the provider. */
@@ -116,6 +131,17 @@ function plainJson(value: unknown, codec: Codec): boolean {
   return tagOf(value, codec) === "$rel";
 }
 
+/**
+ * Whether `jsonb` holds `value` exactly (D233), as `plainJson`, plus the plain JSON form of a downgraded `bigint` within
+ * ±2^53 (written as the number it equals).
+ */
+function exactJson(value: unknown, codec: Codec): boolean {
+  if (typeof value === "bigint") return value >= -(2n ** 53n) && value <= 2n ** 53n;
+  if (Array.isArray(value)) return value.every((element) => exactJson(element, codec));
+  if (isPlainObject(value)) return Object.values(value).every((member) => exactJson(member, codec));
+  return plainJson(value, codec);
+}
+
 /** What one stored value of a Field needs: a typed scalar, an array of one (`elements` undefined: empty), or `jsonb`. */
 type Need = { readonly kind: "scalar"; readonly type: string } | { readonly kind: "array"; readonly element: string | undefined } | { readonly kind: "jsonb" };
 
@@ -150,6 +176,7 @@ function fieldType(name: string, needs: readonly { need: Need; value: unknown }[
   if (needs.some(({ need }) => need.kind === "jsonb")) {
     if (needs.some(({ value }) => nestedTyped(value, codec))) return skip("nestedNonJson", field);
     if (!needs.every(({ need, value }) => need.kind === "jsonb" || plainJson(value, codec))) return skip("mixedTypes", `${field} holds a typed value and a value only jsonb holds`);
+    if (!needs.every(({ value }) => exactJson(value, codec))) return skip("inexactJson", field);
     return "jsonb";
   }
   const scalars = new Set(needs.flatMap(({ need }) => (need.kind === "scalar" ? [need.type] : [])));
@@ -167,7 +194,7 @@ function keyType(name: string, values: readonly unknown[], codec: Codec): string
   const field = fieldText([name]);
   const types = new Set<string>();
   for (const value of values) {
-    if (value === null || value === undefined) return skip("keyType", `${field} is missing or null in a Resource`);
+    if (value === null || value === undefined) continue; // the core refuses such a Resource before writing (ID_COMP_KEY)
     if (typeof value === "number") {
       // -0 equals 0 and fractions round in a float8 key; int4 holds the integers of 32 bits exactly.
       if (!Number.isInteger(value) || Object.is(value, -0) || value < -(2 ** 31) || value >= 2 ** 31) return skip("keyType", `${field} holds the number ${String(value)}`);
@@ -288,7 +315,7 @@ export function createTestHarness(deps: TestingDeps): PostgresTestHarness {
       return { ecsonTag: tag === undefined || downgradedBigint ? null : tag, nativeType };
     },
 
-    async provision(collection, resources, info) {
+    async provision(collection, resources, info, columns = {}) {
       if (isSystem(collection)) return null; // D241: fixed shape, created on the first write
       checkTableName(collection);
       const codec = deps.codec();
@@ -301,8 +328,11 @@ export function createTestHarness(deps: TestingDeps): PostgresTestHarness {
       for (const name of keyNames) {
         const values = stored.map(({ resource }) => resource[name]);
         let type: string | ProvisionSkip;
-        if (key.kind === "id") type = values.every((value) => typeof value === "string") ? 'text COLLATE "C"' : skip("keyType", "an _id that is not a string (ID_STRING)");
-        else type = keyType(name, values, codec);
+        // ID_STRING: the core passes string IDs only (it refuses any other `_id` before writing, and generates the missing ones).
+        if (key.kind === "composite") type = keyType(name, values, codec);
+        else if (info?.idKinds === undefined) type = 'text COLLATE "C"';
+        else if (info.idKinds.length === 1 && info.idKinds[0] === "uuid-hex") type = "uuid";
+        else type = skip("keyType", `the ID kinds ${info.idKinds.join(", ")} of ${collection}`);
         if (typeof type !== "string") return type;
         definitions.push(`${quoteIdentifier(name)} ${type} NOT NULL`);
       }
@@ -310,12 +340,20 @@ export function createTestHarness(deps: TestingDeps): PostgresTestHarness {
       // `_meta` gets its own column below; with a top-level composite key `_id` is reserved (FIELDS_RESERVED), no column.
       const reserved = new Set([...keyNames, META_FIELD, ...(key.kind === "composite" ? ["_id"] : [])]);
       for (const { resource } of stored) for (const name of Object.keys(resource)) if (!names.includes(name) && !reserved.has(name)) names.push(name);
+      for (const name of Object.keys(columns)) if (!names.includes(name) && !reserved.has(name)) names.push(name);
       for (const name of names) {
         try {
+          if (name === "") throw new CrudError("UNSUPPORTED", "an empty column name");
           checkIdentifier(name, [name]);
         } catch (error) {
           if (error instanceof CrudError) return skip("fieldName", fieldText([name]));
           throw error;
+        }
+        const declared = Object.hasOwn(columns, name) ? columns[name] : undefined;
+        if (declared !== undefined) {
+          if (parseDbType(declared) === undefined) throw new TypeError(`provision: ${declared} is not a dbType of D242`);
+          definitions.push(`${quoteIdentifier(name)} ${declared}`);
+          continue;
         }
         const needs = stored.flatMap(({ resource, fields }) => {
           const value = resource[name];
