@@ -16,12 +16,18 @@ export interface HarnessCheck {
   readonly rules: readonly string[];
   /** Passed to `createProvider`; its members are requirements, as for a case (D90). */
   readonly config: ProviderConfig;
+  /**
+   * D244: every Resource the check seeds or writes in its scratch Collection, in the host value description language.
+   * The kit puts them in the input of the check's case (`{ collection, resources }`), so that a factory provisioning
+   * typed storage (`caseResources`) sees them; the check seeds its Collection itself.
+   */
+  readonly resources?: readonly unknown[];
   /** Resolves when the provider has the property; throws `ConformanceMismatch` when it does not. */
   run(provider: Provider): Promise<void>;
 }
 
 /** The Collection the checks seed and inspect. */
-const SCRATCH = "scratch";
+export const SCRATCH = "scratch";
 
 /** The Server's codec as the core passes it (design 6.4): the default codec of `@ecson/core`. */
 const DEFAULT_CODEC: Codec = createCodec();
@@ -141,6 +147,25 @@ export async function checkInsertOrder(provider: Provider): Promise<void> {
 
 /** The checks the kit runs, in order (D91). */
 export const harnessChecks: readonly HarnessCheck[] = Object.freeze([
-  Object.freeze({ name: "prepare purity", rules: Object.freeze(["WRITE_ATOMIC_STRICT", "META_WARN_PREFERENCE"]), config: Object.freeze({}), run: checkPreparePurity }),
-  Object.freeze({ name: "insert order", rules: Object.freeze(["RES_DETERMINISTIC_WRITES"]), config: Object.freeze({ generator: "provider" }), run: checkInsertOrder }),
+  Object.freeze({
+    name: "prepare purity",
+    rules: Object.freeze(["WRITE_ATOMIC_STRICT", "META_WARN_PREFERENCE"]),
+    config: Object.freeze({}),
+    // The seeded `a` and `b`, the inserted `c` (with a date) and the replacement of `a`.
+    resources: Object.freeze([
+      { type: "object", value: { _id: "a", n: 1 } },
+      { type: "object", value: { _id: "b", n: 2 } },
+      { type: "object", value: { _id: "c", n: 3, at: { type: "date", value: "1970-01-01T00:00:00.000Z" } } },
+      { type: "object", value: { _id: "a", n: 10 } },
+    ]),
+    run: checkPreparePurity,
+  }),
+  Object.freeze({
+    name: "insert order",
+    rules: Object.freeze(["RES_DETERMINISTIC_WRITES"]),
+    config: Object.freeze({ generator: "provider" }),
+    // Inserted without IDs: the provider generates them.
+    resources: Object.freeze([{ type: "object", value: { n: 1 } }, { type: "object", value: { n: 2 } }, { type: "object", value: { n: 3 } }]),
+    run: checkInsertOrder,
+  }),
 ]);

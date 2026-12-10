@@ -3,7 +3,7 @@
 // case the provider cannot honour is skipped with the reason, never reported as passed.
 import { conformance as base } from "@crud-api/core";
 import type { Extension, Provider } from "@crud-api/core";
-import { harnessChecks } from "./checks.ts";
+import { harnessChecks, SCRATCH } from "./checks.ts";
 import type { HarnessCheck } from "./checks.ts";
 import { ConformanceMismatch } from "./compare.ts";
 import { caseExtensionList, extensionItemName, providerConfigOf, runEngineCase, runInspectNativeCase, separateSystem } from "./engine.ts";
@@ -20,8 +20,12 @@ export interface ProviderConformanceOptions {
    * case is skipped and reported). Called once per case. Members such as `failWrites` and `nativeQuery` are honoured
    * by the factory alone: returning a provider for such a config is the promise that it does (D90). A case with
    * `options.server.system: "separate"` makes one more call with the same config, for the system storage (D140).
+   *
+   * D244: `testCase` is the case the provider is created for (for a harness check, its synthetic case `check: <name>`,
+   * whose input lists what the check writes in its scratch Collection), so that a Data source with typed storage can
+   * provision it first (`caseResources`). A factory that does not need it ignores it.
    */
-  createProvider(config: ProviderConfig): Provider | null | Promise<Provider | null>;
+  createProvider(config: ProviderConfig, testCase: VectorCase): Provider | null | Promise<Provider | null>;
   /** Extensions enabled in the server of every case. */
   extensions?: readonly Extension[];
   /** Keeps a case when true. */
@@ -77,11 +81,20 @@ const caseRunners: Readonly<Record<string, CaseRunner>> = Object.freeze({
 });
 
 /**
- * The harness checks as the kit presents them to `filter` and in reports (D91): cases of op `check`, named
- * `check: <name>`, citing the check's rules, with its configuration as `options.provider`, in the file `checks`.
+ * The harness checks as the kit presents them to `filter`, to `createProvider` and in reports (D91): cases of op
+ * `check`, named `check: <name>`, citing the check's rules, with its configuration as `options.provider` and, as input,
+ * the Resources it seeds or writes (`{ collection: "scratch", resources }`, D244), in the file `checks`.
  */
 function checksFile(checks: readonly HarnessCheck[]): BundledVectorFile {
-  const cases = checks.map((check): VectorCase => ({ name: `check: ${check.name}`, rule: [...check.rules], op: "check", input: null, options: { provider: { ...check.config } } }));
+  const cases = checks.map(
+    (check): VectorCase => ({
+      name: `check: ${check.name}`,
+      rule: [...check.rules],
+      op: "check",
+      input: { collection: SCRATCH, resources: structuredClone(check.resources ?? []) },
+      options: { provider: { ...check.config } },
+    }),
+  );
   return { file: "checks", format: 1, spec: base.spec, specVersion: base.version, title: "Provider harness checks (design 10.4)", cases };
 }
 
@@ -165,7 +178,7 @@ async function attempt({ testCase, file, runner }: Selected, options: ProviderCo
   }
   let provider: Provider | null;
   try {
-    provider = await options.createProvider(config);
+    provider = await options.createProvider(config, testCase);
   } catch (error) {
     return failure(error, "createProvider threw: ");
   }
@@ -179,7 +192,7 @@ async function attempt({ testCase, file, runner }: Selected, options: ProviderCo
     // D140: `options.server.system: "separate"` needs a second provider for the system storage, created like the first.
     let system: Provider | undefined;
     if (separate) {
-      const created = await options.createProvider(config);
+      const created = await options.createProvider(config, testCase);
       if (created === null) return { status: "skipped", reason: "provider cannot honour configuration (system storage)" };
       const unmetSystem = unmetRequirements(requirements, created.capabilities(), created, "system");
       if (unmetSystem.length > 0) return { status: "skipped", reason: `unmet requirements of the system storage: ${unmetSystem.join("; ")}` };

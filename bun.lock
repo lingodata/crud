@@ -31,7 +31,7 @@
     },
     "packages/conformance": {
       "name": "@crud-api/conformance",
-      "version": "0.11.0",
+      "version": "0.12.0",
       "bin": {
         "crud-api-conformance": "bin/crud-api-conformance.mjs",
       },

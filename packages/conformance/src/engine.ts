@@ -137,9 +137,9 @@ function collectionInfos(config: ProviderConfig): Map<string, Partial<Omit<Colle
  * `options.server.codec` (D82, D111): `"references"` or `"core"`. Since `@ecson/core` 0.2.0 the References and Error
  * type sets are in the default codec, so `"references"` is the default codec (the name stays, so that a vector still
  * says it needs `$rel`), and `"core"` leaves both sets out, so `$rel` and `$error` are unknown tags. Without a name,
- * the default codec.
+ * the default codec. Exported for `caseResources` (D244), not by the package.
  */
-function namedCodec(name: unknown): Codec {
+export function namedCodec(name: unknown): Codec {
   if (name === undefined || name === "references") return createCodec();
   if (name === "core") return createCodec({ typeSets: { references: false, error: false } });
   throw new Error(`options.server.codec must be "references" or "core", got ${JSON.stringify(name)}`);

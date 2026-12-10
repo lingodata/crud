@@ -12,5 +12,6 @@ export { hostCapabilities, missingHostCapabilities, requirementsOf, unmetRequire
 export type { ProviderRole, Requirement } from "./requirements.ts";
 export { defineProviderConformance, runProviderConformance } from "./kit.ts";
 export type { CaseOutcome, ConformanceReport, ProviderConformanceOptions } from "./kit.ts";
+export { caseResources } from "./resources.ts";
 export { checkInsertOrder, checkPreparePurity, harnessChecks } from "./checks.ts";
 export type { HarnessCheck } from "./checks.ts";
