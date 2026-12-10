@@ -5,7 +5,7 @@
 
 import type { CollectionInfo } from "@crud-api/core";
 import type { ClientBase, Pool } from "pg";
-import { hasImplicitShape, loadCatalog, type Catalog } from "./catalog.ts";
+import { describeColumns, hasImplicitShape, implicitCatalog, loadCatalog, sameColumns, type Catalog } from "./catalog.ts";
 import { sqlState, UNDEFINED_TABLE } from "./errors.ts";
 import { checkTableName, isDataTableName } from "./names.ts";
 import { inTransaction, qualified, run, type Scope } from "./sql.ts";
@@ -60,19 +60,28 @@ export async function listCollections(deps: CollectionsDeps): Promise<string[]> 
  * transaction-scoped advisory lock on the schema and name, so two concurrent creations both succeed), and loads its
  * catalog. Idempotent: an existing table is returned as it is.
  */
-export async function createTable(client: ClientBase, deps: CollectionsDeps, slug: string): Promise<CollectionInfo> {
+export async function createTable(client: ClientBase, deps: CollectionsDeps, slug: string, stale = false): Promise<CollectionInfo> {
   checkTableName(slug);
   await run(client, { text: "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", values: [`@crud-api/postgres ${deps.schema}`, slug] });
   await client.query(`CREATE TABLE IF NOT EXISTS ${qualified(deps.schema, slug)} ("_id" text COLLATE "C" PRIMARY KEY)`);
-  const catalog = await loadCatalog(client, deps.schema, slug);
+  let catalog = await loadCatalog(client, deps.schema, slug);
+  if (catalog === null && stale) {
+    // D240: inside a caller's REPEATABLE READ transaction whose snapshot predates a creation committed by another
+    // session while this one waited for the advisory lock, `pg_catalog` does not show the table yet, but statements
+    // reach it. It is used when its current columns are the ones this creation makes (`lockAndCheck` checks them
+    // again before each statement); otherwise the data changed under the transaction (INTERNAL, as D179).
+    const implicit = implicitCatalog(deps.schema, slug);
+    if (!sameColumns(await describeColumns(client, implicit), implicit.columns)) throw new Error(`postgres provider: ${implicit.qualified} was created with other columns while the transaction ran; rolled back`);
+    catalog = implicit;
+  }
   if (catalog === null) throw new Error(`postgres provider: ${qualified(deps.schema, slug)} exists and is not a table`);
   deps.catalogs.set(slug, catalog);
   return infoOf(catalog);
 }
 
-/** D237: `createTable` in its own transaction, or in the caller's (`scope`). */
+/** D237: `createTable` in its own transaction, or in the caller's (`scope`, D240). */
 export function createCollection(deps: CollectionsDeps, slug: string, scope?: Scope): Promise<CollectionInfo> {
-  return inTransaction(deps.pool, scope, "write", (client) => createTable(client, deps, slug));
+  return inTransaction(deps.pool, scope, "write", (client) => createTable(client, deps, slug, scope !== undefined));
 }
 
 /**

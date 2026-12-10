@@ -83,6 +83,8 @@ export interface Settings {
   readonly projection: boolean;
   readonly implicitCollections: boolean;
   readonly systemCollections: boolean;
+  /** D240: `transaction(fn)` offered and declared. */
+  readonly transactions: boolean;
   readonly sortInMemoryLimit: number;
   /** UnQuery operators declared (`capabilities.operators`). */
   readonly operators: ReadonlySet<Operator>;
@@ -128,6 +130,7 @@ export function resolveOptions(options: PostgresProviderOptions): Settings {
     projection: options.projection ?? true,
     implicitCollections: options.implicitCollections ?? false,
     systemCollections: options.systemCollections ?? true,
+    transactions: options.transactions ?? true,
     sortInMemoryLimit: nonNegativeInteger(options.sortInMemoryLimit, "sortInMemoryLimit") ?? DEFAULT_SORT_IN_MEMORY_LIMIT,
     operators: Object.freeze(operators),
     failWrites: options.failWrites,
@@ -150,9 +153,9 @@ export function capabilitiesOf(options: PostgresProviderOptions, settings: Setti
     sort: Object.freeze({ fields: options.sortFields ?? true, nullsLowest: options.sortNullsLowest ?? true }),
     projection: settings.projection,
     count: options.count ?? true,
-    // D240: `transaction(fn)` is not implemented yet, so none is declared (the `transactions` option is accepted);
-    // every primitive is atomic on its own (one PostgreSQL transaction each, `CollectionInfo.atomic`).
-    transactions: false,
+    // D240: `transaction(fn)`, one REPEATABLE READ transaction, unless `transactions: false` (the kit's configurations);
+    // without it every primitive is still atomic on its own (one PostgreSQL transaction each, `CollectionInfo.atomic`).
+    transactions: settings.transactions,
     // D240: the core's read-compare-write inside a REPEATABLE READ transaction is exact; no native compare-and-set.
     conditionalWrite: false,
     ids: Object.freeze({ clientIds: options.clientIds ?? true, generator: "core" as const, kinds: Object.freeze([...(options.idKinds ?? DEFAULT_KINDS)]) }),

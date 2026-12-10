@@ -31,6 +31,7 @@ import { executeFind, executeFindByIds, findByIdsStatement, prepareFind, readsSe
 import { assertKey, keyCondition, lookup } from "./keys.ts";
 import { capabilitiesOf, resolveOptions, type PostgresProviderOptions, type WriteRequest } from "./options.ts";
 import { inTransaction, Params, run, type Access, type Scope, type Statement } from "./sql.ts";
+import { transactionOf } from "./transaction.ts";
 import { encodeRow, executeInsert, executeRemove, executeReplace, type Row, type WriteDeps } from "./write.ts";
 
 export interface PostgresProvider extends Provider {
@@ -160,7 +161,8 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
     });
     try {
       return await inTransaction(pool, scope, access, async (client: ClientBase): Promise<PrimitiveResult> => {
-        await lockAndCheck(client, p.catalog, write ? "ROW EXCLUSIVE" : "ACCESS SHARE"); // D229
+        // D229; inside a caller's transaction the snapshot may predate the lock (D240), so the columns are checked as current.
+        await lockAndCheck(client, p.catalog, write ? "ROW EXCLUSIVE" : "ACCESS SHARE", scope !== undefined);
         switch (request.kind) {
           case "find":
             return executeFind(client, p.find as FindPlan, ctx, codec);
@@ -213,5 +215,9 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
 
     execute: (prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult> => executeOn(prepared, ctx),
   };
+  // D240: WRITE_ATOMIC_TRANSACTIONAL, unless `transactions: false`, which removes it as memory's option does.
+  if (settings.transactions) {
+    provider.transaction = transactionOf({ pool, prepare, execute: executeOn, createCollection: (slug, scope) => createCollection(deps, slug, scope) });
+  }
   return provider;
 }

@@ -110,18 +110,59 @@ export function hasImplicitShape(catalog: Catalog): boolean {
   return others.length === 0 && id?.name === "_id" && id.typeOid === 25 && id.typmod === -1 && catalog.primaryKey.length === 1 && catalog.primaryKey[0] === "_id";
 }
 
+/** A column as a statement's RowDescription reports it (`pg`'s FieldDef members the check reads). */
+interface DescribedField {
+  readonly name: string;
+  readonly columnID: number;
+  readonly dataTypeID: number;
+  readonly dataTypeModifier: number;
+}
+
+/**
+ * The columns of the table as the server's current relation cache has them, from the RowDescription of
+ * `SELECT * FROM t LIMIT 0`. Unlike a query on `pg_catalog`, which inside a REPEATABLE READ transaction reads the
+ * transaction's snapshot (possibly older than a committed `ALTER TABLE`), the RowDescription is what the next statement
+ * will run against once the table lock is held.
+ */
+export async function describeColumns(client: ClientBase, catalog: Pick<Catalog, "qualified">): Promise<readonly DescribedField[]> {
+  const result = await client.query({ text: `SELECT * FROM ${catalog.qualified} LIMIT 0`, rowMode: "array" });
+  return result.fields as readonly DescribedField[];
+}
+
+/** Whether described columns are exactly `columns`: same names, numbers, types and modifiers, in order. */
+export function sameColumns(fields: readonly DescribedField[], columns: readonly Column[]): boolean {
+  return (
+    fields.length === columns.length &&
+    fields.every((field, i) => {
+      const column = columns[i] as Column;
+      return field.name === column.name && field.columnID === column.attnum && field.dataTypeID === column.typeOid && field.dataTypeModifier === column.typmod;
+    })
+  );
+}
+
 /**
  * D229: inside the transaction of `client`, takes the table lock of the statement (`ROW EXCLUSIVE` for writes,
  * `ACCESS SHARE` for reads; both wait for an `ALTER TABLE` and block it until commit), then checks that the table is
  * still the one `prepare` saw: same fingerprint, or for an implicit creation the implicit shape. Throws a plain Error
  * (INTERNAL) otherwise.
+ *
+ * `stale`: the transaction may hold a snapshot taken before the lock (a caller's REPEATABLE READ transaction, D240),
+ * so `pg_catalog` would show the table as it was then: a column type changed since would still match, and a value
+ * bound for the old type would reach the new one through an assignment cast. Decision: there the check compares the
+ * RowDescription of the locked table instead (names, numbers, types and modifiers of the columns), which is current;
+ * a change of collation, NOT NULL, key or generation alone is not seen, but PostgreSQL refuses the statement for the
+ * last three, and only a nondeterministic collation set on a text column without changing its type goes unnoticed.
  */
-export async function lockAndCheck(client: ClientBase, catalog: Catalog, mode: "ROW EXCLUSIVE" | "ACCESS SHARE"): Promise<void> {
+export async function lockAndCheck(client: ClientBase, catalog: Catalog, mode: "ROW EXCLUSIVE" | "ACCESS SHARE", stale = false): Promise<void> {
   try {
     await client.query(`LOCK TABLE ${catalog.qualified} IN ${mode} MODE`);
   } catch (error) {
     if (sqlState(error) === UNDEFINED_TABLE) throw catalogChanged(catalog.qualified, error); // dropped since
     throw error;
+  }
+  if (stale) {
+    if (!sameColumns(await describeColumns(client, catalog), catalog.columns)) throw catalogChanged(catalog.qualified);
+    return;
   }
   if (catalog.fingerprint === null) {
     const current = await loadCatalog(client, catalog.schema, catalog.table);
