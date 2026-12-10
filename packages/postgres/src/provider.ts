@@ -23,7 +23,7 @@ import {
   type Warning,
 } from "@crud-api/core";
 import { createCodec, type Codec } from "@ecson/core";
-import type { ClientBase } from "pg";
+import type { ClientBase, Pool } from "pg";
 import { implicitCatalog, lockAndCheck, readFormOf, type Catalog } from "./catalog.ts";
 import { collectionOf, createCollection, dropEmptyCollection, listCollections, type CollectionsDeps } from "./collections.ts";
 import { notFound, transactionError } from "./errors.ts";
@@ -37,6 +37,7 @@ import { executeSchemaPlan, planSchema, schemaHooks, type SchemaPlan } from "./s
 import { createSystemTable, isSystemTable, systemCatalog, systemInfo, tableExists } from "./system.ts";
 import { createTestHarness, type PostgresTestHarness } from "./testing.ts";
 import { transactionOf } from "./transaction.ts";
+import { checkViewsRole, executeViewFind, loadSqlParser, prepareViewFind, type SqlParser, type ViewFindPlan } from "./views.ts";
 import { encodeRow, executeInsert, executeRemove, executeReplace, type Row, type WriteDeps } from "./write.ts";
 
 export interface PostgresProvider extends Provider {
@@ -67,6 +68,8 @@ interface PostgresPrepared extends Prepared {
   readonly target?: ResourceId;
   /** find: the plan (D238, D239). */
   readonly find?: FindPlan;
+  /** find with a View: the View checked and the page (D243). */
+  readonly view?: ViewFindPlan;
 }
 
 /** applySchema: the columns the schema describes (D242); no catalog snapshot, `execute` reads it under the lock. */
@@ -79,18 +82,26 @@ const codecOf = (ctx: PrepareCtx | ExecCtx): Codec => ctx.codec ?? DEFAULT_CODEC
 
 /**
  * Creates a provider over the tables of `options.schema` (default `public`). Checks that the server stores UTF-8
- * (D230) and that the schema exists; the pool stays the caller's.
+ * (D230) and that the schema exists; the pool stays the caller's. With Views (D243, unless `views: false`), loads the
+ * SQL parser and checks the views pool's role (`checkViewsRole`).
  */
 export async function createPostgresProvider(options: PostgresProviderOptions): Promise<PostgresProvider> {
   const settings = resolveOptions(options);
   const pool = options.pool;
   const { rows } = await run(pool, {
-    text: "SELECT current_setting('server_encoding'), EXISTS (SELECT FROM pg_catalog.pg_namespace WHERE nspname = $1)",
+    text: "SELECT current_setting('server_encoding'), EXISTS (SELECT FROM pg_catalog.pg_namespace WHERE nspname = $1), current_database()",
     values: [settings.schema],
   });
   if (rows[0]?.[0] !== "UTF8") throw new RangeError(`the database encoding is ${String(rows[0]?.[0])}: the provider stores strings as UTF-8 only (D230)`);
   if (rows[0]?.[1] !== "t") throw new RangeError(`the schema ${JSON.stringify(settings.schema)} does not exist`);
   const capabilities = capabilitiesOf(options, settings);
+  // D243: the parser, loaded once so that `prepare` parses synchronously, and the role Views run as.
+  const viewsPool = settings.views === null ? undefined : ((options.views === false ? undefined : options.views?.pool) ?? pool);
+  let parser: SqlParser | undefined;
+  if (settings.views !== null && viewsPool !== undefined) {
+    parser = await loadSqlParser();
+    await checkViewsRole(viewsPool, String(rows[0]?.[2]), settings.views.allowSuperuser);
+  }
   const { nativeTypes, failWrites } = settings;
   // D235: the `_meta` composite types, created idempotently unless `setup: false`, then checked (shape and OID).
   if (settings.setup) await setupMeta(pool, settings.schema);
@@ -130,6 +141,11 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
     const base = { [BRAND]: true as const, request, catalog };
     switch (request.kind) {
       case "find":
+        // D243: a View in `application/sql`, checked here and described by PostgreSQL in `execute`.
+        if (request.view !== undefined && settings.views !== null && parser !== undefined) {
+          const views = { parser, schema: settings.schema, functions: settings.views.functions, timeoutMs: settings.views.timeoutMs, capabilities, sortInMemoryLimit: settings.sortInMemoryLimit };
+          return Object.freeze({ ...base, view: prepareViewFind(request, codec, meta === undefined ? views : { ...views, meta }) });
+        }
         // Filters through `@unquery/postgres` (D56, D207), sorting and pages with D238 and D239.
         return Object.freeze({ ...base, find: prepareFind(request, catalog, codec, { name: settings.name, capabilities, sortInMemoryLimit: settings.sortInMemoryLimit }) });
       case "findByIds": {
@@ -202,6 +218,10 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
     }
     const p = prepared as PostgresPrepared;
     const request = p.request;
+    // D243: a View runs on the views pool, in its own read-only snapshot, also inside a caller's transaction.
+    if (p.view !== undefined) {
+      return executeViewFind(p.view, ctx, codec, { pool: viewsPool as Pool, operators: capabilities.operators, name: settings.name, ...(meta === undefined ? {} : { meta }) });
+    }
     const write = request.kind === "insert" || request.kind === "replace" || request.kind === "remove";
     // D239: a find that reads more than once sees one snapshot; inside a caller's transaction (REPEATABLE READ, D240) it is that one's.
     const access: Access = write ? "write" : p.find !== undefined && readsSeveralTimes(p.find) ? "snapshot" : "read";

@@ -148,7 +148,7 @@ export interface FindPlan {
 export const readsSeveralTimes = (plan: FindPlan): boolean => plan.statistics !== null;
 
 /** The page asked (offset, limit) after memory's checks: RangeError for a caller error, UNSUPPORTED for an undeclared kind. */
-function pageOf(request: FindRequest, capabilities: ProviderCapabilities): { offset: number; limit: number | null } {
+export function pageOf(request: FindRequest, capabilities: ProviderCapabilities): { offset: number; limit: number | null } {
   const page = request.page;
   const maxLimit = capabilities.pagination.maxLimit;
   if (page.limit !== null && !(Number.isSafeInteger(page.limit) && page.limit >= 0)) throw new RangeError("page.limit must be null or a non-negative integer");
@@ -176,6 +176,7 @@ export function prepareFind(request: FindRequest, catalog: Catalog, codec: Codec
     throw new CrudError("UNSUPPORTED", `the Search Query format ${request.native.format} is not supported`, { rule: "SEARCH_QUERY_FORMATS" });
   }
   // Native SQL Views come with D243; until then no View format is declared, so none arrives through the core.
+  // D243: a View is prepared by `prepareViewFind` (views.ts) when Views are enabled; here it has no format.
   if (request.view !== undefined) throw new CrudError("UNSUPPORTED", `the view query format ${request.view.format} is not supported`, { rule: "VIEW_QUERY_FORMAT" });
   const filter = request.filter === null ? null : translateFilter(request.filter, catalog, codec, capabilities.operators, 1, { implementation: deps.name });
   const { offset, limit } = pageOf(request, capabilities);

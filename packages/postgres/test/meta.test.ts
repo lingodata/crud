@@ -36,7 +36,7 @@ async function setup(options: Partial<PostgresProviderOptions> = {}, ddl = ""): 
   const schema = await freshSchema(on);
   const sql = (text: string) => on.query(text.replaceAll("$schema", `"${schema}"`));
   if (ddl !== "") await sql(ddl);
-  const provider = await createPostgresProvider({ pool: on, schema, ...options });
+  const provider = await createPostgresProvider({ pool: on, schema, views: false, ...options });
   return { provider, schema, sql };
 }
 
@@ -98,8 +98,8 @@ integration(`_meta: setup is idempotent and safe when concurrent; another shape 
   try {
     const on = pool();
     const schema = await freshSchema(on);
-    await Promise.all([createPostgresProvider({ pool: on, schema }), createPostgresProvider({ pool: on, schema }), createPostgresProvider({ pool: on, schema })]);
-    await createPostgresProvider({ pool: on, schema });
+    await Promise.all([createPostgresProvider({ pool: on, schema, views: false }), createPostgresProvider({ pool: on, schema, views: false }), createPostgresProvider({ pool: on, schema, views: false })]);
+    await createPostgresProvider({ pool: on, schema, views: false });
     const types = await on.query(`SELECT typname FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typtype = 'c' ORDER BY 1`, [schema]);
     assert.deepEqual(types.rows.map((row) => row.typname), ["crud_meta", "crud_meta_event"]);
 
@@ -119,7 +119,7 @@ integration(`_meta: setup is idempotent and safe when concurrent; another shape 
 
     const wrong = await freshSchema(on);
     await on.query(`CREATE TYPE "${wrong}".crud_meta_event AS (name text); CREATE TYPE "${wrong}".crud_meta AS (version int4)`);
-    await assert.rejects(createPostgresProvider({ pool: on, schema: wrong }), /another shape/);
+    await assert.rejects(createPostgresProvider({ pool: on, schema: wrong, views: false }), /another shape/);
   } finally {
     await cleanup(pool());
   }

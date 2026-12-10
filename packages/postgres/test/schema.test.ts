@@ -220,7 +220,7 @@ async function rig(options: Partial<PostgresProviderOptions> = {}, ddl = ""): Pr
   const on = pool();
   const name = await freshSchema(on);
   const sql = (text: string, values?: unknown[]) => on.query(text.replaceAll("$schema", `"${name}"`), values);
-  const provider = await createPostgresProvider({ pool: on, schema: name, ...options });
+  const provider = await createPostgresProvider({ pool: on, schema: name, views: false, ...options });
   if (ddl !== "") await sql(ddl); // after the provider's setup, which creates the crud_meta types (D235)
   const server = createCrudServer({ provider, codec, extensions: [schema(), metadata()], clock: () => NOW });
   return {
@@ -503,7 +503,7 @@ integration(`deleting the schema of a table is UNSUPPORTED (SCHEMA_SOURCE_DELETE
     failed(await s.exec({ operation: "create", collection: "@schema", resources: { _id: "fresh", schema: SENT } }), "NOT_FOUND", "SCHEMA_COLLECTION_MISSING");
     assert.equal(await s.provider.collection("fresh", {}), null);
 
-    const implicit = await createPostgresProvider({ pool: pool(), schema: s.schema, implicitCollections: true });
+    const implicit = await createPostgresProvider({ pool: pool(), schema: s.schema, views: false, implicitCollections: true });
     const server = createCrudServer({ provider: implicit, codec, extensions: [schema(), metadata()], clock: () => NOW });
     one(await server.execute({ operation: "create", collection: "@schema", resources: { _id: "fresh", schema: SENT } }));
     assert.deepEqual(await s.columns("fresh"), ["_id text NOT NULL", "name text NOT NULL", "age double precision", "born timestamp(3) with time zone", "big bigint", "tags text[]", "home jsonb", "note text"]);

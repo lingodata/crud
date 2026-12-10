@@ -6,22 +6,31 @@ import { supportedOperators } from "@unquery/postgres";
 import type { Pool } from "pg";
 import { POSTGRES_NATIVE_TAGS } from "./values.ts";
 import { checkIdentifier } from "./values.ts";
+import { DEFAULT_VIEW_TIMEOUT_MS, SQL_VIEW_FORMAT, viewFunctions } from "./views.ts";
 
 /** A write primitive request, passed to `failWrites`. */
 export type WriteRequest = Extract<PrimitiveRequest, { kind: "insert" | "replace" | "remove" }>;
 
-/** Native SQL Views (D243). */
+/**
+ * Native SQL Views (D243). A View reads what the role of `pool` may read (its GRANTs and row-level security policies
+ * are the access control, joins included); it must not be a superuser nor bypass row-level security.
+ */
 export interface PostgresViewsOptions {
-  /** A pool whose role has `SELECT` only on what the host exposes; default the provider's pool. */
+  /** A pool whose role has `SELECT` only on what the host exposes to Views; default the provider's pool. */
   readonly pool?: Pool;
-  /** `statement_timeout` of a View, in milliseconds; default 5 000. */
+  /** `statement_timeout` of each statement of a View, in milliseconds; default 5 000. */
   readonly timeoutMs?: number;
-  /** The relations a View may read: its own Collection's table (default) or every data Collection of the schema. */
-  readonly relations?: "collection" | "collections";
-  /** `pg_catalog` functions allowed besides the built-in allow-list. */
+  /** `pg_catalog` functions allowed besides the built-in allow-list (`VIEW_FUNCTIONS`); never a refused one. */
   readonly functions?: readonly string[];
-  /** Accept a superuser or `BYPASSRLS` role for Views (tests only). */
+  /** Accept a superuser or `BYPASSRLS` role for Views (tests and notebooks only). */
   readonly allowSuperuser?: boolean;
+}
+
+/** The validated View options (D243). */
+export interface ViewSettings {
+  readonly timeoutMs: number;
+  readonly functions: ReadonlySet<string>;
+  readonly allowSuperuser: boolean;
 }
 
 export interface PostgresProviderOptions {
@@ -67,7 +76,7 @@ export interface PostgresProviderOptions {
   readonly setup?: boolean;
   /** Tables the provider creates get a `_meta` column (D235); default true. */
   readonly metaColumn?: boolean;
-  /** Native SQL Views (D243), or `false` for none. */
+  /** Native SQL Views (D243), on by default; `false` for none. */
   readonly views?: PostgresViewsOptions | false;
   /** The testing harness (`provider.testing`), for the conformance kit only; default false. */
   readonly testing?: boolean;
@@ -92,6 +101,8 @@ export interface Settings {
   /** UnQuery operators declared (`capabilities.operators`). */
   readonly operators: ReadonlySet<Operator>;
   readonly failWrites: PostgresProviderOptions["failWrites"];
+  /** D243: native SQL Views, or null when `views: false`. */
+  readonly views: ViewSettings | null;
 }
 
 const DEFAULT_KINDS: readonly IdKind[] = Object.freeze(["uuid-hex", "uuid-base64url", "slug", "string"] as IdKind[]);
@@ -123,7 +134,7 @@ export function resolveOptions(options: PostgresProviderOptions): Settings {
   positiveInteger(options.defaultLimit, "defaultLimit");
   const nativeTypes = new Set(options.nativeTypes ?? POSTGRES_NATIVE_TAGS);
   for (const tag of nativeTypes) if (!POSTGRES_NATIVE_TAGS.has(tag)) throw new RangeError(`nativeTypes: ${tag} has no native PostgreSQL form (D230)`);
-  if (options.views !== undefined && options.views !== false) positiveInteger(options.views.timeoutMs, "views.timeoutMs");
+  const views = options.views === false ? null : viewSettings(options.views ?? {});
   const operators = new Set(options.operators ?? supportedOperators);
   for (const op of operators) if (!supportedOperators.has(op)) throw new RangeError(`operators: ${String(op)} is not translated by @unquery/postgres`);
   return Object.freeze({
@@ -139,6 +150,16 @@ export function resolveOptions(options: PostgresProviderOptions): Settings {
     sortInMemoryLimit: nonNegativeInteger(options.sortInMemoryLimit, "sortInMemoryLimit") ?? DEFAULT_SORT_IN_MEMORY_LIMIT,
     operators: Object.freeze(operators),
     failWrites: options.failWrites,
+    views,
+  });
+}
+
+function viewSettings(options: PostgresViewsOptions): ViewSettings {
+  if (options.pool !== undefined && typeof options.pool?.connect !== "function") throw new TypeError("views.pool must be a pg Pool");
+  return Object.freeze({
+    timeoutMs: positiveInteger(options.timeoutMs, "views.timeoutMs") ?? DEFAULT_VIEW_TIMEOUT_MS,
+    functions: viewFunctions(options.functions ?? []),
+    allowSuperuser: options.allowSuperuser === true,
   });
 }
 
@@ -168,5 +189,7 @@ export function capabilitiesOf(options: PostgresProviderOptions, settings: Setti
     implicitCollections: settings.implicitCollections,
     systemCollections: settings.systemCollections,
     lateWarnings: false, // every input-dependent Warning is reported in `prepare` (D229)
+    // D243: native SQL Views, a View-only format (D203); the Client's filter and sort apply to the View's rows.
+    ...(settings.views === null ? {} : { viewFormats: Object.freeze([SQL_VIEW_FORMAT]), nativeCombination: Object.freeze({ filter: true, sort: true }) }),
   });
 }

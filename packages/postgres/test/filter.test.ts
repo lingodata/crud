@@ -66,7 +66,7 @@ async function setup(ddl: string, options: Partial<PostgresProviderOptions> = {}
   const schema = await freshSchema(on);
   const sql = (text: string) => on.query(text.replaceAll("$schema", `"${schema}"`));
   await sql(ddl);
-  const provider = await createPostgresProvider({ pool: on, schema, ...options });
+  const provider = await createPostgresProvider({ pool: on, schema, views: false, ...options });
   return { provider, schema, sql };
 }
 

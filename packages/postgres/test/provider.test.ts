@@ -48,7 +48,7 @@ async function setup(ddl: string, options: Partial<PostgresProviderOptions> = {}
   const schema = await freshSchema(on);
   const sql = (text: string, values: unknown[] = []) => on.query(text.replaceAll("$schema", `"${schema}"`), values);
   if (ddl !== "") await sql(ddl);
-  const provider = await createPostgresProvider({ pool: on, schema, ...options });
+  const provider = await createPostgresProvider({ pool: on, schema, views: false, ...options });
   return { provider, schema, sql };
 }
 
@@ -75,7 +75,7 @@ integration(`capabilities: defaults${suffix}`, 30_000, async () => {
     assert.deepEqual([...(caps.nativeTypes as ReadonlySet<string>)].sort(), ["$bigint", "$bytes", "$date", "$number", "$numberDecimal", "$plaindate", "$plaindatetime", "$plaintime", "$rel"]);
     assert.deepEqual([...caps.operators].sort(), [...supportedOperators].sort()); // D56: every operator @unquery/postgres translates
     assert.ok(Object.isFrozen(caps));
-    await assert.rejects(createPostgresProvider({ pool: pool(), schema: "crud_test_missing" }), /does not exist/);
+    await assert.rejects(createPostgresProvider({ pool: pool(), schema: "crud_test_missing", views: false }), /does not exist/);
   } finally {
     await cleanup(pool());
   }

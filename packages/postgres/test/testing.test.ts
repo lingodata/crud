@@ -28,7 +28,7 @@ async function byIds(provider: PostgresProvider, collection: string, key: KeySpe
 async function fresh(options: Partial<PostgresProviderOptions> = {}): Promise<{ provider: Testing; sql: (text: string) => Promise<pg.QueryResult> }> {
   const on = pool();
   const schema = await freshSchema(on);
-  const provider = (await createPostgresProvider({ pool: on, schema, ...options, testing: true })) as Testing;
+  const provider = (await createPostgresProvider({ pool: on, schema, views: false, ...options, testing: true })) as Testing;
   return { provider, sql: (text: string) => on.query(text.replaceAll("$schema", `"${schema}"`)) };
 }
 
@@ -43,7 +43,7 @@ test("testing: the provision reasons are a closed, explained list", () => {
 integration(`testing: absent unless testing: true${suffix}`, 30_000, async () => {
   try {
     const on = pool();
-    const provider = await createPostgresProvider({ pool: on, schema: await freshSchema(on) });
+    const provider = await createPostgresProvider({ pool: on, schema: await freshSchema(on), views: false });
     assert.equal(provider.testing, undefined);
   } finally {
     await cleanup(pool());

@@ -46,7 +46,8 @@
   "dependencies": {
     "@crud-api/core": "workspace:^",
     "@unquery/core": "^0.2.0",
-    "@unquery/postgres": "^0.2.0"
+    "@unquery/postgres": "^0.2.0",
+    "libpg-query": "^18.3.0"
   },
   "peerDependencies": {
     "@ecson/core": "^0.2.0",
