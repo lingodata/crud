@@ -8,6 +8,7 @@ import type { ClientBase } from "pg";
 import { catalogChanged, sqlState, UNDEFINED_TABLE } from "./errors.ts";
 import { keyOf, type KeyOf } from "./keys.ts";
 import { qualified, run } from "./sql.ts";
+import type { ReadForm } from "./decode.ts";
 import type { MetaTypes } from "./meta.ts";
 import { columnKind, isSupported, metaKind, type ColumnKind, type UnsupportedKind } from "./types.ts";
 
@@ -48,6 +49,13 @@ export interface Catalog {
   readonly meta?: MetaTypes;
   /** D235: the table has a `_meta` column of `crud_meta` (`meta`). */
   readonly hasMeta: boolean;
+  /** D241: a system table of the fixed shape `system.ts` gives it; SQL NULL reads absent there. */
+  readonly system: boolean;
+}
+
+/** How the rows of `catalog` read (D235, D241). */
+export function readFormOf(catalog: Catalog): ReadForm {
+  return { ...(catalog.meta === undefined ? {} : { metaOid: catalog.meta.oid }), omitNull: catalog.system };
 }
 
 /** Something that runs a query: a client, or the pool (which checks one out for the query). */
@@ -81,8 +89,9 @@ const FINGERPRINT_QUERY = `SELECT ${FINGERPRINT} ${RELATION}`;
 type ColumnRow = [number, string, number, number, boolean, boolean, boolean, string];
 
 /** The catalog snapshot of `columns` and `primaryKey`; `fingerprint` as PostgreSQL computed it. */
-export function catalogOf(schema: string, table: string, columns: readonly Column[], primaryKey: readonly string[], primaryKeyName: string | null, fingerprint: string | null, meta?: MetaTypes): Catalog {
+export function catalogOf(schema: string, table: string, columns: readonly Column[], primaryKey: readonly string[], primaryKeyName: string | null, fingerprint: string | null, meta?: MetaTypes, system = false): Catalog {
   return Object.freeze({
+    system,
     ...(meta === undefined ? {} : { meta }),
     hasMeta: columns.some((column) => column.name === META_FIELD && isSupported(column.kind) && column.kind.model === "meta"),
     schema,

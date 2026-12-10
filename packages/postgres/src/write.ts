@@ -8,7 +8,7 @@ import { assertNoStrayId, cloneValue, downgrade, idOf, type KeySpec, type Resour
 import type { Codec } from "@ecson/core";
 import type { ClientBase } from "pg";
 import type { Catalog, Column } from "./catalog.ts";
-import { decodeRow } from "./decode.ts";
+import { decodeRow, type ReadForm } from "./decode.ts";
 import { conflict, isConstraintViolation, notFound, writeError } from "./errors.ts";
 import { keyColumns } from "./keys.ts";
 import { OMITTED_STORES_NULL } from "./nulls.ts";
@@ -137,15 +137,15 @@ export interface WriteDeps {
   /** The `failWrites` hook (WRITE_PARTIAL simulation), applied to each Resource before the transaction commits. */
   readonly fail: (resource: Resource) => void;
   readonly progress?: (done: number, total: number) => void;
-  /** D235: the OID of the provider's `crud_meta`, so that `_meta` reads back. */
-  readonly metaOid?: number;
+  /** How rows read back (D235 `_meta`, D241 system tables). */
+  readonly read?: ReadForm;
 }
 
 /** The Resources of returned rows (`RETURNING *`), by Resource ID. */
 function returned(fields: Parameters<typeof decodeRow>[0], rows: readonly (readonly (string | null)[])[], deps: WriteDeps): Map<ResourceId, Resource> {
   const resources = new Map<ResourceId, Resource>();
   for (const row of rows) {
-    const resource = decodeRow(fields, row, deps.codec, deps.metaOid) as Resource;
+    const resource = decodeRow(fields, row, deps.codec, deps.read) as Resource;
     resources.set(idOf(resource, deps.key, { codec: deps.codec }) as ResourceId, resource);
   }
   return resources;

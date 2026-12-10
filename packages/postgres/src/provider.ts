@@ -24,14 +24,16 @@ import {
 } from "@crud-api/core";
 import { createCodec, type Codec } from "@ecson/core";
 import type { ClientBase } from "pg";
-import { implicitCatalog, lockAndCheck, type Catalog } from "./catalog.ts";
+import { implicitCatalog, lockAndCheck, readFormOf, type Catalog } from "./catalog.ts";
 import { collectionOf, createCollection, dropEmptyCollection, listCollections, type CollectionsDeps } from "./collections.ts";
-import { transactionError } from "./errors.ts";
-import { executeFind, executeFindByIds, findByIdsStatement, prepareFind, readsSeveralTimes, selectedColumns, type FindPlan } from "./find.ts";
+import { notFound, transactionError } from "./errors.ts";
+import { emptyFindResult, executeFind, executeFindByIds, findByIdsStatement, prepareFind, readsSeveralTimes, selectedColumns, type FindPlan } from "./find.ts";
 import { assertKey, keyCondition, lookup } from "./keys.ts";
 import { capabilitiesOf, resolveOptions, type PostgresProviderOptions, type WriteRequest } from "./options.ts";
 import { inTransaction, Params, run, type Access, type Scope, type Statement } from "./sql.ts";
 import { inspectMeta, setupMeta } from "./meta.ts";
+import { checkTableName } from "./names.ts";
+import { createSystemTable, isSystemTable, systemCatalog, systemInfo, tableExists } from "./system.ts";
 import { transactionOf } from "./transaction.ts";
 import { encodeRow, executeInsert, executeRemove, executeReplace, type Row, type WriteDeps } from "./write.ts";
 
@@ -83,6 +85,8 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
   // D235: the `_meta` composite types, created idempotently unless `setup: false`, then checked (shape and OID).
   if (settings.setup) await setupMeta(pool, settings.schema);
   const meta = await inspectMeta(pool, settings.schema);
+  /** D241: the fixed catalogs of the system tables, by name (pure, so kept once built). */
+  const systemCatalogs = new Map<string, Catalog>();
   const deps: CollectionsDeps = { pool, schema: settings.schema, catalogs: new Map<string, Catalog>(), ...(meta === undefined ? {} : { meta }), metaColumn: settings.metaColumn };
 
   // ---- prepare: pure, synchronous, no I/O; reads the request, the options and the catalog snapshot only ----
@@ -93,6 +97,12 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
    * since the core always calls `collection()` first.
    */
   function snapshotOf(request: PrimitiveRequest): Catalog {
+    // D241: the extensions call the primitives of a system Collection without `collection()`; its table has a fixed shape.
+    if (isSystemTable(request.collection, settings.systemCollections)) {
+      let system = systemCatalogs.get(request.collection);
+      if (system === undefined) systemCatalogs.set(request.collection, (system = systemCatalog(settings.schema, request.collection, meta, settings.metaColumn)));
+      return system;
+    }
     const catalog = deps.catalogs.get(request.collection);
     if (catalog !== undefined) return catalog;
     if (request.kind === "insert" && settings.implicitCollections) return implicitCatalog(settings.schema, request.collection, meta, settings.metaColumn);
@@ -145,6 +155,22 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
 
   // ---- execute: I/O, inside the caller's transaction (`scope`, a `transaction(fn)`) or one of its own ----
 
+  /** D241: what a primitive other than insert gives on a system table not created yet. */
+  function absentResult(p: PostgresPrepared): PrimitiveResult {
+    switch (p.request.kind) {
+      case "find":
+        return emptyFindResult(p.find as FindPlan);
+      case "findByIds":
+        return { kind: "findByIds", resources: [] };
+      case "remove":
+        return { kind: "remove", removed: 0 };
+      case "replace":
+        throw notFound(p.target as ResourceId);
+      default:
+        throw new TypeError(`execute: the primitive ${p.request.kind} on an absent system table`);
+    }
+  }
+
   async function executeOn(prepared: Prepared, ctx: ExecCtx, scope?: Scope): Promise<PrimitiveResult> {
     if (!(prepared as Partial<PostgresPrepared>)[BRAND]) throw new TypeError("execute: the prepared request does not come from this provider");
     ctx.signal?.throwIfAborted();
@@ -162,10 +188,15 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
         if (error !== undefined) throw error;
       },
       ...(ctx.progress === undefined ? {} : { progress: (done: number, total: number) => ctx.progress?.(done, total) }),
-      ...(p.catalog.meta === undefined ? {} : { metaOid: p.catalog.meta.oid }),
+      read: readFormOf(p.catalog),
     });
     try {
       return await inTransaction(pool, scope, access, async (client: ClientBase): Promise<PrimitiveResult> => {
+        if (p.catalog.system) {
+          // D241: created on the first insert, in this transaction; read (or written otherwise) as empty before.
+          if (request.kind === "insert") await createSystemTable(client, p.catalog);
+          else if (!(await tableExists(client, p.catalog))) return absentResult(p);
+        }
         // D229; inside a caller's transaction the snapshot may predate the lock (D240), so the columns are checked as current.
         await lockAndCheck(client, p.catalog, write ? "ROW EXCLUSIVE" : "ACCESS SHARE", scope !== undefined);
         switch (request.kind) {
@@ -173,7 +204,7 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
             return executeFind(client, p.find as FindPlan, ctx, codec);
           case "findByIds": {
             const projection = settings.projection ? request.projection : null;
-            return { kind: "findByIds", resources: await executeFindByIds(client, p.statement as Statement, p.ids ?? [], request.key, projection, codec, p.catalog.meta?.oid) };
+            return { kind: "findByIds", resources: await executeFindByIds(client, p.statement as Statement, p.ids ?? [], request.key, projection, codec, readFormOf(p.catalog)) };
           }
           case "insert":
             return { kind: "insert", resources: await executeInsert(client, p.catalog, p.rows ?? [], writeDeps(request)) };
@@ -196,6 +227,10 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
 
     async collection(slug: string, ctx: Ctx): Promise<CollectionInfo | null> {
       ctx.signal?.throwIfAborted();
+      if (isSystemTable(slug, settings.systemCollections)) {
+        checkTableName(slug); // D241: 63 bytes, as its table name
+        return systemInfo(slug);
+      }
       return collectionOf(deps, slug);
     },
 

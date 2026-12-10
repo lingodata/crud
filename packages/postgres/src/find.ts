@@ -24,8 +24,8 @@ import {
 } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
 import type { ClientBase } from "pg";
-import type { Catalog, Column } from "./catalog.ts";
-import { decodeRow } from "./decode.ts";
+import { readFormOf, type Catalog, type Column } from "./catalog.ts";
+import { decodeRow, type ReadForm } from "./decode.ts";
 import { translateFilter } from "./filter.ts";
 import { keyCondition } from "./keys.ts";
 import { assertInMemory, crossingExpression, deepPaths, keyMode, nativeOrderItems, tieBreakItems, type KeyMode } from "./sort.ts";
@@ -62,12 +62,12 @@ export function findByIdsStatement(catalog: Catalog, columns: readonly string[],
 }
 
 /** Runs a findByIds statement: the Resources of `ids` that exist, in the order of `ids`, projected when `projection` is given. */
-export async function executeFindByIds(client: ClientBase, statement: Statement, ids: readonly ResourceId[], key: KeySpec, projection: Projection | null, codec: Codec, metaOid?: number): Promise<Resource[]> {
+export async function executeFindByIds(client: ClientBase, statement: Statement, ids: readonly ResourceId[], key: KeySpec, projection: Projection | null, codec: Codec, form: ReadForm = {}): Promise<Resource[]> {
   if (ids.length === 0) return [];
   const result = await run(client, statement);
   const found = new Map<ResourceId, Resource>();
   for (const row of result.rows) {
-    const resource = decodeRow(result.fields, row, codec, metaOid) as Resource;
+    const resource = decodeRow(result.fields, row, codec, form) as Resource;
     found.set(idOf(resource, key, { codec }) as ResourceId, projection === null ? resource : applyProjection(resource, projection));
   }
   return ids.flatMap((id) => {
@@ -109,8 +109,6 @@ export interface FindDeps {
   readonly capabilities: ProviderCapabilities;
   /** D238: the most matched Resources sorted in memory. */
   readonly sortInMemoryLimit: number;
-  /** D235: the OID of the provider's `crud_meta`, so that `_meta` reads back. */
-  readonly metaOid?: number;
 }
 
 /** A prepared `find`: every statement built, nothing read yet. */
@@ -139,8 +137,8 @@ export interface FindPlan {
   /** With projection push-down, the Projection applied to the Resources returned; else null. */
   readonly projection: Projection | null;
   readonly sortInMemoryLimit: number;
-  /** D235: the OID of the provider's `crud_meta`, so that `_meta` reads back. */
-  readonly metaOid?: number;
+  /** How rows read (D235 `_meta`, D241 system tables). */
+  readonly read: ReadForm;
 }
 
 /**
@@ -227,7 +225,7 @@ export function prepareFind(request: FindRequest, catalog: Catalog, codec: Codec
     page: statement(text, pageParams),
     projection,
     sortInMemoryLimit: deps.sortInMemoryLimit,
-    ...(catalog.meta === undefined ? {} : { metaOid: catalog.meta.oid }),
+    read: readFormOf(catalog),
   });
 }
 
@@ -243,6 +241,9 @@ function pageResult(plan: FindPlan, resources: readonly Resource[], total: numbe
   return found;
 }
 
+/** D241: the result of a plan on a system table not created yet: empty, a Matched Count of 0 when asked. */
+export const emptyFindResult = (plan: FindPlan): PrimitiveResult => pageResult(plan, [], 0, null);
+
 /**
  * Runs a `find` plan on `client`, inside the transaction the caller opened (one `REPEATABLE READ READ ONLY`
  * transaction when the plan reads more than once, D239; the table lock taken and the catalog checked first, D229):
@@ -252,7 +253,7 @@ export async function executeFind(client: ClientBase, plan: FindPlan, ctx: ExecC
   const { request, offset, limit } = plan;
   const read = async (): Promise<Resource[]> => {
     const result = await run(client, plan.page);
-    return result.rows.map((row) => decodeRow(result.fields, row, codec, plan.metaOid) as Resource);
+    return result.rows.map((row) => decodeRow(result.fields, row, codec, plan.read) as Resource);
   };
 
   if (plan.statistics === null) {

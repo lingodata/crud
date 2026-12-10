@@ -420,16 +420,25 @@ export function decodeMeta(text: string, codec: Codec, path: readonly string[] =
   return meta;
 }
 
+/** How the rows of a table read (`readFormOf` in `catalog.ts`). */
+export interface ReadForm {
+  /** D235: the OID of the provider's `crud_meta`: a `_meta` column of it reads as the Metadata member. */
+  readonly metaOid?: number;
+  /** D241: SQL NULL leaves the Field out instead of reading as `null` (system tables). */
+  readonly omitNull?: boolean;
+}
+
 /** A row read in array mode as a Resource: every column a Field (D231), in column order. */
-export function decodeRow(fields: readonly ResultField[], row: readonly (string | null)[], codec: Codec, metaOid?: number): Record<string, unknown> {
+export function decodeRow(fields: readonly ResultField[], row: readonly (string | null)[], codec: Codec, form: ReadForm = {}): Record<string, unknown> {
   const resource: Record<string, unknown> = {};
   fields.forEach((field, i) => {
     const text = row[i] ?? null;
-    if (metaOid !== undefined && field.dataTypeID === metaOid && field.name === "_meta") {
+    if (form.metaOid !== undefined && field.dataTypeID === form.metaOid && field.name === "_meta") {
       // D235: a control member, not a Field: NULL leaves it out.
       if (text !== null) define(resource, field.name, decodeMeta(text, codec, [field.name]));
       return;
     }
+    if (text === null && form.omitNull === true) return; // D241
     const value = decodeValue(text, field.dataTypeID, codec, [field.name]);
     if (value !== OMIT) define(resource, field.name, value); // D231
   });

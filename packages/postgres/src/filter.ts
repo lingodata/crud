@@ -18,6 +18,8 @@ import { isSupported, type ColumnKind } from "./types.ts";
 /** What a filter is translated against: the columns of a table (its catalog snapshot) or, for a View, of its result. */
 export interface FilterTarget {
   readonly columns: readonly Pick<Column, "name" | "typeName" | "kind">[];
+  /** D241: a system table, where SQL NULL reads absent, so the mappings read it as missing. */
+  readonly system?: boolean;
 }
 
 /** Options of `translateFilter`. */
@@ -35,11 +37,11 @@ export interface TranslatedFilter {
 }
 
 /** The translator's field mapping of a supported column kind (unquery D55), as D231 reads SQL NULL. */
-export function fieldMapping(name: string, kind: ColumnKind & { readonly model: Exclude<ColumnKind["model"], "meta"> }): FieldMapping {
+export function fieldMapping(name: string, kind: ColumnKind & { readonly model: Exclude<ColumnKind["model"], "meta"> }, nullAs: FieldMapping["nullAs"] = NULL_AS): FieldMapping {
   return {
     column: name,
     type: kind.model,
-    nullAs: NULL_AS,
+    nullAs,
     ...(kind.array ? { array: true } : {}),
     // A uuid has no collation: the translator compares its text, the lowercase canonical form D230 stores.
     ...(kind.scalar === "uuid" ? { sqlType: "uuid" as const } : {}),
@@ -61,7 +63,7 @@ export function fieldMappings(target: FilterTarget): Record<string, FieldMapping
   for (const column of target.columns) {
     if (!isSupported(column.kind)) continue;
     if (column.kind.model === "meta") Object.assign(fields, metaMappings());
-    else fields[column.name] = fieldMapping(column.name, column.kind as ColumnKind & { readonly model: Exclude<ColumnKind["model"], "meta"> });
+    else fields[column.name] = fieldMapping(column.name, column.kind as ColumnKind & { readonly model: Exclude<ColumnKind["model"], "meta"> }, target.system === true ? "missing" : NULL_AS);
   }
   return fields;
 }
