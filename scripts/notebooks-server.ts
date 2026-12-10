@@ -7,7 +7,13 @@
 // and the codec has the `@ecson/bson` types. The provider comes from packages/mongodb/test/notebooks-provider.ts (the
 // driver is a dependency of `@crud-api/mongodb` only), imported only then, so the memory run needs no MongoDB.
 //
-//   node --conditions=@crud-api/source scripts/notebooks-server.ts [port] [--provider mongodb]
+// With the `postgres` provider, it stores them in a fresh schema of the PostgreSQL server at `CRUD_POSTGRES_URL`
+// (dropped, and the pools ended, when the Server closes), holding the tables of packages/postgres/test/notebooks.sql:
+// implicit creation is off (D237, D245), so the notebooks' Collections exist in advance under fixed names, and the
+// Server tells the runner the Collection prefix each notebook must use (`prefixOf`). The helper is
+// packages/postgres/test/notebooks-provider.ts, imported only then (the root never imports `pg`).
+//
+//   node --conditions=@crud-api/source scripts/notebooks-server.ts [port] [--provider mongodb|postgres]
 //     serves until stopped (0: a free port)
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -25,17 +31,26 @@ import { views } from "@crud-api/views";
 export const RETENTION_MS = 3000;
 
 /** The providers the reference Server can run on. */
-export const REFERENCE_PROVIDERS = ["memory", "mongodb"] as const;
+export const REFERENCE_PROVIDERS = ["memory", "mongodb", "postgres"] as const;
 export type ReferenceProvider = (typeof REFERENCE_PROVIDERS)[number];
 
 export interface RunningServer {
   readonly url: string;
+  /**
+   * The Collection name prefix the notebook runtime must use for `notebook` (its `prefix` variable), when the storage
+   * holds tables made in advance under fixed names (PostgreSQL, D245); undefined: any prefix (the runtime's default).
+   */
+  readonly prefixOf?: (notebook: string) => string;
+  /** Notebook variables the storage needs (`name=value`), such as `absentReadsAsNull=true` for PostgreSQL (D231). */
+  readonly variables?: readonly string[];
   close(): Promise<void>;
 }
 
 /** The storage of a reference Server: the Server options it sets, and how to release it once the Server closed. */
 interface Storage {
   readonly options: Pick<CrudServerOptions, "provider" | "system" | "codec">;
+  readonly prefixOf?: (notebook: string) => string;
+  readonly variables?: readonly string[];
   release(): Promise<void>;
 }
 
@@ -43,6 +58,13 @@ interface Storage {
 export function mongoUrl(env: Readonly<Record<string, string | undefined>> = process.env): string {
   const url = env.CRUD_MONGODB_URL;
   if (url === undefined || url === "") throw new Error("notebooks-server: the mongodb provider needs CRUD_MONGODB_URL (for example mongodb://localhost:27017)");
+  return url;
+}
+
+/** The URL of the PostgreSQL server of the `postgres` provider (`CRUD_POSTGRES_URL`); fails with how to set it when missing. */
+export function postgresUrl(env: Readonly<Record<string, string | undefined>> = process.env): string {
+  const url = env.CRUD_POSTGRES_URL;
+  if (url === undefined || url === "") throw new Error("notebooks-server: the postgres provider needs CRUD_POSTGRES_URL (for example postgresql://postgres:crud@localhost:25432/crud, from `scripts/test-db.sh postgres up`)");
   return url;
 }
 
@@ -62,9 +84,25 @@ async function mongoStorage(): Promise<Storage> {
   return { options: { provider, codec: createCodec({ types: [bson] }) }, release };
 }
 
+/**
+ * A fresh schema (`crud_notebooks_` and 12 hex characters) of the PostgreSQL server at `CRUD_POSTGRES_URL`, holding the
+ * tables of packages/postgres/test/notebooks.sql (D245), whose names fix the notebooks' Collection prefix.
+ */
+async function postgresStorage(): Promise<Storage> {
+  const url = postgresUrl();
+  const { startPostgresProvider, notebookPrefix } = await import("../packages/postgres/test/notebooks-provider.ts");
+  const { provider, release } = await startPostgresProvider(url);
+  // No `system`: the provider keeps the system Collections in tables of its own schema (D241, D6's normal case).
+  // D231: every Resource read carries every column of its table, a missing value as null; the notebooks compare such a
+  // null as absent (absentReadsAsNull, as the kit's option of D248).
+  return { options: { provider }, prefixOf: notebookPrefix, variables: ["absentReadsAsNull=true"], release };
+}
+
+const STORAGES: Readonly<Record<ReferenceProvider, () => Storage | Promise<Storage>>> = { memory: memoryStorage, mongodb: mongoStorage, postgres: postgresStorage };
+
 /** Starts the reference Server on `port` (0: a free one) of 127.0.0.1, on the `provider` storage (default `memory`). */
 export async function startReferenceServer(port = 0, options: { readonly provider?: ReferenceProvider } = {}): Promise<RunningServer> {
-  const storage = options.provider === "mongodb" ? await mongoStorage() : memoryStorage();
+  const storage = await STORAGES[options.provider ?? "memory"]();
   try {
     const server = createCrudServer({
       ...storage.options,
@@ -88,6 +126,8 @@ export async function startReferenceServer(port = 0, options: { readonly provide
     if (address === null || typeof address === "string") throw new Error("notebooks-server: no TCP address");
     return {
       url: `http://127.0.0.1:${address.port}`,
+      ...(storage.prefixOf === undefined ? {} : { prefixOf: storage.prefixOf }),
+      ...(storage.variables === undefined ? {} : { variables: storage.variables }),
       close: async () => {
         try {
           await new Promise<void>((resolve, reject) => http.close((error) => (error ? reject(error) : resolve())));
@@ -143,6 +183,8 @@ if (isEntry) {
   const port = args.find((a, i) => at < 0 || (i !== at && i !== at + 1));
   const running = await startReferenceServer(Number(port ?? 0), { provider: provider as ReferenceProvider });
   console.log(running.url);
-  // Stopping drops the MongoDB database of the run.
+  if (running.prefixOf !== undefined) console.error(`notebooks-server: run each notebook alone with --var prefix=${running.prefixOf("<notebook>.http")} (for example ${running.prefixOf("base.http")} for base.http)`);
+  if (running.variables !== undefined) console.error(`notebooks-server: notebook variables this storage needs: ${running.variables.map((v) => `--var ${v}`).join(" ")}`);
+  // Stopping drops the MongoDB database or the PostgreSQL schema of the run.
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void running.close().finally(() => process.exit(0)));
 }

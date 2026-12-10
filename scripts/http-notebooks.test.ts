@@ -5,8 +5,8 @@ import type { VectorCase } from "@crud-api/conformance";
 import { repoRoot } from "../conformance/runner/vectors.ts";
 import { assert, harness } from "../test-support/harness.ts";
 import { absentOf, classify, collectionOfTarget, collectionsOf, listsAll, main, notebookOf, renderNotebook, rewriteExpected, staleNotebooks, usedCollectionsOf, writeNotebooks } from "./http-notebooks.ts";
-import { mongoUrl, startReferenceServer } from "./notebooks-server.ts";
-import { failuresOf, parseArgs, unexpectedSkipsOf } from "./run-notebooks.ts";
+import { mongoUrl, postgresUrl, startReferenceServer } from "./notebooks-server.ts";
+import { checkOutcomes, EXPECTED_OUTCOMES, failuresOf, mergeJunit, parseArgs, unexpectedSkipsOf } from "./run-notebooks.ts";
 
 const { describe, test } = harness(import.meta.url);
 
@@ -343,6 +343,30 @@ describe("run-notebooks reports", () => {
     const bad = '<testcase name="skipped: the fixtures cannot be created: POST orders: 405"><skipped/></testcase>';
     assert.deepEqual(unexpectedSkipsOf(junit(bad)), ["base_001: skipped: the fixtures cannot be created: POST orders: 405"]);
   });
+
+  test("mergeJunit sums the counts of one report per notebook and keeps every suite", () => {
+    const report = (suite: string, tests: number, failures: number, disabled: number) =>
+      `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="httpyac" tests="${tests}" errors="0" disabled="${disabled}" failures="${failures}" time="1">\n  <testsuite name="${suite}" tests="${tests}"><testcase name="x"${failures > 0 ? '><failure message="m"/></testcase>' : "/>"}</testsuite>\n</testsuites>\n`;
+    const merged = mergeJunit([report("base_001_a", 3, 1, 0), report("views_001_b", 2, 0, 1)]);
+    assert.match(merged, /<testsuites name="httpyac" tests="5" errors="0" disabled="1" failures="1">/);
+    assert.deepEqual(failuresOf(merged), ["base_001_a: x"]);
+    assert.match(merged, /views_001_b/);
+  });
+
+  test("checkOutcomes takes out the listed failures and skips, and reports a listed case that did neither", () => {
+    const report = junit('<testcase name="body"><failure message="x"/></testcase>').replace("base_001", "base_001_get") + junit('<testcase name="skipped: the Server answered 501 UNSUPPORTED: big"><skipped/></testcase>').replace("base_001", "base_002_patch");
+    const expected = { base_001: { outcome: "failed", reason: "r" }, base_002: { outcome: "skipped", reason: "r" }, base_003: { outcome: "failed", reason: "r" }, views_009: { outcome: "failed", reason: "r" } } as const;
+    assert.deepEqual(checkOutcomes(report, expected, ["base.http"]), { failed: [], unexpectedSkips: [], expected: ["base_001", "base_002"], unmet: ["base_003"] });
+    // A failure where the list expects a skip (or no entry at all) stays a failure.
+    assert.deepEqual(checkOutcomes(report, { base_002: { outcome: "failed", reason: "r" } }, ["base.http"]).unexpectedSkips, ["base_002_patch: skipped: the Server answered 501 UNSUPPORTED: big"]);
+    assert.deepEqual(checkOutcomes(report, {}, ["base.http"]).failed, ["base_001_get: body"]);
+  });
+
+  test("EXPECTED_OUTCOMES lists nothing for memory and MongoDB, and gives each PostgreSQL case a reason citing a decision", () => {
+    assert.deepEqual(EXPECTED_OUTCOMES.memory, {});
+    assert.deepEqual(EXPECTED_OUTCOMES.mongodb, {});
+    for (const [id, { reason }] of Object.entries(EXPECTED_OUTCOMES.postgres)) assert.match(reason, /\(D\d+/, id);
+  });
 });
 
 describe("run-notebooks command line", () => {
@@ -354,10 +378,11 @@ describe("run-notebooks command line", () => {
     const options = parseArgs(["--provider", "mongodb", "--clock", "--junit", "out.http", "base.http", "views.http"]);
     assert.deepEqual(options, { clock: true, provider: "mongodb", junitFile: "out.http", notebooks: ["base.http", "views.http"] });
     assert.equal(parseArgs(["--provider", "memory"]).provider, "memory");
+    assert.equal(parseArgs(["--provider", "postgres"]).provider, "postgres");
   });
 
   test("parseArgs fails on an unknown or missing --provider", () => {
-    assert.throws(() => parseArgs(["--provider", "postgres"]), /--provider takes memory or mongodb, not postgres/);
+    assert.throws(() => parseArgs(["--provider", "notion"]), /--provider takes memory, mongodb or postgres, not notion/);
     assert.throws(() => parseArgs(["--provider"]), /not nothing/);
   });
 
@@ -388,5 +413,41 @@ describe("run-notebooks command line", () => {
       await server.close();
     }
     assert.ok(!(await databases()).includes(added[0]!), `${added[0]} still exists`);
+  });
+
+  test("the postgres provider needs CRUD_POSTGRES_URL", () => {
+    assert.throws(() => postgresUrl({}), /needs CRUD_POSTGRES_URL/);
+    assert.throws(() => postgresUrl({ CRUD_POSTGRES_URL: "" }), /needs CRUD_POSTGRES_URL/);
+    assert.equal(postgresUrl({ CRUD_POSTGRES_URL: "postgresql://localhost:25432/crud" }), "postgresql://localhost:25432/crud");
+  });
+
+  const postgres = process.env.CRUD_POSTGRES_URL ? test : test.skip;
+  postgres(`the reference Server on PostgreSQL writes and reads a Resource in a notebooks.sql table, then drops its schema${process.env.CRUD_POSTGRES_URL ? "" : " (CRUD_POSTGRES_URL not set)"}`, async () => {
+    // pg is reached through @crud-api/postgres's test helper, never imported by the root.
+    const { schemasNamed, NOTEBOOKS_PREFIX } = await import("../packages/postgres/test/notebooks-provider.ts");
+    const schemas = () => schemasNamed(postgresUrl(), NOTEBOOKS_PREFIX);
+    const before = new Set(await schemas());
+    const server = await startReferenceServer(0, { provider: "postgres" });
+    let added: string[] = [];
+    try {
+      assert.equal(server.prefixOf?.("base.http"), "nb-base");
+      assert.deepEqual(server.variables, ["absentReadsAsNull=true"]);
+      // nb-base-3-orders: the table of base_003 (POST /:collection is create), columns _id, status, total.
+      const created = await fetch(`${server.url}/nb-base-3-orders`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ _id: "a", total: 1 }) });
+      assert.equal(created.status, 201);
+      const read = await fetch(`${server.url}/nb-base-3-orders/a`);
+      assert.equal(read.status, 200);
+      const body = (await read.json()) as { total: number; status: unknown };
+      assert.equal(body.total, 1);
+      assert.equal(body.status, null, "every column reads, a missing value as null (D231)");
+      // Implicit creation is off (D237, D245): a Collection without a table is not created by a write.
+      const implicit = await fetch(`${server.url}/nb-none`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ _id: "a" }) });
+      assert.ok(implicit.status >= 400, `POST to a Collection without a table answered ${implicit.status}`);
+      added = (await schemas()).filter((name) => !before.has(name));
+      assert.equal(added.length, 1);
+    } finally {
+      await server.close();
+    }
+    assert.ok(!(await schemas()).includes(added[0]!), `${added[0]} still exists`);
   });
 });

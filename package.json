@@ -30,6 +30,7 @@
     "notebooks:check": "node --conditions=@crud-api/source scripts/http-notebooks.ts --check",
     "notebooks:run": "node --conditions=@crud-api/source scripts/run-notebooks.ts",
     "notebooks:mongodb": "node --conditions=@crud-api/source scripts/run-notebooks.ts --provider mongodb",
+    "notebooks:postgres": "node --conditions=@crud-api/source scripts/run-notebooks.ts --provider postgres",
     "link-local": "sh scripts/link-local.sh",
     "verify": "bun scripts/release.ts verify --all"
   },
