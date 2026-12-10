@@ -33,6 +33,7 @@ import { capabilitiesOf, resolveOptions, type PostgresProviderOptions, type Writ
 import { inTransaction, Params, run, type Access, type Scope, type Statement } from "./sql.ts";
 import { inspectMeta, setupMeta } from "./meta.ts";
 import { checkTableName } from "./names.ts";
+import { executeSchemaPlan, planSchema, schemaHooks, type SchemaPlan } from "./schema.ts";
 import { createSystemTable, isSystemTable, systemCatalog, systemInfo, tableExists } from "./system.ts";
 import { createTestHarness, type PostgresTestHarness } from "./testing.ts";
 import { transactionOf } from "./transaction.ts";
@@ -66,6 +67,12 @@ interface PostgresPrepared extends Prepared {
   readonly target?: ResourceId;
   /** find: the plan (D238, D239). */
   readonly find?: FindPlan;
+}
+
+/** applySchema: the columns the schema describes (D242); no catalog snapshot, `execute` reads it under the lock. */
+interface SchemaPrepared extends Prepared {
+  readonly [BRAND]: true;
+  readonly schemaPlan: SchemaPlan;
 }
 
 const codecOf = (ctx: PrepareCtx | ExecCtx): Codec => ctx.codec ?? DEFAULT_CODEC;
@@ -116,7 +123,8 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
 
   function prepare(request: PrimitiveRequest, ctx: PrepareCtx): Prepared {
     const codec = codecOf(ctx);
-    if (request.kind === "applySchema") throw new CrudError("UNSUPPORTED", "the own schema of a table is not supported yet", { rule: "SCHEMA_SOURCE_APPLY" });
+    // D242: the dry run of the own schema; the table's catalog is read under the lock in `execute`.
+    if (request.kind === "applySchema") return Object.freeze({ [BRAND]: true as const, request, schemaPlan: planSchema(request) }) satisfies SchemaPrepared;
     const catalog = snapshotOf(request);
     const key = assertKey(request.key, catalog); // D236: a table without a usable key fails before anything else
     const base = { [BRAND]: true as const, request, catalog };
@@ -179,10 +187,21 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
   async function executeOn(prepared: Prepared, ctx: ExecCtx, scope?: Scope): Promise<PrimitiveResult> {
     if (!(prepared as Partial<PostgresPrepared>)[BRAND]) throw new TypeError("execute: the prepared request does not come from this provider");
     ctx.signal?.throwIfAborted();
-    const p = prepared as PostgresPrepared;
-    const request = p.request;
     const codec = codecOf(ctx);
     serverCodec = codec; // the testing harness reads and writes with the Server's codec, as memory's
+    if (prepared.request.kind === "applySchema") {
+      const request = prepared.request;
+      // SCHEMA_SOURCE_APPLY (D148): the DDL and the `@schema` Resource change together only inside one transaction.
+      if (scope === undefined) throw new CrudError("UNSUPPORTED", `the schema of ${request.collection} changes only inside a transaction, with its @schema Resource`, { rule: "SCHEMA_SOURCE_APPLY" });
+      try {
+        await inTransaction(pool, scope, "write", (client) => executeSchemaPlan(client, request, (prepared as SchemaPrepared).schemaPlan, { collections: deps, codec }));
+      } catch (error) {
+        throw transactionError(error);
+      }
+      return { kind: "applySchema" };
+    }
+    const p = prepared as PostgresPrepared;
+    const request = p.request;
     const write = request.kind === "insert" || request.kind === "replace" || request.kind === "remove";
     // D239: a find that reads more than once sees one snapshot; inside a caller's transaction (REPEATABLE READ, D240) it is that one's.
     const access: Access = write ? "write" : p.find !== undefined && readsSeveralTimes(p.find) ? "snapshot" : "read";
@@ -260,6 +279,9 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
     prepare,
 
     execute: (prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult> => executeOn(prepared, ctx),
+
+    // D242: every table has its own schema, written through the Schema extension with transactional DDL.
+    schema: schemaHooks(deps, nativeTypes),
   };
   if (options.testing === true) {
     (provider as { testing?: PostgresTestHarness }).testing = createTestHarness({ pool, collections: deps, native: nativeTypes, systemCollections: settings.systemCollections, codec: () => serverCodec });

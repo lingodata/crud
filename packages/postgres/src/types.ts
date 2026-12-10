@@ -180,3 +180,95 @@ export function sqlTypeOf(kind: ColumnKind): string {
 export function metaKind(cast: string): ColumnKind {
   return Object.freeze({ model: "meta", scalar: "crud_meta", array: false, cast });
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// D242: the `dbType` vocabulary of the Schema extension, PostgreSQL type names as written in DDL.
+
+/** The names a `dbType` may use (lowercase, spaces collapsed), by the scalar they name. */
+const DB_TYPE_NAMES: ReadonlyMap<string, ScalarName> = new Map([
+  ["text", "text"],
+  ["varchar", "varchar"],
+  ["uuid", "uuid"],
+  ["float8", "float8"],
+  ["double precision", "float8"],
+  ["float4", "float4"],
+  ["real", "float4"],
+  ["int2", "int2"],
+  ["smallint", "int2"],
+  ["int4", "int4"],
+  ["integer", "int4"],
+  ["int8", "int8"],
+  ["bigint", "int8"],
+  ["numeric", "numeric"],
+  ["boolean", "bool"],
+  ["bool", "bool"],
+  ["bytea", "bytea"],
+  ["timestamptz", "timestamptz"],
+  ["date", "date"],
+  ["timestamp", "timestamp"],
+  ["time", "time"],
+  ["jsonb", "jsonb"],
+]);
+
+/** PostgreSQL's largest `varchar(n)` and `numeric` precision, and the range of a `numeric` scale (PostgreSQL 15+). */
+const MAX_VARCHAR = 10_485_760;
+const MAX_NUMERIC_PRECISION = 1000;
+const MAX_NUMERIC_SCALE = 1000;
+/** Fractional second digits of `timestamptz(p)`, `timestamp(p)`, `time(p)`: PostgreSQL keeps at most 6. */
+const MAX_FRACTION_DIGITS = 6;
+
+const DB_TYPE_FORM = /^([a-z0-9 ]+?)(?:\((\d+)(?:,(-?\d+))?\))?$/;
+
+/**
+ * D242: the column kind a `dbType` names, or `undefined` when it is outside the vocabulary: the names of D230 as written
+ * in DDL, case-insensitive, with their modifiers (`varchar(n)`, `numeric(p)`, `numeric(p,s)`, `timestamptz(p)` with
+ * `p >= 3`, `timestamp(p)`, `time(p)`) and one-dimensional arrays `T[]` of the typed scalars. Pure; refuses what D230
+ * refuses (`timestamptz(2)`, `jsonb[]`) and what PostgreSQL would refuse or change silently (`varchar(0)`,
+ * `timestamp(7)`, which PostgreSQL reduces to 6).
+ */
+export function parseDbType(dbType: string): ColumnKind | undefined {
+  const text = dbType.trim().toLowerCase().replace(/\s+/g, " ").replace(/ ?([(),[\]]) ?/g, "$1");
+  const array = text.endsWith("[]");
+  const match = DB_TYPE_FORM.exec(array ? text.slice(0, -2) : text);
+  if (match === null) return undefined;
+  const name = DB_TYPE_NAMES.get(match[1] as string);
+  if (name === undefined || (array && name === "jsonb")) return undefined;
+  const scalar = BY_NAME.get(name) as Scalar;
+  const first = match[2] === undefined ? undefined : Number(match[2]);
+  const second = match[3] === undefined ? undefined : Number(match[3]);
+  const base = { model: scalar.model, scalar: name, array, cast: array ? `${name}[]` : name };
+  if (first === undefined) {
+    if (name === "timestamptz" || name === "timestamp" || name === "time") return Object.freeze({ ...base, fractionDigits: MAX_FRACTION_DIGITS });
+    return Object.freeze(base);
+  }
+  switch (name) {
+    case "varchar":
+      return second === undefined && first >= 1 && first <= MAX_VARCHAR ? Object.freeze({ ...base, length: first }) : undefined;
+    case "numeric": {
+      const scale = second ?? 0;
+      return first >= 1 && first <= MAX_NUMERIC_PRECISION && Math.abs(scale) <= MAX_NUMERIC_SCALE ? Object.freeze({ ...base, precision: first, scale }) : undefined;
+    }
+    case "timestamptz":
+    case "timestamp":
+    case "time": {
+      // D230: a Date has milliseconds, so `timestamptz(p)` with p < 3 would round them.
+      const least = name === "timestamptz" ? 3 : 0;
+      return second === undefined && first >= least && first <= MAX_FRACTION_DIGITS ? Object.freeze({ ...base, fractionDigits: first }) : undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * D242: the one spelling of a column type in the `dbType` vocabulary (`boolean`, `float8`, `numeric(10,2)`,
+ * `timestamptz(3)`, `text[]`), the form `deriveSchema` returns and the one two types are compared by; `timestamptz`
+ * means `timestamptz(6)`, as in PostgreSQL. Also the type text of the DDL `applySchema` runs.
+ */
+export function dbTypeText(kind: ColumnKind): string {
+  let text: string = kind.scalar === "bool" ? "boolean" : kind.scalar;
+  if (kind.length !== undefined) text += `(${kind.length})`;
+  else if (kind.precision !== undefined) text += `(${kind.precision},${kind.scale ?? 0})`;
+  else if (kind.fractionDigits !== undefined && kind.fractionDigits !== MAX_FRACTION_DIGITS) text += `(${kind.fractionDigits})`;
+  return kind.array ? `${text}[]` : text;
+}

@@ -53,6 +53,9 @@
     "pg": "^8.23.0"
   },
   "devDependencies": {
+    "@crud-api/metadata": "workspace:^",
+    "@crud-api/schema": "workspace:^",
+    "@crud-api/views": "workspace:^",
     "@types/pg": "^8.23.0",
     "pg": "^8.23.0"
   }
