@@ -116,7 +116,7 @@ npx crud-api-conformance http://localhost:3000 --confirm-writes                 
 npx crud-api-conformance http://localhost:3000 --confirm-writes views async --junit > report.xml
 ```
 
-Options: `--collection <slug>` (one existing Collection, for Servers that do not create Collections implicitly), `--clock` (also the cases that wait for the Server's clock), `--junit`, `--var name=value` (`prefix`, `settleTimeout`, `maxClockWait`, `absentReadsAsNull`). The exit code is httpyac's: 0 when every request passed or was skipped. Without the bin, run httpyac in the notebooks' directory:
+Options: `--collection <slug>` (one existing Collection, for Servers that do not create Collections implicitly), `--clock` (also the cases that wait for the Server's clock), `--junit`, `--var name=value` (`prefix`, `settleTimeout`, `maxClockWait`, `absentReadsAsNull`). `absentReadsAsNull=true` is the notebooks' counterpart of the kit option above (D249), for a Server whose Data source reads a missing value as `null`: a top-level member that is `null` in an actual Resource (a body, an element of a list body, a state list) and absent from the expected one counts as absent; members inside a Field, Problem Details members and a `null` the case expects compare as always. The exit code is httpyac's: 0 when every request passed or was skipped. Without the bin, run httpyac in the notebooks' directory:
 
 ```sh
 cd node_modules/@crud-api/conformance/http

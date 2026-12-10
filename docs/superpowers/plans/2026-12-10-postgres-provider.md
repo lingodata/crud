@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Read `docs/building-a-provider.md` and `.claude/skills/crud-provider/SKILL.md` first.
 
+**Execution notes (2026-12-10):** Tasks 0 to 15 are done (Task 0 on unquery's branch, `@unquery/postgres` 0.2.0 not published yet); Task 16 is split between the records (README, decisions, spec issues, changelog, this file) and the provider guide and skill, and Task 17 is the coordinator's. The author's rulings on the open questions are applied (Q1 (b), Q2 (a), Q3 (b), Q4). Where the code departs from this plan, the code is recorded: see `## \`@crud-api/postgres\` (2026-12-10)` in `docs/decisions.md` (D228 to D250, the main departures listed in `docs/changelog/2026-12-10-postgres.md`) and S105 to S112 in `docs/spec-issues.md`. Notably: no `views.relations` option (ruling Q3), provisioning DDL in the provider's testing harness (`testing.provision`), D248 to D250 added during execution.
+
 **Goal:** the second real provider of the CRUD API, `@crud-api/postgres` 0.1.0, and its filter translator `@unquery/postgres` 0.2.0 (unquery repository): the whole provider contract of `@crud-api/core` on PostgreSQL 18 (Base, Metadata, Relationships, Schema with the Data source's own schema, Views with native SQL, Async, system Collections), storing every Resource in **real typed columns only**, exact or failing explicitly, passing the provider conformance kit and the HTTP notebooks.
 
 **Architecture:** one package `packages/postgres` mirrors `@crud-api/memory` (the model of every contract detail) and `@crud-api/mongodb` (how a real Data source maps onto it), one concern per file. A Collection is a table of one PostgreSQL schema; a Field is a column of the same name; the table's catalog (columns, types, primary key) is the Collection's schema, owned by the user through the Schema extension (`SCHEMA_SOURCE_APPLY`) or plain DDL. The provider never adds a column for data and never coerces: a Field without a column, or a value its column cannot hold exactly, fails `UNSUPPORTED` in `prepare`. `prepare` stays pure: it works on a catalog snapshot loaded by the asynchronous `collection()` call that always precedes it; `execute` locks the table, checks that the catalog did not change since (fingerprint), and runs bound SQL. Filters go through `@unquery/postgres` (exact by construction: each column holds one model type). Sorting is native per column type when PostgreSQL's order equals `SORTING_SAME_TYPE`, otherwise in memory under a bound. Every `find` that reads more than once runs in one `REPEATABLE READ READ ONLY` transaction; write transactions are `REPEATABLE READ`; DDL (implicit creation, own schema, system tables) runs inside them. Native SQL Views (`application/sql`) are parsed by the real PostgreSQL parser (`libpg-query`), allow-listed, bound by position and run read-only with a timeout.
@@ -162,12 +164,12 @@ export interface PostgresOptions {
 export function toPostgresWhere(filter: Filter, options: PostgresOptions): { text: string; params: unknown[] };
 ```
 
-- [ ] **Step 1:** restore the files; port imports to `@unquery/core` 0.2.0 (`assertBuiltinDepth`, `assertSupported`, `checkCondition(c, codec)`, `forEachCondition`, `parsePath`, `typeOf`, `UnQueryError`) and `@ecson/core ^0.2.0`; delete the document column mode (D55); run the old `translate.test.ts` reduced to column cases: PASS.
-- [ ] **Step 2: failing tests** for D55/D56 in `translate.test.ts`: `nullAs: "missing"` gives `exists` → `"f" IS NOT NULL`; number operand on a `bigint` column → `FALSE`, `ne` → `TRUE`; `bytes` equality; composite field `("_meta")."version"`; `unmapped: "missing"` folds `eq null` to `TRUE` and `exists` to `FALSE`; `json` path with a `bigint` operand → `FALSE` without `NO_COERCION`; regex `y` flag → REGEX_UNSUPPORTED_FAIL.
-- [ ] **Step 3: `exact-types.test.ts`** (D57) on PGlite: dataset and sweep; expected FAIL until Step 4.
-- [ ] **Step 4:** implement; `bun run verify` of unquery green; integration on `postgres:18` (`docker run` or a service container) green on Node and Bun.
-- [ ] **Step 5:** vectors `conformance/vectors/postgres` updated to the 0.2 shapes; README (storage contract the caller must keep: D233-like invariant for `json`, `nullAs`); D54-D58, S39 (UnQuery's SQL provider note says `exists false` "matches nothing" on a column; with `nullAs: "missing"` it is `IS NULL`; proposal: make the note conditional on the storage convention), changelog, `CHANGELOG.md`.
-- [ ] **Step 6:** commits `feat(postgres): ...` in unquery; report to the coordinator for publication (0.2.0). Until published, the crud side links it with `scripts/link-local.sh` (`UNQUERY_DIR`, `ECSON_DIR`, `ESTYPE_DIR` together; guide 5.9).
+- [x] **Step 1:** restore the files; port imports to `@unquery/core` 0.2.0 (`assertBuiltinDepth`, `assertSupported`, `checkCondition(c, codec)`, `forEachCondition`, `parsePath`, `typeOf`, `UnQueryError`) and `@ecson/core ^0.2.0`; delete the document column mode (D55); run the old `translate.test.ts` reduced to column cases: PASS.
+- [x] **Step 2: failing tests** for D55/D56 in `translate.test.ts`: `nullAs: "missing"` gives `exists` → `"f" IS NOT NULL`; number operand on a `bigint` column → `FALSE`, `ne` → `TRUE`; `bytes` equality; composite field `("_meta")."version"`; `unmapped: "missing"` folds `eq null` to `TRUE` and `exists` to `FALSE`; `json` path with a `bigint` operand → `FALSE` without `NO_COERCION`; regex `y` flag → REGEX_UNSUPPORTED_FAIL.
+- [x] **Step 3: `exact-types.test.ts`** (D57) on PGlite: dataset and sweep; expected FAIL until Step 4.
+- [x] **Step 4:** implement; `bun run verify` of unquery green; integration on `postgres:18` (`docker run` or a service container) green on Node and Bun.
+- [x] **Step 5:** vectors `conformance/vectors/postgres` updated to the 0.2 shapes; README (storage contract the caller must keep: D233-like invariant for `json`, `nullAs`); D54-D58, S39 (UnQuery's SQL provider note says `exists false` "matches nothing" on a column; with `nullAs: "missing"` it is `IS NULL`; proposal: make the note conditional on the storage convention), changelog, `CHANGELOG.md`.
+- [x] **Step 6:** commits `feat(postgres): ...` in unquery; report to the coordinator for publication (0.2.0). Until published, the crud side links it with `scripts/link-local.sh` (`UNQUERY_DIR`, `ECSON_DIR`, `ESTYPE_DIR` together; guide 5.9).
 
 ### Task 1: Case-aware kit factory (D244)
 
@@ -175,18 +177,18 @@ export function toPostgresWhere(filter: Filter, options: PostgresOptions): { tex
 
 **Interfaces:** `createProvider(config: ProviderConfig, testCase: VectorCase): Provider | null | Promise<...>` (the second argument optional for existing factories); `caseResources(testCase: VectorCase): ReadonlyMap<string, readonly Resource[]>` (fixtures, `input` Resources of `create`/`replace`/`patch` Merge bodies, JSON Patch `add`/`replace` values placed at their paths on the target Resource, `expect.state`), decoded with the case's codec.
 
-- [ ] **Step 1: failing test:** a factory recording its second argument gets every engine case; `caseResources` of a `create` case holds the body, of a JSON Patch case the patched Resource; memory's run keeps the same counts.
-- [ ] **Step 2:** implement; `bun run test:node -- packages/conformance`: PASS.
-- [ ] **Step 3:** commit `feat(conformance): give provider factories the case (D244)`.
+- [x] **Step 1: failing test:** a factory recording its second argument gets every engine case; `caseResources` of a `create` case holds the body, of a JSON Patch case the patched Resource; memory's run keeps the same counts.
+- [x] **Step 2:** implement; `bun run test:node -- packages/conformance`: PASS.
+- [x] **Step 3:** commit `feat(conformance): give provider factories the case (D244)`.
 
 ### Task 2: Scaffold and test database
 
 **Files:** Create `packages/postgres/{package.json,tsconfig.json,tsconfig.build.json,LICENSE,README.md}`, `src/index.ts`, `src/conformance.ts`, `test/support.ts`, `test/smoke.test.ts`; Modify `scripts/test-db.sh`, root `package.json` (`build` list, devDependency `pg`), `tsconfig.json` (`paths`), `README.md` (package list).
 
-- [ ] **Step 1:** `test-db.sh` branch `postgres)` (guide section 6 sketch with the names of D246; `ready`: `wait_for in_container pg_isready -U postgres -d crud`, then `psql` creating `crud_views` only when `pg_roles` lacks it); usage text and header list. Check: `scripts/test-db.sh postgres up` twice (idempotent), `url`, `down`.
-- [ ] **Step 2: failing smoke test:** `conformance` declaration frozen; with the URL, `SELECT 1` through a `pg.Pool` and `server_encoding = 'UTF8'`.
-- [ ] **Step 3:** files from memory's (ESM only, `engines.node >= 24`, `sideEffects: false`, `@crud-api/source` condition); peers `pg`, `@ecson/core`; `bun install`; `bun run build && bun run typecheck`; smoke PASS.
-- [ ] **Step 4:** commit `feat(postgres): package scaffold and test database`.
+- [x] **Step 1:** `test-db.sh` branch `postgres)` (guide section 6 sketch with the names of D246; `ready`: `wait_for in_container pg_isready -U postgres -d crud`, then `psql` creating `crud_views` only when `pg_roles` lacks it); usage text and header list. Check: `scripts/test-db.sh postgres up` twice (idempotent), `url`, `down`.
+- [x] **Step 2: failing smoke test:** `conformance` declaration frozen; with the URL, `SELECT 1` through a `pg.Pool` and `server_encoding = 'UTF8'`.
+- [x] **Step 3:** files from memory's (ESM only, `engines.node >= 24`, `sideEffects: false`, `@crud-api/source` condition); peers `pg`, `@ecson/core`; `bun install`; `bun run build && bun run typecheck`; smoke PASS.
+- [x] **Step 4:** commit `feat(postgres): package scaffold and test database`.
 
 ### Task 3: Value mapping (D230, D233, D234)
 
@@ -194,11 +196,11 @@ export function toPostgresWhere(filter: Filter, options: PostgresOptions): { tex
 
 **Interfaces:** `columnKind(typeOid, typmod, collationDeterministic): ColumnKind | Unsupported` (`{ model, sqlType, array, precision }`); `encodeValue(value, kind, path, codec): { text: string | null; warnings }` (throws `CrudError("UNSUPPORTED", ..., { rule: "REPR_NATIVE_STORAGE", data: { field } })`); `decodeValue(text, oid, typmod): unknown` (throws `UNSUPPORTED` on a value without host form); `encodeJson(tree, path, native, codec)` / `decodeJson(text)`; `POSTGRES_NATIVE_TAGS`.
 
-- [ ] **Step 1: failing tests** (pure): each line of D230 per value, not per type: `"ab  "` into `varchar(3)` fails (PostgreSQL would truncate); `1.005` decimal into `numeric(10,2)` fails, `"1.50"` passes; `"1E+3"` decimal fails; `Math.fround`-inexact number into `float4` fails; `1.5` into `int4` fails; `2n**63n` fails; `Date` at `275760-09-13` passes the JavaScript range check but fails PostgreSQL's; invalid `Date` fails; `"A0EEBC99-..."` into `uuid` fails; `"\u0000"` and `"\uD800"` fail; `null` into `text` stores `NULL` and reads back as `null` (D231); `-0` and `NaN` inside `jsonb` fail, a `Date` inside `jsonb` downgrades with one Warning, `{ "$x": 1 }` is stored as `{ "$$x": 1 }`; a `Rel` stores `{ "$rel": ... }`; a 64-byte Field name fails.
-- [ ] **Step 2: decoder tests** (pure): `timestamptz` text with `.123456` fails, `.123000` reads; `float8` `-0`, `NaN`, `Infinity`; `int8` max; array literals with quotes, escapes and `NULL`; `[0:1]={1,2}` fails; strict JSON parser refuses `1e400` and `0.1000000000000000000001`.
-- [ ] **Step 3:** implement; PASS.
-- [ ] **Step 4: integration round trip:** a table with one column per kind; insert through `encodeValue`, read through `decodeValue`; equal to the input; `pg_typeof` matches.
-- [ ] **Step 5:** commit `feat(postgres): exact value mapping`.
+- [x] **Step 1: failing tests** (pure): each line of D230 per value, not per type: `"ab  "` into `varchar(3)` fails (PostgreSQL would truncate); `1.005` decimal into `numeric(10,2)` fails, `"1.50"` passes; `"1E+3"` decimal fails; `Math.fround`-inexact number into `float4` fails; `1.5` into `int4` fails; `2n**63n` fails; `Date` at `275760-09-13` passes the JavaScript range check but fails PostgreSQL's; invalid `Date` fails; `"A0EEBC99-..."` into `uuid` fails; `"\u0000"` and `"\uD800"` fail; `null` into `text` stores `NULL` and reads back as `null` (D231); `-0` and `NaN` inside `jsonb` fail, a `Date` inside `jsonb` downgrades with one Warning, `{ "$x": 1 }` is stored as `{ "$$x": 1 }`; a `Rel` stores `{ "$rel": ... }`; a 64-byte Field name fails.
+- [x] **Step 2: decoder tests** (pure): `timestamptz` text with `.123456` fails, `.123000` reads; `float8` `-0`, `NaN`, `Infinity`; `int8` max; array literals with quotes, escapes and `NULL`; `[0:1]={1,2}` fails; strict JSON parser refuses `1e400` and `0.1000000000000000000001`.
+- [x] **Step 3:** implement; PASS.
+- [x] **Step 4: integration round trip:** a table with one column per kind; insert through `encodeValue`, read through `decodeValue`; equal to the input; `pg_typeof` matches.
+- [x] **Step 5:** commit `feat(postgres): exact value mapping`.
 
 ### Task 4: Catalog, Collections, keys, writes and reads by ID (D229, D232, D236, D237)
 
@@ -232,16 +234,16 @@ export interface PostgresProviderOptions {
 export function createPostgresProvider(options: PostgresProviderOptions): Promise<PostgresProvider>;
 ```
 
-- [ ] **Step 1: failing integration tests:** create/insert/findByIds/replace/remove on an `_id` table; composite primary key `(store, number)` (`int4`, `text`) gives `store=12&number="345"` IDs; a table without a primary key fails `UNSUPPORTED` with the reason; duplicate insert → `CONFLICT` `data.id`; replace missing → `NOT_FOUND`; a Field without a column → `UNSUPPORTED` `data.field` from `prepare` (no statement sent: a pool spy); `NOT NULL` violation → `INVALID_INPUT` `data.id`; implicit creation off → `NOT_FOUND`, on → `_id`-only table, and a `create` with another Field creates nothing; `dropEmptyCollection` races an insert and never loses it; `listCollections` hides `@schema`; another session's `ALTER COLUMN TYPE` between `collection()` and `execute` gives `INTERNAL` and writes nothing; 70 000 values in one insert split and stay atomic.
-- [ ] **Step 2:** implement; PASS with and without the URL (skipped).
-- [ ] **Step 3:** commit `feat(postgres): collections, keys and writes`.
+- [x] **Step 1: failing integration tests:** create/insert/findByIds/replace/remove on an `_id` table; composite primary key `(store, number)` (`int4`, `text`) gives `store=12&number="345"` IDs; a table without a primary key fails `UNSUPPORTED` with the reason; duplicate insert → `CONFLICT` `data.id`; replace missing → `NOT_FOUND`; a Field without a column → `UNSUPPORTED` `data.field` from `prepare` (no statement sent: a pool spy); `NOT NULL` violation → `INVALID_INPUT` `data.id`; implicit creation off → `NOT_FOUND`, on → `_id`-only table, and a `create` with another Field creates nothing; `dropEmptyCollection` races an insert and never loses it; `listCollections` hides `@schema`; another session's `ALTER COLUMN TYPE` between `collection()` and `execute` gives `INTERNAL` and writes nothing; 70 000 values in one insert split and stay atomic.
+- [x] **Step 2:** implement; PASS with and without the URL (skipped).
+- [x] **Step 3:** commit `feat(postgres): collections, keys and writes`.
 
 ### Task 5: `_meta` composite type (D235)
 
 **Files:** Create `src/meta.ts`, `test/meta.test.ts`; Modify `src/values.ts`, `src/decode.ts`, `src/provider.ts`.
 
-- [ ] **Step 1: failing tests:** setup twice is idempotent (a concurrent second provider too); a Resource with the Metadata example's `_meta` round-trips (events order kept, `timestamp` as `Date`, `ancestor` and `origin` as `Rel`); an unknown `_meta` member → `UNSUPPORTED`; a table without `_meta` refuses a `_meta` write with the README's `ALTER TABLE` hint.
-- [ ] **Step 2:** implement; PASS. **Step 3:** commit `feat(postgres): managed _meta storage`.
+- [x] **Step 1: failing tests:** setup twice is idempotent (a concurrent second provider too); a Resource with the Metadata example's `_meta` round-trips (events order kept, `timestamp` as `Date`, `ancestor` and `origin` as `Rel`); an unknown `_meta` member → `UNSUPPORTED`; a table without `_meta` refuses a `_meta` write with the README's `ALTER TABLE` hint.
+- [x] **Step 2:** implement; PASS. **Step 3:** commit `feat(postgres): managed _meta storage`.
 
 ### Task 6: Filters through `@unquery/postgres` (blocked until Task 0 is on unquery's `main`; stub fails `UNSUPPORTED` before)
 
@@ -249,22 +251,22 @@ export function createPostgresProvider(options: PostgresProviderOptions): Promis
 
 **Interfaces:** `translateFilter(filter, catalog, codec, operators, firstParam): { text; params }` building `fields` from the catalog (`nullAs: "missing"`, `unmapped: "missing"`, `json` for `jsonb`, composite fields for `_meta`), `nativeValue` and `escapeName` from `src/json.ts` (D233, D234). Order in `prepare` (D207): declared `operators`, core operand checks, translation.
 
-- [ ] **Step 1: failing tests:** every operator against `createMatcher` on a table mixing kinds with `NULL`s (the D231 cases: `exists`, `eq null`, `ne`, `eq undefined`); a `bigint` operand on a `float8` column matches nothing and its `ne` everything; `like` with `\%`; regex `i`; a `Rel` operand on a `jsonb` column; a filter on a Field without a column behaves as missing.
-- [ ] **Step 2:** implement; PASS. **Step 3:** commit `feat(postgres): exact filters`.
+- [x] **Step 1: failing tests:** every operator against `createMatcher` on a table mixing kinds with `NULL`s (the D231 cases: `exists`, `eq null`, `ne`, `eq undefined`); a `bigint` operand on a `float8` column matches nothing and its `ne` everything; `like` with `\%`; regex `i`; a `Rel` operand on a `jsonb` column; a filter on a Field without a column behaves as missing.
+- [x] **Step 2:** implement; PASS. **Step 3:** commit `feat(postgres): exact filters`.
 
 ### Task 7: `find`: exact sorting, pagination, count, projection (D238, D239)
 
 **Files:** Create `src/sort.ts`, `src/find.ts`, `test/find.test.ts`, `test/sort.test.ts`; Modify `src/provider.ts`.
 
-- [ ] **Step 1: failing tests:** sorted results equal `compareResources` over the same Resources for each column kind, including `"\u{1F600}"` vs `"�"`, `["a", "B", "ä"]` on a server whose default collation is `en_US.utf8`, `NaN`/`-0`/`Infinity`, missing values both directions; `bytea` and `jsonb` keys in memory and `UNSUPPORTED` above `sortInMemoryLimit`; `items[0].price` vs `items.price` on a `jsonb` column with `SORT_ARRAY_PATH` from a Resource outside the page; Matched Count equals the page under a concurrent insert between the reads (snapshot); cursor and offset pages; projection push-down selects only the projected columns, so a column of an unsupported type is readable when projected out.
-- [ ] **Step 2:** implement; PASS. **Step 3:** commit `feat(postgres): exact sorting and pages`.
+- [x] **Step 1: failing tests:** sorted results equal `compareResources` over the same Resources for each column kind, including `"\u{1F600}"` vs `"�"`, `["a", "B", "ä"]` on a server whose default collation is `en_US.utf8`, `NaN`/`-0`/`Infinity`, missing values both directions; `bytea` and `jsonb` keys in memory and `UNSUPPORTED` above `sortInMemoryLimit`; `items[0].price` vs `items.price` on a `jsonb` column with `SORT_ARRAY_PATH` from a Resource outside the page; Matched Count equals the page under a concurrent insert between the reads (snapshot); cursor and offset pages; projection push-down selects only the projected columns, so a column of an unsupported type is readable when projected out.
+- [x] **Step 2:** implement; PASS. **Step 3:** commit `feat(postgres): exact sorting and pages`.
 
 ### Task 8: Transactions (D240)
 
 **Files:** Create `src/transaction.ts`, `test/transaction.test.ts`; Modify `src/provider.ts`, `src/errors.ts`, `src/collections.ts`.
 
-- [ ] **Step 1: failing tests:** a failing second insert rolls back the first; `fn` runs once on a serialization failure, which surfaces as `INTERNAL`; implicit creation inside the transaction rolls back; a `ProviderTx` used after the end throws `TypeError`; `transactions: false` removes `transaction`.
-- [ ] **Step 2:** implement; PASS. **Step 3:** commit `feat(postgres): transactions`.
+- [x] **Step 1: failing tests:** a failing second insert rolls back the first; `fn` runs once on a serialization failure, which surfaces as `INTERNAL`; implicit creation inside the transaction rolls back; a `ProviderTx` used after the end throws `TypeError`; `transactions: false` removes `transaction`.
+- [x] **Step 2:** implement; PASS. **Step 3:** commit `feat(postgres): transactions`.
 
 ### Task 9: Testing harness (D244)
 
@@ -272,51 +274,51 @@ export function createPostgresProvider(options: PostgresProviderOptions): Promis
 
 **Interfaces** (only with `testing: true`): `seed(collection, resources, info?)` writes through `encodeValue` into an existing table (the key from `info` must match the table's); `snapshot(collection)` in key order; `inspectNative(collection, id, path)` → `{ ecsonTag, nativeType }` (`pg_typeof` of the column, `jsonb_typeof` below it; a downgraded value gives `ecsonTag: null`); `provision(collection, resources, info?)` creates the table and columns D244 describes (test-only DDL), returning the content skip reason when it cannot.
 
-- [ ] **Step 1: failing tests:** provision then seed then `findByIds`; a Field with a number and a string → reason `mixedTypes`; inspectNative on `timestamptz`, on a downgraded `Date` inside `jsonb`, on a `$rel`.
-- [ ] **Step 2:** implement; PASS. **Step 3:** commit `feat(postgres): testing harness`.
+- [x] **Step 1: failing tests:** provision then seed then `findByIds`; a Field with a number and a string → reason `mixedTypes`; inspectNative on `timestamptz`, on a downgraded `Date` inside `jsonb`, on a `$rel`.
+- [x] **Step 2:** implement; PASS. **Step 3:** commit `feat(postgres): testing harness`.
 
 ### Task 10: System Collections (D241)
 
 **Files:** Create `src/system.ts`, `test/system.test.ts`; Modify `src/collections.ts`, `src/provider.ts`.
 
-- [ ] **Step 1: failing tests:** reads of never-created `@schema`, `orders/@views`, `@operations` are empty; first writes create them (two concurrent first writes both succeed); a View Resource with an object `query` holding `{ "$date": ... }` in its JSON tree round-trips; an `@operations` document round-trips; an unknown member fails `UNSUPPORTED`; `orders/@views` for a 57-byte Slug fails (63-byte limit).
-- [ ] **Step 2:** implement; PASS. **Step 3:** commit `feat(postgres): system collections`.
+- [x] **Step 1: failing tests:** reads of never-created `@schema`, `orders/@views`, `@operations` are empty; first writes create them (two concurrent first writes both succeed); a View Resource with an object `query` holding `{ "$date": ... }` in its JSON tree round-trips; an `@operations` document round-trips; an unknown member fails `UNSUPPORTED`; `orders/@views` for a 57-byte Slug fails (63-byte limit).
+- [x] **Step 2:** implement; PASS. **Step 3:** commit `feat(postgres): system collections`.
 
 ### Task 11: Own schema (D242)
 
 **Files:** Create `src/schema.ts`, `test/schema.test.ts`; Modify `src/provider.ts`, `src/transaction.ts`.
 
-- [ ] **Step 1: failing tests** through `createCrudServer` with `schema()` and `metadata()`: writing a schema adds columns and `GET @schema/<slug>` returns it with inferred `dbType`s; `type: ["string", "null"]` with `dbType: "text"` is accepted (D231); changing `float8` to `int4` on a filled column → `SCHEMA_INCOMPATIBLE` `data.id`, nothing changed; `int2` → `int4` passes; removing a filled property → `SCHEMA_INCOMPATIBLE`, an empty one drops its column; `required` sets `NOT NULL`; a failure of the `@schema` write after the DDL rolls back the DDL; a concurrent insert waits for the lock and then meets the new column; deleting the schema → `UNSUPPORTED`; `deriveSchema` from a hand-made table.
-- [ ] **Step 2:** implement; PASS. **Step 3:** commit `feat(postgres): own schema through DDL`.
+- [x] **Step 1: failing tests** through `createCrudServer` with `schema()` and `metadata()`: writing a schema adds columns and `GET @schema/<slug>` returns it with inferred `dbType`s; `type: ["string", "null"]` with `dbType: "text"` is accepted (D231); changing `float8` to `int4` on a filled column → `SCHEMA_INCOMPATIBLE` `data.id`, nothing changed; `int2` → `int4` passes; removing a filled property → `SCHEMA_INCOMPATIBLE`, an empty one drops its column; `required` sets `NOT NULL`; a failure of the `@schema` write after the DDL rolls back the DDL; a concurrent insert waits for the lock and then meets the new column; deleting the schema → `UNSUPPORTED`; `deriveSchema` from a hand-made table.
+- [x] **Step 2:** implement; PASS. **Step 3:** commit `feat(postgres): own schema through DDL`.
 
 ### Task 12: Native SQL Views (D243)
 
 **Files:** Create `src/views.ts`, `test/views.test.ts`, `test/views-allowlist.test.ts` (pure); Modify `src/find.ts`, `src/options.ts`, `package.json` (`libpg-query`).
 
-- [ ] **Step 1: failing pure tests** (parser loaded once): accepted: `SELECT * FROM orders WHERE status = {{status}}`, a `WITH` of selects, `GROUP BY` with `count(*)`, window functions, `{{#month}} AND month = {{month}}{{/month}}`; refused: two statements, `WITH x AS (DELETE ...)`, `SELECT ... INTO`, `FOR UPDATE`, `set_config(...)`, `pg_sleep(1)`, `random()`, `TABLESAMPLE`, `pg_catalog.pg_authid`, `other_schema.t`, `"@schema"`, another Collection (default relations), `'{{x}}'`, `/* {{x}} */`, `$$ {{x}} $$`, `$1` written by the author, an object `query`; `now()` spliced to a parameter and re-parsed.
-- [ ] **Step 2: failing integration tests** (role `crud_views`): rows of a grouping View filtered `n > 1` and sorted `-n` by the Client (VIEW_COMBO_QUERY, VIEW_COMBO_SORT); a parameterized View lists the matching Resources; a View with a server error → `INVALID_INPUT` VIEW_QUERY; `pg_sleep` reached through an allowed path is impossible, and a heavy `generate_series` stops at `views.timeoutMs`; creation with a superuser pool fails without `allowSuperuser`.
-- [ ] **Step 3:** implement; PASS. **Step 4:** commit `feat(postgres): native SQL Views`.
+- [x] **Step 1: failing pure tests** (parser loaded once): accepted: `SELECT * FROM orders WHERE status = {{status}}`, a `WITH` of selects, `GROUP BY` with `count(*)`, window functions, `{{#month}} AND month = {{month}}{{/month}}`; refused: two statements, `WITH x AS (DELETE ...)`, `SELECT ... INTO`, `FOR UPDATE`, `set_config(...)`, `pg_sleep(1)`, `random()`, `TABLESAMPLE`, `pg_catalog.pg_authid`, `other_schema.t`, `"@schema"`, another Collection (default relations), `'{{x}}'`, `/* {{x}} */`, `$$ {{x}} $$`, `$1` written by the author, an object `query`; `now()` spliced to a parameter and re-parsed.
+- [x] **Step 2: failing integration tests** (role `crud_views`): rows of a grouping View filtered `n > 1` and sorted `-n` by the Client (VIEW_COMBO_QUERY, VIEW_COMBO_SORT); a parameterized View lists the matching Resources; a View with a server error → `INVALID_INPUT` VIEW_QUERY; `pg_sleep` reached through an allowed path is impossible, and a heavy `generate_series` stops at `views.timeoutMs`; creation with a superuser pool fails without `allowSuperuser`.
+- [x] **Step 3:** implement; PASS. **Step 4:** commit `feat(postgres): native SQL Views`.
 
 ### Task 13: Conformance kit against PostgreSQL (D244)
 
 **Files:** Create `test/kit-config.ts`, `test/conformance.test.ts`; Modify whatever the run shows wrong in `src/*` (each fix with a regression test in the owning file).
 
-- [ ] **Step 1:** `kit-config.ts`: `postgresProviderFor(config, testCase, env)` (fresh schema, `provision` for each Collection of `caseResources`, `testing: true`, implicit creation as the case says) and `SKIP_REASONS`, a closed list; expected configuration keys: `lateWarnings`, `pipeline`, `schema` (memory's `dbType` vocabulary, D149), `nativeTypes`, `nativeTypesIncluding`, `integers` (`unbounded`); expected content keys: `mixedTypes`, `nestedKey`, `nestedNonJson`, each with its rule. `conformance.test.ts` as MongoDB's (one test per case, `timedTest`, report test failing on any skip outside `SKIP_REASONS`, schema dropped after each case).
-- [ ] **Step 2:** fix loop; a failure revealing a kit or vector assumption is fixed in the kit with its own decision (D214), never by widening `SKIP_REASONS`.
-- [ ] **Step 3:** `failed === 0`; commit `test(postgres): provider conformance kit`.
+- [x] **Step 1:** `kit-config.ts`: `postgresProviderFor(config, testCase, env)` (fresh schema, `provision` for each Collection of `caseResources`, `testing: true`, implicit creation as the case says) and `SKIP_REASONS`, a closed list; expected configuration keys: `lateWarnings`, `pipeline`, `schema` (memory's `dbType` vocabulary, D149), `nativeTypes`, `nativeTypesIncluding`, `integers` (`unbounded`); expected content keys: `mixedTypes`, `nestedKey`, `nestedNonJson`, each with its rule. `conformance.test.ts` as MongoDB's (one test per case, `timedTest`, report test failing on any skip outside `SKIP_REASONS`, schema dropped after each case).
+- [x] **Step 2:** fix loop; a failure revealing a kit or vector assumption is fixed in the kit with its own decision (D214), never by widening `SKIP_REASONS`.
+- [x] **Step 3:** `failed === 0`; commit `test(postgres): provider conformance kit`.
 
 ### Task 14: HTTP notebooks against PostgreSQL (D245)
 
 **Files:** Create `test/notebooks-provider.ts`, `test/notebooks.sql`; Modify `scripts/notebooks-server.ts` (`REFERENCE_PROVIDERS` gains `"postgres"`, `postgresStorage()` importing the helper lazily, `CRUD_POSTGRES_URL` error text), `scripts/run-notebooks.ts`, `scripts/http-notebooks.test.ts` (the invalid-provider example becomes `"notion"`; the expected `--provider` text lists `memory, mongodb or postgres`), root `package.json` (`notebooks:postgres`).
 
-- [ ] **Step 1:** `bun run notebooks:postgres` and `-- --clock`: exit 0, no failure, no unexpected skip.
-- [ ] **Step 2:** fix loop as Task 13. **Step 3:** commit `feat(scripts): HTTP notebooks against the PostgreSQL provider`.
+- [x] **Step 1:** `bun run notebooks:postgres` and `-- --clock`: exit 0, no failure, no unexpected skip.
+- [x] **Step 2:** fix loop as Task 13. **Step 3:** commit `feat(scripts): HTTP notebooks against the PostgreSQL provider`.
 
 ### Task 15: Path-filtered CI (D246)
 
 **Files:** Create `.github/workflows/postgres.yml` (paths: `packages/postgres/**`, `packages/core/**`, `packages/conformance/**`, `conformance/**`, `specs/**`, `scripts/notebooks-server.ts`, `scripts/run-notebooks.ts`, `scripts/test-db.sh`, `test-support/**`, `package.json`, `bun.lock`, the workflow; same runner as `mongodb.yml`).
 
-- [ ] **Step 1:** run the job's commands locally against `scripts/test-db.sh postgres up`. **Step 2:** commit `ci: PostgreSQL provider job, selective by path`.
+- [x] **Step 1:** run the job's commands locally against `scripts/test-db.sh postgres up`. **Step 2:** commit `ci: PostgreSQL provider job, selective by path`.
 
 ### Task 16: Documentation records
 

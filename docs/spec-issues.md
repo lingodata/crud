@@ -835,3 +835,67 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Interpretation:** the Provider runs one guard query before reading (does any document hold, where the filter compares, a value MongoDB would match across types?) and fails with `UNSUPPORTED` (rule SEARCH_QUERY_UNQUERY, `data.field`, `data.unqueryCode: "PROVIDER_EXACT_OR_FAIL"`) when one does; Fields with one numeric type run natively (D208). Cost: a scan of the Collection without an index on the path.
 - **Proposal:** state in UnQuery PROVIDER_EXACT_OR_FAIL that the refusal may depend on the stored data and happens before any result is returned, with the same error; and, for `@unquery/mongodb`, emit the type guards in the translation itself.
 - **Status:** resolved on 2026-12-09 without spec change: the refusal never depends on stored data; a Provider makes the translation exact by construction. `@unquery/mongodb` 0.3.0 (its D53) restricts each numeric, `like` and `regex` comparison to the operand's BSON types for the same value it compares, so one query returns what the model would match and the guard query is gone (D224, D225); forms without an exact single query fail `UNSUPPORTED` at translation.
+
+## S105 NULL and missing in Data sources that read every column
+
+- **Rule:** `SORTING_NULLS`, `SUB_MERGE_PATCH`, `SUB_JSON_PATCH`, `SCHEMA_STRICT` (Base 4, Schema 1); UnQuery `NULL_UNDEFINED` and `exists`.
+- **Problem:** the model tells a `null` Field from a missing one: `{}` and `{ "a": null }` are different Resources, `exists` tells them apart, a Merge Patch `null` removes the member, and the vectors expect a Field never written to be absent. A table has a column for every Field of every row, and SQL has one `NULL` for both; a Data source that reads every column (PostgreSQL, MySQL, a spreadsheet) cannot give back the difference without a second column per Field or a document column, which REPR_NATIVE_STORAGE excludes. No rule says which reading such a Provider gives.
+- **Interpretation:** the author's ruling (Q1 (b), D231): SQL `NULL` reads as `null`, and every Resource carries every column of its table. Consequences: Resources gain `null` Fields other providers leave absent (a Resource created as `{ "_id": "a" }` reads back as `{ "_id": "a", "name": null, ... }`); `exists` is always true on a column and false on a Field without one; a Merge Patch removal reads back as `null`; a JSON Patch `remove` of a column holding `NULL` succeeds where the model would fail (the member does not exist there); a strict schema that refuses `null` refuses a Resource whose column is `NULL`, where memory leaves the Field absent and accepts it; vectors expecting absence fail, so the kit and the notebooks compare a top-level `null` as absent (D248, D249) and skip the three cases whose operation depends on the absence (`nullIsPresent`).
+- **Proposal:** state in Base (section 3, Resources) that on a Data source whose Collections have a fixed set of Fields, a Field without a value MAY read as `null` instead of missing, consistently for every Resource of the Collection, and that `exists`, Merge Patch removal, JSON Patch `remove` and strict schemas then see it as `null`; say how a Client learns it (a capability, or the Collection's schema listing every Field), and give the vectors a way to express it.
+- **Status:** interpretation ruled by the author on 2026-12-10 (Q1 (b), D231); the specs are not changed yet.
+
+## S106 A Field or value an own-schema Data source has no place for
+
+- **Rule:** `REPR_NATIVE_STORAGE`, `REPR_DOWNGRADE` (Base 3); `SCHEMA_SOURCE_APPLY` (Schema 1.5).
+- **Problem:** a Data source with its own schema (a table, a Notion database, an Airtable table) has a fixed set of fields, each of one type. A write naming a Field without a column, or a value its column cannot hold exactly (a string into a number column, `"ab "` into `varchar(2)`), is neither a downgrade (REPR_DOWNGRADE stores the plain JSON form somewhere) nor a limit of the Data source (REPR_NATIVE_STORAGE), and a database constraint violation (`NOT NULL`, `CHECK`, a foreign key, a unique index) is not named either. The rules do not say which error the Client gets: `UNSUPPORTED` (the Server cannot store it), `INVALID_INPUT` (the Resource is wrong for this Collection) or `SCHEMA_INCOMPATIBLE`.
+- **Interpretation:** the author's ruling (Q2 (a), D232): a Field without a column, or a value its column cannot hold exactly, fails with `UNSUPPORTED` (rule REPR_NATIVE_STORAGE, `data.field`) before anything is written; a constraint violation of the Data source is `INVALID_INPUT` with `data.id`, and a duplicate key `CONFLICT`.
+- **Proposal:** add to REPR_NATIVE_STORAGE: "On a Data source with its own schema, a write naming a Field the Data source has no place for, or a value its place cannot hold exactly, MUST fail with the `UNSUPPORTED` error before anything is written. A write the Data source refuses by a constraint of its own (required fields, checks, references, unique values) MUST fail with the `INVALID_INPUT` error, naming the Resource."
+- **Status:** interpretation ruled by the author on 2026-12-10 (Q2 (a), D232); the specs are not changed yet.
+
+## S107 Downgrade per position: a typed column or a container
+
+- **Rule:** `REPR_DOWNGRADE`, `REPR_NATIVE_STORAGE` (Base 3).
+- **Problem:** REPR_DOWNGRADE stores the plain JSON form of a value "when the Data source has no native type for it", and its example stores a `$set` sent to a Notion number property in its plain JSON form. In a Data source with typed fields the native type available depends on the position: PostgreSQL has a column type for dates, but a date inside a `jsonb` column has none, and a typed column (`int8`) has no place for another value's plain JSON form (a JSON number from a JSON5 patch, an array from a `$set`). Read literally, the example asks a typed field to receive a value of another type, which its type then coerces or refuses.
+- **Interpretation:** the downgrade happens only where a container holds any plain JSON value (`jsonb`): a value inside `jsonb` without a native form there is stored in its plain JSON form with `TYPE_DOWNGRADED` (D233); a typed column receives only values of its own model type, and anything else, including the plain JSON form of another type, fails `UNSUPPORTED` (D230, S106). One notebook case (`base_269`, a JSON5 patch writing a number into an `int8` column) is skipped on PostgreSQL for this reason (D250).
+- **Proposal:** say in REPR_DOWNGRADE that "native type" is the one available at the value's position (a typed field or the members of a container), that the plain JSON form is stored only where the Data source can hold it as it is, and otherwise the write fails as S106 says; change the Notion example to a property that holds text or JSON.
+- **Status:** open.
+
+## S108 Removing a property from an own schema
+
+- **Rule:** `SCHEMA_SOURCE_APPLY`, `SCHEMA_NO_REVALIDATION`, `SCHEMA_SOURCE_INCOMPATIBLE` (Schema 1.5, 1.6).
+- **Problem:** SCHEMA_SOURCE_APPLY changes the Data source's schema "accordingly", and SCHEMA_NO_REVALIDATION forbids validating or changing existing Resources except for the changes SCHEMA_SOURCE_APPLY requires. When a written schema drops a property whose column holds values, "accordingly" would drop the column and its data; keeping the column leaves the Data source's schema different from the one written; refusing reads as a revalidation. Fields the API cannot read (columns of unsupported types, computed columns) have no property at all.
+- **Interpretation:** a removed property drops its column only when no stored Resource has a value for it; otherwise the write fails with `SCHEMA_INCOMPATIBLE`, naming the Field; columns the API cannot read and `_meta` are left unchanged (D242).
+- **Proposal:** add to SCHEMA_SOURCE_APPLY: "On a Data source with its own schema, a written schema describes every Field the Collection stores. Removing a property removes its native field only when no stored Resource has a value for it; otherwise the write fails with SCHEMA_INCOMPATIBLE, naming the Field and, when it can, a Resource ID. Fields the API cannot read (unsupported native types, computed fields) are left unchanged."
+- **Status:** open.
+
+## S109 `_meta` storage where users cannot declare it
+
+- **Rule:** `SCHEMA_NO_META_FIELD` (Schema 1.3); `META_FIELD`, `META_EVENT_CREATED` (Metadata 1).
+- **Problem:** a schema must not describe `_meta`, so on a Data source with its own schema the user cannot give it a place through the Schema extension, and the Data source refuses a Field it has no place for (S106). A generic JSON column would not hold an event's `timestamp` as a native date. The specs do not say who provides the storage of `_meta` there, nor what a Collection without it does with Metadata.
+- **Interpretation:** the Provider owns that storage: on PostgreSQL a composite type `crud_meta` (with `crud_meta_event` for events) in its schema, a nullable `_meta` column on the tables it creates, and an `ALTER TABLE ... ADD COLUMN _meta` line in its README for other tables; a `_meta` write to a table without the column fails `UNSUPPORTED` like any Field without a place (D235).
+- **Proposal:** add a note to SCHEMA_NO_META_FIELD: on a Data source with its own schema, the Provider provides the storage of `_meta` outside the written schema (a field or structure it manages), and a Collection without it fails the writes of `_meta` with the `UNSUPPORTED` error.
+- **Status:** open.
+
+## S110 Native View formats: read-only, deterministic, and who may read what
+
+- **Rule:** `VIEW_QUERY`, `VIEW_QUERY_FORMAT` (Views 1.2); Base authorization (the Server's `authorize`).
+- **Problem:** a native View format runs the author's query on the Data source. Only implementation decisions say that it must not write (`$out`, `$merge`, `INSERT`, `SELECT ... FOR UPDATE`, `nextval`) and must give the same items to every read of one operation (`$$NOW`, `now()`, `random()`; D209, D211, D243), so that pages and Matched Count agree. A SQL View may also join tables other than its Collection's, which the Server's per-Collection authorization never checks.
+- **Interpretation:** on access, the author's ruling (Q3 (b), D243): a SQL View may read any relation the View role may read, joins included; access control is the Data source's (GRANTs, row-level security), a refusal is `ACCESS_DENIED`, and the host runs Views with a role that has `SELECT` only on what may be exposed, while the Server's `authorize` still checks the View's Collection per user. On the rest, the Provider accepts only read-only statements from closed allow-lists and pins the clock to one instant per operation.
+- **Proposal:** add a Views rule: "A View query in a native format MUST NOT change data and MUST return the same items to every read of one operation; a Server MUST refuse at definition what it cannot guarantee to be read-only, with the `UNSUPPORTED` error", and a note that what a native View reads beyond its Collection is governed by the Data source's own access control.
+- **Status:** access control ruled by the author on 2026-12-10 (Q3 (b), D243); the read-only and determinism rule is open.
+
+## S111 The Metadata hash over the Resource as stored
+
+- **Rule:** `META_DOC_HASH`, `META_DOC_CONDITIONAL` (Metadata 1).
+- **Problem:** `_meta.hash` is computed over "the Resource", without saying which form: the one the Client sent or the one the Server stores and returns. When the Data source changes the form without changing the content the Client cares about (a column read as `null`, D231; a decimal kept in its stored text, D230), a hash of the sent form never equals the hash of the Resource a later read returns, so conditional writes on the hash fail. In the notebooks, the runtime replays a fixture's `_meta.version` through the marker Field `crudConformanceSeed`; on PostgreSQL its column then reads `null` in every Resource, and the hash covers it.
+- **Interpretation:** the hash covers the Resource as the Provider stores and returns it, nulls included; six Metadata notebook cases whose expected hash was computed without those `null` Fields fail on PostgreSQL by design (D250).
+- **Proposal:** say in META_DOC_HASH that the hash is computed over the Resource as a read returns it (after the Data source's representation), and make the notebook runtime's seed marker not a Field of the Resource (or compute expected hashes from the read Resource).
+- **Status:** open.
+
+## S112 Vectors cannot state the Data source they assume
+
+- **Rule:** conformance kit (design 10.4); `SCHEMA_SOURCE_APPLY`, `WRITE_ATOMIC_STRICT`, `WRITE_PARTIAL` (Base 4, Schema 1.5).
+- **Problem:** some vectors assume a Data source without its own schema (memory's default: a schema is stored as written, may be deleted, needs no `dbType`), or a Collection whose writes on several Resources are not atomic (to test partial writes). Their options cannot say so, and a Provider whose every Collection has its own schema, or is atomic, cannot run them; the PostgreSQL kit infers it from the case content (47 `ownSchema` and 7 `atomicCollection` skips, D244).
+- **Interpretation:** the factory skips them by name or content with a reason, and the report test fails on any other skip.
+- **Proposal:** add vector options for both assumptions (for example `ownSchema: false` and `atomic: false` on a Collection), so a Provider declares what it cannot honour instead of inferring it.
+- **Status:** open.
