@@ -27,10 +27,10 @@ import type { ClientBase } from "pg";
 import { implicitCatalog, lockAndCheck, type Catalog } from "./catalog.ts";
 import { collectionOf, createCollection, dropEmptyCollection, listCollections, type CollectionsDeps } from "./collections.ts";
 import { transactionError } from "./errors.ts";
-import { executeFindByIds, findByIdsStatement, selectedColumns } from "./find.ts";
+import { executeFind, executeFindByIds, findByIdsStatement, prepareFind, readsSeveralTimes, selectedColumns, type FindPlan } from "./find.ts";
 import { assertKey, keyCondition, lookup } from "./keys.ts";
 import { capabilitiesOf, resolveOptions, type PostgresProviderOptions, type WriteRequest } from "./options.ts";
-import { inTransaction, Params, run, type Scope, type Statement } from "./sql.ts";
+import { inTransaction, Params, run, type Access, type Scope, type Statement } from "./sql.ts";
 import { encodeRow, executeInsert, executeRemove, executeReplace, type Row, type WriteDeps } from "./write.ts";
 
 export interface PostgresProvider extends Provider {
@@ -57,6 +57,8 @@ interface PostgresPrepared extends Prepared {
   readonly rows?: readonly Row[];
   /** replace: the canonical target ID. */
   readonly target?: ResourceId;
+  /** find: the plan (D238, D239). */
+  readonly find?: FindPlan;
 }
 
 const codecOf = (ctx: PrepareCtx | ExecCtx): Codec => ctx.codec ?? DEFAULT_CODEC;
@@ -100,9 +102,8 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
     const base = { [BRAND]: true as const, request, catalog };
     switch (request.kind) {
       case "find":
-        // Filters come through `@unquery/postgres` (D56), sorting and pages with D238 and D239.
-        if (request.filter !== null) throw new CrudError("UNSUPPORTED", "filters are not supported by this version of the PostgreSQL provider", { rule: "PROVIDER_EXACT_OR_FAIL" });
-        throw new CrudError("UNSUPPORTED", "listing a Collection is not supported by this version of the PostgreSQL provider");
+        // Filters through `@unquery/postgres` (D56, D207), sorting and pages with D238 and D239.
+        return Object.freeze({ ...base, find: prepareFind(request, catalog, codec, { name: settings.name, capabilities, sortInMemoryLimit: settings.sortInMemoryLimit }) });
       case "findByIds": {
         const found = lookup(request.ids, catalog, key, codec);
         const columns = selectedColumns(catalog, settings.projection ? request.projection : null);
@@ -146,6 +147,8 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
     const request = p.request;
     const codec = codecOf(ctx);
     const write = request.kind === "insert" || request.kind === "replace" || request.kind === "remove";
+    // D239: a find that reads more than once sees one snapshot; inside a caller's transaction (REPEATABLE READ, D240) it is that one's.
+    const access: Access = write ? "write" : p.find !== undefined && readsSeveralTimes(p.find) ? "snapshot" : "read";
     const writeDeps = (req: WriteRequest): WriteDeps => ({
       codec,
       key: request.key,
@@ -156,9 +159,11 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
       ...(ctx.progress === undefined ? {} : { progress: (done: number, total: number) => ctx.progress?.(done, total) }),
     });
     try {
-      return await inTransaction(pool, scope, write ? "write" : "read", async (client: ClientBase): Promise<PrimitiveResult> => {
+      return await inTransaction(pool, scope, access, async (client: ClientBase): Promise<PrimitiveResult> => {
         await lockAndCheck(client, p.catalog, write ? "ROW EXCLUSIVE" : "ACCESS SHARE"); // D229
         switch (request.kind) {
+          case "find":
+            return executeFind(client, p.find as FindPlan, ctx, codec);
           case "findByIds": {
             const projection = settings.projection ? request.projection : null;
             return { kind: "findByIds", resources: await executeFindByIds(client, p.statement as Statement, p.ids ?? [], request.key, projection, codec) };
