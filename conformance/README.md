@@ -278,6 +278,7 @@ Variables (`--var name=value`, or an httpyac environment):
 - `clockTests=true`: also runs the cases whose vector moves the clock (a `clock` step: operation expiry); they wait for the Server's own clock, up to `maxClockWait` ms (default 60000) per step, so they suit Servers with a short retention.
 - `settleTimeout` (ms, default 30000): how long to poll an accepted operation (`425`) before giving up.
 - `prefix`: the Collection name prefix (default `crud-conformance-test-<UTC date and time>-<4 random characters>`, unique per run).
+- `absentReadsAsNull=true`: for a Data source that reads every column of a table, a missing value as `null` (`@crud-api/postgres`, D231), as the kit's option of the same name (D248, D249): a top-level member that is `null` in an actual Resource (a body, or an element of a body or of a state list) and absent from the expected one counts as absent. Members inside a Field, and a `null` the case expects, are compared as always.
 
 What a black box changes, against the in-process runner (`runner/ops/http.ts`, section 7):
 

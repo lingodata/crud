@@ -111,6 +111,18 @@ describe("http-notebooks runtime matchesJson", () => {
     assert.equal(matchesJson(7, match("bind", { name: "n" }), new Map()), false, "only strings");
   });
 
+  test("absentReadsAsNull takes a top-level null the expectation lacks as absent, in Resources only (D231, as D248)", () => {
+    const options = { absentReadsAsNull: true };
+    // A PostgreSQL row has every column of its table: `total` reads null where the vector's Resource has no total.
+    assert.equal(matchesJson({ _id: "a", total: null }, { _id: "a" }), false, "off by default");
+    assert.equal(matchesJson({ _id: "a", total: null }, { _id: "a" }, undefined, options), true);
+    assert.equal(matchesJson([{ _id: "a", total: null }, { _id: "b", total: 1 }], [{ _id: "a" }, { _id: "b", total: 1 }], undefined, options), true, "elements of a body");
+    assert.equal(matchesJson({ _id: "a", total: 0 }, { _id: "a" }, undefined, options), false, "only null");
+    assert.equal(matchesJson({ _id: "a" }, { _id: "a", total: null }, undefined, options), false, "an expected null is still required");
+    assert.equal(matchesJson({ _id: "a", doc: { x: null } }, { _id: "a", doc: {} }, undefined, options), false, "members inside a Field compare as always");
+    assert.equal(matchesJson({ _id: "a", total: null }, { _id: "a" }, undefined, options, false), false, "not a Resource (Problem Details members)");
+  });
+
   test("template holds bound values between the literal parts", () => {
     const expected = match("template", { parts: ["http://crud.test/@operations/", { bind: "op1" }] });
     const bindings = new Map();
@@ -205,9 +217,11 @@ describe("http-notebooks runtime warnings, restore and variables", () => {
       prefix: undefined,
       settleTimeout: undefined,
       maxClockWait: undefined,
+      absentReadsAsNull: undefined,
     });
     assert.equal(variablesOf({ variables: { settleTimeout: 500, prefix: null } }).settleTimeout, "500");
     assert.equal(variablesOf({ variables: { prefix: null } }).prefix, undefined);
+    assert.equal(variablesOf({ variables: { absentReadsAsNull: true } }).absentReadsAsNull, "true");
     assert.equal(variablesOf(undefined).baseUrl, undefined);
   });
 });

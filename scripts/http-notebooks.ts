@@ -644,7 +644,8 @@ const HEADER = (notebook: Notebook, count: number): string => `# CRUD API confor
 #
 # Variables: baseUrl (required), confirmWrites=true (required), collection (one existing Collection for Servers that
 # do not create Collections implicitly), clockTests=true (cases that wait for the Server's clock), maxClockWait (ms,
-# default 60000), settleTimeout (ms, default 30000), prefix (Collection name prefix, default unique per run).
+# default 60000), settleTimeout (ms, default 30000), prefix (Collection name prefix, default unique per run),
+# absentReadsAsNull=true (a Data source that reads every column of a table, a missing value as null).
 #
 # {{c.orders}} is the vector's Collection \`orders\`, renamed for each case (crud-conformance-test-<run>-<case>-orders,
 # such as crud-conformance-test-20261207t213045-k3f9-12-orders) so cases never share data and anyone looking at the

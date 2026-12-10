@@ -21,7 +21,7 @@ The suite creates, changes and deletes data: run it only against a test Server.
   --collection <slug>     one existing Collection, for Servers that do not create Collections implicitly
   --clock                 also run the cases that wait for the Server's clock (clockTests=true)
   --junit                 print a JUnit XML report instead of the text output
-  --var <name=value>      any other notebook variable (prefix, settleTimeout, maxClockWait)
+  --var <name=value>      any other notebook variable (prefix, settleTimeout, maxClockWait, absentReadsAsNull)
   notebook                base, metadata, relationships, schema, views or async (default: all)
 
 Notebooks: ${join(dirname(fileURLToPath(import.meta.url)), "..", "http")}`;

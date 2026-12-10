@@ -263,17 +263,22 @@ const isMatcher = (v) => isRecord(v) && v.type === 'match' && typeof v.kind === 
 /**
  * Whether `actual` (plain JSON) matches `expected` (plain JSON with matchers). `bindings` (a `Map`) is read and
  * written by `bind` and `template` matchers: a name met the first time takes the actual value, later it must be equal.
+ * `top`: `actual` is a body or a state list, or an element of one (a Resource there). With `options.absentReadsAsNull`
+ * (D249, the kit's option of D248: a Data source that reads every column of a table, a missing value as `null`, such
+ * as `@crud-api/postgres`, D231), a top-level member that is `null` in an actual Resource and absent from the expected
+ * one counts as absent; members inside a Field, and a `null` the case expects, are compared as always.
  */
-function matchesJson(actual, expected, bindings, options = {}) {
+function matchesJson(actual, expected, bindings, options = {}, top = true) {
   if (isMatcher(expected)) return matchesKind(actual, expected, bindings);
-  if (Array.isArray(expected)) return Array.isArray(actual) && actual.length === expected.length && expected.every((e, i) => matchesJson(actual[i], e, bindings, options));
+  if (Array.isArray(expected)) return Array.isArray(actual) && actual.length === expected.length && expected.every((e, i) => matchesJson(actual[i], e, bindings, options, top));
   if (isRecord(expected)) {
     if (!isRecord(actual)) return false;
     const keys = Object.keys(expected);
     // `ignoreMeta`: a `_meta` member the expectation does not list is not compared (section 10, Metadata).
     const ignore = options.ignoreMeta && !Object.hasOwn(expected, '_meta') && (options.metaIds === undefined || options.metaIds.has(actual._id));
-    const actualKeys = Object.keys(actual).filter((k) => !(ignore && k === '_meta'));
-    return actualKeys.length === keys.length && keys.every((k) => Object.hasOwn(actual, k) && matchesJson(actual[k], expected[k], bindings, options));
+    const absentNull = (k) => top && options.absentReadsAsNull === true && actual[k] === null && !Object.hasOwn(expected, k);
+    const actualKeys = Object.keys(actual).filter((k) => !(ignore && k === '_meta') && !absentNull(k));
+    return actualKeys.length === keys.length && keys.every((k) => Object.hasOwn(actual, k) && matchesJson(actual[k], expected[k], bindings, options, false));
   }
   return Object.is(actual, expected);
 }
@@ -380,6 +385,7 @@ function variablesOf($context) {
     prefix: pick('prefix'),
     settleTimeout: pick('settleTimeout'),
     maxClockWait: pick('maxClockWait'),
+    absentReadsAsNull: pick('absentReadsAsNull'),
   };
 }
 
@@ -416,6 +422,7 @@ async function setup(ctx) {
       clockTests: vars.clockTests === 'true',
       settleTimeout: Number(vars.settleTimeout ?? DEFAULTS.settleTimeout),
       maxClockWait: Number(vars.maxClockWait ?? DEFAULTS.maxClockWait),
+      absentReadsAsNull: vars.absentReadsAsNull === 'true',
       cases: 0,
       specs: await probeSpecs(baseUrl, `${prefix}-probe`),
       current: undefined,
@@ -485,7 +492,7 @@ async function begin(ctx, spec) {
   // reference runner's direct seeding does not write: it is compared only where the vector lists it. In a case that
   // enables the Metadata extension, only for the Resources seeded without `_meta` (the vector's expectation then
   // omits it); a `_meta` the case says must be absent (META_PROTOCOL_MIRROR) is compared everywhere else.
-  const match = { ignoreMeta: run.specs.metadata !== undefined, metaIds: spec.extensions.includes('metadata') ? idsWithoutMeta(spec.fixtures) : undefined };
+  const match = { ignoreMeta: run.specs.metadata !== undefined, metaIds: spec.extensions.includes('metadata') ? idsWithoutMeta(spec.fixtures) : undefined, absentReadsAsNull: run.absentReadsAsNull };
   const current = { id: spec.id, prefix, names, bindings: new Map(), accepted: [], skipped: undefined, extensions: spec.extensions, clock: undefined, match };
   run.current = current;
   if (run.collection !== undefined) {
@@ -788,7 +795,7 @@ function compareBody(response, expect, current) {
       check(invalid.length === 0, `warnings: member names WARN_MEMBER_NAMES forbids: ${JSON.stringify(invalid)}`);
       check(Array.isArray(member) && warningsMatch(parsed.warnings, member, current.bindings), `warnings: expected ${JSON.stringify(member)}, got ${JSON.stringify(parsed.warnings)}`);
     } else {
-      check(tentatively(current.bindings, (b) => matchesJson(parsed[key], member, b, current.match)), `${key}: expected ${JSON.stringify(member)}, got ${JSON.stringify(parsed[key])}`);
+      check(tentatively(current.bindings, (b) => matchesJson(parsed[key], member, b, current.match, false)), `${key}: expected ${JSON.stringify(member)}, got ${JSON.stringify(parsed[key])}`);
     }
   }
 }
