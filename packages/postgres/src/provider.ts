@@ -156,7 +156,7 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
       ...(ctx.progress === undefined ? {} : { progress: (done: number, total: number) => ctx.progress?.(done, total) }),
     });
     try {
-      return await inTransaction(pool, scope, !write, async (client: ClientBase): Promise<PrimitiveResult> => {
+      return await inTransaction(pool, scope, write ? "write" : "read", async (client: ClientBase): Promise<PrimitiveResult> => {
         await lockAndCheck(client, p.catalog, write ? "ROW EXCLUSIVE" : "ACCESS SHARE"); // D229
         switch (request.kind) {
           case "findByIds": {

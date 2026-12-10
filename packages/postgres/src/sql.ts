@@ -71,11 +71,19 @@ export interface Scope {
 }
 
 /**
- * Runs `fn` inside a transaction with the provider's session settings: the caller's (`scope`), or one opened on a
- * client of `pool` and committed when `fn` resolves, rolled back when it throws. A client whose rollback fails is
- * destroyed rather than returned to the pool.
+ * The transaction a statement runs in: read-write, read-only, or `"snapshot"`, a `REPEATABLE READ READ ONLY`
+ * transaction whose reads all see one snapshot (D239: a `find` that reads more than once).
  */
-export async function inTransaction<T>(pool: Pool, scope: Scope | undefined, readOnly: boolean, fn: (client: ClientBase) => Promise<T>): Promise<T> {
+export type Access = "write" | "read" | "snapshot";
+
+const BEGIN: Readonly<Record<Access, string>> = { write: "BEGIN", read: "BEGIN READ ONLY", snapshot: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" };
+
+/**
+ * Runs `fn` inside a transaction with the provider's session settings: the caller's (`scope`), or one opened on a
+ * client of `pool` with `access` and committed when `fn` resolves, rolled back when it throws. A client whose rollback
+ * fails is destroyed rather than returned to the pool.
+ */
+export async function inTransaction<T>(pool: Pool, scope: Scope | undefined, access: Access, fn: (client: ClientBase) => Promise<T>): Promise<T> {
   if (scope !== undefined) {
     await scope.client.query(SESSION_SETTINGS);
     return fn(scope.client);
@@ -83,7 +91,7 @@ export async function inTransaction<T>(pool: Pool, scope: Scope | undefined, rea
   const client = await pool.connect();
   let broken: Error | undefined;
   try {
-    await client.query(`BEGIN${readOnly ? " READ ONLY" : ""}; ${SESSION_SETTINGS}`);
+    await client.query(`${BEGIN[access]}; ${SESSION_SETTINGS}`);
     const result = await fn(client);
     await client.query("COMMIT");
     return result;

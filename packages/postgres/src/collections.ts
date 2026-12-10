@@ -72,7 +72,7 @@ export async function createTable(client: ClientBase, deps: CollectionsDeps, slu
 
 /** D237: `createTable` in its own transaction, or in the caller's (`scope`). */
 export function createCollection(deps: CollectionsDeps, slug: string, scope?: Scope): Promise<CollectionInfo> {
-  return inTransaction(deps.pool, scope, false, (client) => createTable(client, deps, slug));
+  return inTransaction(deps.pool, scope, "write", (client) => createTable(client, deps, slug));
 }
 
 /**
@@ -82,7 +82,7 @@ export function createCollection(deps: CollectionsDeps, slug: string, scope?: Sc
  */
 export async function dropEmptyCollection(deps: CollectionsDeps, slug: string): Promise<boolean> {
   try {
-    return await inTransaction(deps.pool, undefined, false, async (client) => {
+    return await inTransaction(deps.pool, undefined, "write", async (client) => {
       await client.query(`LOCK TABLE ${qualified(deps.schema, slug)} IN ACCESS EXCLUSIVE MODE`);
       const catalog = await loadCatalog(client, deps.schema, slug);
       if (catalog === null || !hasImplicitShape(catalog)) return false;

@@ -1,7 +1,7 @@
 import { assert, harness } from "../../../test-support/harness.ts";
 import { createCrudServer, CrudError, ID_KEY, idOf, type ExecCtx, type KeySpec, type PrimitiveRequest, type PrimitiveResult, type Resource, type Warning } from "@crud-api/core";
 import { createCodec, Rel, type Codec } from "@ecson/core";
-import type { Filter } from "@unquery/core";
+import { supportedOperators } from "@unquery/postgres";
 import pg from "pg";
 import { createPostgresProvider, type PostgresProvider, type PostgresProviderOptions } from "../src/index.ts";
 import { resolveOptions } from "../src/options.ts";
@@ -73,7 +73,7 @@ integration(`capabilities: defaults${suffix}`, 30_000, async () => {
     assert.equal(caps.projection, true);
     assert.deepEqual(caps.ids, { clientIds: true, generator: "core", kinds: ["uuid-hex", "uuid-base64url", "slug", "string"] });
     assert.deepEqual([...(caps.nativeTypes as ReadonlySet<string>)].sort(), ["$bigint", "$bytes", "$date", "$number", "$numberDecimal", "$plaindate", "$plaindatetime", "$plaintime", "$rel"]);
-    assert.equal(caps.operators.size, 0); // filters come with @unquery/postgres
+    assert.deepEqual([...caps.operators].sort(), [...supportedOperators].sort()); // D56: every operator @unquery/postgres translates
     assert.ok(Object.isFrozen(caps));
     await assert.rejects(createPostgresProvider({ pool: pool(), schema: "crud_test_missing" }), /does not exist/);
   } finally {
@@ -362,19 +362,6 @@ integration(`failWrites rolls the whole primitive back${suffix}`, 30_000, async 
     await rejectsWith(run(provider, { kind: "remove", collection: "items", key: ID_KEY, ids: ["ok", "bad"] }), "INVALID_INPUT");
     assert.deepEqual((await sql(`SELECT count(*)::int AS n FROM $schema.items`)).rows, [{ n: 3 }]);
     await assert.rejects(provider.execute({ request: { kind: "remove", collection: "items", key: ID_KEY, ids: [] } }, ctxOf()), TypeError);
-  } finally {
-    await cleanup(pool());
-  }
-});
-
-integration(`find is refused until filters and sorting exist${suffix}`, 30_000, async () => {
-  try {
-    const { provider } = await setup(`CREATE TABLE $schema.items (_id text PRIMARY KEY)`);
-    await provider.collection("items", {});
-    const find = (filter: Filter | null) =>
-      provider.prepare({ kind: "find", collection: "items", key: ID_KEY, filter, sort: [], projection: null, page: { kind: "offset", offset: 0, limit: null }, count: false }, ctxOf());
-    assert.throws(() => find(null), (error: unknown) => error instanceof CrudError && error.code === "UNSUPPORTED");
-    assert.throws(() => find({ field: ["a"], op: "eq", value: 1 } as never), (error: unknown) => error instanceof CrudError && error.code === "UNSUPPORTED" && /filters/.test(error.message));
   } finally {
     await cleanup(pool());
   }

@@ -2,6 +2,7 @@
 
 import type { CrudError, IdKind, PrimitiveRequest, ProviderCapabilities, Resource } from "@crud-api/core";
 import type { Operator } from "@unquery/core";
+import { supportedOperators } from "@unquery/postgres";
 import type { Pool } from "pg";
 import { POSTGRES_NATIVE_TAGS } from "./values.ts";
 import { checkIdentifier } from "./values.ts";
@@ -58,7 +59,7 @@ export interface PostgresProviderOptions {
   readonly sortFields?: boolean;
   /** `null` and missing lowest (SORTING_NULLS); default true. */
   readonly sortNullsLowest?: boolean;
-  /** UnQuery operators declared, a subset of the translator's (`@unquery/postgres`, D56); default none until filters exist. */
+  /** UnQuery operators declared, a subset of the translator's (`@unquery/postgres`, D56); default all of them. */
   readonly operators?: Iterable<Operator>;
   /** Most matched Resources sorted in memory when PostgreSQL's order is not exact (D238); default 10 000. */
   readonly sortInMemoryLimit?: number;
@@ -83,6 +84,8 @@ export interface Settings {
   readonly implicitCollections: boolean;
   readonly systemCollections: boolean;
   readonly sortInMemoryLimit: number;
+  /** UnQuery operators declared (`capabilities.operators`). */
+  readonly operators: ReadonlySet<Operator>;
   readonly failWrites: PostgresProviderOptions["failWrites"];
 }
 
@@ -116,6 +119,8 @@ export function resolveOptions(options: PostgresProviderOptions): Settings {
   const nativeTypes = new Set(options.nativeTypes ?? POSTGRES_NATIVE_TAGS);
   for (const tag of nativeTypes) if (!POSTGRES_NATIVE_TAGS.has(tag)) throw new RangeError(`nativeTypes: ${tag} has no native PostgreSQL form (D230)`);
   if (options.views !== undefined && options.views !== false) positiveInteger(options.views.timeoutMs, "views.timeoutMs");
+  const operators = new Set(options.operators ?? supportedOperators);
+  for (const op of operators) if (!supportedOperators.has(op)) throw new RangeError(`operators: ${String(op)} is not translated by @unquery/postgres`);
   return Object.freeze({
     name: options.name ?? "postgres",
     schema,
@@ -124,6 +129,7 @@ export function resolveOptions(options: PostgresProviderOptions): Settings {
     implicitCollections: options.implicitCollections ?? false,
     systemCollections: options.systemCollections ?? true,
     sortInMemoryLimit: nonNegativeInteger(options.sortInMemoryLimit, "sortInMemoryLimit") ?? DEFAULT_SORT_IN_MEMORY_LIMIT,
+    operators: Object.freeze(operators),
     failWrites: options.failWrites,
   });
 }
@@ -137,9 +143,8 @@ export function capabilitiesOf(options: PostgresProviderOptions, settings: Setti
   if (options.maxLimit !== undefined) pagination.maxLimit = options.maxLimit;
   if (options.defaultLimit !== undefined) pagination.defaultLimit = options.defaultLimit;
   return Object.freeze({
-    // Filters come through `@unquery/postgres` (D56): until then no operator is declared, so the core refuses every
-    // filter before `prepare` (UnQuery PROVIDER_EXACT_OR_FAIL).
-    operators: Object.freeze(new Set(options.operators ?? [])),
+    // Filters come through `@unquery/postgres` (D56): every operator it translates exactly, or the subset given.
+    operators: settings.operators,
     queryFormats: Object.freeze([]),
     pagination: Object.freeze(pagination),
     sort: Object.freeze({ fields: options.sortFields ?? true, nullsLowest: options.sortNullsLowest ?? true }),

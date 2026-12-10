@@ -5,8 +5,9 @@
 // (`jsonb` orders members by length, then bytes); JSON objects are unordered (RFC 8259 section 4).
 
 import { CrudError, isPlainObject, tagOf } from "@crud-api/core";
-import { createCodec, Rel, type Codec } from "@ecson/core";
+import { createCodec, Rel, type Codec, type JsonValue } from "@ecson/core";
 import { formatPath } from "@unquery/core";
+import type { NativeValue } from "@unquery/postgres";
 
 /** The one single-`$` member name a stored tree has: a reference (D234). */
 export const REL_MEMBER = "$rel";
@@ -192,6 +193,23 @@ export function encodeJson(value: unknown, path: readonly string[], native: Read
   });
   return { text, warnings };
 }
+
+/** Whether an ECSON tree holds only plain values: no member name with a single leading `$` (a typed value). */
+function plainTree(tree: JsonValue): boolean {
+  if (Array.isArray(tree)) return tree.every(plainTree);
+  if (tree === null || typeof tree !== "object") return true;
+  return Object.entries(tree).every(([name, value]) => (!name.startsWith("$") || name.startsWith("$$")) && plainTree(value));
+}
+
+/**
+ * D234, unquery D55: the stored form of a typed operand inside a `jsonb` column, for the translator (`nativeValue`):
+ * a reference as `{ "$rel": <payload> }`, the form `encodeJson` writes. The payload of the ECSON tree is already the
+ * stored one: ECSON escapes member names as D233 does (`$a` as `$$a`), and a payload holding a typed value (an id that
+ * is a `bigint`) has no stored form, since `encodeJson` refuses it. A reference carrying `data` keeps it here, so it
+ * equals no stored reference (stored ones never carry it), as the evaluator finds on the Resources read back. Every
+ * other tag is never stored natively in `jsonb` (D233): `undefined`, so no stored value equals it.
+ */
+export const nativeValue: NativeValue = ({ tag, payload }) => (tag === REL_MEMBER && plainTree(payload) ? { [REL_MEMBER]: payload } : undefined);
 
 /** D234: a reference payload read from `jsonb`, decoded by the codec (its References set decides between `Rel` and `UnknownTag`). */
 export function readReference(payload: unknown, path: readonly string[], codec: Codec): unknown {
