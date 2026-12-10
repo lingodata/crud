@@ -50,5 +50,9 @@
   "peerDependencies": {
     "@ecson/core": "^0.2.0",
     "pg": "^8.23.0"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.0",
+    "pg": "^8.23.0"
   }
 }
