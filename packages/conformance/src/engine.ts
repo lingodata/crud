@@ -31,6 +31,13 @@ export interface EngineCaseOptions {
    * provider in the repository runner). Required by such a case, ignored by any other.
    */
   readonly system?: Provider;
+  /**
+   * D248: the provider reads every column of a table, a missing value as `null` (as `@crud-api/postgres`, D231), so a
+   * top-level member that is `null` in an actual Resource and absent from the expected one is taken as absent when
+   * comparing `result` and `state`. Test tooling only, never a capability: the factory's caller sets it for such a
+   * provider. Members inside a Field, and a `null` the case expects, are compared as always.
+   */
+  readonly absentReadsAsNull?: boolean;
 }
 
 /** A provider seeded with a case's `fixtures` and the server built for the case, ready to run its request. */
@@ -52,6 +59,8 @@ export interface PreparedEngineCase {
   readonly descriptionOptions: DescriptionOptions;
   /** The originals of the INTERNAL errors the server reported through `onError` (design 6.9), for failure messages. */
   readonly internalErrors: readonly unknown[];
+  /** `EngineCaseOptions.absentReadsAsNull` (D248): how `result` and `state` Resources are compared. */
+  readonly absentReadsAsNull: boolean;
   /**
    * `expect.state` / `error.state`: each listed Collection must hold exactly the described Resources (any order unless
    * `ordered`); `null` means the Collection does not exist. Read through `provider.testing.snapshot`; `where` names
@@ -317,8 +326,39 @@ function requestOf(input: unknown, options: DescriptionOptions): OperationReques
   return request as unknown as OperationRequest;
 }
 
-/** Whether the actual Resources match the described ones, in order or as a multiset. */
-function resourcesMatch(actual: readonly unknown[], expected: readonly unknown[], ordered: boolean, options: DescriptionOptions): boolean {
+/** The top-level members an object description lists (`{ "type": "object", ... }`), or undefined for any other description. */
+function describedMembers(d: unknown): Set<string> | undefined {
+  if (!isRecord(d) || d.type !== "object") return undefined;
+  if (Array.isArray(d.entries)) return new Set(d.entries.flatMap((entry) => (Array.isArray(entry) && typeof entry[0] === "string" ? [entry[0]] : [])));
+  return isRecord(d.value) ? new Set(Object.keys(d.value)) : undefined;
+}
+
+/**
+ * Whether an actual Resource matches a described one (`matches`); with `absentReadsAsNull` (D248), also when it does
+ * once its top-level `null` members the description does not list are left out.
+ */
+function resourceMatches(actual: unknown, d: unknown, options: DescriptionOptions, absentReadsAsNull: boolean): boolean {
+  if (matches(actual, d, options)) return true;
+  if (!absentReadsAsNull || !isRecord(actual)) return false;
+  const members = describedMembers(d);
+  if (members === undefined) return false;
+  const kept: Record<string, unknown> = {};
+  for (const name of Object.keys(actual)) {
+    if (actual[name] !== null || members.has(name)) Object.defineProperty(kept, name, { value: actual[name], enumerable: true, writable: true, configurable: true });
+  }
+  return matches(kept, d, options);
+}
+
+/** `expect.result` (a list of described Resources, one described Resource, or `null`), as `resourceMatches` per Resource. */
+function resultMatches(actual: unknown, want: unknown, options: DescriptionOptions, absentReadsAsNull: boolean): boolean {
+  if (!absentReadsAsNull) return matches(actual, want, options);
+  if (Array.isArray(actual) && Array.isArray(want)) return actual.length === want.length && want.every((d, i) => resourceMatches(actual[i], d, options, true));
+  return resourceMatches(actual, want, options, true);
+}
+
+/** Whether the actual Resources match the described ones, in order or as a multiset (`resourceMatches` per Resource). */
+function resourcesMatch(actual: readonly unknown[], expected: readonly unknown[], ordered: boolean, options: DescriptionOptions, absentReadsAsNull: boolean): boolean {
+  const matches = (a: unknown, d: unknown, o: DescriptionOptions): boolean => resourceMatches(a, d, o, absentReadsAsNull);
   if (actual.length !== expected.length) return false;
   if (ordered) return expected.every((d, i) => matches(actual[i], d, options));
   const used = new Array<boolean>(actual.length).fill(false);
@@ -363,6 +403,7 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
   const extensions = caseExtensions(testCase, options.extensions, { runner });
   const codec = namedCodec(codecName);
   const descriptionOptions: DescriptionOptions = { codec };
+  const absentReadsAsNull = options.absentReadsAsNull === true;
 
   const infos = collectionInfos(providerConfigOf(testCase));
   const fixtures = testCase.fixtures ?? {};
@@ -406,11 +447,11 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
       }
       check(Array.isArray(want), `${where}.${slug} must be a list of Resources or null`);
       check(got !== undefined, `${where}.${slug}: the Collection does not exist`);
-      check(resourcesMatch(got, want, ordered, descriptionOptions), `${where}.${slug}: expected ${JSON.stringify(want)}${ordered ? " (ordered)" : ""}\n   got ${show(got, descriptionOptions)}`);
+      check(resourcesMatch(got, want, ordered, descriptionOptions, absentReadsAsNull), `${where}.${slug}: expected ${JSON.stringify(want)}${ordered ? " (ordered)" : ""}\n   got ${show(got, descriptionOptions)}`);
     }
   };
 
-  return { server, provider, ...(system === undefined ? {} : { system }), runner, clock, setClock, descriptionOptions, internalErrors, compareState };
+  return { server, provider, ...(system === undefined ? {} : { system }), runner, clock, setClock, descriptionOptions, internalErrors, absentReadsAsNull, compareState };
 }
 
 /**
@@ -495,7 +536,7 @@ export async function compareExecution(result: OperationResult, expectation: Pic
     const why = internalErrors.length > 0 ? `; reported: ${internalErrors.map((e) => (e instanceof Error ? e.message : String(e))).join(" | ")}` : "";
     check(!("accepted" in want), `expected the operation to be accepted to run asynchronously, got a synchronous result: ${show(actual, descriptionOptions)}${why}`);
     check("result" in want, "an execute case needs expect.result (null when no Resources are returned)");
-    check(matches(result.resources, want.result, descriptionOptions), `result: expected ${JSON.stringify(want.result)}\n   got ${show(result.resources, descriptionOptions)}`);
+    check(resultMatches(result.resources, want.result, descriptionOptions, prepared.absentReadsAsNull), `result: expected ${JSON.stringify(want.result)}\n   got ${show(result.resources, descriptionOptions)}`);
   }
   compareMeta(result.meta, want.meta);
 }

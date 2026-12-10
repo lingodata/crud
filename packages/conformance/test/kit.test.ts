@@ -220,6 +220,26 @@ describe("runVectorFiles", () => {
     assert.equal(report.outcomes[0]?.status, "failed"); // the hook added a member the case does not expect
     assert.match(report.outcomes[0]?.reason as string, /seen/);
   });
+
+  test("D248: absentReadsAsNull takes a top-level null member the case does not list as absent, in result and state only", async () => {
+    const obj = (value: Record<string, unknown>) => ({ type: "object", value });
+    // A provider that reads every column (D231): stored Resources carry `tag: null`, the cases do not list `tag`.
+    const stored = { items: [item("a", { tag: null, doc: obj({ x: null }) }), item("b", { tag: "x" })] };
+    const run = (testCase: VectorCase, absentReadsAsNull: boolean) =>
+      runVectorFiles([fileOf(testCase)], { createProvider: memory, ...(absentReadsAsNull ? { absentReadsAsNull } : {}) }).then((r) => r.outcomes.map((o) => o.status));
+    const get = caseOf({ fixtures: stored, expect: { result: item("a", { doc: obj({ x: null }) }), meta: {} } });
+    assert.deepEqual(await run(get, false), ["failed"]);
+    assert.deepEqual(await run(get, true), ["passed"]);
+    const list = caseOf({ input: { operation: "list", collection: "items", sort: "_id" }, fixtures: stored, expect: { result: [item("a", { doc: obj({ x: null }) }), item("b", { tag: "x" })], meta: {}, state: { items: [item("b", { tag: "x" }), item("a", { doc: obj({ x: null }) })] } } });
+    assert.deepEqual(await run(list, false), ["failed"]);
+    assert.deepEqual(await run(list, true), ["passed"]);
+    // Below the top level a member is compared as always, and so are a null the case lists and a non-null value.
+    assert.deepEqual(await run(caseOf({ fixtures: stored, expect: { result: item("a", { doc: obj({}) }), meta: {} } }), true), ["failed"]);
+    assert.deepEqual(await run(caseOf({ fixtures: stored, expect: { result: item("a", { tag: "x", doc: obj({ x: null }) }), meta: {} } }), true), ["failed"]);
+    assert.deepEqual(await run(caseOf({ input: { operation: "get", collection: "items", id: "b" }, fixtures: stored, expect: { result: item("b"), meta: {} } }), true), ["failed"]);
+    // An expected null the actual Resource lacks is still a mismatch.
+    assert.deepEqual(await run(caseOf({ fixtures: { items: [item("a")] }, expect: { result: item("a", { tag: null }), meta: {} } }), true), ["failed"]);
+  });
 });
 
 describe("runProviderConformance", () => {

@@ -28,6 +28,12 @@ export interface ProviderConformanceOptions {
   createProvider(config: ProviderConfig, testCase: VectorCase): Provider | null | Promise<Provider | null>;
   /** Extensions enabled in the server of every case. */
   extensions?: readonly Extension[];
+  /**
+   * D248: the providers read every column of a table, a missing value as `null` (`@crud-api/postgres`, D231): a
+   * top-level `null` member of a `result` or `state` Resource the case does not list counts as absent. Test tooling
+   * for such a Data source, not a capability (`EngineCaseOptions.absentReadsAsNull`).
+   */
+  absentReadsAsNull?: boolean;
   /** Keeps a case when true. */
   filter?(testCase: VectorCase, file: VectorFile): boolean;
 }
@@ -198,7 +204,11 @@ async function attempt({ testCase, file, runner }: Selected, options: ProviderCo
       if (unmetSystem.length > 0) return { status: "skipped", reason: `unmet requirements of the system storage: ${unmetSystem.join("; ")}` };
       system = created;
     }
-    await runner.run(testCase, file, provider, { ...(options.extensions === undefined ? {} : { extensions: options.extensions }), ...(system === undefined ? {} : { system }) });
+    await runner.run(testCase, file, provider, {
+      ...(options.extensions === undefined ? {} : { extensions: options.extensions }),
+      ...(system === undefined ? {} : { system }),
+      ...(options.absentReadsAsNull === true ? { absentReadsAsNull: true } : {}),
+    });
     return { status: "passed" };
   } catch (error) {
     return failure(error);
