@@ -8,7 +8,7 @@ import { parseDecimal } from "@unquery/core";
 import type { Codec } from "@ecson/core";
 import { checkText, define, jsonNumber, readReference, REL_MEMBER, unescapeName, unsupported } from "./json.ts";
 import { OMIT, readNull } from "./nulls.ts";
-import { scalarOf, type ScalarName } from "./types.ts";
+import { columnKind, scalarOf, type ScalarName, type UnsupportedKind } from "./types.ts";
 
 // ---------------------------------------------------------------------------------------------------------------
 // Array literals
@@ -305,7 +305,10 @@ function decodeScalar(text: string, scalar: ScalarName, codec: Codec, path: read
 export function decodeValue(text: string | null, typeOid: number, codec: Codec, path: readonly string[] = [], typeName?: string): unknown {
   if (text === null) return readNull();
   const found = scalarOf(typeOid);
-  if (found === undefined) throw unsupported(path, `the column type ${typeName ?? `with OID ${typeOid}`} has no exact model type here`);
+  if (found === undefined) {
+    const reason = (columnKind(typeOid, -1, true) as UnsupportedKind).unsupported;
+    throw unsupported(path, `the stored value has no host value${typeName === undefined ? "" : ` (${typeName})`}: ${reason}`);
+  }
   if (!found.array) return decodeScalar(text, found.scalar, codec, path);
   return parseArrayLiteral(text, path).map((element) => (element === null ? null : decodeScalar(element, found.scalar, codec, path)));
 }

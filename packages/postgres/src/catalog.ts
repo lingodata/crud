@@ -1,0 +1,133 @@
+// D229: real columns and the catalog snapshot. `collection(slug)` loads the table's catalog (columns with type OID,
+// modifier, collation and nullability; primary key; a fingerprint computed by PostgreSQL) into the provider's cache,
+// and `prepare`, pure, works on that snapshot only. `execute` first takes the table lock its statement needs, then
+// compares the fingerprint: a change since `prepare` (another session's `ALTER COLUMN TYPE` would turn an exact bound
+// value into an assignment cast) aborts with a plain Error (INTERNAL), never a write through a stale cast.
+
+import type { ClientBase } from "pg";
+import { catalogChanged, sqlState, UNDEFINED_TABLE } from "./errors.ts";
+import { keyOf, type KeyOf } from "./keys.ts";
+import { qualified, run } from "./sql.ts";
+import { columnKind, type ColumnKind, type UnsupportedKind } from "./types.ts";
+
+/** A column of a table, as the catalog describes it. */
+export interface Column {
+  readonly name: string;
+  readonly attnum: number;
+  readonly typeOid: number;
+  readonly typmod: number;
+  /** `format_type` of the column, for messages. */
+  readonly typeName: string;
+  readonly notNull: boolean;
+  /** False for a generated column or an identity column `GENERATED ALWAYS`: PostgreSQL computes it. */
+  readonly writable: boolean;
+  readonly kind: ColumnKind | UnsupportedKind;
+}
+
+/** The snapshot of a table that `prepare` works on. */
+export interface Catalog {
+  readonly schema: string;
+  readonly table: string;
+  /** `"schema"."table"`, quoted. */
+  readonly qualified: string;
+  readonly columns: readonly Column[];
+  readonly byName: ReadonlyMap<string, Column>;
+  /** The primary key's column names in key order, and its constraint name (empty, null: no primary key). */
+  readonly primaryKey: readonly string[];
+  readonly primaryKeyName: string | null;
+  /** The Collection key of D236, or why the table has none (UNSUPPORTED on every operation). */
+  readonly key: KeyOf;
+  /** PostgreSQL's fingerprint of the table definition (D229); `null` for the shape implicit creation will make. */
+  readonly fingerprint: string | null;
+}
+
+/** Something that runs a query: a client, or the pool (which checks one out for the query). */
+export type Queryable = Pick<ClientBase, "query">;
+
+/**
+ * The fingerprint of the relation `c` (D229): its OID, every attribute (number, name, type, modifier, NOT NULL,
+ * collation, dropped, generated, identity) and its primary key columns, hashed by PostgreSQL.
+ */
+const FINGERPRINT = `md5(concat_ws('|', c.oid::text,
+  (SELECT string_agg(format('%s %I %s %s %s %s %s %s %s', a.attnum, a.attname, a.atttypid, a.atttypmod, a.attnotnull, a.attcollation, a.attisdropped, a.attgenerated, a.attidentity), ',' ORDER BY a.attnum)
+     FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0),
+  (SELECT array_to_string(k.conkey, ',') FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'p')))`;
+
+/** D237: a Collection is an ordinary or partitioned table of the schema (never a partition, a view or a foreign table). */
+const RELATION = `FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'p') AND NOT c.relispartition`;
+
+const CATALOG_QUERY = `SELECT ${FINGERPRINT},
+  (SELECT k.conname FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'p'),
+  (SELECT json_agg(a.attname ORDER BY o.i) FROM pg_catalog.pg_constraint k, unnest(k.conkey) WITH ORDINALITY AS o(attnum, i)
+     JOIN pg_catalog.pg_attribute a ON a.attnum = o.attnum WHERE k.conrelid = c.oid AND k.contype = 'p' AND a.attrelid = c.oid),
+  (SELECT json_agg(json_build_array(a.attnum, a.attname, a.atttypid::int8, a.atttypmod, a.attnotnull, coalesce(l.collisdeterministic, true),
+      a.attgenerated = '' AND a.attidentity <> 'a', format_type(a.atttypid, a.atttypmod)) ORDER BY a.attnum)
+     FROM pg_catalog.pg_attribute a LEFT JOIN pg_catalog.pg_collation l ON l.oid = a.attcollation
+    WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)
+  ${RELATION}`;
+
+const FINGERPRINT_QUERY = `SELECT ${FINGERPRINT} ${RELATION}`;
+
+type ColumnRow = [number, string, number, number, boolean, boolean, boolean, string];
+
+/** The catalog snapshot of `columns` and `primaryKey`; `fingerprint` as PostgreSQL computed it. */
+export function catalogOf(schema: string, table: string, columns: readonly Column[], primaryKey: readonly string[], primaryKeyName: string | null, fingerprint: string | null): Catalog {
+  return Object.freeze({
+    schema,
+    table,
+    qualified: qualified(schema, table),
+    columns: Object.freeze([...columns]),
+    byName: new Map(columns.map((column) => [column.name, column])),
+    primaryKey: Object.freeze([...primaryKey]),
+    primaryKeyName,
+    key: keyOf(columns, primaryKey),
+    fingerprint,
+  });
+}
+
+/** Loads the catalog of `schema.table`, or `null` when no such table exists (D229, D237). */
+export async function loadCatalog(on: Queryable, schema: string, table: string): Promise<Catalog | null> {
+  const { rows } = await run(on, { text: CATALOG_QUERY, values: [schema, table] });
+  const row = rows[0];
+  if (row === undefined) return null;
+  const [fingerprint, primaryKeyName, keyJson, columnsJson] = row;
+  const columns = (JSON.parse(columnsJson ?? "[]") as ColumnRow[]).map(([attnum, name, typeOid, typmod, notNull, deterministic, writable, typeName]) =>
+    Object.freeze({ name, attnum, typeOid, typmod, typeName, notNull, writable, kind: Object.freeze(columnKind(typeOid, typmod, deterministic)) }),
+  );
+  return catalogOf(schema, table, columns, JSON.parse(keyJson ?? "[]") as string[], primaryKeyName ?? null, fingerprint as string);
+}
+
+/** D237: the table implicit creation and `createCollection` make: `_id text COLLATE "C" PRIMARY KEY`. */
+export function implicitCatalog(schema: string, table: string): Catalog {
+  const id: Column = Object.freeze({ name: "_id", attnum: 1, typeOid: 25, typmod: -1, typeName: "text", notNull: true, writable: true, kind: Object.freeze(columnKind(25, -1, true)) });
+  return catalogOf(schema, table, [id], ["_id"], null, null);
+}
+
+/** Whether a loaded catalog has exactly the shape of `implicitCatalog` (no other column, `_id` text, primary key). */
+export function hasImplicitShape(catalog: Catalog): boolean {
+  const [id, ...others] = catalog.columns;
+  return others.length === 0 && id?.name === "_id" && id.typeOid === 25 && id.typmod === -1 && catalog.primaryKey.length === 1 && catalog.primaryKey[0] === "_id";
+}
+
+/**
+ * D229: inside the transaction of `client`, takes the table lock of the statement (`ROW EXCLUSIVE` for writes,
+ * `ACCESS SHARE` for reads; both wait for an `ALTER TABLE` and block it until commit), then checks that the table is
+ * still the one `prepare` saw: same fingerprint, or for an implicit creation the implicit shape. Throws a plain Error
+ * (INTERNAL) otherwise.
+ */
+export async function lockAndCheck(client: ClientBase, catalog: Catalog, mode: "ROW EXCLUSIVE" | "ACCESS SHARE"): Promise<void> {
+  try {
+    await client.query(`LOCK TABLE ${catalog.qualified} IN ${mode} MODE`);
+  } catch (error) {
+    if (sqlState(error) === UNDEFINED_TABLE) throw catalogChanged(catalog.qualified, error); // dropped since
+    throw error;
+  }
+  if (catalog.fingerprint === null) {
+    const current = await loadCatalog(client, catalog.schema, catalog.table);
+    if (current === null || !hasImplicitShape(current)) throw catalogChanged(catalog.qualified);
+    return;
+  }
+  const { rows } = await run(client, { text: FINGERPRINT_QUERY, values: [catalog.schema, catalog.table] });
+  if (rows[0]?.[0] !== catalog.fingerprint) throw catalogChanged(catalog.qualified);
+}

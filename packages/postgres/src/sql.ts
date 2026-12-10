@@ -2,7 +2,7 @@
 // with an explicit cast (`$n::type`, SEC_BOUND_PARAMETERS) and every identifier goes through `quoteIdentifier`
 // (SEC_QUOTE_FIELDS). Every query asks `pg` for PostgreSQL's text output (D228), decoded by `decode.ts`.
 
-import type { ClientBase, CustomTypesConfig } from "pg";
+import type { ClientBase, CustomTypesConfig, Pool } from "pg";
 import type { ResultField } from "./decode.ts";
 
 /** PostgreSQL's limit of bound parameters per statement (a 16-bit count in the Bind message). */
@@ -43,7 +43,7 @@ export interface Rows {
 }
 
 /** Runs one statement on `client`, values as text, results as text (D228). */
-export async function run(client: ClientBase, statement: Statement): Promise<Rows> {
+export async function run(client: Pick<ClientBase, "query">, statement: Statement): Promise<Rows> {
   const result = await client.query({ text: statement.text, values: [...statement.values], rowMode: "array", types: RAW_TYPES });
   return {
     fields: result.fields.map((field) => ({ name: field.name, dataTypeID: field.dataTypeID })),
@@ -62,5 +62,39 @@ export class Params {
   add(text: string | null, cast: string): string {
     this.values.push(text);
     return `$${this.first + this.values.length - 1}::${cast}`;
+  }
+}
+
+/** A transaction a caller opened on `client` (a `transaction(fn)` of the provider): statements run inside it. */
+export interface Scope {
+  readonly client: ClientBase;
+}
+
+/**
+ * Runs `fn` inside a transaction with the provider's session settings: the caller's (`scope`), or one opened on a
+ * client of `pool` and committed when `fn` resolves, rolled back when it throws. A client whose rollback fails is
+ * destroyed rather than returned to the pool.
+ */
+export async function inTransaction<T>(pool: Pool, scope: Scope | undefined, readOnly: boolean, fn: (client: ClientBase) => Promise<T>): Promise<T> {
+  if (scope !== undefined) {
+    await scope.client.query(SESSION_SETTINGS);
+    return fn(scope.client);
+  }
+  const client = await pool.connect();
+  let broken: Error | undefined;
+  try {
+    await client.query(`BEGIN${readOnly ? " READ ONLY" : ""}; ${SESSION_SETTINGS}`);
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch (rollback) {
+      broken = rollback instanceof Error ? rollback : new Error(String(rollback));
+    }
+    throw error;
+  } finally {
+    client.release(broken);
   }
 }
