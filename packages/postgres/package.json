@@ -1,0 +1,54 @@
+{
+  "name": "@crud-api/postgres",
+  "version": "0.1.0",
+  "description": "PostgreSQL provider for the CRUD API: a Data source over the tables of a PostgreSQL schema, one typed column per Field",
+  "keywords": [
+    "crud",
+    "api",
+    "postgres",
+    "postgresql",
+    "provider",
+    "lingodata"
+  ],
+  "homepage": "https://lingodata.3gr.am/crud/",
+  "bugs": {
+    "url": "https://github.com/lingodata/crud/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lingodata/crud.git",
+    "directory": "packages/postgres"
+  },
+  "license": "Apache-2.0",
+  "author": "Gustavo Gondim",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "@crud-api/source": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@crud-api/core": "workspace:^",
+    "@unquery/core": "^0.2.0"
+  },
+  "peerDependencies": {
+    "@ecson/core": "^0.2.0",
+    "pg": "^8.23.0"
+  }
+}

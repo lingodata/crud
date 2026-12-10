@@ -11,6 +11,8 @@
 # Providers and topologies (the first one is the default):
 #   mongodb  standalone   mongo:8 on localhost:27117 (no transactions)
 #            replica-set  mongo:8 --replSet rs0 on localhost:27118, initiated as a single-node replica set
+#   postgres standalone   postgres:18 on localhost:25432 (database crud, user postgres, password crud), with the login
+#                         role crud_views (password crud_views, no superuser) that native SQL Views run as
 #
 # Containers are named crud-test-<provider>-<topology>, so topologies can run side by side and a second `up` reuses
 # the running one. Data lives inside the container: `down` discards it. Status lines go to stderr.
@@ -22,7 +24,7 @@ set -eu
 
 usage() {
   echo "usage: scripts/test-db.sh <provider> up|down|url [topology]" >&2
-  echo "providers: mongodb (standalone | replica-set)" >&2
+  echo "providers: mongodb (standalone | replica-set), postgres (standalone)" >&2
   exit 2
 }
 
@@ -78,7 +80,29 @@ configure() {
         wait_for sh -c "[ \"\$(docker exec $container mongosh --quiet --eval 'db.hello().isWritablePrimary')\" = true ]"
       }
       ;;
-    *) fail "unknown provider '$provider' (mongodb)" ;;
+    postgres)
+      topologies="standalone"
+      topology=${topology:-standalone}
+      env_var=CRUD_POSTGRES_URL
+      image=postgres:18
+      container_port=5432
+      case "$topology" in
+        standalone) host_port=25432 ;;
+        *) fail "unknown postgres topology '$topology' (standalone)" ;;
+      esac
+      docker_args="-e POSTGRES_PASSWORD=crud -e POSTGRES_DB=crud"
+      url="postgresql://postgres:crud@localhost:$host_port/crud"
+      ready() {
+        # Over TCP (-h 127.0.0.1): the image's first start runs a temporary server on the Unix socket only, then
+        # restarts it, so the socket alone can answer before the real server is up.
+        wait_for in_container pg_isready -h 127.0.0.1 -U postgres -d crud
+        # D243, D246: the login role native SQL Views run as (no superuser, row-level security applies), created only
+        # when missing, so a second `up` leaves it alone. The Views tests grant it what they need per schema.
+        in_container psql -h 127.0.0.1 -U postgres -d crud -v ON_ERROR_STOP=1 -q -c \
+          "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'crud_views') THEN CREATE ROLE crud_views LOGIN PASSWORD 'crud_views' NOSUPERUSER NOBYPASSRLS; END IF; END \$\$" >/dev/null
+      }
+      ;;
+    *) fail "unknown provider '$provider' (mongodb | postgres)" ;;
   esac
   container="crud-test-$provider-$topology"
 }
