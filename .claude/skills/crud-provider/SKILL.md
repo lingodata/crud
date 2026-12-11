@@ -34,5 +34,5 @@ Read [`docs/building-a-provider.md`](../../../docs/building-a-provider.md) first
 13. Conformance kit with `SKIP_REASONS`: 0 failed, every skip justified (typed store: provisioning through `createProvider(config, testCase)` and `caseResources`, content reasons, `absentReadsAsNull` if reads carry every column).
 14. HTTP notebooks with `--provider <provider>`: 0 failures (typed store: generated DDL fixture, fixed Collection prefix, `absentReadsAsNull` variable, `EXPECTED_OUTCOMES` with reasons).
 15. Path-filtered CI workflow using `scripts/test-db.sh`.
-16. README, decisions, spec issues, session changelog, `CHANGELOG.md` entry.
+16. README (required sections: where `_meta` lives, and the Data source permissions each feature needs, with the exact commands an administrator runs), decisions, spec issues, session changelog, `CHANGELOG.md` entry.
 17. `bun install --frozen-lockfile && bun run verify` green on Node, Bun and Deno; report.

@@ -160,9 +160,9 @@ Constraint errors (D232): `NOT NULL`, `CHECK`, foreign key and unique constraint
 
 `@schema`, `@operations` and `<slug>/@views` are tables of the same name in the same schema, with columns fixed by the provider from each extension's stored shape (text columns `COLLATE "C"`, `jsonb` for JSON trees, `float8` for the operations' dates), created by the first insert under an advisory lock and read as empty before. `listCollections` lists every table of the schema except those whose name holds `@`. In system tables a `NULL` reads as absent. With `systemCollections` (the default), the Server uses the provider's system storage unless it is given another one (`system`).
 
-## `_meta`
+## Where `_meta` lives
 
-Users cannot declare `_meta` in a schema (SCHEMA_NO_META_FIELD), and a `jsonb` column cannot hold an event's `timestamp` natively, so the provider owns two composite types in the schema (created with `setup`, checked at creation):
+The Metadata extension's `_meta` is stored outside the user's schema, in a place the provider manages (S109, author ruling of 2026-12-11): one nullable column named `_meta` per table, of the composite type `crud_meta`. Users cannot declare `_meta` in a schema (SCHEMA_NO_META_FIELD), and a `jsonb` column cannot hold an event's `timestamp` natively, so the provider owns two composite types in the provider's schema (created with `setup`, checked at creation):
 
 ```sql
 CREATE TYPE crud_meta_event AS (name text COLLATE "C", "timestamp" timestamptz(3), author text COLLATE "C", reason text COLLATE "C", comments text COLLATE "C");
@@ -176,6 +176,43 @@ ALTER TABLE "shop"."books" ADD COLUMN "_meta" "shop".crud_meta;
 ```
 
 A `_meta` write to a table without the column fails `UNSUPPORTED`, and the error repeats that line. Members and events must not be `null`, an event's `timestamp` must be a native `$date` and `ancestor` and `origin` native `$rel` references: nothing inside `_meta` is downgraded. With `setup: false` and no types in the schema, Metadata is not stored.
+
+In short:
+
+- **Tables the provider creates** (implicit creation, `createCollection`, the system tables): `_meta` is added automatically (`metaColumn`, except `@operations`, which has no `_meta`).
+- **Tables created outside the provider:** a DBA adds the column with the `ALTER TABLE` line above; until then, a write carrying `_meta` fails `UNSUPPORTED` and Resources read without it.
+- **What is in it:** `version`, `hash`, `status`, the `events` (name, `timestamp`, `author`, `reason`, `comments`, in order) and the `ancestor` and `origin` references. Nothing else of the Resource.
+- **What it is not:** a Field of the Collection. `deriveSchema` never lists it, an own-schema change never touches it, and filters reach only `_meta.version`, `_meta.hash` and `_meta.status`.
+
+## Database privileges
+
+What the provider's roles need, per feature. `shop` is the provider's schema, `crud_app` the role of the main pool and `crud_views` the role of `views.pool`. Neither role may be a superuser or bypass row-level security when Views are enabled (the main pool is also the views pool unless `views.pool` is set).
+
+- **Reads and writes of Resources:** `USAGE` on the schema; `SELECT`, `INSERT`, `UPDATE`, `DELETE` on the tables (the table locks the provider takes, `ACCESS SHARE` and `ROW EXCLUSIVE`, need nothing more). `USAGE` on the `crud_meta` types, which PostgreSQL grants to `PUBLIC` by default.
+- **`setup: true`** (creating the `_meta` types once): `CREATE` on the schema. With `setup: false`, a DBA runs the two `CREATE TYPE` lines of [Where `_meta` lives](#where-_meta-lives) instead.
+- **Creating tables** (implicit creation, `createCollection`, the system tables `@schema`, `@operations`, `<slug>/@views` on their first write): `CREATE` on the schema. The provider then owns them. Without `CREATE`, run the provider once with a role that has it, so the system tables exist, and grant `crud_app` DML on them.
+- **Own schema (`@schema` writes become `ALTER TABLE`), adding `_meta` to a table, `dropEmptyCollection`:** ownership of the table (PostgreSQL allows `ALTER TABLE` and `DROP TABLE` only to the owner or a member of the owning role).
+- **Views:** a separate `crud_views` role with `USAGE` on the schema and `SELECT` only on what the host wants exposed (see [Role setup](#role-setup)); no `INSERT`, `UPDATE`, `DELETE` or ownership.
+- **Nothing else:** advisory locks and catalog reads need no grant.
+
+The SQL a DBA runs for a schema `shop` where the application also manages the schema:
+
+```sql
+CREATE ROLE crud_app LOGIN PASSWORD '...' NOSUPERUSER NOBYPASSRLS;
+GRANT USAGE, CREATE ON SCHEMA shop TO crud_app;
+-- Tables created before the provider (by the DBA or a migration tool):
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA shop TO crud_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA shop GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO crud_app;
+-- Own-schema writes and _meta on a table created outside the provider need ownership:
+ALTER TABLE shop.books OWNER TO crud_app;
+ALTER TABLE shop.books ADD COLUMN "_meta" shop.crud_meta;
+-- Views (a separate role, read-only):
+CREATE ROLE crud_views LOGIN PASSWORD '...' NOSUPERUSER NOBYPASSRLS;
+GRANT USAGE ON SCHEMA shop TO crud_views;
+GRANT SELECT ON shop.orders, shop.customers TO crud_views;
+```
+
+A read-only deployment (no own-schema changes, no new tables) drops `CREATE` and the ownership lines, runs with `setup: false` and `implicitCollections: false`, and needs the `_meta` types and system tables created beforehand by a role that has `CREATE`.
 
 ## Own schema through DDL
 
