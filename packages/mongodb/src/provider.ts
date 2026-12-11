@@ -22,6 +22,7 @@ import {
   type PrimitiveResult,
   type Provider,
   type ProviderCapabilities,
+  type RenderedQuery,
   type Resource,
   type ResourceId,
   type Warning,
@@ -38,6 +39,7 @@ import { createSchemaSource, SCHEMA_COLLECTION, validatorSchema } from "./schema
 import { createTestHarness, type MongoTestHarness } from "./testing.ts";
 import { transactionOf, type TxScope } from "./transaction.ts";
 import { MAX_BSON_SIZE, prepareDocument, READ_OPTIONS } from "./values.ts";
+import { checkPipelineReadOnly, MONGO_PIPELINE_FORMAT } from "./views.ts";
 
 export interface MongoProvider extends Provider {
   capabilities(): ProviderCapabilities;
@@ -475,6 +477,11 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
     },
 
     prepare,
+
+    // VIEW_QUERY_READ_ONLY (S110): a writing stage is refused when the View is written; `prepare` checks it again.
+    checkViewQuery(format: string, query: RenderedQuery): void {
+      if (format === MONGO_PIPELINE_FORMAT) checkPipelineReadOnly(query);
+    },
 
     execute: (prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult> => executeOn(prepared, ctx),
 

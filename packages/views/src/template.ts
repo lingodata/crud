@@ -387,6 +387,40 @@ export function renderText(
 }
 
 /**
+ * VIEW_QUERY_READ_ONLY (S110): the template rendered without data, every interpolation a placeholder `{ value: null }`,
+ * for the provider's write-time check of a native query (`Provider.checkViewQuery`). `minimal`: no section taken and
+ * every inverted section rendered (what an empty data object gives, with a value at each tag); `maximal`: every
+ * section rendered once in the current context and no inverted section. Partials render empty, as in `renderQuery`,
+ * which passes none. Adjacent text is merged; the budget is the template's own size, so no limit applies.
+ */
+export function placeholderSegments(template: Template, mode: "minimal" | "maximal"): (string | { value: null })[] {
+  const segments: (string | { value: null })[] = [];
+  const visit = (nodes: readonly Node[]): void => {
+    for (const node of nodes) {
+      switch (node.type) {
+        case "text": {
+          if (node.value === "") break;
+          const last = segments[segments.length - 1];
+          if (typeof last === "string") segments[segments.length - 1] = last + node.value;
+          else segments.push(node.value);
+          break;
+        }
+        case "var":
+          segments.push({ value: null });
+          break;
+        case "section":
+          if (node.inverted === (mode === "minimal")) visit(node.children);
+          break;
+        case "partial":
+          break;
+      }
+    }
+  };
+  visit(template.nodes);
+  return segments;
+}
+
+/**
  * Renders a template to text segments and bound values (for the native formats): the value of an interpolation stays a
  * value. Adjacent text is merged. The same budget as `renderText` applies to the text and to the nodes visited; a bound
  * value is one node and counts its `valueSize` against the text budget (S86).

@@ -18,6 +18,7 @@ import {
   type PrimitiveResult,
   type Provider,
   type ProviderCapabilities,
+  type RenderedQuery,
   type Resource,
   type ResourceId,
   type Warning,
@@ -37,7 +38,7 @@ import { executeSchemaPlan, planSchema, schemaHooks, type SchemaPlan } from "./s
 import { createSystemTable, isSystemTable, systemCatalog, systemInfo, tableExists } from "./system.ts";
 import { createTestHarness, type PostgresTestHarness } from "./testing.ts";
 import { transactionOf } from "./transaction.ts";
-import { checkViewsRole, executeViewFind, loadSqlParser, prepareViewFind, type SqlParser, type ViewFindPlan } from "./views.ts";
+import { checkViewReadOnly, checkViewsRole, executeViewFind, loadSqlParser, prepareViewFind, SQL_VIEW_FORMAT, type SqlParser, type ViewFindPlan } from "./views.ts";
 import { encodeRow, executeInsert, executeRemove, executeReplace, type Row, type WriteDeps } from "./write.ts";
 
 export interface PostgresProvider extends Provider {
@@ -297,6 +298,13 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
     },
 
     prepare,
+
+    // VIEW_QUERY_READ_ONLY (S110): a query that may change data is refused when the View is written; `prepare` checks
+    // the rendered View again, with every check of D243.
+    checkViewQuery(format: string, query: RenderedQuery): void {
+      if (format !== SQL_VIEW_FORMAT || settings.views === null || parser === undefined) return;
+      checkViewReadOnly(query, DEFAULT_CODEC, { parser, schema: settings.schema, functions: settings.views.functions });
+    },
 
     execute: (prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult> => executeOn(prepared, ctx),
 

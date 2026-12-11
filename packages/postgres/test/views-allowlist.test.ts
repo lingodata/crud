@@ -3,7 +3,7 @@
 import { assert, harness } from "../../../test-support/harness.ts";
 import { CrudError, type RenderedQuery } from "@crud-api/core";
 import { createCodec, OpaqueTemporal, type Codec } from "@ecson/core";
-import { bindValue, loadSqlParser, prepareView, SQL_VIEW_FORMAT, VIEW_FUNCTIONS, viewFunctions, type PreparedView, type ViewDeps } from "../src/views.ts";
+import { bindValue, checkViewReadOnly, loadSqlParser, prepareView, SQL_VIEW_FORMAT, VIEW_FUNCTIONS, viewFunctions, type PreparedView, type ViewDeps } from "../src/views.ts";
 
 const { test } = harness(import.meta.url);
 
@@ -165,3 +165,74 @@ test("now() and the SQL clock values are pinned to one bound instant, their type
   assert.equal(prepare("SELECT 1").nowParam, null);
   assert.throws(() => prepare("SELECT now(1)"), malformed);
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// VIEW_QUERY_READ_ONLY (S110): `checkViewReadOnly`, the write-time check, on renderings whose values are placeholders
+
+const HOLE = { value: null };
+const check = (...segments: Segment[]): void => checkViewReadOnly(text(...segments), codec, deps);
+const readOnly = (pattern?: RegExp) => refused("UNSUPPORTED", "VIEW_QUERY_READ_ONLY", pattern);
+
+test("refused when written: statements other than SELECT, alone, among several or as WITH queries", () => {
+  assert.throws(() => check("INSERT INTO orders VALUES (", HOLE, ")"), readOnly(/writing statement/));
+  assert.throws(() => check("UPDATE orders SET s = 'x'"), readOnly(/UpdateStmt/));
+  assert.throws(() => check("DELETE FROM orders"), readOnly(/DeleteStmt/));
+  assert.throws(() => check("MERGE INTO orders o USING items i ON o._id = i.o WHEN MATCHED THEN DELETE"), readOnly(/MergeStmt/));
+  assert.throws(() => check("TRUNCATE orders"), readOnly(/statement other than SELECT/));
+  assert.throws(() => check("CREATE TABLE stolen AS SELECT * FROM orders"), readOnly());
+  assert.throws(() => check("COPY orders TO '/tmp/x'"), readOnly());
+  assert.throws(() => check("SELECT 1; DELETE FROM orders"), readOnly(/DeleteStmt/));
+  assert.throws(() => check("WITH x AS (DELETE FROM orders RETURNING *) SELECT * FROM x"), readOnly(/DeleteStmt/));
+  assert.throws(() => check("SELECT * FROM (WITH x AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM x) y"), readOnly(/InsertStmt/));
+});
+
+test("refused when written: SELECT INTO, locking clauses and functions that change data or are not known to be read-only", () => {
+  assert.throws(() => check("SELECT * INTO stolen FROM orders"), readOnly(/SELECT INTO/));
+  assert.throws(() => check("SELECT * FROM orders FOR UPDATE"), readOnly(/FOR UPDATE/));
+  assert.throws(() => check("SELECT * FROM orders WHERE s = ", HOLE, " FOR NO KEY UPDATE SKIP LOCKED"), readOnly(/FOR UPDATE/));
+  assert.throws(() => check("SELECT * FROM (SELECT * FROM orders FOR SHARE) x"), readOnly(/FOR UPDATE/));
+  for (const call of ["nextval('s')", "setval('s', 1)", "pg_catalog.nextval('s')", "set_config('statement_timeout', '0', true)", "pg_advisory_lock(1)", "pg_try_advisory_xact_lock(1)", "lo_unlink(1)", "dblink_exec('x', 'DELETE FROM t')", "pg_notify('c', 'p')", "pg_terminate_backend(1)"]) {
+    assert.throws(() => check(`SELECT ${call}`), readOnly(/a View only reads/), call);
+  }
+  // Not built-in, or outside the allow-list: not known to be read-only (pg_catalog holds functions that write).
+  assert.throws(() => check("SELECT * FROM orders WHERE public.audit(_id)"), readOnly(/pg_catalog/));
+  assert.throws(() => check("SELECT pg_reload_conf()"), readOnly(/allow-list/));
+  assert.throws(() => check("SELECT md5(s) FROM orders"), readOnly(/allow-list/));
+  checkViewReadOnly(text("SELECT md5(s) FROM orders"), codec, { ...deps, functions: viewFunctions(["md5"]) });
+  // Operators and cast types of another schema run user code.
+  assert.throws(() => check("SELECT 1 OPERATOR(public.===) 1"), readOnly(/operator/));
+  assert.throws(() => check("SELECT CAST(x AS public.secret) FROM orders"), readOnly(/type/));
+});
+
+test("a writing statement hidden in a section is refused in the rendering that takes it", () => {
+  // `SELECT * FROM orders WHERE s = {{s}}{{#lock}} FOR UPDATE{{/lock}}`: no section, then every section.
+  check("SELECT * FROM orders WHERE s = ", HOLE);
+  assert.throws(() => check("SELECT * FROM orders WHERE s = ", HOLE, " FOR UPDATE"), readOnly(/FOR UPDATE/));
+});
+
+test("accepted when written: read-only queries, and everything the execution refuses for another reason or with real values", () => {
+  check("SELECT _id, status, total FROM orders WHERE status = ", HOLE, " AND total > ", HOLE, " ORDER BY total LIMIT ", HOLE);
+  check("WITH paid AS (SELECT * FROM orders WHERE status = 'paid') SELECT status, count(*), now(), current_date FROM paid GROUP BY status");
+  check("SELECT j ->> 'k', s LIKE 'x%', a = ANY(ARRAY[1, 2]), 'x'::text, 1::pg_catalog.int4 FROM orders");
+  check("VALUES (1), (2)");
+  // Left to prepareView: malformed, several SELECTs, determinism, catalogs, system tables, TABLESAMPLE, built-in types
+  // and operators outside the lists, values in literals, author parameters, placeholders the grammar refuses.
+  for (const segments of [
+    ["SELEC 1"],
+    [""],
+    ["SELECT 1; SELECT 2"],
+    ["SELECT random(), clock_timestamp(), pg_sleep(1), current_setting('x'), currval('s'), pg_read_file('/etc/passwd'), txid_current(), age(at) FROM orders"],
+    ["SELECT * FROM pg_catalog.pg_authid"],
+    ['SELECT * FROM "@schema"'],
+    ["SELECT * FROM orders TABLESAMPLE SYSTEM (10)"],
+    ["SELECT 'pg_authid'::regclass, XMLELEMENT(name a)"],
+    ["SELECT * FROM orders WHERE s = '", HOLE, "'"],
+    ["SELECT * FROM orders WHERE s = $1"],
+    ["SELECT * FROM ", HOLE],
+  ] as Segment[][]) {
+    check(...segments);
+  }
+  // An object query has no SQL text: prepareView refuses it (VIEW_TEMPLATE_ENCODING).
+  checkViewReadOnly({ kind: "json", value: { sql: "DELETE FROM orders" } }, codec, deps);
+});
+

@@ -317,3 +317,37 @@ describe("transactions", () => {
     assert.deepEqual((result as Resource[])[2], { month: "mar", orders: 2, total: 31, mean: 15.5, lowest: 1, highest: 30 });
   });
 });
+
+describe("VIEW_QUERY_READ_ONLY: the writing member out (S110)", () => {
+  const text = (...segments: (string | { value: unknown })[]): RenderedQuery => ({ kind: "text", segments });
+  const readOnly = (error: unknown): boolean => {
+    assert.ok(error instanceof CrudError, String(error));
+    assert.equal(error.code, "UNSUPPORTED", error.message);
+    assert.equal(error.rule, "VIEW_QUERY_READ_ONLY", error.message);
+    return true;
+  };
+
+  test("checkViewQuery refuses out in a text or object query, placeholders included", () => {
+    const p = seeded();
+    assert.throws(() => p.checkViewQuery?.(MEMORY_PIPELINE_FORMAT, text('{"filter": {"status": ', { value: null }, '}, "out": "copy"}')), readOnly);
+    assert.throws(() => p.checkViewQuery?.(MEMORY_PIPELINE_FORMAT, { kind: "json", value: { out: null } }), readOnly);
+  });
+
+  test("checkViewQuery accepts read-only pipelines and leaves every other problem to prepare", () => {
+    const p = seeded();
+    p.checkViewQuery?.(MEMORY_PIPELINE_FORMAT, text('{"filter": {"status": ', { value: null }, "}}"));
+    p.checkViewQuery?.(MEMORY_PIPELINE_FORMAT, { kind: "json", value: GROUP });
+    p.checkViewQuery?.(MEMORY_PIPELINE_FORMAT, text("not json"));
+    p.checkViewQuery?.(MEMORY_PIPELINE_FORMAT, text('{"nope": 1}'));
+    p.checkViewQuery?.(MEMORY_PIPELINE_FORMAT, text('{"filter": {"status": "', { value: null }, '"}}')); // inside a string: prepare's
+    p.checkViewQuery?.("application/other", text('{"out": "x"}')); // another format: not this provider's
+    assert.equal(createMemoryProvider().checkViewQuery?.(MEMORY_PIPELINE_FORMAT, text('{"out": "x"}')), undefined); // pipeline off
+  });
+
+  test("prepare refuses out too: a View UNSUPPORTED VIEW_QUERY_READ_ONLY, a native Search Query SEARCH_QUERY_FORMATS", async () => {
+    const error = await crudFails(() => run(seeded(), find(viewJson({ filter: { status: "paid" }, out: "copy" }))), "UNSUPPORTED");
+    assert.equal(error.rule, "VIEW_QUERY_READ_ONLY");
+    const native = await crudFails(() => run(seeded(), find(nativeText('{"out": "copy"}'))), "UNSUPPORTED");
+    assert.equal(native.rule, "SEARCH_QUERY_FORMATS");
+  });
+});

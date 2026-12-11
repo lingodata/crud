@@ -251,6 +251,35 @@ test("prepare refuses a View with a forbidden stage, a native Search Query in th
   assert.throws(() => provider.prepare({ ...base, view: { format: "application/x-other", query: plain([]) } }, ctx), refused("UNSUPPORTED", "VIEW_QUERY_FORMAT"));
 });
 
+test("checkViewQuery refuses a writing stage when the View is written (VIEW_QUERY_READ_ONLY, S110), at any depth, without I/O", async () => {
+  const provider = await createMongoProvider({ client: offline, database: "x", transactions: false });
+  const check = (query: RenderedQuery, format = MONGO_PIPELINE_FORMAT) => provider.checkViewQuery?.(format, query);
+  const readOnly = refused("UNSUPPORTED", "VIEW_QUERY_READ_ONLY");
+  const HOLE = { value: null };
+  assert.throws(() => check(plain([{ $match: {} }, { $out: "stolen" }])), readOnly);
+  assert.throws(() => check(plain([{ $merge: { into: "stolen" } }])), readOnly);
+  assert.throws(() => check(text('[{ "$match": { "a": ', HOLE, ' } }, { "$out": ', HOLE, " }]")), readOnly);
+  assert.throws(() => check(text('[{ "\\u0024merge": "stolen" }]')), readOnly); // a JSON escape spells the same name
+  assert.throws(() => check(plain([{ $facet: { a: [{ $match: {} }], b: [{ $out: "x" }] } }])), readOnly);
+  assert.throws(() => check(plain([{ $lookup: { from: "u", as: "u", pipeline: [{ $unionWith: { coll: "v", pipeline: [{ $merge: "x" }] } }] } }])), readOnly);
+  assert.throws(() => check({ kind: "json", value: [{ $out: null }] }), readOnly); // an object query never runs, but says it writes
+  // Read-only pipelines pass, and so does everything the execution refuses for another reason.
+  check(plain([{ $match: { status: "paid" } }, { $group: { _id: "$status", n: { $sum: 1 } } }]));
+  check(plain([{ $project: { x: { $literal: { $out: 1 } } } }])); // a literal value, not a stage
+  check(plain([{ $lookup: { from: "u", as: "u" } }, { $sample: { size: 1 } }, { $match: { $where: "true" } }]));
+  check(text('[{ "$limit": ', HOLE, " }]")); // null is not a count: a value problem, left to prepare
+  check(text('[{ "$match": { "a": "', HOLE, '" } }]')); // inside a string literal: prepare's VIEW_TEMPLATE_ENCODING
+  check(text("[{ not json"));
+  check(plain([{ $out: "x" }]), "application/other"); // not this provider's format
+});
+
+test("a configuration View with a writing stage stops the Server (VIEW_QUERY_READ_ONLY, D156), without I/O", async () => {
+  const provider = await createMongoProvider({ client: offline, database: "x", transactions: false });
+  const out = { _id: "copy", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$match": {} }{{#archive}}, { "$out": "archive" }{{/archive}}]' };
+  assert.throws(() => createCrudServer({ provider, extensions: [views({ views: { orders: [out] } }), schema(), metadata()] }), /copy.*VIEW_QUERY_READ_ONLY/);
+  createCrudServer({ provider, extensions: [views({ views: { orders: [COUNTS, SINCE] } }), schema(), metadata()] });
+});
+
 // ---------------------------------------------------------------------------------------------------------------
 // Through a Server, over MongoDB
 
@@ -299,6 +328,8 @@ const FORBIDDEN: Resource[] = [
   { _id: "sample", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$sample": { "size": 2 } }]' },
   { _id: "rand", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$match": { "$expr": { "$lt": [{ "$rand": {} }, 0.5] } } }]' },
 ];
+/** Views that write: refused when written (VIEW_QUERY_READ_ONLY), so the rig stores them directly, as Views stored before the check. */
+const WRITING: ReadonlySet<unknown> = new Set(["out"]);
 /** D209 positions, through the Server. */
 const ANY = (name: string) => ({ type: "object", properties: { [name]: {} } });
 const POSITIONS: Resource[] = [
@@ -342,8 +373,10 @@ async function rig(reader?: MongoClient): Promise<Rig> {
   const server = createCrudServer({ provider, extensions: [views(), schema(), metadata()] });
   const created = await server.execute({ operation: "create", collection: "orders", resources: ORDERS });
   assert.ok(created.ok, created.ok ? "" : created.error.message);
-  const stored = await server.execute({ operation: "create", collection: "orders/@views", resources: [BY_STATUS, SINCE, COUNTS, NO_ID, IN_STRING, ...FORBIDDEN, ...POSITIONS, ...BROKEN] });
+  const allowed = FORBIDDEN.filter((view) => !WRITING.has(view._id));
+  const stored = await server.execute({ operation: "create", collection: "orders/@views", resources: [BY_STATUS, SINCE, COUNTS, NO_ID, IN_STRING, ...allowed, ...POSITIONS, ...BROKEN] });
   assert.ok(stored.ok, stored.ok ? "" : stored.error.message);
+  await provider.testing.seed("orders/@views", FORBIDDEN.filter((view) => WRITING.has(view._id)));
   return { client, database, provider, server };
 }
 
@@ -443,6 +476,42 @@ integration(`$out, $lookup, $function nested in $facet and $where in $match fail
     assert.deepEqual(await provider.testing.snapshot("orders"), before);
     const names = (await client.db(database).listCollections({}, { nameOnly: true }).toArray()).map((collection) => collection.name);
     assert.ok(!names.includes("stolen"), "$out wrote nothing");
+  } finally {
+    await cleanup(client);
+  }
+});
+
+integration(`a View that writes is refused when it is written, UNSUPPORTED VIEW_QUERY_READ_ONLY; a read-only one with sections is accepted${suffix}`, async () => {
+  const { client, database, server } = await rig();
+  try {
+    const writing: Resource[] = [
+      { _id: "w-out", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$match": {} }, { "$out": "stolen" }]' },
+      { _id: "w-merge", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$merge": { "into": "stolen" } }]' },
+      { _id: "w-facet", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$facet": { "a": [{ "$out": "stolen" }] } }]' },
+      // Hidden in a section (rendered once at write time) and in an inverted section (rendered when no section is taken).
+      {
+        _id: "w-section",
+        queryFormat: MONGO_PIPELINE_FORMAT,
+        query: '[{ "$match": { "status": {{status}} } }{{#archive}}, { "$merge": { "into": {{archive}} } }{{/archive}}]',
+        params: { type: "object", properties: { status: { type: "string" }, archive: { type: "string" } } },
+      },
+      { _id: "w-inverted", queryFormat: MONGO_PIPELINE_FORMAT, query: '[{ "$match": {} }{{^keep}}, { "$out": "stolen" }{{/keep}}]', params: ANY("keep") },
+    ];
+    for (const view of writing) failed(await server.execute({ operation: "create", collection: "orders/@views", resources: view }), "UNSUPPORTED", "VIEW_QUERY_READ_ONLY");
+    const patched = await server.execute({ operation: "patchById", collection: "orders/@views", id: "counts", patch: { type: "merge-patch", doc: { query: '[{ "$out": "stolen" }]' } } });
+    failed(patched, "UNSUPPORTED", "VIEW_QUERY_READ_ONLY");
+    const sectioned = {
+      _id: "paid-limited",
+      queryFormat: MONGO_PIPELINE_FORMAT,
+      query: '[{ "$match": { "status": "paid" } }, { "$sort": { "_id": 1 } }{{#n}}, { "$limit": {{n}} }{{/n}}]',
+      params: { type: "object", properties: { n: { type: "integer" } } },
+    };
+    const created = await server.execute({ operation: "create", collection: "orders/@views", resources: sectioned });
+    assert.ok(created.ok, created.ok ? "" : created.error.message);
+    assert.deepEqual(ids(items(await byView(server, "paid-limited", { viewParams: { n: 2 } })).resources), ["o1", "o2"]);
+    assert.deepEqual(ids(items(await byView(server, "paid-limited")).resources).sort(), ["o1", "o2", "o4"]);
+    const names = (await client.db(database).listCollections({}, { nameOnly: true }).toArray()).map((collection) => collection.name);
+    assert.ok(!names.includes("stolen"), "nothing was written");
   } finally {
     await cleanup(client);
   }

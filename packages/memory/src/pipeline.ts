@@ -1,7 +1,9 @@
 // D162: the native "pipeline" format of the memory provider, a stand-in for the native query language of a real Data
 // source (SQL, an aggregation pipeline) so that Views over native and aggregated queries can be tested (D155). A
 // pipeline is a JSON object `{ filter?, group? }`; the items it yields are the Collection's Resources (filtered) or, with
-// `group`, aggregated rows without `_id` (VIEW_AGGREGATED).
+// `group`, aggregated rows without `_id` (VIEW_AGGREGATED). The member `out` (`{ "out": "<collection>" }`) stands for a
+// writing stage, as MongoDB's `$out`: the format knows it so that it can refuse it, and the provider never runs it
+// (VIEW_QUERY_READ_ONLY: when the View is written, `checkPipelineReadOnly`, and again in `prepare`).
 import { CrudError, compareSortValues, isPlainObject, jsonTree, type RenderedQuery, type Resource } from "@crud-api/core";
 import { createCodec, type Codec } from "@ecson/core";
 import { parseJsonFilter, UnQueryError, type Filter } from "@unquery/core";
@@ -40,6 +42,12 @@ export interface Pipeline {
 export type PipelineSource = { readonly kind: "native"; readonly text: string } | { readonly kind: "view"; readonly query: RenderedQuery };
 
 const encodingError = (message: string): CrudError => new CrudError("INVALID_INPUT", message, { rule: "VIEW_TEMPLATE_ENCODING" });
+
+/** The members of a pipeline that would change data (S110): known to the format, never run. */
+export const WRITING_MEMBERS: ReadonlySet<string> = Object.freeze(new Set(["out"]));
+
+/** The first writing member of a parsed pipeline, if any. */
+const writingMember = (value: unknown): string | undefined => (isPlainObject(value) ? Object.keys(value).find((member) => WRITING_MEMBERS.has(member)) : undefined);
 
 /**
  * S82: a bound value is data, but a plain object (also inside a list) put back in the pipeline would be read as filter
@@ -132,6 +140,7 @@ function parseGroup(value: unknown, invalid: (message: string) => CrudError): Gr
 /**
  * Parses a pipeline, in `prepare` (pure). INVALID_INPUT for a malformed one: rule VIEW_QUERY for a view, rule
  * SEARCH_QUERY_FORMATS for the `native` text of a `list`; VIEW_TEMPLATE_ENCODING for a misplaced bound value.
+ * UNSUPPORTED for a writing member (`out`): rule VIEW_QUERY_READ_ONLY for a view, SEARCH_QUERY_FORMATS for a `list`.
  */
 export function parsePipeline(source: PipelineSource, codec: Codec = DEFAULT_CODEC): Pipeline {
   const rule = source.kind === "view" ? "VIEW_QUERY" : "SEARCH_QUERY_FORMATS";
@@ -145,6 +154,13 @@ export function parsePipeline(source: PipelineSource, codec: Codec = DEFAULT_COD
     }
   } else value = source.query.kind === "text" ? parseText(source.query.segments, invalid) : source.query.value;
   if (!isPlainObject(value)) throw invalid("a pipeline is a JSON object");
+  const writing = writingMember(value);
+  if (writing !== undefined) {
+    // VIEW_QUERY_READ_ONLY (S110): refused when the View is written; a View stored before is refused here as well.
+    throw new CrudError("UNSUPPORTED", `the pipeline member ${writing} writes, and a ${source.kind === "view" ? "View" : "Search Query"} only reads`, {
+      rule: source.kind === "view" ? "VIEW_QUERY_READ_ONLY" : "SEARCH_QUERY_FORMATS",
+    });
+  }
   for (const member of Object.keys(value)) if (member !== "filter" && member !== "group") throw invalid(`${member} is not a pipeline member`);
   let filter: Filter | null = null;
   if (value.filter !== undefined) {
@@ -160,6 +176,25 @@ export function parsePipeline(source: PipelineSource, codec: Codec = DEFAULT_COD
     }
   }
   return { filter, group: value.group === undefined ? null : parseGroup(value.group, invalid) };
+}
+
+/**
+ * VIEW_QUERY_READ_ONLY (S110), `Provider.checkViewQuery` for this format, when a View is written (pure): UNSUPPORTED,
+ * rule VIEW_QUERY_READ_ONLY, for a writing member (`out`). The value segments are placeholders, so a text that is not
+ * JSON or a misplaced value is left to `parsePipeline` when the View runs.
+ */
+export function checkPipelineReadOnly(query: RenderedQuery): void {
+  let value: unknown;
+  if (query.kind === "text") {
+    try {
+      value = parseText(query.segments, (message) => new CrudError("INVALID_INPUT", message, { rule: "VIEW_QUERY" }));
+    } catch (error) {
+      if (error instanceof CrudError) return; // reported when the View runs
+      throw error;
+    }
+  } else value = query.value;
+  const writing = writingMember(value);
+  if (writing !== undefined) throw new CrudError("UNSUPPORTED", `the pipeline member ${writing} writes, and a View only reads`, { rule: "VIEW_QUERY_READ_ONLY" });
 }
 
 /** The value at a field path in dot notation: own members of objects, indexes of arrays; `undefined` when missing. */

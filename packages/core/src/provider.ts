@@ -224,6 +224,24 @@ export interface Provider {
   dropEmptyCollection?(slug: string, ctx: Ctx): Promise<boolean>;
   /** Pure, synchronous, no I/O: translates the request or throws a CrudError (UNSUPPORTED) when it cannot be exact. */
   prepare(request: PrimitiveRequest, ctx: PrepareCtx): Prepared;
+  /**
+   * VIEW_QUERY_READ_ONLY (S110): a View query in a native format must not change data, and the Server refuses, when the
+   * View is written, a query it cannot guarantee to be read-only. Called by the Views extension when a View whose
+   * `queryFormat` is one of the native formats this provider declares (`queryFormats` and `viewFormats`, never the
+   * UnQuery formats) is written, and for the configuration Views it checks while the Server is built (D156): pure,
+   * synchronous, no I/O. `query` is a rendering of the View's template in which every value segment is a placeholder
+   * (`{ value: null }` in a text query; every exact interpolation tag replaced by `null` in an object query); a template
+   * with sections is checked in several renderings (no section taken; every section taken once).
+   *
+   * Throws a CrudError `UNSUPPORTED`, rule `VIEW_QUERY_READ_ONLY`, when the query is not guaranteed to be read-only: a
+   * writing stage or statement, a locking clause, a function that may change data or that the provider does not know to
+   * be read-only. It must not throw for anything else, in particular for problems that depend on the parameter values,
+   * for a rendering it cannot parse (a placeholder may stand where a value of another shape is needed), or for refusals
+   * the execution reports anyway (malformed queries, misplaced values, constructs refused for other reasons): those stay
+   * with `prepare` of `find` with `view`, which keeps every check it has. Optional: without it, a native query is
+   * checked only when it runs.
+   */
+  checkViewQuery?(format: string, query: RenderedQuery): void;
   execute(prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult>;
   /** Runs `fn` atomically: every write of `fn` happens, or none when `fn` throws (WRITE_ATOMIC_TRANSACTIONAL). */
   transaction?<T>(fn: (tx: ProviderTx) => Promise<T>, ctx: Ctx): Promise<T>;

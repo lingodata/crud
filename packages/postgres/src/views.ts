@@ -12,7 +12,7 @@
 // user, while the Server's `authorize` still checks the View's Collection per user. The Server's own system tables
 // (`@schema`, `<slug>/@views`, ...) and PostgreSQL's catalogs are refused statically.
 
-import { CrudError, tagOf, type ExecCtx, type PrimitiveResult, type Projection, type ProviderCapabilities, type SortPath } from "@crud-api/core";
+import { CrudError, tagOf, type ExecCtx, type PrimitiveResult, type Projection, type ProviderCapabilities, type RenderedQuery, type SortPath } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
 import type { ClientBase, Pool } from "pg";
 import type { Column } from "./catalog.ts";
@@ -69,27 +69,36 @@ export const VIEW_FUNCTIONS: ReadonlySet<string> = Object.freeze(
 );
 
 /**
- * Functions refused whatever `views.functions` says (a `RangeError` when it lists one), with the reason: a View is
+ * Functions refused whatever `views.functions` says (a `RangeError` when it lists one), with the reason and whether
+ * they may change data or the state of the server (VIEW_QUERY_READ_ONLY, refused when the View is written): a View is
  * read-only and gives the same items to every read of one `find` (D209's reasoning for MongoDB).
  */
-const REFUSED_FUNCTIONS: readonly (readonly [RegExp, string])[] = [
-  [/^(random|random_normal|setseed|gen_random_uuid|uuidv4|uuidv7)$/, "gives random values, which differ between the reads of one list"],
-  [/^(clock_timestamp|statement_timestamp|timeofday)$/, "reads the clock at each call, so the reads of one list differ"],
-  [/^(set_config|current_setting)$/, "reads or changes the settings of the session"],
-  [/^pg_sleep/, "waits"],
-  [/^pg_(try_)?advisory/, "takes locks"],
-  [/^lo_/, "reads or writes large objects"],
-  [/^(pg_read_|pg_ls_|pg_stat_file)/, "reads files of the server"],
-  [/^dblink/, "connects to other servers"],
-  [/^(nextval|setval|currval|lastval)$/, "reads or changes sequences"],
-  [/^(txid_|pg_current_xact|pg_xact|pg_snapshot)/, "reads the state of transactions"],
-  [/^pg_notify$/, "sends notifications"],
-  [/^pg_(cancel|terminate)_backend$/, "acts on other sessions"],
+const REFUSED_FUNCTIONS: readonly (readonly [RegExp, string, boolean])[] = [
+  [/^(random|random_normal|setseed|gen_random_uuid|uuidv4|uuidv7)$/, "gives random values, which differ between the reads of one list", false],
+  [/^(clock_timestamp|statement_timestamp|timeofday)$/, "reads the clock at each call, so the reads of one list differ", false],
+  [/^set_config$/, "changes the settings of the session", true],
+  [/^current_setting$/, "reads the settings of the session", false],
+  [/^pg_sleep/, "waits", false],
+  [/^pg_(try_)?advisory/, "takes locks", true],
+  [/^lo_/, "reads or writes large objects", true],
+  [/^(pg_read_|pg_ls_|pg_stat_file)/, "reads files of the server", false],
+  [/^dblink/, "connects to other servers", true],
+  [/^(nextval|setval)$/, "changes sequences", true],
+  [/^(currval|lastval)$/, "reads the state of sequences in the session", false],
+  [/^(txid_|pg_current_xact|pg_xact|pg_snapshot)/, "reads the state of transactions", false],
+  [/^pg_notify$/, "sends notifications", true],
+  [/^pg_(cancel|terminate)_backend$/, "acts on other sessions", true],
 ];
+
+/** Why `name` is refused whatever the allow-list says, if it is, and whether it may change data. */
+function refusalOf(name: string): { readonly reason: string; readonly writes: boolean } | undefined {
+  const found = REFUSED_FUNCTIONS.find(([pattern]) => pattern.test(name));
+  return found === undefined ? undefined : { reason: found[1], writes: found[2] };
+}
 
 /** Why `name` is refused whatever the allow-list says, if it is. */
 function refusal(name: string): string | undefined {
-  return REFUSED_FUNCTIONS.find(([pattern]) => pattern.test(name))?.[1];
+  return refusalOf(name)?.reason;
 }
 
 /** Functions pinned to the one instant of a `find` (D211 as D243 adapts it): one bound `timestamptz`. */
@@ -161,6 +170,7 @@ const PINNED_VALUES: Readonly<Record<string, string>> = {
 };
 
 const invalid = (message: string): CrudError => new CrudError("INVALID_INPUT", `invalid SQL View: ${message}`, { rule: "VIEW_QUERY" });
+const notReadOnly = (message: string): CrudError => new CrudError("UNSUPPORTED", `${message}: a View only reads`, { rule: "VIEW_QUERY_READ_ONLY" });
 const unsupported = (message: string): CrudError => new CrudError("UNSUPPORTED", message, { rule: "VIEW_QUERY" });
 const encodingError = (message: string): CrudError => new CrudError("INVALID_INPUT", message, { rule: "VIEW_TEMPLATE_ENCODING" });
 
@@ -622,6 +632,89 @@ export function prepareView(query: FindRequest["view"] & object, codec: Codec, d
   const bytes = encoder.encode(spliced);
   const sql = decoder.decode(bytes.subarray(second.start, second.length === 0 ? undefined : second.start + second.length));
   return Object.freeze({ sql, values: Object.freeze([...values]), nowParam: pinned ? nowParam : null });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// When the View is written (VIEW_QUERY_READ_ONLY)
+
+/** A name of a `names` list, or undefined when the tree does not hold strings there (left to `prepareView`). */
+function looseNames(list: unknown): string[] | undefined {
+  if (!Array.isArray(list)) return [];
+  const out: string[] = [];
+  for (const item of list) {
+    const sval = isNode(item) && isNode(item.String) ? item.String.sval : undefined;
+    if (typeof sval !== "string") return undefined;
+    out.push(sval);
+  }
+  return out;
+}
+
+/**
+ * The read-only walk: every node of the tree, refusing what may change data. A function call outside the allow-list
+ * (pinned clock functions apart) is not known to be read-only, since `pg_catalog` holds functions that write; one the
+ * provider refuses for another reason (random, clock, sleep, files, ...) is left to `prepareView`. Operators and cast
+ * types are built-ins, read-only, unless qualified with a schema other than `pg_catalog`, where user code may write.
+ */
+function assertReadOnly(value: unknown, functions: ReadonlySet<string>): void {
+  if (Array.isArray(value)) {
+    for (const item of value) assertReadOnly(item, functions);
+    return;
+  }
+  if (!isNode(value)) return;
+  for (const [key, member] of Object.entries(value)) {
+    if (key.endsWith("Stmt") && key !== "SelectStmt") throw notReadOnly(`${key === "InsertStmt" || key === "UpdateStmt" || key === "DeleteStmt" || key === "MergeStmt" ? "a writing statement" : "a statement other than SELECT"} (${key})`);
+    if (key === "intoClause" && member !== undefined && member !== null) throw notReadOnly(NODE_REASONS.IntoClause as string);
+    if (key === "lockingClause" && Array.isArray(member) && member.length > 0) throw notReadOnly(NODE_REASONS.LockingClause as string);
+    if (key === "FuncCall" && isNode(member)) checkCallReadOnly(member, functions);
+    if (key === "A_Expr" && isNode(member)) {
+      const parts = looseNames(member.name);
+      if (parts !== undefined && parts.length > 1 && parts[0] !== "pg_catalog") throw notReadOnly(`the operator ${parts.join(".")} is not a built-in one and may change data`);
+    }
+    if ((key === "TypeName" || key === "typeName") && isNode(member)) {
+      const parts = looseNames(member.names);
+      if (parts !== undefined && parts.length > 1 && parts[0] !== "pg_catalog") throw notReadOnly(`the type ${parts.join(".")} is not a built-in one: a cast to it may run code that changes data`);
+    }
+    assertReadOnly(member, functions);
+  }
+}
+
+function checkCallReadOnly(body: Node, functions: ReadonlySet<string>): void {
+  const parts = looseNames(body.funcname);
+  if (parts === undefined) return;
+  const name = catalogName(parts);
+  if (name === undefined) throw notReadOnly(`the function ${parts.join(".")} is not a built-in function of pg_catalog and may change data`);
+  if (PINNED_FUNCTIONS.has(name)) return;
+  const refused = refusalOf(name);
+  if (refused !== undefined) {
+    if (refused.writes) throw notReadOnly(`the function ${name} ${refused.reason}`);
+    return; // refused when the View runs, for another reason
+  }
+  if (!functions.has(name)) throw notReadOnly(`the function ${name} is not in the allow-list of View functions, so it is not known to be read-only (option views.functions adds names)`);
+}
+
+/**
+ * VIEW_QUERY_READ_ONLY (S110), `Provider.checkViewQuery` for `application/sql`, when a View is written (pure): the
+ * text template rendered with its placeholders (each `$k`, as `prepareView` binds them) is parsed by PostgreSQL's
+ * grammar, and UNSUPPORTED, rule VIEW_QUERY_READ_ONLY, refuses a statement other than SELECT (alone or among several,
+ * or as a WITH query: INSERT, UPDATE, DELETE, MERGE, DDL, ...), `SELECT INTO`, a locking clause (`FOR UPDATE`, `FOR
+ * SHARE`, ...), a function the provider does not know to be read-only (outside `pg_catalog`, outside the allow-list, or
+ * refused because it writes: `nextval`, `setval`, `set_config`, advisory locks, large objects, `dblink`, `pg_notify`,
+ * backend control), and an operator or cast type qualified with another schema. Everything else is left to
+ * `prepareView` when the View runs, which keeps all its checks and rule codes: a text that does not parse (also because
+ * of a placeholder), several SELECTs, catalog and system relations, TABLESAMPLE, functions refused for determinism
+ * (`random`, `clock_timestamp`, ...), node types, operators and types outside the allow-lists, misplaced values. An
+ * object query has no SQL text and is left to `prepareView` too (VIEW_TEMPLATE_ENCODING).
+ */
+export function checkViewReadOnly(query: RenderedQuery, codec: Codec, deps: ViewDeps): void {
+  if (query.kind !== "text") return;
+  let tree: unknown;
+  try {
+    tree = deps.parser.parse(render(query.segments, codec).text);
+  } catch {
+    return; // a value with no SQL form or a text that does not parse: reported when the View runs
+  }
+  const stmts = isNode(tree) && Array.isArray(tree.stmts) ? tree.stmts : [];
+  for (const raw of stmts) assertReadOnly(isNode(raw) ? raw.stmt : undefined, deps.functions);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -46,7 +46,11 @@ const VIEWS: Resource[] = [
   sqlView("author-param", "SELECT _id FROM orders WHERE status = $1"),
 ];
 
-/** Each refused before any I/O, UNSUPPORTED (rule VIEW_QUERY) unless INVALID_INPUT is given. */
+/**
+ * Each refused before any I/O when it runs, UNSUPPORTED (rule VIEW_QUERY) unless INVALID_INPUT is given. Those in
+ * `NOT_READ_ONLY` are also refused when written (VIEW_QUERY_READ_ONLY, S110): the rig stores them through the provider,
+ * as a View stored before that check, so that the check at execution is still tested.
+ */
 const FORBIDDEN: readonly (readonly [Resource, string?])[] = [
   [sqlView("two", "SELECT 1; DELETE FROM orders"), "INVALID_INPUT"],
   [sqlView("delete-cte", "WITH d AS (DELETE FROM orders RETURNING *) SELECT * FROM d")],
@@ -68,6 +72,8 @@ interface Rig {
   readonly reader: pg.Pool;
 }
 
+const NOT_READ_ONLY: ReadonlySet<string> = new Set(["two", "delete-cte", "into", "for-update", "set-config"]);
+
 async function rig(): Promise<Rig> {
   const on = pool();
   const name = await freshSchema(on);
@@ -86,8 +92,13 @@ async function rig(): Promise<Rig> {
   const server = createCrudServer({ provider, codec, extensions: [views(), schema(), metadata()] });
   const created = await server.execute({ operation: "create", collection: "orders", resources: ORDERS });
   assert.ok(created.ok, created.ok ? "" : created.error.message);
-  const stored = await server.execute({ operation: "create", collection: "orders/@views", resources: [...VIEWS, ...FORBIDDEN.map(([view]) => view)] });
+  const writable = FORBIDDEN.map(([view]) => view).filter((view) => !NOT_READ_ONLY.has(view._id as string));
+  const stored = await server.execute({ operation: "create", collection: "orders/@views", resources: [...VIEWS, ...writable] });
   assert.ok(stored.ok, stored.ok ? "" : stored.error.message);
+  const ctx: ExecCtx = { warn: () => {}, codec };
+  const older = FORBIDDEN.map(([view]) => view).filter((view) => NOT_READ_ONLY.has(view._id as string));
+  const insert: PrimitiveRequest = { kind: "insert", collection: "orders/@views", key: ID_KEY, resources: older };
+  await provider.execute(provider.prepare(insert, ctx), ctx);
   return { provider, server, schema: name, sql, reader };
 }
 
@@ -208,6 +219,12 @@ integration(`refused Views fail before any I/O; values inside literals, comments
     r = await rig();
     const before = await r.provider.testing?.snapshot("orders");
     for (const [view, code] of FORBIDDEN) failed(await byView(r.server, view._id as string), code ?? "UNSUPPORTED", "VIEW_QUERY");
+    // VIEW_QUERY_READ_ONLY (S110): a query that may change data is refused when the View is written.
+    for (const [view] of FORBIDDEN.filter(([view]) => NOT_READ_ONLY.has(view._id as string))) {
+      const write = { ...view, _id: `${view._id as string}-again` };
+      failed(await r.server.execute({ operation: "create", collection: "orders/@views", resources: [write] }), "UNSUPPORTED", "VIEW_QUERY_READ_ONLY");
+    }
+    failed(await r.server.execute({ operation: "create", collection: "orders/@views", resources: [sqlView("lock", "SELECT _id FROM orders WHERE status = {{s}}{{#lock}} FOR UPDATE{{/lock}}")] }), "UNSUPPORTED", "VIEW_QUERY_READ_ONLY");
     for (const view of ["in-string", "in-comment", "in-dollars"]) failed(await byView(r.server, view, { viewParams: { status: "paid" } }), "INVALID_INPUT", "VIEW_TEMPLATE_ENCODING");
     failed(await byView(r.server, "author-param"), "INVALID_INPUT", "VIEW_TEMPLATE_ENCODING");
     assert.deepEqual(await r.provider.testing?.snapshot("orders"), before);

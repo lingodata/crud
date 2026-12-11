@@ -15,6 +15,8 @@ import {
   type HookCtx,
   type OwnedValues,
   type PreconditionInput,
+  type Provider,
+  type RenderedQuery,
   type Resource,
   type SortPath,
 } from "@crud-api/core";
@@ -22,7 +24,7 @@ import { checkSchemaDefinition, type SchemaValidator } from "@crud-api/schema";
 import type { Codec, JsonValue } from "@ecson/core";
 import { assertNameFree, slugOf, viewNames, type ViewsEnv } from "./collection.ts";
 import { exactTag } from "./encode.ts";
-import { parseTemplate, renderText, TemplateError, type Template } from "./template.ts";
+import { parseTemplate, placeholderSegments, renderText, TemplateError, type Template } from "./template.ts";
 
 /** VIEW_RESOURCE_FIELDS: the Fields of a View Resource (`_meta` is Metadata's). */
 const FIELDS: ReadonlySet<string> = new Set(["_id", "description", "query", "queryFormat", "sort", "fields", "params", "schema", "_meta"]);
@@ -36,6 +38,14 @@ export interface ViewCheck {
   readonly validator: SchemaValidator;
   /** The native query formats the data provider declares for Views (`queryFormats` and `viewFormats`). */
   readonly formats: readonly string[];
+  /** VIEW_QUERY_READ_ONLY: the data provider's `checkViewQuery`, when it has one (`readOnlyCheck`). */
+  readonly checkQuery?: (format: string, query: RenderedQuery) => void;
+}
+
+/** VIEW_QUERY_READ_ONLY (S110): the write-time check of native queries of `provider`, undefined when it has none. */
+export function readOnlyCheck(provider: Provider): ViewCheck["checkQuery"] {
+  const hook = provider.checkViewQuery;
+  return hook === undefined ? undefined : (format, query) => hook.call(provider, format, query);
 }
 
 /** VIEW_QUERY_FORMAT: the formats a View may have, UnQuery first. */
@@ -124,10 +134,51 @@ function define(target: Record<string, unknown>, key: string, value: unknown): v
   Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
 }
 
+/** An object query with every string that is exactly one interpolation tag replaced by `null` (the placeholder value). */
+function nullTags(value: unknown): unknown {
+  if (typeof value === "string") return exactTag(value) === null ? value : null;
+  if (Array.isArray(value)) return value.map(nullTags);
+  if (!isPlainObject(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) define(out, key, nullTags(value[key]));
+  return out;
+}
+
+/**
+ * VIEW_QUERY_READ_ONLY (S110): a native query the data provider cannot guarantee to be read-only is UNSUPPORTED when the
+ * View is written. The provider's `checkViewQuery` sees renderings with a placeholder at every tag: for a text template,
+ * the one without any section (inverted sections rendered, as with no data) and the one with every section rendered once
+ * (inverted ones left out); for an object query, the query with its exact tags as `null`. Only its UNSUPPORTED refusal is
+ * passed on: any other CrudError (a rendering it cannot parse, a value-dependent problem) is left to the execution,
+ * which checks the rendered query again (D160: native queries are not parsed at write time).
+ */
+function checkReadOnly(check: ViewCheck, format: string, query: { readonly template: Template } | { readonly tree: unknown }): void {
+  const hook = check.checkQuery;
+  if (hook === undefined) return;
+  const renderings: RenderedQuery[] = [];
+  if ("template" in query) {
+    const minimal = placeholderSegments(query.template, "minimal");
+    const maximal = placeholderSegments(query.template, "maximal");
+    renderings.push({ kind: "text", segments: minimal });
+    if (JSON.stringify(maximal) !== JSON.stringify(minimal)) renderings.push({ kind: "text", segments: maximal });
+  } else {
+    renderings.push({ kind: "json", value: nullTags(query.tree) });
+  }
+  for (const rendering of renderings) {
+    try {
+      hook(format, rendering);
+    } catch (error) {
+      if (error instanceof CrudError && error.code !== "UNSUPPORTED") continue;
+      throw error;
+    }
+  }
+}
+
 /**
  * D160, in this order: `_id` given (VIEW_RESOURCE_FIELDS) and a Slug (VIEW_SLUG), no other Field and a string
  * `description` (VIEW_RESOURCE_FIELDS), `query` (VIEW_QUERY), `queryFormat` and its support (VIEW_QUERY_FORMAT, S76),
- * the template (VIEW_TEMPLATE), an UnQuery query without tags (VIEW_QUERY), `sort` and `fields` (VIEW_SORT_FIELDS),
+ * the template (VIEW_TEMPLATE), an UnQuery query without tags (VIEW_QUERY), a native query the data provider cannot
+ * guarantee to be read-only (VIEW_QUERY_READ_ONLY, S110, `checkReadOnly`), `sort` and `fields` (VIEW_SORT_FIELDS),
  * `params` (VIEW_DEFINITION_VALIDATE, VIEW_PARAMS) and `schema` (VIEW_DEFINITION_VALIDATE). Returns the View as stored:
  * `params`, `schema` and an object `query` as JSON trees. Synchronous, so that configuration Views are checked in
  * `attach` exactly as written ones (D156). Every invalid View is INVALID_INPUT, also one a patch produced (Views
@@ -162,13 +213,16 @@ export function normalizeView(next: Resource, check: ViewCheck): Resource {
     const supported = supportedFormats(check.formats);
     if (!supported.includes(format)) throw new CrudError("NEGOTIATION", `the query format ${format} is not supported`, { rule: "VIEW_QUERY_FORMAT", data: { supported } });
     if (format === UNQUERY_SQL && typeof query !== "string") throw new CrudError("INVALID_INPUT", "an UnQuery SQL query must be a string", { rule: "VIEW_QUERY_FORMAT" });
+    const native = format !== UNQUERY_JSON && format !== UNQUERY_SQL;
     if (typeof query === "string") {
       const template = templateOf(query);
       const untagged = template.nodes.every((node) => node.type === "text");
-      if (untagged && (format === UNQUERY_JSON || format === UNQUERY_SQL)) parseUntagged(format, renderText(template, {}, () => ""), codec);
+      if (untagged && !native) parseUntagged(format, renderText(template, {}, () => ""), codec);
+      if (native) checkReadOnly(check, format, { template }); // VIEW_QUERY_READ_ONLY, once the template parses
     } else {
       const tree = jsonTree(query, codec);
       if (format === UNQUERY_JSON && !hasExactTag(tree)) parseUntagged(format, JSON.stringify(tree), codec);
+      if (native) checkReadOnly(check, format, { tree }); // VIEW_QUERY_READ_ONLY
       define(out, "query", tree);
     }
   }
@@ -197,7 +251,8 @@ export function normalizeView(next: Resource, check: ViewCheck): Resource {
  * write mode. The check at execution stays, as the guard inside the write scope.
  */
 export async function writeView(env: ViewsEnv, input: BeforeWriteInput, ctx: HookCtx): Promise<Resource> {
-  const check: ViewCheck = { codec: ctx.codec, validator: env.validator, formats: viewQueryFormats(env.provider.capabilities()) };
+  const checkQuery = readOnlyCheck(env.provider);
+  const check: ViewCheck = { codec: ctx.codec, validator: env.validator, formats: viewQueryFormats(env.provider.capabilities()), ...(checkQuery === undefined ? {} : { checkQuery }) };
   const view = normalizeView(input.next, check); // every invalid View is INVALID_INPUT, also after a patch (section 1.6)
   const slug = slugOf(input.collection);
   if (input.previous === null && slug !== undefined) await assertNameFree(env, slug, view._id, ctx.codec);

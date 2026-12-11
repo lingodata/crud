@@ -30,6 +30,7 @@ import {
   type ProviderCapabilities,
   type ProviderSchemaHooks,
   type ProviderTx,
+  type RenderedQuery,
   type Resource,
   type ResourceId,
   type TestHarness,
@@ -37,7 +38,7 @@ import {
 } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
 import { createMatcher, evaluatorOperators, formatPath, UnQueryError, type Filter, type Operator } from "@unquery/core";
-import { DEFAULT_CODEC, groupRows, MEMORY_PIPELINE_FORMAT, parsePipeline, type Group } from "./pipeline.ts";
+import { checkPipelineReadOnly, DEFAULT_CODEC, groupRows, MEMORY_PIPELINE_FORMAT, parsePipeline, type Group } from "./pipeline.ts";
 
 
 /** A write primitive request, as passed to `failWrites`. */
@@ -801,6 +802,11 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
     },
 
     prepare: (request, ctx) => prepare(request, ctx),
+
+    // VIEW_QUERY_READ_ONLY (S110): the writing member `out` of the pipeline format is refused when the View is written.
+    checkViewQuery(format: string, query: RenderedQuery): void {
+      if (pipeline !== null && format === MEMORY_PIPELINE_FORMAT) checkPipelineReadOnly(query);
+    },
 
     async execute(prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult> {
       const { result, wrote } = await executeOn(state, prepared, ctx);

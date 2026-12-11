@@ -5,7 +5,7 @@ import type { SchemaValidator } from "@crud-api/schema";
 import { compile } from "@estype/core";
 import { slugOf, viewsProvider, type ViewsEnv } from "./collection.ts";
 import { resolveView } from "./execute.ts";
-import { checkResourceId, normalizeView, ownsViewValues, refuseConfigWrite, writeView } from "./writes.ts";
+import { checkResourceId, normalizeView, ownsViewValues, readOnlyCheck, refuseConfigWrite, writeView, type ViewCheck } from "./writes.ts";
 
 /** The version of the Views specification this package implements. */
 export const VIEWS_VERSION = "0.1.0";
@@ -55,7 +55,8 @@ function define(target: Record<string, unknown>, key: string, value: unknown): v
  * Resource is not detected (see `checkResourceId`).
  */
 function configure(options: ViewsOptions, server: ExtensionEnv, validator: SchemaValidator): Map<string, Map<string, Resource>> {
-  const check = { codec: server.codec, validator, formats: viewQueryFormats(server.provider.capabilities()) };
+  const checkQuery = readOnlyCheck(server.provider); // VIEW_QUERY_READ_ONLY: pure, so it runs here too (D156)
+  const check: ViewCheck = { codec: server.codec, validator, formats: viewQueryFormats(server.provider.capabilities()), ...(checkQuery === undefined ? {} : { checkQuery }) };
   const config = new Map<string, Map<string, Resource>>();
   for (const [slug, list] of Object.entries(options.views ?? {})) {
     const byName = new Map<string, Resource>();

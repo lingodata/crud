@@ -420,3 +420,44 @@ export function parsePipeline(query: RenderedQuery, codec: Codec, allowed: Reado
   }
   return stagesOf(parseText(query.segments), { codec, allowed }, "the pipeline");
 }
+
+/** The pipelines of a stage that hold stages (`$facet` members, `$lookup` and `$unionWith` `pipeline`). */
+function subPipelines(name: string, argument: unknown): unknown[] {
+  if (!isPlainObject(argument)) return [];
+  if (name === "$facet") return Object.values(argument);
+  if (name === "$lookup" || name === "$unionWith") return [argument.pipeline];
+  return [];
+}
+
+/** VIEW_QUERY_READ_ONLY: a writing stage (`WRITING_STAGES`) wherever a stage stands, sub-pipelines included. */
+function assertNoWritingStage(node: unknown, where: string): void {
+  if (!Array.isArray(node)) return;
+  node.forEach((stage, i) => {
+    if (!isPlainObject(stage)) return;
+    for (const name of Object.keys(stage)) {
+      if (WRITING_STAGES.has(name)) throw new CrudError("UNSUPPORTED", `${where}[${i}]: the stage ${name} writes, and a View only reads (D200)`, { rule: "VIEW_QUERY_READ_ONLY" });
+      for (const pipeline of subPipelines(name, stage[name])) assertNoWritingStage(pipeline, `${where}[${i}].${name}`);
+    }
+  });
+}
+
+/**
+ * VIEW_QUERY_READ_ONLY (S110), `Provider.checkViewQuery` for this format, when a View is written: UNSUPPORTED, rule
+ * VIEW_QUERY_READ_ONLY, for a writing stage (`$out`, `$merge`) at the top or in a sub-pipeline. Pure. The query's value
+ * segments are placeholders, so nothing else is checked here: a text that is not JSON, a misplaced value, a stage
+ * outside the allow-list or a refused operator are left to `parsePipeline` when the View runs (it refuses the writing
+ * stages too, as stages outside the allow-list, rule VIEW_QUERY). An object query is walked as it is (it never runs:
+ * VIEW_TEMPLATE_ENCODING).
+ */
+export function checkPipelineReadOnly(query: RenderedQuery): void {
+  let tree: unknown;
+  if (query.kind === "text") {
+    try {
+      tree = parseText(query.segments);
+    } catch (error) {
+      if (error instanceof CrudError) return; // reported when the View runs
+      throw error;
+    }
+  } else tree = query.value;
+  assertNoWritingStage(tree, "the pipeline");
+}
