@@ -417,7 +417,7 @@ text: >
 ```
 
 :::note
-A JSON Merge Patch is a partial Resource with the new values, for example `{ "name": "Ana", "nickname": null }`. In a Merge Patch, `null` removes the Field, so a Field cannot be set to `null`; a JSON Patch with a `replace` operation can.
+A JSON Merge Patch is a partial Resource with the new values, for example `{ "name": "Ana", "nickname": null }`. In a Merge Patch, `null` removes the Field, so a Field cannot be set to `null`; a JSON Patch with a `replace` operation can. On a Data source that reads a Field without a value as `null` (`FIELDS_MISSING_AS_NULL`), the removed Field reads back as `null`.
 :::
 
 ```yaml rule

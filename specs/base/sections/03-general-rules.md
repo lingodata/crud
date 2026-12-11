@@ -109,6 +109,23 @@ text: >
 ```
 
 ```yaml rule
+code: FIELDS_MISSING_AS_NULL
+requirement: MAY
+text: >
+  On a Data source whose Collections have a fixed set of Fields, such as
+  the columns of a table, a Field without a value MAY be read as `null`
+  instead of missing, consistently for every Resource of the Collection.
+  Every operation then sees the Field as `null`: UnQuery `exists`, a JSON
+  Merge Patch that removes it (it reads back as `null`), a JSON Patch
+  `remove` (it succeeds and the Field reads back as `null`) and a strict
+  schema (Schema extension) that does not accept `null`.
+```
+
+:::note
+SQL has one `NULL` for a missing value and a `null` one, and a table has a column for every Field of every row, so `{ "_id": "a" }` reads back as `{ "_id": "a", "name": null }`. A Client tells such a Collection by its Resources, which carry every Field, and by its schema (Schema extension), which lists the Fields of the Data source's own schema (Schema section 1.5).
+:::
+
+```yaml rule
 code: REPR_DEPTH_LIMIT
 requirement: MUST
 text: >
@@ -325,8 +342,19 @@ text: >
   depth or its number of Fields, MUST fail with the `UNSUPPORTED` error
   before anything is written. The Server's own depth limit is checked
   first and stays an `INVALID_INPUT` error (`REPR_DEPTH_LIMIT`), so a
-  Resource over both limits fails as over the Server's.
+  Resource over both limits fails as over the Server's. On a Data source
+  with its own schema, a write naming a Field the Data source has no
+  place for, or a value its place cannot hold exactly, MUST fail with the
+  `UNSUPPORTED` error before anything is written. A write the Data source
+  refuses by a constraint of its own, such as a required field, a check,
+  a reference or a unique value, MUST fail with the `INVALID_INPUT`
+  error, naming the Resource; a Resource ID that already exists stays a
+  `CONFLICT` error (`RES_CONFLICT`).
 ```
+
+:::tip[Example]
+In a PostgreSQL table, a Resource with a Field that has no column, or the string `"ten"` for an `integer` column, fails with the `UNSUPPORTED` error: the Server cannot store it. A Resource without a value for a `NOT NULL` column, or with a value another row already holds in a unique column, fails with the `INVALID_INPUT` error: the Resource is not valid for that table.
+:::
 
 ```yaml rule
 code: REPR_DOWNGRADE
@@ -334,14 +362,19 @@ requirement: MUST
 text: >
   When the Data source has no native type for a value, the Provider MUST
   store its plain JSON form, and the Server MUST report the
-  `TYPE_DOWNGRADED` Warning, with the `field`. When neither a native type
-  nor the plain JSON form holds the value exactly, the write MUST fail
-  with the `UNSUPPORTED` error before anything is written: a Provider
-  never stores an approximation.
+  `TYPE_DOWNGRADED` Warning, with the `field`. The native type is the one
+  available at the position of the value: the type of a field, or the
+  types a container, such as a JSON column, holds for its members. The
+  plain JSON form is stored only where the Data source can hold any plain
+  JSON value; a field of another type has no place for it, and the write
+  fails as `REPR_NATIVE_STORAGE` says. When neither a native type nor the
+  plain JSON form holds the value exactly, the write MUST fail with the
+  `UNSUPPORTED` error before anything is written: a Provider never
+  stores an approximation.
 ```
 
 :::tip[Example]
-A date is stored as a `Date` in MongoDB, a `timestamptz` in PostgreSQL, a `DATETIME` in MySQL and a date property in Notion or a date field in Airtable. A `$set` sent to a Notion number property has no native equivalent: it is stored in its plain JSON form, with the `TYPE_DOWNGRADED` Warning. A `$bigint` above the int64 range of MongoDB has no native type there, and its plain JSON form, a JSON number, would be stored as a double that loses digits: the write fails with the `UNSUPPORTED` error.
+A date is stored as a `Date` in MongoDB, a `timestamptz` in PostgreSQL, a `DATETIME` in MySQL and a date property in Notion or a date field in Airtable. Inside a PostgreSQL `jsonb` column, a date or a `$set` has no native type: it is stored in its plain JSON form, with the `TYPE_DOWNGRADED` Warning. A `$set` sent to a Notion number property, or to a PostgreSQL `integer` column, has no place there: the write fails with the `UNSUPPORTED` error. A `$bigint` above the int64 range of MongoDB has no native type there, and its plain JSON form, a JSON number, would be stored as a double that loses digits: the write fails with the `UNSUPPORTED` error.
 :::
 
 ```yaml rule

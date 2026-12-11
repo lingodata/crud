@@ -39,8 +39,18 @@ code: META_FIELD
 requirement: MUST
 text: >
   Resource metadata MUST be represented in a reserved Field named `_meta`
-  in each Resource, as allowed by Base `FIELDS_EXTENSION_RESERVED`.
+  in each Resource, as allowed by Base `FIELDS_EXTENSION_RESERVED`. The
+  Provider MUST store `_meta` outside the schema of the Collection
+  (Schema `SCHEMA_NO_META_FIELD`), wherever and however the Data source
+  allows, and MAY map the members the Data source keeps natively, such
+  as the time a Resource was created or last edited, from it. A Server
+  whose Data source has no place for what this extension requires MUST
+  NOT offer the extension.
 ```
+
+:::note
+In PostgreSQL, a Provider can keep `_meta` in a column of a composite type it creates, and in Notion, it can map the `created` and `updated` events from the created and last edited times of a page. A Collection of a Data source that offers the extension but has no place for `_meta`, such as a table without that column, fails the writes of `_meta` with the `UNSUPPORTED` error (Base `REPR_NATIVE_STORAGE`). Each Provider documents where `_meta` lives and the permissions it needs.
+:::
 
 ```yaml rule
 code: META_SERVER_MANAGED
@@ -96,7 +106,9 @@ text: >
   serialization (ECSON `CANONICAL_JCS`), computed by the Server whatever
   the negotiated Resource Representation, of the Resource without the `_id`
   and `_meta` Fields, encoded as the 4 bytes in big-endian order in
-  base64url without padding.
+  base64url without padding. The Resource is the one a read returns,
+  after the representation of the Data source (for example, a Field read
+  as `null`, Base `FIELDS_MISSING_AS_NULL`), not the one the Client sent.
 ```
 
 :::tip[Example]

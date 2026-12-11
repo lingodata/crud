@@ -153,6 +153,19 @@ text: >
 ```
 
 ```yaml rule
+code: VIEW_QUERY_READ_ONLY
+requirement: MUST NOT
+text: >
+  A View query in a native format MUST NOT change data. The Server MUST
+  refuse with the `UNSUPPORTED` error, when the View is written, a query
+  it cannot guarantee to be read-only.
+```
+
+:::note
+What a native View reads beyond the Resources of its Collection, such as other tables joined by a SQL query, is governed by the access control of the Data source, such as the grants of the database role that runs Views; the Server still authorizes each Client on the Collection of the View.
+:::
+
+```yaml rule
 code: VIEW_SORT_FIELDS
 requirement: MUST
 text: >

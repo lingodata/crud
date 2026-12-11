@@ -245,6 +245,10 @@ text: >
   with the `INVALID_INPUT` error when it does.
 ```
 
+:::note
+On a Data source with its own schema, the Provider stores `_meta` outside the written schema, in a place it manages (Metadata `META_FIELD`), and changing the schema never changes that place.
+:::
+
 ### 1.3.1 Derivation
 
 A Server may build the schema from the Data source, for example from the catalog of a relational database, the properties of a Notion data source or the fields of an Airtable table, or a sample of MongoDB documents. Derivation only happens when the Client asks for it.
@@ -433,11 +437,17 @@ text: >
   rule. A write to the Collection made between the compatibility check
   (`SCHEMA_SOURCE_INCOMPATIBLE`) and the change does not make the change
   fail, provided that the Data source enforces the new schema on every
-  write after the change.
+  write after the change. Removing a property MUST remove its native
+  field as the Data source does, values included; native fields the API
+  cannot read, which have no property, MUST be left unchanged.
 ```
 
 :::note
 In MongoDB, a `$jsonSchema` validator is changed with `collMod`, which cannot run inside a transaction. A Provider that keeps the `@schema` Resource in the validator (for example in its `$comment`) changes both with one command. A Resource written between the check of the existing data and the command was checked against the previous schema only, and stays stored; with `validationLevel: "strict"`, every later write is checked against the new one.
+:::
+
+:::note
+In PostgreSQL, removing a property runs `ALTER TABLE ... DROP COLUMN`. The loss of the column's values is the Data source's own behaviour and the user's responsibility, as any other schema change the Client asks for (`SCHEMA_NO_REVALIDATION`). Columns of types the Provider does not support and computed columns are left unchanged.
 :::
 
 ```yaml rule
