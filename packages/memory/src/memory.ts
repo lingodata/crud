@@ -60,6 +60,13 @@ export interface MemoryCollectionOptions {
 export interface MemorySchemaOptions {
   /** The Collections that enforce a schema of their own, each with its initial columns; they exist from the start. */
   readonly ownSchema?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /**
+   * The Collections of `ownSchema` have a fixed set of Fields, their columns, as a table (S105, S106); default false.
+   * A write naming a top-level Field without a column (but `_id`, the key Fields and `_meta`), or a value its column
+   * cannot hold, fails with UNSUPPORTED in `prepare` (REPR_NATIVE_STORAGE); a column without a value is stored, and
+   * read, as `null` (FIELDS_MISSING_AS_NULL), also in the Resources already stored when `applySchema` adds a column.
+   */
+  readonly fixedFields?: boolean;
 }
 
 /** Every capability can be toggled, so that tests reach each branch of the core. */
@@ -289,6 +296,45 @@ const ID_KEY_FIELD = "_id";
 const INT64_MIN = -(2n ** 63n);
 const INT64_MAX = 2n ** 63n - 1n;
 
+/** The `_meta` member (Metadata META_FIELD), which the provider keeps outside the columns (S109). */
+const META_FIELD = "_meta";
+
+/** `fixedFields`: the top-level members a Resource holds without a column, `_id`, the key Fields and `_meta`. */
+function columnFree(key: KeySpec): ReadonlySet<string> {
+  const free = new Set([ID_KEY_FIELD, META_FIELD]);
+  if (key.kind === "composite") for (const path of key.paths) if (path[0] !== undefined) free.add(path[0]);
+  return free;
+}
+
+/**
+ * `fixedFields` (S106, REPR_NATIVE_STORAGE): every other top-level member of the Resource needs a column that holds its
+ * value (`null` always fits); otherwise UNSUPPORTED, naming the Field. Checked on the values as received, before the
+ * downgrade: a typed column has no place for the plain JSON form of another type either (S107).
+ */
+function assertColumns(resource: Resource, columns: ReadonlyMap<string, string>, free: ReadonlySet<string>, slug: string): void {
+  for (const name of Object.keys(resource)) {
+    if (free.has(name)) continue;
+    const dbType = columns.get(name);
+    const value = resource[name];
+    if (dbType !== undefined && (value === null || isOfDbType(dbType, value))) continue;
+    const field = formatPath([name]);
+    const message = dbType === undefined ? `the Collection ${slug} has no column for ${field}` : `${field}: the ${dbType} column cannot hold the value`;
+    throw new CrudError("UNSUPPORTED", message, { rule: "REPR_NATIVE_STORAGE", data: { field } });
+  }
+}
+
+/** `fixedFields` (S105, FIELDS_MISSING_AS_NULL): the Resource with `null` in each column it has no value for; itself when none. */
+function fillColumns(resource: Resource, columns: ReadonlyMap<string, string>): Resource {
+  let filled: Resource | undefined;
+  for (const field of columns.keys()) {
+    if (Object.hasOwn(resource, field)) continue;
+    filled ??= { ...resource };
+    // An own data member, also for a column named `__proto__` (an assignment would set the prototype instead).
+    Object.defineProperty(filled, field, { value: null, writable: true, enumerable: true, configurable: true });
+  }
+  return filled ?? resource;
+}
+
 /** The columns of a schema being applied: the top-level properties with a `dbType`, but the Resource ID (D149). */
 function columnsOf(schema: Record<string, unknown>): Map<string, string> {
   const columns = new Map<string, string>();
@@ -373,6 +419,10 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
   const generator = options.generator ?? "core";
   if (options.integers !== undefined && options.integers !== "unbounded" && options.integers !== "int64") throw new RangeError(`integers must be "unbounded" or "int64"`);
   const int64 = options.integers === "int64";
+  if (options.schema?.fixedFields !== undefined && typeof options.schema.fixedFields !== "boolean") throw new RangeError("schema.fixedFields must be a boolean");
+  const fixedFields = options.schema?.fixedFields === true;
+  /** `fixedFields`: the columns of a Collection with a schema of its own in `target`, which its Resources must fit; else null. */
+  const fixedColumns = (target: State, slug: string): ReadonlyMap<string, string> | null => (fixedFields ? (target.get(slug)?.columns ?? null) : null);
   const lateWarnings = options.lateWarnings ?? false;
   const systemCollections = options.systemCollections ?? true;
   const pushProjection = options.projection ?? false;
@@ -531,9 +581,13 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
     }
   }
 
-  function downgraded(resources: readonly Resource[], key: KeySpec, ctx: PrepareCtx): { resources: Resource[]; warnings: Warning[] } {
+  function downgraded(resources: readonly Resource[], request: WriteRequest, ctx: PrepareCtx, target: State): { resources: Resource[]; warnings: Warning[] } {
+    const { key } = request;
     const warnings: Warning[] = [];
+    const columns = fixedColumns(target, request.collection);
+    const free = columnFree(key);
     const out = resources.map((resource) => {
+      if (columns !== null) assertColumns(resource, columns, free, request.collection);
       if (int64) assertInt64(resource, []);
       const result = downgrade(resource, nativeTypes, ctx.codec);
       const id = idOf(result.resource, key, codecOf(ctx));
@@ -549,7 +603,11 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
     return { resources: out, warnings };
   }
 
-  function prepare(request: PrimitiveRequest, ctx: PrepareCtx): Prepared {
+  /**
+   * `target` is the State the primitive will run on (the committed one, or a transaction's copy): `fixedFields` reads
+   * the columns there, as a provider reads its catalog snapshot, without writing anything.
+   */
+  function prepare(request: PrimitiveRequest, ctx: PrepareCtx, target: State = state): Prepared {
     const base = { [BRAND]: true as const, request, warnings: [] as readonly Warning[] };
     switch (request.kind) {
       case "find":
@@ -564,13 +622,13 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
           if (generator === "core") throw new TypeError("insert: a Resource has no Resource ID and the core generates IDs (generator: core)");
           if (request.key.kind !== "id") throw new TypeError("insert: the provider cannot generate a composite key");
         }
-        return Object.freeze({ ...base, ...downgraded(request.resources, request.key, ctx) });
+        return Object.freeze({ ...base, ...downgraded(request.resources, request, ctx, target) });
       }
       case "replace": {
         if (request.ifVersion !== undefined) throw new CrudError("UNSUPPORTED", "conditional writes are not supported (capabilities.conditionalWrite)");
         const own = idOf(request.resource, request.key, codecOf(ctx));
         if (own !== undefined && own !== request.id) throw new TypeError(`replace: the Resource ID ${own} differs from the target ${request.id}`);
-        return Object.freeze({ ...base, ...downgraded([request.resource], request.key, ctx) });
+        return Object.freeze({ ...base, ...downgraded([request.resource], request, ctx, target) });
       }
       case "applySchema": {
         // D149, SCHEMA_SOURCE_APPLY: the dry run. Every dbType must be one the Data source accepts (SCHEMA_DB_TYPE_CLIENT).
@@ -630,6 +688,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
       }
       case "insert": {
         const store = storeOf(target, request.collection, request.key, true);
+        const columns = fixedColumns(target, request.collection);
         const taken = new Set<ResourceId>();
         const rows: [ResourceId, Resource][] = [];
         // Generated IDs never take an ID a Resource of the same request brings, nor one generated before.
@@ -646,7 +705,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
           // RES_CONFLICT: an ID already stored, or twice in the request.
           if (store.docs.has(id) || taken.has(id)) throw new CrudError("CONFLICT", `a Resource with the ID ${id} already exists`, { rule: "RES_CONFLICT", data: { id } });
           taken.add(id);
-          rows.push([id, resource]);
+          rows.push([id, columns === null ? resource : fillColumns(resource, columns)]);
         }
         for (const [, resource] of rows) fail(request, resource);
         rows.forEach(([id, resource], i) => {
@@ -663,7 +722,9 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
           throw new CrudError("NOT_FOUND", `the Resource ${request.id} does not exist`, { target: "resource", rule: "RES_MATCHING_REQUIRED" });
         }
         const prepared = (p.resources as readonly Resource[])[0] as Resource;
-        const resource = idOf(prepared, request.key, codecOf(ctx)) === undefined ? setKey(prepared, request.key, request.id, codecOf(ctx)) : prepared;
+        const keyed = idOf(prepared, request.key, codecOf(ctx)) === undefined ? setKey(prepared, request.key, request.id, codecOf(ctx)) : prepared;
+        const columns = fixedColumns(target, request.collection);
+        const resource = columns === null ? keyed : fillColumns(keyed, columns); // D231: a column the Resource leaves out is null
         fail(request, resource);
         store.docs.set(request.id, cloneValue(resource)); // keeps the Resource's position in the Collection
         if (lateWarnings) for (const warning of p.warnings) ctx.warn(warning);
@@ -695,6 +756,13 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
           }
         }
         store.columns = columns; // the whole check passed: the columns change, in this State only (a transaction's copy)
+        // `fixedFields`: a new column has no value in the Resources already stored, so it reads `null` there (S105).
+        if (fixedFields) {
+          for (const [id, doc] of store.docs) {
+            const filled = fillColumns(doc, columns);
+            if (filled !== doc) store.docs.set(id, filled);
+          }
+        }
         return { result: { kind: "applySchema" }, wrote: true };
       }
     }
@@ -732,7 +800,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
       return true;
     },
 
-    prepare,
+    prepare: (request, ctx) => prepare(request, ctx),
 
     async execute(prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult> {
       const { result, wrote } = await executeOn(state, prepared, ctx);
@@ -769,6 +837,9 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
             id = generateId(store, new Set());
             stored = setKey(resource, key, id);
           }
+          // `fixedFields`: seeding plays the Data source itself, so nothing is refused, but a column without a value is null.
+          const columns = fixedColumns(state, collection);
+          if (columns !== null) stored = fillColumns(stored, columns);
           store.docs.set(id, cloneValue(stored)); // Decision: seeding an existing ID replaces it
         }
         bump(collection);
@@ -830,7 +901,7 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
       const tx: ProviderTx = {
         prepare: (request, prepareCtx) => {
           guard();
-          return prepare(request, prepareCtx);
+          return prepare(request, prepareCtx, working);
         },
         execute: async (prepared, execCtx) => {
           guard();

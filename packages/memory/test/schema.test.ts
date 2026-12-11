@@ -316,3 +316,80 @@ describe("applySchema (SCHEMA_SOURCE_APPLY, SCHEMA_SOURCE_INCOMPATIBLE, D149)", 
     assert.notEqual(await p.collection("people", {}), null);
   });
 });
+
+describe("fixedFields (S105, S106: FIELDS_MISSING_AS_NULL, REPR_NATIVE_STORAGE)", () => {
+  const fixed = (): MemoryProvider =>
+    createMemoryProvider({ schema: { ownSchema: { people: { name: "text", age: "integer" } }, fixedFields: true }, collections: { notes: {} } });
+  const replace = (collection: string, id: string, resource: Resource): PrimitiveRequest => ({ kind: "replace", collection, key: ID_KEY, id, resource });
+
+  test("a column without a value is stored and read as null; _id and _meta need no column", async () => {
+    const p = fixed();
+    const result = await run(p, insert("people", [{ _id: "a", name: "Ann", _meta: { version: 1 } }]));
+    assert.deepEqual(result, { kind: "insert", resources: [{ _id: "a", name: "Ann", _meta: { version: 1 }, age: null }] });
+    await run(p, replace("people", "a", { name: "Bo" }));
+    assert.deepEqual(p.testing.snapshot("people"), [{ _id: "a", name: "Bo", age: null }]);
+  });
+
+  test("a Field without a column is UNSUPPORTED in prepare, naming the Field", () => {
+    const p = fixed();
+    for (const request of [insert("people", [{ _id: "a", name: "Ann" }, { _id: "b", nick: "B" }]), replace("people", "a", { nick: "B" })]) {
+      const error = throws(() => p.prepare(request, sink()), "UNSUPPORTED");
+      assert.equal(error.rule, "REPR_NATIVE_STORAGE");
+      assert.deepEqual(error.data, { field: "nick" });
+    }
+    assert.deepEqual(p.testing.snapshot("people"), []);
+  });
+
+  test("a value its column cannot hold is UNSUPPORTED; null fits every column", () => {
+    const p = fixed();
+    for (const value of ["ten", 1.5, 3n, true, { n: 1 }]) {
+      const error = throws(() => p.prepare(insert("people", [{ _id: "a", age: value }]), sink()), "UNSUPPORTED");
+      assert.deepEqual(error.data, { field: "age" });
+    }
+    p.prepare(insert("people", [{ _id: "a", name: null, age: null }]), sink());
+  });
+
+  test("a composite key's Fields need no column", async () => {
+    const p = createMemoryProvider({ schema: { ownSchema: { people: { name: "text" } }, fixedFields: true } });
+    const key = { kind: "composite", paths: [["org"], ["n"]] } as const;
+    p.testing.seed("people", [], { key });
+    await run(p, { kind: "insert", collection: "people", key, resources: [{ org: "x", n: 1 }] });
+    assert.deepEqual(p.testing.snapshot("people"), [{ org: "x", n: 1, name: null }]);
+  });
+
+  test("Collections without a schema of its own, and the option off, are unchanged", async () => {
+    const p = fixed();
+    await run(p, insert("notes", [{ _id: "a", anything: 1 }]));
+    assert.deepEqual(p.testing.snapshot("notes"), [{ _id: "a", anything: 1 }]);
+    const off = withSchema();
+    await run(off, insert("people", [{ _id: "a", nick: "x" }]));
+    assert.deepEqual(off.testing.snapshot("people"), [{ _id: "a", nick: "x" }]);
+    assert.throws(() => createMemoryProvider({ schema: { fixedFields: "yes" as unknown as boolean } }), RangeError);
+  });
+
+  test("seed fills the columns with null and refuses nothing", () => {
+    const p = fixed();
+    p.testing.seed("people", [{ _id: "a", nick: "x" }]);
+    assert.deepEqual(p.testing.snapshot("people"), [{ _id: "a", nick: "x", name: null, age: null }]);
+  });
+
+  test("a column added by applySchema reads null in the Resources already stored, and takes writes", async () => {
+    const p = fixed();
+    await run(p, insert("people", [{ _id: "a", name: "Ann", age: 3 }]));
+    await run(p, applySchema("people", { name: { dbType: "text" }, age: { dbType: "integer" }, tag: { dbType: "text" } }));
+    assert.deepEqual(p.testing.snapshot("people"), [{ _id: "a", name: "Ann", age: 3, tag: null }]);
+    await run(p, replace("people", "a", { tag: "t" }));
+    assert.deepEqual(p.testing.snapshot("people"), [{ _id: "a", tag: "t", name: null, age: null }]);
+  });
+
+  test("inside a transaction, prepare sees the columns the transaction applied", async () => {
+    const p = fixed();
+    await p.transaction!(async (tx) => {
+      const ctx = sink();
+      await tx.execute(tx.prepare(applySchema("people", { nick: { dbType: "text" } }), ctx), ctx);
+      await tx.execute(tx.prepare(insert("people", [{ _id: "a", nick: "x" }]), ctx), ctx);
+      throws(() => tx.prepare(insert("people", [{ _id: "b", name: "Ann" }]), ctx), "UNSUPPORTED");
+    }, {});
+    assert.deepEqual(p.testing.snapshot("people"), [{ _id: "a", nick: "x" }]);
+  });
+});
