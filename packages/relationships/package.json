@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/relationships",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Relationships extension of the CRUD API reference implementation: $rel references stored as references, integrity checks and expansion of internal relationships",
   "keywords": [
     "crud",

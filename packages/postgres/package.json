@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/postgres",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "PostgreSQL provider for the CRUD API: a Data source over the tables of a PostgreSQL schema, one typed column per Field",
   "keywords": [
     "crud",
