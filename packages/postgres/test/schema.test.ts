@@ -287,8 +287,8 @@ const INFERRED = {
 };
 
 const withProperties = (properties: Record<string, unknown>, required: string[] = ["name"]): Record<string, unknown> => ({ ...SENT, properties: { ...SENT.properties, ...properties }, required });
-const without = (field: string): Record<string, unknown> => {
-  const { [field]: _, ...properties } = SENT.properties as Record<string, unknown>;
+const without = (...fields: string[]): Record<string, unknown> => {
+  const properties = Object.fromEntries(Object.entries(SENT.properties as Record<string, unknown>).filter(([name]) => !fields.includes(name)));
   return { ...SENT, properties };
 };
 const replaceSchema = (s: Rig, id: string, schemaValue: Record<string, unknown>) => s.exec({ operation: "replaceById", collection: "@schema", id, resource: { schema: schemaValue } });
@@ -369,21 +369,23 @@ integration(`type changes: a filled float8 to int4 fails SCHEMA_INCOMPATIBLE cha
   }
 });
 
-integration(`removing a property drops an empty column and fails SCHEMA_INCOMPATIBLE for a filled one (S108); required sets NOT NULL${suffix}`, 30_000, async () => {
+integration(`removing a property drops its column, empty or filled (S108 ruling); required sets NOT NULL${suffix}`, 30_000, async () => {
   try {
     const s = await rig();
     await s.provider.createCollection("accounts", {});
     one(await s.exec({ operation: "create", collection: "@schema", resources: { _id: "accounts", schema: SENT } }));
     one(await s.exec({ operation: "create", collection: "accounts", resources: [{ _id: "a1", name: "Ana", tags: ["x"], age: 1 }, { _id: "a2", name: "Bo" }] }));
-    const filled = failed(await replaceSchema(s, "accounts", without("tags")), "SCHEMA_INCOMPATIBLE", "SCHEMA_SOURCE_INCOMPATIBLE");
-    assert.deepEqual(filled.data, { field: "tags", id: "a1" });
-    assert.ok((await s.columns("accounts")).includes("tags text[]"));
-    const dropped = one(await replaceSchema(s, "accounts", without("note")));
-    assert.equal(version(dropped), 2);
+    // S108 (author ruling): a filled column is dropped with its values, as ALTER TABLE ... DROP COLUMN does.
+    const filled = one(await replaceSchema(s, "accounts", without("tags")));
+    assert.equal(version(filled), 2);
+    assert.ok(!(await s.columns("accounts")).some((column) => column.startsWith("tags ")));
+    assert.ok(!("tags" in one(await s.exec({ operation: "get", collection: "accounts", id: "a1" }))));
+    const dropped = one(await replaceSchema(s, "accounts", without("tags", "note")));
+    assert.equal(version(dropped), 3);
     assert.ok(!(await s.columns("accounts")).some((column) => column.startsWith("note ")));
 
     // required: a2 has no age, so NOT NULL cannot be set; once it has one, it is.
-    const required = { ...without("note"), required: ["name", "age"] };
+    const required = { ...without("tags", "note"), required: ["name", "age"] };
     const missing = failed(await replaceSchema(s, "accounts", required), "SCHEMA_INCOMPATIBLE", "SCHEMA_SOURCE_INCOMPATIBLE");
     assert.deepEqual(missing.data, { field: "age", dbType: "float8", id: "a2" });
     // A patch would validate the nulls a2 reads back with (D231) against types without "null": replaced instead.
@@ -396,7 +398,7 @@ integration(`removing a property drops an empty column and fails SCHEMA_INCOMPAT
     await s.provider.collection("accounts", {});
     await assert.rejects(s.provider.execute(s.provider.prepare(insert, ctx()), ctx()), refused("INVALID_INPUT", undefined, { id: "a3" }));
     // Not required any more: DROP NOT NULL.
-    one(await replaceSchema(s, "accounts", without("note")));
+    one(await replaceSchema(s, "accounts", without("tags", "note")));
     assert.ok((await s.columns("accounts")).includes("age double precision"));
   } finally {
     await cleanup(pool());
@@ -467,7 +469,7 @@ integration(`a concurrent insert waits for the table lock, then meets the new co
   }
 });
 
-integration(`a value committed after the transaction's snapshot is never lost: the drop fails, unnamed${suffix}`, 30_000, async () => {
+integration(`a column is dropped even with a value committed after the transaction's snapshot (S108 ruling); NOT NULL still checks the latest rows${suffix}`, 30_000, async () => {
   try {
     const s = await rig({}, `CREATE TABLE $schema.late (_id text PRIMARY KEY, extra text, gone text)`);
     const transaction = s.provider.transaction as NonNullable<PostgresProvider["transaction"]>;
@@ -477,15 +479,16 @@ integration(`a value committed after the transaction's snapshot is never lost: t
       // The first statement takes the REPEATABLE READ snapshot.
       await tx.execute(tx.prepare({ kind: "findByIds", collection: "late", key: ID_KEY, ids: ["x"], projection: null }, c), c);
       await s.sql(`INSERT INTO $schema.late VALUES ('l1', 'value', NULL)`); // another session, committed
-      await assert.rejects(tx.execute(tx.prepare(applySchema("late", { properties: { _id: { type: "string" }, gone: { type: "string" } } }), c), c), refused("SCHEMA_INCOMPATIBLE", "SCHEMA_SOURCE_INCOMPATIBLE", { field: "extra" }));
-      // The same for NOT NULL: PostgreSQL validates it against the latest committed rows.
+      // S108 (author ruling): `extra` is dropped with the value l1 holds in it.
+      await tx.execute(tx.prepare(applySchema("late", { properties: { _id: { type: "string" }, gone: { type: "string" } } }), c), c);
+      // NOT NULL: PostgreSQL validates it against the latest committed rows, so l1's NULL is seen.
       await assert.rejects(
-        tx.execute(tx.prepare(applySchema("late", { properties: { _id: { type: "string" }, extra: { type: "string" }, gone: { type: "string" } }, required: ["gone"] }), c), c),
+        tx.execute(tx.prepare(applySchema("late", { properties: { _id: { type: "string" }, gone: { type: "string" } }, required: ["gone"] }), c), c),
         refused("SCHEMA_INCOMPATIBLE", "SCHEMA_SOURCE_INCOMPATIBLE", { field: "gone", dbType: "text" }),
       );
     }, {});
-    assert.deepEqual((await s.sql(`SELECT _id, extra FROM $schema.late`)).rows, [{ _id: "l1", extra: "value" }]);
-    assert.deepEqual(await s.columns("late"), ["_id text NOT NULL", "extra text", "gone text"]);
+    assert.deepEqual((await s.sql(`SELECT _id FROM $schema.late`)).rows, [{ _id: "l1" }]);
+    assert.deepEqual(await s.columns("late"), ["_id text NOT NULL", "gone text"]);
   } finally {
     await cleanup(pool());
   }

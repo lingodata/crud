@@ -404,7 +404,9 @@ const EMPTY_CHECK = "crud_schema_empty_check";
  * - a column of another type: `ALTER COLUMN TYPE` when the change is an exact widening (`widens`), or when the column
  *   holds no value (`USING NULL`); otherwise SCHEMA_INCOMPATIBLE with `data.field`, `data.dbType` and `data.id`;
  * - `required` added: `SET NOT NULL`, SCHEMA_INCOMPATIBLE with `data.id` when a row holds NULL; removed: `DROP NOT NULL`;
- * - a column the schema does not describe: `DROP COLUMN` when it holds no value, else SCHEMA_INCOMPATIBLE (S108).
+ * - a column the schema does not describe: `DROP COLUMN`, as PostgreSQL's own `ALTER TABLE` does, even when stored
+ *   Resources hold values in it (author ruling on S108: the loss follows the Data source's behaviour and is the user's
+ *   responsibility, SCHEMA_NO_REVALIDATION).
  * Decisions: key columns are never changed: a property naming one must give its type (SCHEMA_INCOMPATIBLE otherwise),
  * one left out keeps it; `_id` of a composite-key table has no column (FIELDS_RESERVED) and is ignored; `_meta`, columns
  * of unsupported types and generated columns the schema does not describe are left as they are (they are not Fields
@@ -507,8 +509,7 @@ export async function executeSchemaPlan(client: ClientBase, request: Extract<Pri
   }
   for (const column of current.columns) {
     if (described.has(column.name) || keyNames.has(column.name) || column.name === META_FIELD || !isSupported(column.kind) || !column.writable) continue;
-    // S108: removing a property drops its column only when no stored Resource has a value for it.
-    await requireEmpty(column, `${column.name} cannot be removed: a stored Resource has a value for it`, { field: column.name });
+    // S108 (author ruling): removing a property drops its column, values included, as ALTER TABLE ... DROP COLUMN does.
     await alter(`DROP COLUMN ${quoteIdentifier(column.name)}`);
   }
   // Later primitives of the transaction prepare against the new shape (the cache is reloaded by every `collection()`).

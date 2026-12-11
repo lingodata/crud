@@ -864,9 +864,9 @@ Format: rule, problem, interpretation adopted, proposal.
 
 - **Rule:** `SCHEMA_SOURCE_APPLY`, `SCHEMA_NO_REVALIDATION`, `SCHEMA_SOURCE_INCOMPATIBLE` (Schema 1.5, 1.6).
 - **Problem:** SCHEMA_SOURCE_APPLY changes the Data source's schema "accordingly", and SCHEMA_NO_REVALIDATION forbids validating or changing existing Resources except for the changes SCHEMA_SOURCE_APPLY requires. When a written schema drops a property whose column holds values, "accordingly" would drop the column and its data; keeping the column leaves the Data source's schema different from the one written; refusing reads as a revalidation. Fields the API cannot read (columns of unsupported types, computed columns) have no property at all.
-- **Interpretation:** a removed property drops its column only when no stored Resource has a value for it; otherwise the write fails with `SCHEMA_INCOMPATIBLE`, naming the Field; columns the API cannot read and `_meta` are left unchanged (D242).
-- **Proposal:** add to SCHEMA_SOURCE_APPLY: "On a Data source with its own schema, a written schema describes every Field the Collection stores. Removing a property removes its native field only when no stored Resource has a value for it; otherwise the write fails with SCHEMA_INCOMPATIBLE, naming the Field and, when it can, a Resource ID. Fields the API cannot read (unsupported native types, computed fields) are left unchanged."
-- **Status:** open.
+- **Interpretation (author ruling, 2026-12-11):** a removed property drops its native field, as the Data source's own schema change does (PostgreSQL: `ALTER TABLE ... DROP COLUMN`), even when stored Resources hold values in it. The data loss follows the Data source's default behaviour and is the user's responsibility, not the API's: the CRUD API passes on what the Client asks (SCHEMA_NO_REVALIDATION). Fields the API cannot read and `_meta` are left unchanged (D242). An earlier interpretation (drop only empty columns, else `SCHEMA_INCOMPATIBLE`) was replaced by the ruling.
+- **Proposal:** add a note to SCHEMA_SOURCE_APPLY: "On a Data source with its own schema, removing a property removes its native field as the Data source does, values included; Fields the API cannot read (unsupported native types, computed fields) are left unchanged."
+- **Status:** resolved by the author on 2026-12-11 (interpretation above); the spec note is the proposal.
 
 ## S109 `_meta` storage where users cannot declare it
 
