@@ -163,6 +163,7 @@
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@unquery/core": "^0.2.0",
+        "@unquery/postgres": "^0.2.0",
         "libpg-query": "^18.3.0",
       },
       "devDependencies": {
@@ -408,6 +409,8 @@
     "@unquery/core": ["@unquery/core@0.2.0", "", { "dependencies": { "@ecson/core": "^0.2.0" } }, "sha512-mdZejf1GoEx62VmzvOlxU8ZsAPhylzLMvK4FdZ//MfL/TN7wc31+hQepybCVnKXzdb34CX/CUXJBSj+biV8JLA=="],
 
     "@unquery/mongodb": ["@unquery/mongodb@0.3.0", "", { "dependencies": { "@ecson/bson": "^0.2.0", "@ecson/core": "^0.2.0", "@unquery/core": "^0.2.0" } }, "sha512-rde9Gt18MbjZrn1s3mDSzPir44B6roGZxM/gtHQ4oc3/GMqU1iiYCtFL+EbUkgfAymQbVM2kxM+HC0yAgdh7RQ=="],
+
+    "@unquery/postgres": ["@unquery/postgres@0.2.0", "", { "dependencies": { "@ecson/core": "^0.2.0", "@unquery/core": "^0.2.0" } }, "sha512-hwh8tUNDaWaDccE5BmdhCEmlbze67/USaHAIY53qZR5bl9SNLIYcN6BbmOX9hW8nMSCpQpDAntNL4qoL0Sw6IQ=="],
 
     "@xmldom/xmldom": ["@xmldom/xmldom@0.9.12", "", {}, "sha512-5AXjrcMClTryPe9LgZrygpB1lj7s0S9E0+W+AHaVKAVyHanafK86iPSvG5xHVSp/jC+VH1UXu0TAEmY279xH7A=="],
 
