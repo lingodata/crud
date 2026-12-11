@@ -2,7 +2,7 @@ import { assert, harness } from "../../../test-support/harness.ts";
 import { defineProviderConformance, runProviderConformance, vectorFiles } from "@crud-api/conformance";
 import type { ProviderConfig, VectorCase } from "@crud-api/conformance";
 import { POSTGRES_NATIVE_TAGS } from "../src/index.ts";
-import { NON_ATOMIC, NULL_IS_PRESENT, postgresProviderFor, SKIP_REASONS, type KitEnv } from "./kit-config.ts";
+import { NULL_IS_PRESENT, postgresProviderFor, SKIP_REASONS, type KitEnv } from "./kit-config.ts";
 import { cleanup, dropSchemas, pool, skipReason } from "./support.ts";
 
 // The provider conformance kit (design 10.4) against PostgreSQL: every engine, native storage and engine-only
@@ -36,9 +36,9 @@ function skipKey(reason: string, testCase: VectorCase | undefined, env: KitEnv):
   return undefined;
 }
 
-test("postgres kit: the cases skipped by name exist, once each (nullIsPresent, atomicCollection)", () => {
+test("postgres kit: the cases skipped by name exist, once each (nullIsPresent)", () => {
   const names = vectorFiles.flatMap((f) => f.cases.map((c) => c.name));
-  for (const name of [...NULL_IS_PRESENT.keys(), ...NON_ATOMIC]) assert.equal(names.filter((n) => n === name).length, 1, name);
+  for (const name of NULL_IS_PRESENT.keys()) assert.equal(names.filter((n) => n === name).length, 1, name);
 });
 
 if (skipReason !== undefined) {

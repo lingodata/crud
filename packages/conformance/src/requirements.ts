@@ -35,10 +35,10 @@ const SET_MEMBERS: Readonly<Record<string, (c: ProviderCapabilities) => readonly
 
 /**
  * Members that only the factory can honour (a function in the JavaScript options, a declarative form the factory
- * translates, or a property of the Data source such as `integers`, D218): met when `createProvider` returned a provider
- * for the configuration (D90).
+ * translates, or a property of the Data source such as `integers`, D218, or `ownSchema`, S112): met when
+ * `createProvider` returned a provider for the configuration (D90).
  */
-const CONFIGURABLE_MEMBERS = new Set(["failWrites", "nativeQuery", "integers"]);
+const CONFIGURABLE_MEMBERS = new Set(["failWrites", "nativeQuery", "integers", "ownSchema"]);
 
 /** The media type of the `pipeline` format of `@crud-api/memory` (D162); the kit does not depend on memory at runtime, so it is repeated. */
 const PIPELINE_FORMAT = "application/vnd.crud-api.memory-pipeline+json";
@@ -55,7 +55,7 @@ export type Requirement =
   | { readonly kind: "list"; readonly option: string; readonly value: readonly string[] }
   /** A member of the testing harness: `seed` and `snapshot` always, `seed` for `collections`. */
   | { readonly kind: "harness"; readonly option: string; readonly member: "seed" | "snapshot" }
-  /** Honoured by the factory: met when it returned a provider (`failWrites`, `nativeQuery`). */
+  /** Honoured by the factory: met when it returned a provider (`failWrites`, `nativeQuery`, `integers`, `ownSchema`). */
   | { readonly kind: "configurable"; readonly option: string }
   /** The provider has Data source schema hooks (`provider.schema`, `options.provider.schema`, D149): unmet without them. */
   | { readonly kind: "schemaHooks"; readonly option: string }
@@ -137,6 +137,10 @@ export function requirementsOf(config: ProviderConfig, extensions: readonly stri
       const flags = isRecord(value) ? value : {};
       for (const flag of ["filter", "sort"]) if (flags[flag] !== undefined && typeof flags[flag] !== "boolean") invalid(`${option}.${flag}`, "a boolean");
       requirements.push({ kind: "pipeline", option, filter: flags.filter !== false, sort: flags.sort !== false });
+    } else if (option === "ownSchema") {
+      // S112: no Collection of the case has a schema of its own in the Data source (memory's default); only `false`.
+      if (value !== false) invalid(option, "false");
+      requirements.push({ kind: "configurable", option });
     } else if (CONFIGURABLE_MEMBERS.has(option)) {
       requirements.push({ kind: "configurable", option });
     } else {

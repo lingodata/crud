@@ -185,15 +185,15 @@ The provider conformance kit (`packages/mongodb/test/conformance.test.ts`, `CRUD
 
 | Topology | Passed | Failed | Skipped |
 | --- | --- | --- | --- |
-| Standalone server | 970 | 0 | 130 |
-| Single-node replica set | 979 | 0 | 121 |
+| Standalone server | 970 | 0 | 143 |
+| Single-node replica set | 979 | 0 | 134 |
 
-A case is skipped only for a configuration MongoDB cannot honour, each with its reason (`SKIP_REASONS` in `test/kit-config.ts`); the run fails on any other skip.
+A case is skipped only for a configuration MongoDB cannot honour, each with its reason (`SKIP_REASONS` in `test/kit-config.ts`); the run fails on any other skip. The assumptions a case declares, `ownSchema: false` and `collections.<slug>.atomic: false` (S112), are honoured on both topologies: the kit creates no validator, and MongoDB makes several writes atomic only in a transaction.
 
 | Reason | Standalone | Replica set |
 | --- | --- | --- |
-| `schema`: the in-memory `dbType` vocabulary (D149); MongoDB's is the `$jsonSchema` `bsonType` aliases (D199) | 61 | 61 |
-| `pipeline`: the in-memory test format `application/vnd.crud-api.memory-pipeline+json`; the MongoDB pipeline format has its own tests (D200) | 33 | 33 |
+| `schema`: the in-memory `dbType` vocabulary (D149); MongoDB's is the `$jsonSchema` `bsonType` aliases (D199) | 71 | 71 |
+| `pipeline`: the in-memory test format `application/vnd.crud-api.memory-pipeline+json`; the MongoDB pipeline format has its own tests (D200) | 36 | 36 |
 | `nativeTypes`: a tag MongoDB has no type for (`$set`, `$map`, `$undefined`, Temporal tags, `$symbol`; D192) | 11 | 11 |
 | `lateWarnings: true`: this provider reports every Warning in `prepare`, never after writing (WRITE_STRICT_LATE_WARNINGS) | 8 | 8 |
 | `transactions: true` on a standalone server: MongoDB has transactions only on a replica set or `mongos` (D197) | 7 | 0 |

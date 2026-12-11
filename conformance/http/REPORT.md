@@ -17,10 +17,11 @@ HTTP vector cases: 642. Generated: 419 (428 requests). Left out: 223.
 
 A case is left out when only the reference runner can reproduce it (D188). By reason:
 
-- fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's): 57
+- fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's): 40
 - pure operation `parseAccept` (no HTTP exchange): 25
 - pure operation `parsePrefer` (no HTTP exchange): 19
 - callbacks recorded by an injected `fetch` (`options.http.callbacks`): 17
+- provider configuration `options.provider.ownSchema`: 17
 - pure operation `decodeSpecs` (no HTTP exchange): 13
 - server configuration `options.server.limits`: 11
 - pure operation `encodeWarnings` (no HTTP exchange): 10
@@ -214,15 +215,15 @@ A case is left out when only the reference runner can reproduce it (D188). By re
 - `http/schema.json` case 1, GET /@schema?@fields=_id lists the Collections of the API: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
 - `http/schema.json` case 2, GET /@schema/:collection is get: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
 - `http/schema.json` case 3, GET /@schema/:collection of a Collection without a schema is the SCHEMA_NULL Resource: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
-- `http/schema.json` case 4, POST /@schema is create: a schema for a Collection that has none: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
-- `http/schema.json` case 5, POST /@schema/:collection/clone is clone: the schema of customers for another Collection: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
-- `http/schema.json` case 6, PATCH /@schema/:collection is patchById: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
-- `http/schema.json` case 7, PATCH /@schema is patchByQuery: the schemas that match, placeholders never match: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
-- `http/schema.json` case 8, PUT /@schema/:collection is replaceById: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
-- `http/schema.json` case 9, PUT /@schema is replaceByQuery: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
-- `http/schema.json` case 10, DELETE /@schema/:collection is deleteById: the Collection and its Resources stay: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
-- `http/schema.json` case 11, DELETE /@schema is deleteByQuery: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
-- `http/schema.json` case 12, DELETE /@schema/:collection of a Collection without a schema succeeds and stores nothing: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
+- `http/schema.json` case 4, POST /@schema is create: a schema for a Collection that has none: provider configuration `options.provider.ownSchema`
+- `http/schema.json` case 5, POST /@schema/:collection/clone is clone: the schema of customers for another Collection: provider configuration `options.provider.ownSchema`
+- `http/schema.json` case 6, PATCH /@schema/:collection is patchById: provider configuration `options.provider.ownSchema`
+- `http/schema.json` case 7, PATCH /@schema is patchByQuery: the schemas that match, placeholders never match: provider configuration `options.provider.ownSchema`
+- `http/schema.json` case 8, PUT /@schema/:collection is replaceById: provider configuration `options.provider.ownSchema`
+- `http/schema.json` case 9, PUT /@schema is replaceByQuery: provider configuration `options.provider.ownSchema`
+- `http/schema.json` case 10, DELETE /@schema/:collection is deleteById: the Collection and its Resources stay: provider configuration `options.provider.ownSchema`
+- `http/schema.json` case 11, DELETE /@schema is deleteByQuery: provider configuration `options.provider.ownSchema`
+- `http/schema.json` case 12, DELETE /@schema/:collection of a Collection without a schema succeeds and stores nothing: provider configuration `options.provider.ownSchema`
 - `http/schema.json` case 13, POST /@schema over a Collection with a registered schema is a conflict: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
 - `http/schema.json` case 14, POST /@schema for a Collection that does not exist is 404 with target collection: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
 - `http/schema.json` case 15, PATCH /@schema/:collection of a Collection that does not exist is 404 with target resource: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
@@ -233,9 +234,9 @@ A case is left out when only the reference runner can reproduce it (D188). By re
 - `http/schema.json` case 20, GET /:collection/@schema is get of @schema/:collection: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
 - `http/schema.json` case 21, GET /:collection/@schema of a Collection without a schema is the SCHEMA_NULL Resource: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
 - `http/schema.json` case 22, HEAD /:collection/@schema is GET without a body: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
-- `http/schema.json` case 23, PUT /:collection/@schema is replaceById of @schema/:collection: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
-- `http/schema.json` case 24, PATCH /:collection/@schema is patchById of @schema/:collection: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
-- `http/schema.json` case 25, DELETE /:collection/@schema is deleteById of @schema/:collection: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
+- `http/schema.json` case 23, PUT /:collection/@schema is replaceById of @schema/:collection: provider configuration `options.provider.ownSchema`
+- `http/schema.json` case 24, PATCH /:collection/@schema is patchById of @schema/:collection: provider configuration `options.provider.ownSchema`
+- `http/schema.json` case 25, DELETE /:collection/@schema is deleteById of @schema/:collection: provider configuration `options.provider.ownSchema`
 - `http/schema.json` case 26, POST /:collection/@schema is 405 with Allow: the alias has no collection-level operations: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
 - `http/schema.json` case 27, the alias keeps the base path of the API: adapter configuration `options.http.basePath`
 - `http/schema.json` case 28, a head that is not a Slug is the Resource ID as it is: the Collection does not exist: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
@@ -244,9 +245,9 @@ A case is left out when only the reference runner can reproduce it (D188). By re
 - `http/schema.json` case 32, PUT /@schema/:collection?@derive=true derives the schema from the Data source: provider configuration `options.provider.schema`
 - `http/schema.json` case 33, POST /@schema?@derive=true is create with a derived schema: provider configuration `options.provider.schema`
 - `http/schema.json` case 34, PUT /:collection/@schema?@derive=true: the alias carries the Parameter: provider configuration `options.provider.schema`
-- `http/schema.json` case 35, @derive=false is the same as not sending it: the schema is stored as sent: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
+- `http/schema.json` case 35, @derive=false is the same as not sending it: the schema is stored as sent: provider configuration `options.provider.ownSchema`
 - `http/schema.json` case 36, @derive=true with a schema in the body is 400: provider configuration `options.provider.schema`
-- `http/schema.json` case 37, @derive=true on a Data source that cannot derive is 501: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
+- `http/schema.json` case 37, @derive=true on a Data source that cannot derive is 501: provider configuration `options.provider.ownSchema`
 - `http/schema.json` case 38, @derive=yes is 400: the value is true or false: provider configuration `options.provider.schema`
 - `http/schema.json` case 39, @derive on a Collection other than @schema is 400 INVALID_INPUT, and nothing is written: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
 - `http/schema.json` case 40, @derive on a read of @schema is PARAM_IGNORED too: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
@@ -269,7 +270,7 @@ A case is left out when only the reference runner can reproduce it (D188). By re
 - `http/schema.json` case 58, a replace that breaks a strict schema is 422: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
 - `http/schema.json` case 59, a lenient schema writes the Resource and reports each violation as a separate Warning item with instance and keyword: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
 - `http/schema.json` case 60, the strict preference makes the violations of a lenient schema fail the operation: STRICT_WARNINGS keeps its own code: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
-- `http/schema.json` case 61, a plain JSON body with $schema, $id, $defs and $ref keys is stored and returned as sent: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
-- `http/schema.json` case 62, an ECSON body escapes the $ keys of the schema and gets them back escaped: the stored keys are the same: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
-- `http/schema.json` case 63, an ECSON body with an unescaped {"$ref": ...} (an unknown tag to ECSON) is stored as the plain schema keys it names: fixtures with server-managed `_meta` that writes cannot reproduce (a status, other events, a version without its update, or a hash that is not the content's)
+- `http/schema.json` case 61, a plain JSON body with $schema, $id, $defs and $ref keys is stored and returned as sent: provider configuration `options.provider.ownSchema`
+- `http/schema.json` case 62, an ECSON body escapes the $ keys of the schema and gets them back escaped: the stored keys are the same: provider configuration `options.provider.ownSchema`
+- `http/schema.json` case 63, an ECSON body with an unescaped {"$ref": ...} (an unknown tag to ECSON) is stored as the plain schema keys it names: provider configuration `options.provider.ownSchema`
 - `http/views.json` case 27, the describedby link keeps the base path of the API: adapter configuration `options.http.basePath`

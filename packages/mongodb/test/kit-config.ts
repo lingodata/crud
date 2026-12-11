@@ -75,8 +75,10 @@ function collectionsOf(value: unknown): Record<string, MongoCollectionOptions> |
  */
 export async function mongoProviderFor(config: ProviderConfig, env: KitEnv): Promise<MongoProvider | null> {
   if (skipReasonOf(config, env) !== undefined) return null;
-  // D218: `integers: "int64"` is what MongoDB holds anyway (D192).
-  const { failWrites, collections, nativeTypesIncluding: _including, queryFormats: _formats, transactions: _transactions, integers: _integers, ...rest } = config;
+  // D218: `integers: "int64"` is what MongoDB holds anyway (D192). S112: `ownSchema: false` is what a fresh database
+  // is (the kit creates no `$jsonSchema` validator), and the provider's own `ownSchema` option is a list of Collections,
+  // so the member never reaches it. `collections.<slug>.atomic: false` reaches `testing.seed` through the kit (D88).
+  const { failWrites, collections, nativeTypesIncluding: _including, queryFormats: _formats, transactions: _transactions, integers: _integers, ownSchema: _ownSchema, ...rest } = config;
   const options: Record<string, unknown> = { ...rest };
   const fail = failWritesOf(failWrites);
   if (fail !== undefined) options.failWrites = fail;

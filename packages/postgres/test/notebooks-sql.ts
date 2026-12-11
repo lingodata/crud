@@ -23,8 +23,6 @@ export const NOTEBOOKS_SQL = join(here, "notebooks.sql");
 /** The Collection name prefix the runner gives `notebook` (`base.http`: `nb-base`), so its case tables have fixed names. */
 export const notebookPrefix = (notebook: string): string => `nb-${notebook.replace(/\.http$/, "")}`;
 
-/** The notebook runtime's marker Field for fixtures with a `_meta.version` above 1 (crud-conformance.cjs, `seed`). */
-const SEED_FIELD = "crudConformanceSeed";
 
 /** D230: the column type of an ECSON tag stored natively; a tag without one (`$regexp`...) is held by `jsonb` only. */
 const TAG_TYPES: Readonly<Record<string, string>> = {
@@ -135,8 +133,7 @@ function tablesOf(c: Case): Map<string, Map<string, Set<string>>> {
   };
   for (const [name, list] of Object.entries(c.fixtures)) {
     for (const resource of list) {
-      add(name, resource);
-      if (isRecord(resource) && isRecord(resource._meta) && typeof resource._meta.version === "number" && resource._meta.version > 1) add(name, { [SEED_FIELD]: 1 });
+      add(name, resource); // a `_meta.version` above 1 is replayed with the content's own Fields (crud-conformance.cjs, `seed`)
     }
   }
   for (const { collection, contentType, body } of c.writes) {

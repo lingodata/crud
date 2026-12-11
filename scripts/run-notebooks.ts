@@ -150,16 +150,6 @@ export const EXPECTED_OUTCOMES: Readonly<Record<ReferenceProvider, Readonly<Reco
     base_292: { outcome: "failed", reason: REGEXP_FIXTURE },
     base_293: { outcome: "failed", reason: REGEXP_FIXTURE },
     ...Object.fromEntries(
-      ["metadata_009", "metadata_010", "metadata_013", "metadata_016", "metadata_018", "metadata_031"].map((id) => [
-        id,
-        {
-          outcome: "failed",
-          reason:
-            "the runtime replays the fixture's _meta.version through the marker Field crudConformanceSeed, whose column then reads null; the hash covers the Resource as stored, nulls included (D231, S105, S111), so the ETag is not the vector's and If-Match with the vector's hash fails",
-        } satisfies ExpectedOutcome,
-      ]),
-    ),
-    ...Object.fromEntries(
       ["schema_002", "schema_003"].map((id) => [
         id,
         {

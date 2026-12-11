@@ -948,103 +948,103 @@ CREATE TABLE "nb-base-293-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" times
 -- metadata.http (34 cases) ---------------------------------------------------------------------------------------
 
 -- metadata_001: GET by ID: ETag is the strong tag of _meta.hash with the suffix e of ECSON, Last-Modified the created timestamp
-CREATE TABLE "nb-metadata-1-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-1-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_002: GET by ID after an update: Last-Modified is the updated timestamp
-CREATE TABLE "nb-metadata-2-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-2-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_003: HEAD by ID: the same ETag and Last-Modified, no content
-CREATE TABLE "nb-metadata-3-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-3-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_004: GET with @fields=name: the body has no _meta, the header fields still mirror it
-CREATE TABLE "nb-metadata-4-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-4-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_005: GET list: no ETag, no Last-Modified (not one Resource)
-CREATE TABLE "nb-metadata-5-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-5-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_006: PUT replaces: ETag of the new hash, Last-Modified of the updated event
-CREATE TABLE "nb-metadata-6-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-6-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_007: POST creates one Resource: 201 with ETag and Last-Modified of the created event
-CREATE TABLE "nb-metadata-7-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-7-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_008: POST creates a list: no ETag (not one Resource)
-CREATE TABLE "nb-metadata-8-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-8-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_009: PATCH with Prefer: return=minimal: 204 without body, still ETag and Last-Modified
-CREATE TABLE "nb-metadata-9-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-9-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_010: If-Match with the current hash: the PATCH writes
-CREATE TABLE "nb-metadata-10-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-10-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_011: If-Match with another hash: 412 PRECONDITION_FAILED, nothing written
-CREATE TABLE "nb-metadata-11-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-11-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_012: If-Match with only a weak tag of the current hash: 412 (strong comparison)
-CREATE TABLE "nb-metadata-12-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-12-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_013: If-Match with a list where one tag matches: the PUT writes
-CREATE TABLE "nb-metadata-13-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-13-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_014: If-Match that is not a list of entity tags: 400 INVALID_INPUT
-CREATE TABLE "nb-metadata-14-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-14-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_015: If-Match mixing * and entity tags: 400 INVALID_INPUT
-CREATE TABLE "nb-metadata-15-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-15-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_016: If-Match on PATCH by query: every matched Resource has the hash, so it writes
-CREATE TABLE "nb-metadata-16-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-16-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_017: If-Match on PATCH by query: one matched Resource has another hash, 412 and nothing written
-CREATE TABLE "nb-metadata-17-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-17-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_018: If-Match with the current hash: the DELETE removes the Resource
-CREATE TABLE "nb-metadata-18-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-18-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_019: If-Match with an entity tag on PUT of a missing Resource: 412 PRECONDITION_FAILED, no upsert
-CREATE TABLE "nb-metadata-19-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-19-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_020: If-Match with an entity tag on DELETE of a missing Resource: 412 PRECONDITION_FAILED, not 404
-CREATE TABLE "nb-metadata-20-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-20-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_021: If-Match: * on PUT of a missing Resource stays UPSERT_DENIED with Metadata
-CREATE TABLE "nb-metadata-21-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-21-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_022: If-None-Match with the current hash: 304 without body, with ETag and Last-Modified
-CREATE TABLE "nb-metadata-22-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-22-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_023: If-None-Match with another hash: 200 with the Resource
-CREATE TABLE "nb-metadata-23-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-23-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_024: If-None-Match: * on an existing Resource: 304
-CREATE TABLE "nb-metadata-24-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-24-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_025: If-None-Match with a weak tag of the current hash: 304 (weak comparison)
-CREATE TABLE "nb-metadata-25-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-25-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_026: A 304 carries the Warnings of the operation
-CREATE TABLE "nb-metadata-26-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-26-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_027: A malformed If-None-Match is ignored: 200
-CREATE TABLE "nb-metadata-27-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-27-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_028: PUT with a changed _meta.version: META_IGNORED in the Warning field
-CREATE TABLE "nb-metadata-28-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-28-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_029: GET by ID in plain JSON: the suffix j, another strong tag than ECSON's
-CREATE TABLE "nb-metadata-29-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-29-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_030: GET by ID in plain JSON with @fields=name,total: the suffix j and the CRC-32 of name,total
-CREATE TABLE "nb-metadata-30-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-30-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_031: If-Match with the ETag of plain JSON on a PATCH answered in ECSON: the suffix is ignored, it writes
-CREATE TABLE "nb-metadata-31-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-31-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_032: If-Match with the hash and more than one suffix: 412, nothing written
-CREATE TABLE "nb-metadata-32-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-32-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_033: If-None-Match with the ETag of plain JSON on a GET in ECSON: 304 with the ECSON ETag
-CREATE TABLE "nb-metadata-33-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "crudConformanceSeed" float8, "_meta" crud_meta);
+CREATE TABLE "nb-metadata-33-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
 -- metadata_034: without the Views extension the segment is a Resource ID
 CREATE TABLE "nb-metadata-34-orders" ("_id" text COLLATE "C" PRIMARY KEY, "total" float8, "_meta" crud_meta);

@@ -67,6 +67,13 @@ describe("requirementsOf", () => {
     assert.throws(() => requirementsOf({ idKinds: "slug" }), /options\.provider\.idKinds must be a list of strings/);
     assert.throws(() => requirementsOf({ nativeTypes: 3 }), /options\.provider\.nativeTypes must be "all" or a list of strings/);
   });
+
+  test("ownSchema: false is honoured by the factory; any other value is a bug of the case (S112)", () => {
+    assert.deepEqual(requirementsOf({ ownSchema: false }).at(-1), { kind: "configurable", option: "ownSchema" });
+    assert.deepEqual(unmetFor({ ownSchema: false }), []);
+    assert.throws(() => requirementsOf({ ownSchema: true }), /options\.provider\.ownSchema must be false/);
+    assert.throws(() => requirementsOf({ ownSchema: ["orders"] }), /options\.provider\.ownSchema must be false/);
+  });
 });
 
 describe("requirements of enabled extensions (D153 amended)", () => {

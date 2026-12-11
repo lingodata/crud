@@ -865,13 +865,14 @@ async function seed(run, current, fixtures) {
       if (removed.status >= 300) return seedFailure(`DELETE ${name}/crud-conformance-seed`, removed);
       continue;
     }
-    // A Resource whose fixture carries `_meta` (version N, Metadata extension) is created with a marker Field and
-    // replaced N - 1 times, the last time with its content, so the Server's version and events are the fixture's
-    // (META_DOC_VERSION); the order of the POST keeps the fixtures' insertion order.
+    // A Resource whose fixture carries `_meta` (version N, Metadata extension) is written N times, alternating its
+    // content and a variant of it (`variant`), the last time with its content, so the Server's version and events are
+    // the fixture's (META_DOC_VERSION) and the Resource holds no Field of the runtime's own: its hash is the content's
+    // as a read returns it (META_DOC_HASH, S111); the order of the POST keeps the fixtures' insertion order.
     const versions = resources.map((r) => (isRecord(r._meta) && Number.isInteger(r._meta.version) ? r._meta.version : 1));
     const bodies = resources.map((r, i) => {
       const { _meta, ...content } = r;
-      return versions[i] > 1 ? { ...content, [SEED_FIELD]: 1 } : content;
+      return (versions[i] - 1) % 2 === 0 ? content : variant(content);
     });
     const created = await call(run, 'POST', path, { body: bodies });
     if (created.status >= 300) return seedFailure(`POST ${name}`, created);
@@ -880,7 +881,7 @@ async function seed(run, current, fixtures) {
       const { _meta, ...content } = r;
       const item = `${path}/${encodeURIComponent(String(content._id))}`;
       for (let version = 2; version <= versions[i]; version++) {
-        const body = version === versions[i] ? content : { ...content, [SEED_FIELD]: version };
+        const body = (versions[i] - version) % 2 === 0 ? content : variant(content);
         const replaced = await call(run, 'PUT', item, { body });
         if (replaced.status >= 300) return seedFailure(`PUT ${name}/${content._id}`, replaced);
       }
@@ -894,8 +895,18 @@ async function seed(run, current, fixtures) {
   return undefined;
 }
 
-/** The marker Field that makes each replayed write change the Resource (any name a Server accepts would do). */
-const SEED_FIELD = 'crudConformanceSeed';
+/**
+ * The content of a seeded Resource with a change, so that each replayed write changes it (META_DOC_VERSION): without
+ * its first Field other than `_id`. A content with no other Field gets the marker Field `crudConformanceSeed` instead
+ * (no fixture of the vectors needs it).
+ */
+function variant(content) {
+  const field = Object.keys(content).find((k) => k !== '_id');
+  if (field === undefined) return { ...content, crudConformanceSeed: 1 };
+  const out = { ...content };
+  delete out[field];
+  return out;
+}
 
 /** Remembers an accepted operation (HTTP_ASYNC_202) so it is settled before the state is read or the case ends. */
 function trackAccepted(run, current, response) {

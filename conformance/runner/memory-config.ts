@@ -15,7 +15,14 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
  */
 function providerOptions(config: ProviderConfig): MemoryOptions {
   // `nativeTypesIncluding` is a requirement only (D124): the memory default (`nativeTypes: "all"`) meets it.
-  const { failWrites, collections, nativeTypesIncluding: _, ...rest } = config;
+  // `ownSchema: false` (S112) is the memory default too, no Collection with a schema of its own: honoured by leaving it
+  // out. A case that also gives Collections a schema of their own (`schema.ownSchema`) contradicts it, a bug of the case.
+  const { failWrites, collections, nativeTypesIncluding: _, ownSchema, ...rest } = config;
+  if (ownSchema !== undefined && ownSchema !== false) throw new Error("options.provider.ownSchema must be false");
+  const own = isRecord(rest.schema) ? rest.schema.ownSchema : undefined;
+  if (ownSchema === false && isRecord(own) && Object.keys(own).length > 0) {
+    throw new Error("options.provider.ownSchema: false contradicts the Collections of options.provider.schema.ownSchema");
+  }
   const options: Record<string, unknown> = { ...rest };
   const fail = failWritesOf(failWrites);
   if (fail !== undefined) options.failWrites = fail;
