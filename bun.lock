@@ -31,7 +31,7 @@
     },
     "packages/conformance": {
       "name": "@crud-api/conformance",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "bin": {
         "crud-api-conformance": "bin/crud-api-conformance.mjs",
       },
@@ -112,7 +112,7 @@
     },
     "packages/memory": {
       "name": "@crud-api/memory",
-      "version": "0.10.0",
+      "version": "0.11.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@unquery/core": "^0.2.0",
@@ -137,7 +137,7 @@
     },
     "packages/mongodb": {
       "name": "@crud-api/mongodb",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@unquery/core": "^0.2.0",
@@ -159,7 +159,7 @@
     },
     "packages/postgres": {
       "name": "@crud-api/postgres",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@unquery/core": "^0.2.0",
