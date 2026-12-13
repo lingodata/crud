@@ -35,6 +35,7 @@ text: >
 ```yaml rule
 code: HTTP_HEAD
 requirement: MUST
+since: 0.3.0
 text: >
   Servers MUST answer `HEAD` on every endpoint that has `GET` as they
   answer the `GET`, without content
@@ -167,7 +168,7 @@ copies the schema of `customers` to `suppliers`, as Schema `SCHEMA_CLONE_ID` req
 ## 2.5 Managing Views
 
 :::caution[Requires the Views extension]
-This section applies only to Servers that support the [Views extension](/views/views/) (`views ^0.1.0`).
+This section applies only to Servers that support the [Views extension](/views/views/) (`views ^0.2.0`).
 :::
 
 The `@views` Collection of each Collection (Views `VIEW_COLLECTION`) uses the endpoints of section 2 under `/:collection/@views`, with the View name as the Resource ID.
@@ -242,6 +243,7 @@ Content-Type: application/schema+json
 ```yaml rule
 code: HTTP_SUCCESS_STATUS
 requirement: MUST
+since: 0.3.0
 text: >
   Operations that succeed synchronously MUST respond with the status code
   in the table below ([RFC 9110, section 15.3](https://www.rfc-editor.org/rfc/rfc9110#section-15.3)).
@@ -264,6 +266,7 @@ text: >
 ```yaml rule
 code: HTTP_UPSERTED
 requirement: MUST
+since: 0.3.0
 text: >
   The "Upserted" Metadata (Base `META_UPSERTED`) MUST be sent as the status
   `201 Created` of `PUT /:collection/:id`. A `PUT` that replaces an existing

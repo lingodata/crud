@@ -123,6 +123,7 @@ text: >
 ```yaml rule
 code: SORTING_TYPES
 requirement: MUST
+since: 0.3.0
 text: >
   When the sorted Field has values of different types, the Server MUST
   order the types in this ascending order: `null`, `undefined` and
@@ -138,6 +139,7 @@ text: >
 ```yaml rule
 code: SORTING_SAME_TYPE
 requirement: MUST
+since: 0.3.0
 text: >
   Values of the same type MUST be ordered as
   [UnQuery](https://github.com/lingodata/unquery) orders them for range
@@ -163,6 +165,7 @@ A total order makes the same `list` return the same Resources in the same order 
 ```yaml rule
 code: SORTING_ARRAY_PATH
 requirement: MUST
+since: 0.3.0
 text: >
   A field path of the Sorting Parameter with an index (UnQuery
   `PATH_INDEX`, for example `items[0].price`) MUST sort by the value of
@@ -230,6 +233,7 @@ text: >
 ```yaml rule
 code: PAGINATION_VALUES
 requirement: MUST
+since: 0.3.0
 text: >
   `page` MUST be an integer from 1, `offset` an integer from 0, `limit` an
   integer from 1, and `cursor` a non-empty cursor returned by the Server.
@@ -423,6 +427,7 @@ A JSON Merge Patch is a partial Resource with the new values, for example `{ "na
 ```yaml rule
 code: PATCH_NO_ID
 requirement: MUST
+since: 0.3.0
 text: >
   A patch MUST NOT change the Resource ID of the patched Resource (`_id`,
   or any Field of a composite key, section 3.1.3). The Server MUST fail
@@ -435,6 +440,7 @@ text: >
 ```yaml rule
 code: PATCH_RESULT
 requirement: MUST
+since: 0.3.0
 text: >
   The result of a patch, in either format, MUST be a valid Resource: an
   object (section 2.5) whose Field names follow `FIELDS_NAMES` and
@@ -483,6 +489,7 @@ code: PATCH_RESULT
 ```yaml rule
 code: PATCH_QUERY_ALL
 requirement: MUST
+since: 0.3.0
 text: >
   When the patch cannot be applied to one of the matched Resources, the
   Server MUST fail the operation with the `INVALID_PATCH` error before
@@ -690,6 +697,7 @@ text: >
 ```yaml rule
 code: WRITE_STRICT_LATE_WARNINGS
 requirement: MUST
+since: 0.3.0
 text: >
   When the Client declared the strict preference and the Server can know
   whether a write produces a Warning (such as `TYPE_DOWNGRADED`) only after

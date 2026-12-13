@@ -23,6 +23,7 @@ text: >
 ```yaml rule
 code: MCP_ERROR_META
 requirement: MUST
+since: 0.3.0
 text: >
   A tool result with `isError: true` MUST carry in its `_meta` the
   Metadata keys of section 3 that apply to the failed operation, as a
@@ -33,6 +34,7 @@ text: >
 ```yaml rule
 code: MCP_STRICT_WARNINGS
 requirement: MUST
+since: 0.3.0
 text: >
   The Warnings that make an operation fail with the `STRICT_WARNINGS` error
   (Base `META_WARN_PREFERENCE`) MUST be sent in a `warnings` member of the

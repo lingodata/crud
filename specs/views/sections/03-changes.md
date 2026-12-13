@@ -1,0 +1,25 @@
+---
+spec: views
+section: "3"
+title: Changes
+---
+
+# 3. Changes
+
+This section is informative. It lists, by rule code, what each version changed from the previous one. Rules added in a version carry `since` with that version.
+
+## 3.1 Version 0.2.0
+
+Changes from 0.1.0, the version published on 2026-11-30, made while the reference implementation was built (spec issues S01 to S112 of the CRUD repository). Requires Base `^0.3.0`. Metadata and Schema `^0.2.0`.
+
+**Added**
+
+- `VIEW_QUERY_READ_ONLY`: a native View query must not change data.
+
+**Changed**
+
+- `VIEW_COLLECTION`: `listByView` on a name that cannot have Views fails with `NOT_FOUND`.
+- `VIEW_COMBO_QUERY`, `VIEW_COMBO_SORT`, `VIEW_COMBO_UNSUPPORTED`: paths the View does not keep fail with `UNSUPPORTED`.
+- `VIEW_QUERY`, `VIEW_QUERY_FORMAT`: the type of `query`, and native formats for Views only.
+- `VIEW_SORT_FIELDS`: a Server that cannot sort the View's items fails.
+- `VIEW_TEMPLATE`, `VIEW_TEMPLATE_ENCODING`, `VIEW_TEMPLATE_OBJECT`: missing values, values without an encoding, and native JSON formats.

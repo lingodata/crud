@@ -45,6 +45,7 @@ text: >
 ```yaml rule
 code: HTTP_PATCH_ECSON
 requirement: MAY
+since: 0.3.0
 text: >
   Servers and Clients MAY support the media types
   `application/vnd.ecson.json-patch+json` and
@@ -74,6 +75,7 @@ Without these types, an HTTP Client could not write a typed value with a patch, 
 ```yaml rule
 code: HTTP_JSON5_INPUT
 requirement: SHOULD
+since: 0.3.0
 text: >
   A Server that accepts JSON5 input (Base `REPR_JSON`) SHOULD read request
   bodies labeled `application/json`, `application/vnd.ecson+json`,
@@ -216,9 +218,9 @@ text: >
 
 :::tip[Example]
 ```http
-CRUD-Require: base="^0.2.0", async="~0.1.0"
+CRUD-Require: base="^0.3.0", async="~0.2.0"
 
-CRUD-Specs: base="0.2.0", async="0.1.0", relationships="0.1.0"
+CRUD-Specs: base="0.3.0", async="0.2.0", relationships="0.2.0"
 ```
 :::
 
@@ -271,7 +273,7 @@ text: >
 ## 4.6 Resource metadata
 
 :::caution[Requires the Metadata extension]
-This section applies only to Servers that support the [Metadata extension](/metadata/metadata/) (`metadata ^0.1.0`).
+This section applies only to Servers that support the [Metadata extension](/metadata/metadata/) (`metadata ^0.2.0`).
 :::
 
 When the Metadata extension is supported, Resource metadata is also mirrored in standard header fields for operations on a single Resource (Metadata `META_PROTOCOL_MIRROR`).
@@ -320,6 +322,7 @@ text: >
 ```yaml rule
 code: HTTP_IF_MATCH_MISSING
 requirement: MUST
+since: 0.3.0
 text: >
   An `If-Match` with an entity tag on a Resource that does not exist MUST
   fail with `412 Precondition Failed` and the `PRECONDITION_FAILED` code,
@@ -440,6 +443,7 @@ text: >
 ```yaml rule
 code: HTTP_IF_MATCH_NO_TAGS
 requirement: MUST
+since: 0.3.0
 text: >
   A Server that does not support entity tags (it does not support the
   Metadata extension) MUST fail a write operation (`PATCH`, `PUT` or

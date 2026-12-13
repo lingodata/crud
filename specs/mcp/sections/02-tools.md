@@ -76,6 +76,7 @@ MCP has no content negotiation of the Resource Representation: arguments are rea
 ```yaml rule
 code: MCP_ARGS_CUSTOM
 requirement: MUST
+since: 0.3.0
 text: >
   The `inputSchema` of the tools defined by this specification MUST NOT
   forbid arguments beyond those it lists. Custom Parameters (Base section
@@ -148,7 +149,7 @@ Discovering which Collections a Server exposes is defined by the Schema extensio
 ## 2.3 Views
 
 :::caution[Requires the Views extension]
-The rules below apply only to Servers that support the [Views extension](/views/views/) (`views ^0.1.0`).
+The rules below apply only to Servers that support the [Views extension](/views/views/) (`views ^0.2.0`).
 :::
 
 ```yaml rule

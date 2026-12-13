@@ -1,10 +1,10 @@
 name: views
 title: "CRUD API Views Extension"
-version: 0.1.0
+version: 0.2.0
 status: draft
 license: Apache-2.0
 family: lingodata
-base: "^0.2.0"
+base: "^0.3.0"
 extensions:
-  schema: "^0.1.0"
-  metadata: "^0.1.0"
+  schema: "^0.2.0"
+  metadata: "^0.2.0"

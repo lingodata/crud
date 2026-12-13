@@ -38,7 +38,7 @@ requirement: MUST
 text: >
   Every extension and protocol specification MUST declare the range of
   Base Specification versions it supports, as a SemVer range (for
-  example `^0.2.0`).
+  example `^0.3.0`).
 ```
 
 :::note

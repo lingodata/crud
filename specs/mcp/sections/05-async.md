@@ -8,7 +8,7 @@ reviewed: 2026-11-30
 # 5. Asynchronous operations
 
 :::caution[Requires the Asynchronous operations extension]
-This section maps the **[Asynchronous operations extension](/async/async/)** (`async ^0.1.0`) to MCP, using the MCP Tasks extension ([`io.modelcontextprotocol/tasks`](https://github.com/modelcontextprotocol/ext-tasks), revision `2026-07-28`). It applies only to Servers that support both.
+This section maps the **[Asynchronous operations extension](/async/async/)** (`async ^0.2.0`) to MCP, using the MCP Tasks extension ([`io.modelcontextprotocol/tasks`](https://github.com/modelcontextprotocol/ext-tasks), revision `2026-07-28`). It applies only to Servers that support both.
 :::
 
 In MCP, an asynchronous CRUD operation is an MCP task: the CRUD term "operation" corresponds to the MCP term "task".
@@ -80,6 +80,7 @@ text: >
 ```yaml rule
 code: MCP_ASYNC_EXPIRES
 requirement: MUST
+since: 0.3.0
 text: >
   When the state of an operation has `expiresAt` (Async `ASYNC_RETENTION`),
   the task MUST carry a `ttlMs` such that its `createdAt` plus `ttlMs` is
@@ -106,6 +107,7 @@ Callbacks (Async `ASYNC_CALLBACK_URL`) are not mapped to MCP: MCP clients follow
 ```yaml rule
 code: MCP_ASYNC_TASKS_GET_ERROR
 requirement: MUST
+since: 0.3.0
 text: >
   When `tasks/get` fails because the task ID is unknown, belongs to
   another Client, is malformed or has expired, the Server MUST respond
@@ -117,6 +119,7 @@ text: >
 ```yaml rule
 code: MCP_ASYNC_TASKS_CANCEL_UPDATE
 requirement: MUST
+since: 0.3.0
 text: >
   `tasks/cancel` and `tasks/update` MUST be checked as `tasks/get` is,
   failing as `MCP_ASYNC_TASKS_GET_ERROR` defines, and MUST otherwise be

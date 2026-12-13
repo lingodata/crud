@@ -9,7 +9,7 @@ reviewed: 2026-11-30
 
 The **Schema** extension lets Clients register, read and change the schema of each Collection, and lets them discover which Collections an API exposes. It is optional: Servers that do not implement it are not required to follow any rule in this document.
 
-This extension requires the Base Specification `^0.2.0` and the Metadata extension `^0.1.0`. Schemas are written in [JSON Schema 2020-12](https://json-schema.org/draft/2020-12/json-schema-core).
+This extension requires the Base Specification `^0.3.0` and the Metadata extension `^0.2.0`. Schemas are written in [JSON Schema 2020-12](https://json-schema.org/draft/2020-12/json-schema-core).
 
 Schemas are managed as a "CRUD inside the CRUD": each schema is a Resource of a reserved Collection, and the operations of the Base Specification read and write it.
 
@@ -94,6 +94,7 @@ text: >
 ```yaml rule
 code: SCHEMA_JSON_TREE
 requirement: MUST
+since: 0.2.0
 text: >
   The value of `schema` is a JSON tree: Base `FIELDS_NO_PREFIXES` does not
   apply inside it, so it may have keys that start with `$`, such as
@@ -284,6 +285,7 @@ text: >
 ```yaml rule
 code: SCHEMA_DERIVE_COLLECTION
 requirement: MUST
+since: 0.2.0
 text: >
   The "Derive" Parameter is defined for `@schema` only. When it is sent
   in `create` or `replace` with another Collection, with any value,

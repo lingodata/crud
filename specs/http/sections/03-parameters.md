@@ -75,7 +75,7 @@ This is the handling that UnQuery `QS_CONTROL_UNKNOWN` leaves to the protocol. C
 ## 3.3 View parameters
 
 :::caution[Requires the Views extension]
-This section applies only to Servers that support the [Views extension](/views/views/) (`views ^0.1.0`).
+This section applies only to Servers that support the [Views extension](/views/views/) (`views ^0.2.0`).
 :::
 
 ```yaml rule

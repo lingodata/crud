@@ -160,6 +160,7 @@ text: >
 ```yaml rule
 code: REL_EXPAND_REACH
 requirement: MUST
+since: 0.2.0
 text: >
   A listed item that reaches no reference in a Resource (an absent Field,
   or a value that is not a reference) MUST expand nothing and raise
@@ -175,6 +176,7 @@ Without a schema, a Field can be a relationship in one Resource and not in anoth
 ```yaml rule
 code: REL_EXPAND_PROJECTION
 requirement: MUST
+since: 0.2.0
 text: >
   The Projection Parameter (Base `PARAM_PROJECTION`) MUST apply to the
   outer Resource, after expansion. A reference is one value, kept or

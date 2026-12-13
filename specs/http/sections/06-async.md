@@ -8,7 +8,7 @@ reviewed: 2026-11-30
 # 6. Asynchronous operations
 
 :::caution[Requires the Asynchronous operations extension]
-This section maps the **[Asynchronous operations extension](/async/async/)** (`async ^0.1.0`) to HTTP. It applies only to Servers that support that extension; Servers that do not support it ignore this section, and every operation is synchronous.
+This section maps the **[Asynchronous operations extension](/async/async/)** (`async ^0.2.0`) to HTTP. It applies only to Servers that support that extension; Servers that do not support it ignore this section, and every operation is synchronous.
 :::
 
 ## 6.1 Negotiation
@@ -110,6 +110,7 @@ text: >
 ```yaml rule
 code: HTTP_ASYNC_EXPIRES
 requirement: MUST
+since: 0.3.0
 text: >
   When the state of an operation has `expiresAt` (Async `ASYNC_RETENTION`),
   every response to `GET` on the operation URL MUST include the `Expires`

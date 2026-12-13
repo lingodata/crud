@@ -28,9 +28,9 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 code: HTTP_SPEC_RANGES
 requirement: MUST
 text: >
-  This specification supports the Base Specification `^0.2.0` and the
-  extensions Asynchronous operations `^0.1.0`, Metadata `^0.1.0`,
-  Relationships `^0.1.0`, Schema `^0.1.0` and Views `^0.1.0`.
+  This specification supports the Base Specification `^0.3.0` and the
+  extensions Asynchronous operations `^0.2.0`, Metadata `^0.2.0`,
+  Relationships `^0.2.0`, Schema `^0.2.0` and Views `^0.2.0`.
 ```
 
 ```yaml rule

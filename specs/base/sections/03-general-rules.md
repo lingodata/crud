@@ -98,6 +98,7 @@ text: >
 ```yaml rule
 code: FIELDS_RESERVED_UNSUPPORTED
 requirement: MUST
+since: 0.3.0
 text: >
   A Server that does not implement the extension that defines a reserved
   Field, such as `_meta` without the Metadata extension, MUST NOT store a
@@ -111,6 +112,7 @@ text: >
 ```yaml rule
 code: FIELDS_MISSING_AS_NULL
 requirement: MAY
+since: 0.3.0
 text: >
   On a Data source whose Collections have a fixed set of Fields, such as
   the columns of a table, a Field without a value MAY be read as `null`
@@ -128,6 +130,7 @@ SQL has one `NULL` for a missing value and a `null` one, and a table has a colum
 ```yaml rule
 code: REPR_DEPTH_LIMIT
 requirement: MUST
+since: 0.3.0
 text: >
   A Server MAY limit the nesting depth of Resource Representations, as
   ECSON allows (ECSON `DEPTH_LIMIT`). A write whose Resources exceed the
@@ -162,6 +165,7 @@ text: >
 ```yaml rule
 code: ID_STRING
 requirement: MUST
+since: 0.3.0
 text: >
   A Resource ID that is not a composite key (a "simple Resource ID") MUST
   be a non-empty string without control characters (Unicode general
@@ -180,6 +184,7 @@ text: >
 ```yaml rule
 code: ID_INVALID
 requirement: MUST
+since: 0.3.0
 text: >
   A Resource ID that does not follow `ID_STRING` (empty, with a control
   character, or not a string), or a composite Resource ID that does not
@@ -227,6 +232,7 @@ UUIDv7 starts with a millisecond timestamp, so IDs are ordered by creation time,
 ```yaml rule
 code: ID_COMP_KEY
 requirement: MUST
+since: 0.3.0
 text: >
   A Resource ID made of several Fields (a "composite key") MUST be an
   ordered list of field paths, in the syntax of
@@ -257,6 +263,7 @@ text: >
 ```yaml rule
 code: ID_COMP_KEY_TEXT
 requirement: MUST
+since: 0.3.0
 text: >
   Whether a Resource ID written as text is simple or composite MUST be
   decided by the key of its Collection alone, never by the text. In a
@@ -270,6 +277,7 @@ text: >
 ```yaml rule
 code: ID_COMP_KEY_FIELDS
 requirement: MUST
+since: 0.3.0
 text: >
   Where the specifications refer to the Resource ID of a Resource, such as
   in `PROJECTION_ID`, `SORTING_DEFAULT`, `RES_WITH_IDS` and `PATCH_NO_ID`,
@@ -626,7 +634,7 @@ text: >
   The Server MUST declare the specifications it implements, the Base
   Specification and each extension, with the versions it supports for
   each, as [Semantic Versioning](https://semver.org/) versions, for
-  example `base@0.2.0, async@0.1.0`.
+  example `base@0.3.0, async@0.2.0`.
 ```
 
 ```yaml rule
@@ -636,7 +644,7 @@ text: >
   The Client MAY declare the specifications it requires, each with a
   version range in the syntax of
   [node-semver ranges](https://github.com/npm/node-semver#ranges), for
-  example `base@^0.2.0, async@~0.1.0`.
+  example `base@^0.3.0, async@~0.2.0`.
 ```
 
 ```yaml rule
@@ -653,7 +661,7 @@ text: >
 ```
 
 :::tip[Example]
-A Server supports `base@0.2.0`, `base@0.3.1` and `async@0.1.0`. A Client requiring `base@^0.2.0, async@^0.1.0` gets `base@0.2.0` and `async@0.1.0` (under node-semver, `^0.2.0` means `>=0.2.0 <0.3.0`). A Client requiring `relationships@^0.1.0` gets the `NEGOTIATION` error.
+A Server supports `base@0.3.0`, `base@0.4.1` and `async@0.2.0`. A Client requiring `base@^0.3.0, async@^0.2.0` gets `base@0.3.0` and `async@0.2.0` (under node-semver, `^0.3.0` means `>=0.3.0 <0.4.0`). A Client requiring `relationships@^0.2.0` gets the `NEGOTIATION` error.
 :::
 
 :::note[Rationale]
@@ -826,6 +834,7 @@ text: >
 ```yaml rule
 code: WARN_MEMBER_NAMES
 requirement: MUST
+since: 0.3.0
 text: >
   The names of the members of a Warning other than the code and the
   message MUST be made only of lowercase ASCII letters, digits, `_` and

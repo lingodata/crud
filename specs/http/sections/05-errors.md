@@ -45,6 +45,7 @@ text: >
 ```yaml rule
 code: HTTP_STRICT_WARNINGS
 requirement: MUST
+since: 0.3.0
 text: >
   The Warnings that make an operation fail with the `STRICT_WARNINGS` error
   (Base `META_WARN_PREFERENCE`) MUST be sent in a `warnings` member of the

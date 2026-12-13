@@ -9,7 +9,7 @@ reviewed: 2026-11-30
 
 The **Views** extension defines Views (also called saved queries): named queries stored on the Server and executed by Clients. It is optional: Servers that do not implement it are not required to follow any rule in this document.
 
-This extension requires the Base Specification `^0.2.0` and the Schema extension `^0.1.0` (and, through it, the Metadata extension `^0.1.0`).
+This extension requires the Base Specification `^0.3.0` and the Schema extension `^0.2.0` (and, through it, the Metadata extension `^0.2.0`).
 
 A View is a "CRUD inside the CRUD": it has an identifier (its name), content (its definition) and a lifecycle of its own (created, modified and deleted). Views are managed with the operations of the Base Specification, as Resources of a reserved Collection, and executed with the `listByView` operation.
 
@@ -155,6 +155,7 @@ text: >
 ```yaml rule
 code: VIEW_QUERY_READ_ONLY
 requirement: MUST NOT
+since: 0.2.0
 text: >
   A View query in a native format MUST NOT change data. The Server MUST
   refuse with the `UNSUPPORTED` error, when the View is written, a query
