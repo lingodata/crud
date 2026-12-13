@@ -132,6 +132,10 @@ export function resolveOptions(options: PostgresProviderOptions): Settings {
   }
   positiveInteger(options.maxLimit, "maxLimit");
   positiveInteger(options.defaultLimit, "defaultLimit");
+  // D264 (PAGINATION_LIMIT_MAX): the suggested page size is one the provider serves.
+  if (options.maxLimit !== undefined && options.defaultLimit !== undefined && options.defaultLimit > options.maxLimit) {
+    throw new RangeError(`defaultLimit (${options.defaultLimit}) must be at most maxLimit (${options.maxLimit})`);
+  }
   const nativeTypes = new Set(options.nativeTypes ?? POSTGRES_NATIVE_TAGS);
   for (const tag of nativeTypes) if (!POSTGRES_NATIVE_TAGS.has(tag)) throw new RangeError(`nativeTypes: ${tag} has no native PostgreSQL form (D230)`);
   const views = options.views === false ? null : viewSettings(options.views ?? {});

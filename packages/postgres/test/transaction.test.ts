@@ -172,6 +172,48 @@ integration(`transaction: a column type changed after its snapshot is seen befor
   }
 });
 
+integration(`transaction: a change of collation, NOT NULL, generation, identity or primary key after its snapshot is seen before writing; GRANT and indexes are not changes (D262)${suffix}`, 60_000, async () => {
+  try {
+    const changes = [
+      `ALTER TABLE $schema.t ALTER COLUMN s TYPE text COLLATE "C"`,
+      `ALTER TABLE $schema.t ALTER COLUMN s SET NOT NULL`,
+      `ALTER TABLE $schema.t ALTER COLUMN k DROP NOT NULL`,
+      `ALTER TABLE $schema.t ALTER COLUMN g DROP EXPRESSION`,
+      `ALTER TABLE $schema.t ALTER COLUMN k ADD GENERATED ALWAYS AS IDENTITY`,
+      `ALTER TABLE $schema.t DROP CONSTRAINT t_pkey; ALTER TABLE $schema.t ADD CONSTRAINT t_pkey PRIMARY KEY (_id)`,
+    ];
+    const harmless = [`GRANT SELECT ON $schema.t TO PUBLIC`, `CREATE INDEX ON $schema.t (s)`, `ANALYZE $schema.t`];
+    for (const ddl of [...changes, ...harmless]) {
+      const { provider, sql } = await setup(`CREATE TABLE $schema.t (_id text PRIMARY KEY, s text COLLATE "POSIX", k int4 NOT NULL, n int4, g int4 GENERATED ALWAYS AS (n + 1) STORED); CREATE TABLE $schema.u (_id text PRIMARY KEY)`);
+      await provider.collection("t", {});
+      await provider.collection("u", {});
+      const outcome = await transactionOf(provider)(async (tx) => {
+        await byIds(tx, "u", ["a"]); // the transaction's snapshot, before the change
+        await sql(ddl); // pg_catalog in the snapshot still shows the table as it was
+        const c = ctx();
+        try {
+          await tx.execute(tx.prepare({ kind: "insert", collection: "t", key: ID_KEY, resources: [{ _id: "a", s: "x", k: 1, n: 1 }] }, c), c);
+          return "written";
+        } catch (error) {
+          return error;
+        }
+      }, {});
+      const count = (await sql(`SELECT count(*)::int AS n FROM $schema.t`)).rows[0].n;
+      if (changes.includes(ddl)) {
+        assert.ok(outcome instanceof Error && !(outcome instanceof CrudError), `${ddl}: ${String(outcome)}`);
+        assert.match((outcome as Error).message, CHANGED, ddl);
+        assert.equal(count, 0, ddl);
+      } else {
+        assert.equal(outcome, "written", `${ddl}: ${String(outcome)}`);
+        assert.equal(count, 1, ddl);
+      }
+      await cleanup(pool());
+    }
+  } finally {
+    await cleanup(pool());
+  }
+});
+
 integration(`transaction: implicit creation inside it rolls back with it; two concurrent creations both succeed${suffix}`, 30_000, async () => {
   try {
     const { provider } = await setup(`CREATE TABLE $schema.other (_id text PRIMARY KEY)`, { implicitCollections: true });

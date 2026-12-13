@@ -29,7 +29,7 @@ import { decodeRow, type ReadForm } from "./decode.ts";
 import { translateFilter } from "./filter.ts";
 import { keyCondition } from "./keys.ts";
 import { assertInMemory, crossingExpression, deepPaths, keyMode, nativeOrderItems, tieBreakItems, type KeyMode } from "./sort.ts";
-import { Params, quoteIdentifier, run, type Statement } from "./sql.ts";
+import { boundedStatement, Params, quoteIdentifier, run, type Statement } from "./sql.ts";
 
 export type FindRequest = Extract<PrimitiveRequest, { kind: "find" }>;
 
@@ -192,7 +192,7 @@ export function prepareFind(request: FindRequest, catalog: Catalog, codec: Codec
 
   const where = filter === null ? "" : ` WHERE ${filter.text}`;
   const first = (filter?.values.length ?? 0) + 1;
-  const statement = (text: string, params: Params): Statement => ({ text, values: [...(filter?.values ?? []), ...params.values] });
+  const statement = (text: string, params: Params): Statement => boundedStatement({ text, values: [...(filter?.values ?? []), ...params.values] }); // D266
 
   // SORTING_ARRAY_PATH: one aggregate over every matched row, in the same snapshot as the page (D238).
   const statsParams = new Params(first);

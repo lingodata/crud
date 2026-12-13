@@ -350,3 +350,22 @@ integration(`find: a native Search Query or View format is refused (none declare
     await cleanup(pool());
   }
 });
+
+integration(`D266: a filter past the 65 535 bound parameters of a statement is UNSUPPORTED in prepare; at the limit it runs${suffix}`, 60_000, async () => {
+  try {
+    const { provider } = await setup(ITEMS);
+    await provider.collection("items", {});
+    await insert(provider, "items", TWELVE);
+    const inList = (n: number) => c("s", "in", ["s3", ...Array.from({ length: n - 1 }, (_, i) => `x${i}`)]);
+    // The page statement binds the filter's values only (no offset, no limit): 65 535 of them run.
+    assert.deepEqual(ids((await find(provider, "items", { filter: inList(65_535) })).resources), ["r03"]);
+    assert.throws(
+      () => planOf(provider, "items", { filter: inList(65_536) }),
+      (error: unknown) => error instanceof CrudError && error.code === "UNSUPPORTED" && error.rule === "SEARCH_QUERY_UNQUERY" && (error.data as { unqueryCode?: string }).unqueryCode === "PROVIDER_EXACT_OR_FAIL",
+    );
+    // The page parameters count too: 65 535 filter values and a limit are one too many.
+    assert.throws(() => planOf(provider, "items", { filter: inList(65_535), page: { kind: "offset", offset: 0, limit: 5 } }), /65536 bound parameters/);
+  } finally {
+    await cleanup(pool());
+  }
+});

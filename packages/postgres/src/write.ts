@@ -4,7 +4,7 @@
 // D232), every writable column the Resource omits stores NULL (D231), and the row PostgreSQL stored is read back
 // (`RETURNING *`) as the Resource the primitive returns.
 
-import { assertNoStrayId, cloneValue, downgrade, idOf, type KeySpec, type Resource, type ResourceId, type Warning } from "@crud-api/core";
+import { assertNoStrayId, cloneValue, CrudError, downgrade, idOf, type KeySpec, type Resource, type ResourceId, type Warning } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
 import type { ClientBase } from "pg";
 import type { Catalog, Column } from "./catalog.ts";
@@ -75,6 +75,13 @@ export function encodeRow(resource: Resource, catalog: Catalog, key: KeySpec, na
     for (const warning of encoded.warnings) warn(warning.field, warning.message);
     return encoded.text === null ? "NULL" : { text: encoded.text, cast: column.kind.cast };
   });
+  // D266: a row binds one parameter per column at most, and a table has at most 1600 columns, so a row always fits one
+  // statement's 65 535 parameters (`batchRows` splits only between rows); checked anyway, so that a later cell form
+  // binding more never fails after a partial write.
+  const count = parameters(cells);
+  if (count > MAX_PARAMETERS) {
+    throw new CrudError("UNSUPPORTED", `the Resource ${id} needs ${count} bound parameters, more than the ${MAX_PARAMETERS} PostgreSQL takes in one statement`, { rule: "REPR_NATIVE_STORAGE", data: { id } });
+  }
   return { id, cells };
 }
 

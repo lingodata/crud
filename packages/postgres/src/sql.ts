@@ -2,11 +2,25 @@
 // with an explicit cast (`$n::type`, SEC_BOUND_PARAMETERS) and every identifier goes through `quoteIdentifier`
 // (SEC_QUOTE_FIELDS). Every query asks `pg` for PostgreSQL's text output (D228), decoded by `decode.ts`.
 
+import { CrudError } from "@crud-api/core";
 import type { ClientBase, CustomTypesConfig, Pool } from "pg";
 import type { ResultField } from "./decode.ts";
 
 /** PostgreSQL's limit of bound parameters per statement (a 16-bit count in the Bind message). */
 export const MAX_PARAMETERS = 65_535;
+
+/**
+ * D266: a read statement holding more bound parameters than PostgreSQL takes (a filter with a very long `in` list) is
+ * a Search Query this Data source cannot run exactly: UNSUPPORTED, as the translator's own refusals (rule
+ * SEARCH_QUERY_UNQUERY, `data.unqueryCode` PROVIDER_EXACT_OR_FAIL), in `prepare`. It depends on the request only.
+ */
+export function boundedStatement(statement: Statement): Statement {
+  if (statement.values.length <= MAX_PARAMETERS) return statement;
+  throw new CrudError("UNSUPPORTED", `the Search Query needs ${statement.values.length} bound parameters in one statement, more than the ${MAX_PARAMETERS} PostgreSQL takes`, {
+    rule: "SEARCH_QUERY_UNQUERY",
+    data: { unqueryCode: "PROVIDER_EXACT_OR_FAIL" },
+  });
+}
 
 /** D228: no type parser, so every value reaches `decode.ts` as PostgreSQL wrote it. */
 export const RAW_TYPES: CustomTypesConfig = Object.freeze({ getTypeParser: () => (text: string) => text }) as unknown as CustomTypesConfig;

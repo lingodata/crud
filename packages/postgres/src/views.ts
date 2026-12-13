@@ -22,7 +22,7 @@ import { translateFilter } from "./filter.ts";
 import { executeFind, pageOf, type FindPlan, type FindRequest } from "./find.ts";
 import type { MetaTypes } from "./meta.ts";
 import { crossingExpression, deepPaths, keyMode, nativeOrderItems } from "./sort.ts";
-import { inTransaction, Params, quoteIdentifier, RAW_TYPES, type Statement } from "./sql.ts";
+import { boundedStatement, inTransaction, Params, quoteIdentifier, RAW_TYPES, type Statement } from "./sql.ts";
 import { columnKind, isSupported, metaKind, parseDbType, sqlTypeOf, type ColumnKind } from "./types.ts";
 import { arrayLiteral, encodeValue } from "./values.ts";
 
@@ -816,7 +816,7 @@ function describedPlan(plan: ViewFindPlan, columns: readonly Column[], viewValue
   const filter = request.filter === null ? null : translateFilter(request.filter, target, codec, operators, viewValues.length + 1, { implementation: name, tableAlias: "v" });
   const where = filter === null ? "" : ` WHERE ${filter.text}`;
   const first = viewValues.length + (filter?.values.length ?? 0) + 1;
-  const statement = (text: string, params: Params): Statement => ({ text, values: [...viewValues, ...(filter?.values ?? []), ...params.values] });
+  const statement = (text: string, params: Params): Statement => boundedStatement({ text, values: [...viewValues, ...(filter?.values ?? []), ...params.values] }); // D266
 
   const keys = request.sort;
   const modes = keys.map((key) => keyMode(target, key.path));

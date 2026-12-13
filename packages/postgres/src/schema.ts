@@ -301,6 +301,9 @@ export interface SchemaPlan {
   readonly columns: readonly DescribedColumn[];
 }
 
+/** PostgreSQL's limit of columns per table, dropped columns included (their numbers are never reused). */
+export const MAX_COLUMNS = 1600;
+
 function incompatible(message: string, rule: string, data: Record<string, unknown>): CrudError {
   return new CrudError("SCHEMA_INCOMPATIBLE", message, { rule, data });
 }
@@ -359,7 +362,19 @@ export function planSchema(request: Extract<PrimitiveRequest, { kind: "applySche
   for (const name of required) {
     if (!described.has(name) && name !== META_FIELD) throw incompatible(`${name} is required but has no property, so no column type`, "SCHEMA_SOURCE_INCOMPATIBLE", { field: name });
   }
+  // D265: more columns than a PostgreSQL table holds, whatever the table, before any DDL; `execute` checks the exact
+  // count, dropped columns included, under the lock.
+  if (columns.length > MAX_COLUMNS) throw tooManyColumns(columns.length);
   return Object.freeze({ columns: Object.freeze(columns) });
+}
+
+/**
+ * D265 (SCHEMA_SOURCE_INCOMPATIBLE): a schema whose columns a PostgreSQL table cannot hold is a change the Data source
+ * cannot apply, SCHEMA_INCOMPATIBLE, before any DDL (not UNSUPPORTED: the rule names this error for any change the Data
+ * source cannot apply, and the limit is one of the Data source, like an unconvertible value).
+ */
+function tooManyColumns(needed: number): CrudError {
+  return incompatible(`the table would need ${needed} column numbers, more than the ${MAX_COLUMNS} a PostgreSQL table holds (dropped columns keep theirs)`, "SCHEMA_SOURCE_INCOMPATIBLE", { limit: MAX_COLUMNS });
 }
 
 /**
@@ -431,6 +446,14 @@ export async function executeSchemaPlan(client: ClientBase, request: Extract<Pri
   const key = assertKey(request.key, current);
   const keyNames = new Set(current.primaryKey);
   const alter = (action: string): Promise<unknown> => client.query(`ALTER TABLE ${current.qualified} ${action}`);
+
+  // D265: every ADD COLUMN takes a new column number, after the dropped ones; refused before any DDL.
+  const added = plan.columns.filter((wanted) => !current.byName.has(wanted.name) && !(wanted.name === "_id" && !keyNames.has("_id") && current.primaryKey.length > 0)).length;
+  if (added > 0) {
+    const { rows } = await run(client, { text: "SELECT max(attnum) FROM pg_catalog.pg_attribute WHERE attrelid = $1::regclass AND attnum > 0", values: [current.qualified] });
+    const last = Number(rows[0]?.[0] ?? 0);
+    if (last + added > MAX_COLUMNS) throw tooManyColumns(last + added);
+  }
 
   /** The Resource ID of the first row (in key order) matching `condition`, as the transaction's snapshot sees it. */
   async function firstId(condition: string): Promise<ResourceId | undefined> {

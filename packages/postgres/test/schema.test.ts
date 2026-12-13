@@ -201,6 +201,9 @@ test("applySchema dry run: dbTypes accepted or SCHEMA_INCOMPATIBLE; nested dbTyp
   assert.throws(() => planSchema(applySchema("a", { properties: {}, required: ["ghost"] })), refused("SCHEMA_INCOMPATIBLE", "SCHEMA_SOURCE_INCOMPATIBLE", { field: "ghost" }));
   assert.throws(() => planSchema(applySchema("a", { properties: { ["n".repeat(64)]: { type: "string" } } })), refused("UNSUPPORTED", "REPR_NATIVE_STORAGE"));
   assert.deepEqual(planSchema(applySchema("a", { type: "object" })).columns, []);
+  // D265: more columns than a table holds is a change the Data source cannot apply, before any DDL.
+  const many = Object.fromEntries(Array.from({ length: 1601 }, (_, i) => [`c${i}`, { type: "integer", dbType: "int2" }]));
+  assert.throws(() => planSchema(applySchema("a", { properties: many })), refused("SCHEMA_INCOMPATIBLE", "SCHEMA_SOURCE_INCOMPATIBLE", { limit: 1600 }));
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -424,6 +427,30 @@ integration(`a failure of the @schema write after the DDL rolls the DDL back; ap
     const prepared = s.provider.prepare(applySchema("accounts", { properties: { _id: { type: "string" } } }), ctx());
     await assert.rejects(s.provider.execute(prepared, ctx()), refused("UNSUPPORTED", "SCHEMA_SOURCE_APPLY"));
     assert.deepEqual(await s.columns("accounts"), before);
+  } finally {
+    await cleanup(pool());
+  }
+});
+
+integration(`D265: an applySchema past the 1600 column numbers of a table, dropped columns included, is SCHEMA_INCOMPATIBLE before any DDL${suffix}`, 120_000, async () => {
+  try {
+    const columns = Array.from({ length: 1595 }, (_, i) => `c${i}`);
+    const s = await rig({}, `CREATE TABLE $schema.wide (_id text PRIMARY KEY, ${columns.map((c) => `${c} int2`).join(", ")}); ALTER TABLE $schema.wide ${columns.slice(0, 5).map((c) => `DROP COLUMN ${c}`).join(", ")}`);
+    await s.provider.collection("wide", {});
+    // Column numbers 1 to 1596 are taken (5 of them by dropped columns): 4 more fit, 5 do not.
+    const schemaWith = (extra: number) => ({
+      properties: Object.fromEntries([["_id", { type: "string", dbType: "text" }], ...columns.slice(5).map((c) => [c, { type: "integer", dbType: "int2" }]), ...Array.from({ length: extra }, (_, i) => [`n${i}`, { type: "integer", dbType: "int2" }])]),
+    });
+    const apply = (extra: number) =>
+      s.provider.transaction!(async (tx) => {
+        const c = ctx();
+        await tx.execute(tx.prepare(applySchema("wide", schemaWith(extra)), c), c);
+      }, {});
+    const before = await s.columns("wide");
+    await assert.rejects(apply(5), refused("SCHEMA_INCOMPATIBLE", "SCHEMA_SOURCE_INCOMPATIBLE", { limit: 1600 }));
+    assert.deepEqual(await s.columns("wide"), before);
+    await apply(4);
+    assert.equal((await s.columns("wide")).length, before.length + 4);
   } finally {
     await cleanup(pool());
   }

@@ -59,6 +59,10 @@ test("options: the pool, the schema name and nativeTypes are checked", () => {
   assert.throws(() => resolveOptions({ pool: fake, nativeTypes: ["$regexp"] }), /\$regexp/);
   assert.throws(() => resolveOptions({ pool: fake, sortInMemoryLimit: -1 }), RangeError);
   assert.equal(resolveOptions({ pool: fake }).schema, "public");
+  // D264: the suggested page size is one the provider serves.
+  assert.throws(() => resolveOptions({ pool: fake, maxLimit: 10, defaultLimit: 11 }), /defaultLimit \(11\) must be at most maxLimit \(10\)/);
+  resolveOptions({ pool: fake, maxLimit: 10, defaultLimit: 10 });
+  resolveOptions({ pool: fake, defaultLimit: 50 });
 });
 
 integration(`capabilities: defaults${suffix}`, 30_000, async () => {

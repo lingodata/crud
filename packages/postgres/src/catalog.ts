@@ -86,6 +86,22 @@ const CATALOG_QUERY = `SELECT ${FINGERPRINT},
 
 const FINGERPRINT_QUERY = `SELECT ${FINGERPRINT} ${RELATION}`;
 
+/**
+ * D262: whether a row version of the table's catalog that the transaction's snapshot still sees (its attributes, its
+ * primary key constraint) was deleted or replaced by a transaction that has committed since: then the definition
+ * changed after the snapshot (NOT NULL, collation, generation, identity, type, name, dropped, primary key). The 32-bit
+ * `xmax` becomes the full transaction ID through the snapshot's `xmax`, from which it lies within 2^31. The table lock
+ * held makes the answer final: any change has committed or aborted, or waits for this transaction. An aborted change
+ * and this transaction's own DDL (in progress) are not changes; GRANT, ANALYZE, VACUUM and new indexes leave these rows
+ * alone.
+ */
+const CHANGED_SINCE_SNAPSHOT_QUERY = `SELECT EXISTS (SELECT 1 FROM (
+    SELECT a.xmax FROM pg_catalog.pg_attribute a WHERE a.attrelid = $1::regclass AND a.attnum > 0
+    UNION ALL SELECT k.xmax FROM pg_catalog.pg_constraint k WHERE k.conrelid = $1::regclass AND k.contype = 'p'
+  ) v, (SELECT pg_catalog.pg_snapshot_xmax(pg_catalog.pg_current_snapshot())::text::numeric AS r) s
+  WHERE v.xmax::text <> '0'
+    AND pg_catalog.pg_xact_status((s.r + ((v.xmax::text::numeric - s.r % 4294967296 + 6442450944) % 4294967296 - 2147483648))::text::xid8) = 'committed')`;
+
 type ColumnRow = [number, string, number, number, boolean, boolean, boolean, string];
 
 /** The catalog snapshot of `columns` and `primaryKey`; `fingerprint` as PostgreSQL computed it. */
@@ -198,9 +214,10 @@ export function sameColumns(fields: readonly DescribedField[], columns: readonly
  * `stale`: the transaction may hold a snapshot taken before the lock (a caller's REPEATABLE READ transaction, D240),
  * so `pg_catalog` would show the table as it was then: a column type changed since would still match, and a value
  * bound for the old type would reach the new one through an assignment cast. Decision: there the check compares the
- * RowDescription of the locked table instead (names, numbers, types and modifiers of the columns), which is current;
- * a change of collation, NOT NULL, key or generation alone is not seen, but PostgreSQL refuses the statement for the
- * last three, and only a nondeterministic collation set on a text column without changing its type goes unnoticed.
+ * RowDescription of the locked table (names, numbers, types and modifiers of the columns), which is current, and
+ * (D262) asks whether a catalog row the snapshot sees was changed by a transaction committed since
+ * (`CHANGED_SINCE_SNAPSHOT_QUERY`), which also catches a change of collation, NOT NULL, generation, identity or
+ * primary key alone.
  */
 export async function lockAndCheck(client: ClientBase, catalog: Catalog, mode: "ROW EXCLUSIVE" | "ACCESS SHARE", stale = false): Promise<void> {
   try {
@@ -211,6 +228,8 @@ export async function lockAndCheck(client: ClientBase, catalog: Catalog, mode: "
   }
   if (stale) {
     if (!sameColumns(await describeColumns(client, catalog), catalog.columns)) throw catalogChanged(catalog.qualified);
+    const { rows } = await run(client, { text: CHANGED_SINCE_SNAPSHOT_QUERY, values: [catalog.qualified] });
+    if (rows[0]?.[0] === "t") throw catalogChanged(catalog.qualified);
     return;
   }
   if (catalog.fingerprint === null) {

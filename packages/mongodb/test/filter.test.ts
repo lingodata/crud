@@ -516,3 +516,23 @@ integration(`filter: Fields mixing numeric types or holding regexps are filtered
     await cleanup(client);
   }
 });
+
+integration(`filter: a member of _meta the Metadata extension does not define reads as stored, missing where absent, as the evaluator (D263)${suffix}`, async () => {
+  const { client, provider } = await fresh();
+  try {
+    // `_meta` is a document like any other: `foo` exists only where something wrote it (another tool), as it reads back.
+    await insert(provider, "docs", [{ _id: "a", _meta: { version: 1, hash: "h" } }, { _id: "b", _meta: { version: 2, foo: 7 } }, { _id: "c" }]);
+    await assertOracle(provider, "docs", [
+      c("_meta.foo", "exists", true),
+      c("_meta.foo", "exists", false),
+      c("_meta.foo", "eq", 7),
+      c("_meta.foo", "ne", 7),
+      c("_meta.version.x", "exists", false),
+      c("_meta.version", "gte", 2),
+    ]);
+    // As on any Field: equality with null below the top level has no exact MongoDB form (D207).
+    await assert.rejects(find(provider, "docs", ID_KEY, c("_meta.foo", "eq", null)), unsupported("PROVIDER_EXACT_OR_FAIL"));
+  } finally {
+    await cleanup(client);
+  }
+});

@@ -188,7 +188,11 @@ integration(`_meta: filters on version, hash and status (NULL missing); events, 
     assert.deepEqual(await find(provider, "docs", condition(["_meta", "version"], "gte", 2), [{ path: ["_id"], direction: "asc" }]), ["a", "d"]);
     assert.deepEqual(await find(provider, "docs", condition(["_meta", "status"], "exists", false), [{ path: ["_id"], direction: "asc" }]), ["b", "c"]);
     assert.deepEqual(await find(provider, "docs", condition(["_meta", "hash"], "in", ["h1", "H2"]), [{ path: ["_id"], direction: "asc" }]), ["b", "d"]);
+    // D263: a member the composite type does not have is missing in every Resource read, as the evaluator reads it.
     assert.deepEqual(await find(provider, "docs", condition(["_meta", "nothing"], "exists", true)), []);
+    assert.deepEqual(await find(provider, "docs", condition(["_meta", "nothing"], "exists", false), [{ path: ["_id"], direction: "asc" }]), ["a", "b", "c", "d"]);
+    assert.deepEqual(await find(provider, "docs", condition(["_meta", "nothing"], "eq", null), [{ path: ["_id"], direction: "asc" }]), ["a", "b", "c", "d"]);
+    assert.deepEqual(await find(provider, "docs", condition(["_meta", "version", "x"], "exists", true)), []);
     for (const path of [["_meta"], ["_meta", "events", "created", "timestamp"], ["_meta", "ancestor"], ["_meta", "origin", "id"]]) {
       await assert.rejects(find(provider, "docs", condition(path, "exists", true)), (error: unknown) => error instanceof CrudError && error.code === "UNSUPPORTED");
     }
