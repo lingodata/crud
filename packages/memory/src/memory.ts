@@ -37,7 +37,7 @@ import {
   type Warning,
 } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
-import { createMatcher, evaluatorOperators, formatPath, UnQueryError, type Filter, type Operator } from "@unquery/core";
+import { createMatcher, evaluatorOperators, formatPath, parseJsonFilter, UnQueryError, valuesEqual, type Filter, type Operator } from "@unquery/core";
 import { checkPipelineReadOnly, DEFAULT_CODEC, groupRows, MEMORY_PIPELINE_FORMAT, parsePipeline, type Group } from "./pipeline.ts";
 
 
@@ -66,9 +66,28 @@ export interface MemorySchemaOptions {
    * A write naming a top-level Field without a column (but `_id`, the key Fields and `_meta`), or a value its column
    * cannot hold, fails with UNSUPPORTED in `prepare` (REPR_NATIVE_STORAGE); a column without a value is stored, and
    * read, as `null` (FIELDS_MISSING_AS_NULL), also in the Resources already stored when `applySchema` adds a column.
+   * A column `applySchema` removes is dropped with its values, as a table drops it (SCHEMA_SOURCE_APPLY, S108).
    */
   readonly fixedFields?: boolean;
+  /**
+   * Constraints of the Data source on the Collections of `ownSchema` (S106, D261), checked by `execute` on each
+   * Resource an `insert` or `replace` writes, before writing any: a refusal is INVALID_INPUT naming the Resource
+   * (`data.id`, rule REPR_NATIVE_STORAGE), as a database constraint; an ID already stored stays CONFLICT (RES_CONFLICT).
+   */
+  readonly constraints?: Readonly<Record<string, readonly MemoryConstraint[]>>;
 }
+
+/**
+ * A constraint of the simulated Data source (D261), named as a database names its constraints, JSON so that vectors
+ * can declare it: `notNull`, a column that must hold a value other than `null`; `unique`, columns whose values no two
+ * Resources share (a Resource with `null` or no value in one of them shares nothing, as SQL's `UNIQUE`; equality is
+ * UnQuery's `eq`); `check`, an UnQuery filter in its JSON syntax every Resource written must match (unlike SQL's
+ * `CHECK`, a `null` it does not match fails it: write `{ "@or": [{ "f": null }, ...] }` for a nullable column).
+ */
+export type MemoryConstraint =
+  | { readonly name: string; readonly notNull: string }
+  | { readonly name: string; readonly unique: readonly string[] }
+  | { readonly name: string; readonly check: Readonly<Record<string, unknown>> };
 
 /** Every capability can be toggled, so that tests reach each branch of the core. */
 export interface MemoryOptions {
@@ -163,7 +182,15 @@ interface Store {
   columns: ReadonlyMap<string, string> | null;
   /** Next candidate of the provider-generated IDs (`generator: "provider"`). */
   nextId: number;
+  /** The constraints of the Collection (D261); swapped, never mutated in place, as `columns`. */
+  constraints: readonly Constraint[];
 }
+
+/** A `MemoryConstraint` checked (D261): `check` compiled once. */
+type Constraint =
+  | { readonly name: string; readonly kind: "notNull"; readonly fields: readonly [string] }
+  | { readonly name: string; readonly kind: "unique"; readonly fields: readonly string[] }
+  | { readonly name: string; readonly kind: "check"; readonly fields: null; readonly matcher: (resource: Resource) => boolean };
 
 type State = Map<string, Store>;
 
@@ -177,7 +204,13 @@ function freezeInfo(slug: string, options: MemoryCollectionOptions = {}): Collec
   return Object.freeze(info);
 }
 
-const newStore = (info: CollectionInfo, columns: ReadonlyMap<string, string> | null = null): Store => ({ info, docs: new Map(), columns, nextId: 1 });
+const newStore = (info: CollectionInfo, columns: ReadonlyMap<string, string> | null = null, constraints: readonly Constraint[] = []): Store => ({
+  info,
+  docs: new Map(),
+  columns,
+  nextId: 1,
+  constraints,
+});
 
 /** Copy-on-write snapshot: Resources are never mutated in place (writes replace them), so the maps are enough. */
 const copyState = (state: State): State => new Map([...state].map(([slug, store]) => [slug, { ...store, docs: new Map(store.docs) }]));
@@ -346,6 +379,74 @@ function columnsOf(schema: Record<string, unknown>): Map<string, string> {
   return columns;
 }
 
+/** D261: the constraints of `constraints.<slug>`, checked when the provider is created (a RangeError for a bad one). */
+function parseConstraints(slug: string, list: unknown, columns: ReadonlyMap<string, string>): Constraint[] {
+  if (!Array.isArray(list)) throw new RangeError(`schema.constraints.${slug} must be a list of constraints`);
+  const names = new Set<string>();
+  return list.map((entry: unknown) => {
+    const where = `schema.constraints.${slug}`;
+    if (!isPlainObject(entry) || typeof entry.name !== "string" || entry.name === "") throw new RangeError(`${where}: each constraint is an object with a non-empty name`);
+    const { name } = entry;
+    if (names.has(name)) throw new RangeError(`${where}: two constraints are named ${name}`);
+    names.add(name);
+    const kinds = ["notNull", "unique", "check"].filter((kind) => Object.hasOwn(entry, kind));
+    if (kinds.length !== 1 || Object.keys(entry).length !== 2) throw new RangeError(`${where}.${name}: exactly one of notNull, unique and check, beside name`);
+    const column = (field: unknown): string => {
+      if (typeof field !== "string" || !columns.has(field)) throw new RangeError(`${where}.${name}: ${JSON.stringify(field)} is not a column of ${slug}`);
+      return field;
+    };
+    if (kinds[0] === "notNull") return { name, kind: "notNull", fields: [column(entry.notNull)] as const };
+    if (kinds[0] === "unique") {
+      if (!Array.isArray(entry.unique) || entry.unique.length === 0) throw new RangeError(`${where}.${name}: unique is a non-empty list of columns`);
+      return { name, kind: "unique", fields: Object.freeze(entry.unique.map(column)) };
+    }
+    let matcher: (resource: Resource) => boolean;
+    try {
+      if (!isPlainObject(entry.check)) throw new TypeError("not an object");
+      matcher = createMatcher(parseJsonFilter(entry.check as Parameters<typeof parseJsonFilter>[0], { ecson: DEFAULT_CODEC }), { ecson: DEFAULT_CODEC });
+    } catch (error) {
+      throw new RangeError(`${where}.${name}: check is not a valid UnQuery filter: ${(error as Error).message}`);
+    }
+    return { name, kind: "check", fields: null, matcher };
+  });
+}
+
+const CONSTRAINT_KINDS = { notNull: "a NOT NULL", unique: "a unique", check: "a CHECK" } as const;
+
+/** D261: the refusal of a constraint, INVALID_INPUT naming the Resource, worded as `@crud-api/postgres` words it (D232). */
+function constraintError(constraint: Constraint, id: ResourceId): CrudError {
+  const message = `the Resource ${id} does not satisfy ${CONSTRAINT_KINDS[constraint.kind]} constraint of its table (the constraint ${constraint.name})`;
+  return new CrudError("INVALID_INPUT", message, { rule: "REPR_NATIVE_STORAGE", data: { id } });
+}
+
+/** The value of a top-level Field for a constraint: missing reads as `null`, as a column without a value. */
+const columnValue = (resource: Resource, field: string): unknown => (Object.hasOwn(resource, field) ? resource[field] : null);
+
+/**
+ * D261: the first constraint of `store` the Resource `id` breaks, against the Resources `others` (the Collection
+ * without the Resource being replaced, and the rows of the same request before it), or undefined.
+ */
+function brokenConstraint(store: Store, id: ResourceId, resource: Resource, others: () => Iterable<[ResourceId, Resource]>): Constraint | undefined {
+  for (const constraint of store.constraints) {
+    switch (constraint.kind) {
+      case "notNull":
+        if (columnValue(resource, constraint.fields[0]) === null) return constraint;
+        break;
+      case "check":
+        if (!constraint.matcher(resource)) return constraint;
+        break;
+      case "unique": {
+        const values = constraint.fields.map((field) => columnValue(resource, field));
+        if (values.some((value) => value === null)) break;
+        for (const [other, doc] of others()) {
+          if (other !== id && constraint.fields.every((field, i) => valuesEqual(columnValue(doc, field), values[i]))) return constraint;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Cursors (PAGINATION_CURSOR: opaque to the Client): base64url of the next offset.
 
@@ -471,13 +572,18 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
   for (const [slug, collection] of Object.entries(options.collections ?? {})) state.set(slug, newStore(freezeInfo(slug, collection)));
   // D149: the Collections with a schema of their own exist from the start, with their initial columns.
   const ownSchema = new Map<string, ReadonlyMap<string, string>>();
+  const constraintOptions = options.schema?.constraints ?? {};
+  for (const slug of Object.keys(constraintOptions)) {
+    if (!Object.hasOwn(options.schema?.ownSchema ?? {}, slug)) throw new RangeError(`schema.constraints: ${slug} is not a Collection of schema.ownSchema`);
+  }
   for (const [slug, columns] of Object.entries(options.schema?.ownSchema ?? {})) {
     for (const [field, dbType] of Object.entries(columns)) {
       if (!DB_TYPES.has(dbType)) throw new RangeError(`schema.ownSchema: ${slug}.${field} has an unknown dbType ${dbType}`);
     }
     const initial = new Map(Object.entries(columns));
     ownSchema.set(slug, initial);
-    state.set(slug, newStore(state.get(slug)?.info ?? freezeInfo(slug), initial));
+    const constraints = Object.hasOwn(constraintOptions, slug) ? parseConstraints(slug, constraintOptions[slug], initial) : [];
+    state.set(slug, newStore(state.get(slug)?.info ?? freezeInfo(slug), initial, Object.freeze(constraints)));
   }
 
   const systemInfo = (slug: string): CollectionInfo | null => (systemCollections && isSystemCollection(slug) ? freezeInfo(slug) : null);
@@ -706,7 +812,11 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
           // RES_CONFLICT: an ID already stored, or twice in the request.
           if (store.docs.has(id) || taken.has(id)) throw new CrudError("CONFLICT", `a Resource with the ID ${id} already exists`, { rule: "RES_CONFLICT", data: { id } });
           taken.add(id);
-          rows.push([id, columns === null ? resource : fillColumns(resource, columns)]);
+          const row = columns === null ? resource : fillColumns(resource, columns);
+          // D261: the Data source's constraints, Resource by Resource in the request's order, before writing any.
+          const broken = brokenConstraint(store, id, row, () => [...store.docs, ...rows]);
+          if (broken !== undefined) throw constraintError(broken, id);
+          rows.push([id, row]);
         }
         for (const [, resource] of rows) fail(request, resource);
         rows.forEach(([id, resource], i) => {
@@ -726,6 +836,8 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         const keyed = idOf(prepared, request.key, codecOf(ctx)) === undefined ? setKey(prepared, request.key, request.id, codecOf(ctx)) : prepared;
         const columns = fixedColumns(target, request.collection);
         const resource = columns === null ? keyed : fillColumns(keyed, columns); // D231: a column the Resource leaves out is null
+        const broken = brokenConstraint(store, request.id, resource, () => store.docs); // D261
+        if (broken !== undefined) throw constraintError(broken, request.id);
         fail(request, resource);
         store.docs.set(request.id, cloneValue(resource)); // keeps the Resource's position in the Collection
         if (lateWarnings) for (const warning of p.warnings) ctx.warn(warning);
@@ -756,12 +868,20 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
             });
           }
         }
+        const removed = [...(store.columns?.keys() ?? [])].filter((field) => !columns.has(field));
         store.columns = columns; // the whole check passed: the columns change, in this State only (a transaction's copy)
-        // `fixedFields`: a new column has no value in the Resources already stored, so it reads `null` there (S105).
+        // D261: a constraint on a removed column goes with it, as `DROP COLUMN` drops it; a check constraint stays.
+        if (removed.length > 0) store.constraints = Object.freeze(store.constraints.filter((c) => c.fields === null || c.fields.every((field) => columns.has(field))));
+        // `fixedFields`: a new column has no value in the Resources already stored, so it reads `null` there (S105); a
+        // removed column is dropped with its values, as a table drops it (SCHEMA_SOURCE_APPLY, S108, D261).
         if (fixedFields) {
           for (const [id, doc] of store.docs) {
-            const filled = fillColumns(doc, columns);
-            if (filled !== doc) store.docs.set(id, filled);
+            let changed = fillColumns(doc, columns);
+            if (removed.some((field) => Object.hasOwn(changed, field))) {
+              changed = { ...changed };
+              for (const field of removed) delete changed[field];
+            }
+            if (changed !== doc) store.docs.set(id, changed);
           }
         }
         return { result: { kind: "applySchema" }, wrote: true };

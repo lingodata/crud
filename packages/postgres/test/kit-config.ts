@@ -9,6 +9,7 @@ import { createCodec, type JsonValue } from "@ecson/core";
 import type pg from "pg";
 import { createPostgresProvider, POSTGRES_NATIVE_TAGS, PROVISION_REASONS } from "../src/index.ts";
 import type { PostgresProvider, PostgresProviderOptions, PostgresTestHarness } from "../src/index.ts";
+import { quoteIdentifier } from "../src/sql.ts";
 import { freshSchema } from "./support.ts";
 
 /** What every provider of a run shares: the pool, and the reason each case the factory refused was refused for. */
@@ -27,7 +28,7 @@ export const SKIP_REASONS: Readonly<Record<string, string>> = Object.freeze({
   // Configurations (members of `options.provider`), as MongoDB's.
   lateWarnings: "lateWarnings: true: this provider reports every Warning in prepare, never after writing (WRITE_STRICT_LATE_WARNINGS, D229)",
   pipeline: "pipeline: the in-memory test format application/vnd.crud-api.memory-pipeline+json; the native SQL View format has its own tests (D243)",
-  schema: "schema: the in-memory dbType vocabulary (D149); PostgreSQL's is its type names as written in DDL (D242)",
+  schema: "schema: the in-memory dbType vocabulary (D149) with the Schema extension, or without fixedFields; PostgreSQL's is its type names as written in DDL (D242)",
   nativeTypes: "nativeTypes: a tag PostgreSQL has no column type for ($set, $map, $undefined, Temporal tags other than plain dates and times, $symbol; D230)",
   nativeTypesIncluding: "nativeTypesIncluding: the case needs a tag PostgreSQL has no column type for; the kit skips it as an unmet requirement (D124, D230)",
   integers: 'integers: "unbounded": PostgreSQL holds integers within int8 (int64) only (D230)',
@@ -43,6 +44,9 @@ export const SKIP_REASONS: Readonly<Record<string, string>> = Object.freeze({
   referenceData: "the case expects a stored reference to keep the data its fixture gave it; a PostgreSQL reference never holds data (D234, REL_WRITE_REFERENCE)",
   nullIsPresent:
     "the expected outcome depends on a Field being absent where a PostgreSQL row has its column, read as null (D231, S105): a JSON Patch on it, or a schema that refuses null",
+  // D261: the tables of `schema.ownSchema` with `fixedFields` (and `constraints`), provisioned as declared.
+  integerColumn: "an integer column of schema.ownSchema receives an integer outside int4, the column type that reads back as a number (D230, D261)",
+  checkConstraint: "a check constraint of schema.constraints that the kit cannot write as SQL exactly (only @and, @or, null, equality and range conditions; D261)",
 });
 
 /**
@@ -61,11 +65,109 @@ const CODEC = createCodec();
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/**
+ * D261: `options.provider.schema` with `fixedFields: true` and nothing but `ownSchema` and `constraints` beside it is a
+ * PostgreSQL table, which the factory provisions as declared; any other `schema` is memory's own vocabulary (D149).
+ */
+interface FixedTables {
+  readonly ownSchema: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  readonly constraints: Readonly<Record<string, readonly Record<string, unknown>[]>>;
+}
+
+function fixedTablesOf(config: ProviderConfig): FixedTables | undefined {
+  const schema = config.schema;
+  if (!isRecord(schema) || schema.fixedFields !== true || Object.keys(schema).some((key) => !["ownSchema", "fixedFields", "constraints"].includes(key))) return undefined;
+  return { ownSchema: (schema.ownSchema ?? {}) as FixedTables["ownSchema"], constraints: (schema.constraints ?? {}) as FixedTables["constraints"] };
+}
+
+/** Whether a case enables the Schema extension, which would show memory's dbTypes (`options.server.extensions`). */
+function usesSchemaExtension(testCase: VectorCase): boolean {
+  const server = isRecord(testCase.options) && isRecord(testCase.options.server) ? testCase.options.server : {};
+  const list = Array.isArray(server.extensions) ? server.extensions : [];
+  return list.some((entry) => entry === "schema" || (isRecord(entry) && entry.extension === "schema"));
+}
+
+/** D261: memory's dbTypes (D149) as the column types of D242 that hold the same values; `integer` as `int4`, narrower. */
+const FIXED_COLUMN_TYPES: Readonly<Record<string, string>> = Object.freeze({
+  text: "text",
+  integer: "int4",
+  number: "float8",
+  boolean: "boolean",
+  timestamp: "timestamptz(3)",
+  bigint: "int8",
+  json: "jsonb",
+});
+
+const INT4_MIN = -(2 ** 31);
+const INT4_MAX = 2 ** 31 - 1;
+
+/** A JSON literal of a check condition as SQL, or undefined when it has no exact one here. */
+function sqlLiteral(value: unknown): string | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && !Object.is(value, -0)) return String(value);
+  if (typeof value === "string" && !value.includes("\u0000")) return `'${value.replaceAll("'", "''")}'`;
+  if (typeof value === "boolean") return String(value);
+  return undefined;
+}
+
+const RANGE_OPERATORS: Readonly<Record<string, string>> = { "@eq": "=", "@gt": ">", "@gte": ">=", "@lt": "<", "@lte": "<=" };
+
+/**
+ * D261: a `check` constraint (an UnQuery filter in its JSON syntax, as memory's) as an SQL condition, for the closed
+ * subset `@and`, `@or`, `f: null`, `f: <literal>` and `f: { @eq, @gt, @gte, @lt, @lte }` on columns; undefined for
+ * anything else. Without negation, SQL's unknown (a comparison with `NULL`) and UnQuery's false agree once the whole
+ * condition is wrapped in `COALESCE(..., false)`: a `NULL` the filter does not match fails the check, as in memory.
+ */
+function checkSql(filter: unknown, columns: ReadonlySet<string>): string | undefined {
+  if (!isRecord(filter)) return undefined;
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(filter)) {
+    if (key === "@and" || key === "@or") {
+      if (!Array.isArray(value) || value.length === 0) return undefined;
+      const inner = value.map((item) => checkSql(item, columns));
+      if (inner.some((item) => item === undefined)) return undefined;
+      parts.push(`(${inner.join(key === "@and" ? " AND " : " OR ")})`);
+      continue;
+    }
+    if (key.startsWith("@") || !columns.has(key)) return undefined;
+    const column = quoteIdentifier(key);
+    if (value === null) {
+      parts.push(`${column} IS NULL`);
+      continue;
+    }
+    const conditions = isRecord(value) ? Object.entries(value) : [["@eq", value] as const];
+    for (const [operator, operand] of conditions) {
+      const literal = sqlLiteral(operand);
+      const sql = RANGE_OPERATORS[operator];
+      if (literal === undefined || sql === undefined) return undefined;
+      parts.push(`${column} ${sql} ${literal}`);
+    }
+  }
+  return parts.length === 0 ? undefined : parts.join(" AND ");
+}
+
+/** D261: the DDL of a table's constraints (`schema.constraints.<slug>`), or the reason it has none here. */
+function constraintsSql(table: string, list: readonly Record<string, unknown>[], columns: ReadonlySet<string>): string[] | "checkConstraint" {
+  const statements: string[] = [];
+  for (const constraint of list) {
+    const name = quoteIdentifier(String(constraint.name));
+    let body: string;
+    if (typeof constraint.notNull === "string") body = `NOT NULL ${quoteIdentifier(constraint.notNull)}`;
+    else if (Array.isArray(constraint.unique)) body = `UNIQUE (${constraint.unique.map((field) => quoteIdentifier(String(field))).join(", ")})`;
+    else {
+      const condition = checkSql(constraint.check, columns);
+      if (condition === undefined) return "checkConstraint";
+      body = `CHECK (COALESCE(${condition}, false))`;
+    }
+    statements.push(`ALTER TABLE ${table} ADD CONSTRAINT ${name} ${body}`);
+  }
+  return statements;
+}
+
 /** The member of `SKIP_REASONS` that makes `config` impossible, if any (a configuration key; contents are decided by provisioning). */
 export function skipReasonOf(config: ProviderConfig): string | undefined {
   if (config.lateWarnings === true) return "lateWarnings";
   if (config.pipeline !== undefined) return "pipeline";
-  if (config.schema !== undefined) return "schema";
+  if (config.schema !== undefined && fixedTablesOf(config) === undefined) return "schema";
   if (config.integers === "unbounded") return "integers";
   if (config.generator === "provider") return "generator";
   if (config.nativeTypes === "all" || (Array.isArray(config.nativeTypes) && config.nativeTypes.some((tag) => !POSTGRES_NATIVE_TAGS.has(tag as string)))) return "nativeTypes";
@@ -180,9 +282,11 @@ export async function postgresProviderFor(config: ProviderConfig, testCase: Vect
   };
   const configured = skipReasonOf(config);
   if (configured !== undefined) return refuse(configured);
+  const fixed = fixedTablesOf(config);
+  if (fixed !== undefined && usesSchemaExtension(testCase)) return refuse("schema");
   if (NULL_IS_PRESENT.has(testCase.name)) return refuse("nullIsPresent");
   if (expectedStates(testCase).some(referenceWithData)) return refuse("referenceData");
-  const { failWrites, collections: _collections, nativeTypesIncluding: _including, integers: _integers, generator: _generator, ...rest } = config;
+  const { failWrites, collections: _collections, nativeTypesIncluding: _including, integers: _integers, generator: _generator, schema: _schema, ...rest } = config;
   const options: Record<string, unknown> = { ...rest };
   const fail = failWritesOf(failWrites);
   if (fail !== undefined) options.failWrites = fail;
@@ -203,8 +307,24 @@ export async function postgresProviderFor(config: ProviderConfig, testCase: Vect
   const resources = caseResources(testCase);
   for (const slug of existing) {
     const list = resources.get(slug) ?? [];
+    const info = infos.get(slug) ?? { key: ID_KEY };
+    const declared = fixed !== undefined && Object.hasOwn(fixed.ownSchema, slug) ? fixed.ownSchema[slug] : undefined;
+    if (declared !== undefined) {
+      // D261: the table exactly as declared, whatever the case writes: a Field without a column stays without one.
+      const columns = Object.fromEntries(Object.entries(declared).map(([field, dbType]) => [field, FIXED_COLUMN_TYPES[dbType] ?? dbType]));
+      const integers = Object.entries(declared).filter(([, dbType]) => dbType === "integer").map(([field]) => field);
+      if (list.some((r) => integers.some((field) => typeof r[field] === "number" && ((r[field] as number) < INT4_MIN || (r[field] as number) > INT4_MAX)))) return refuse("integerColumn");
+      const keyFields = new Set(["_id", "_meta", ...(info.key?.kind === "composite" ? info.key.paths.map((path) => path[0] as string) : [])]);
+      const keys = list.map((r) => Object.fromEntries(Object.entries(r).filter(([field]) => keyFields.has(field))) as Resource);
+      const skip = await testing.provision(slug, keys, info, columns);
+      if (skip !== null) return refuse(skip.reason);
+      const ddl = constraintsSql(`${quoteIdentifier(schema)}.${quoteIdentifier(slug)}`, fixed?.constraints[slug] ?? [], new Set(Object.keys(declared)));
+      if (ddl === "checkConstraint") return refuse(ddl);
+      for (const statement of ddl) await env.pool.query(statement);
+      continue;
+    }
     const columns = provider.schema === undefined ? {} : registeredColumns(testCase, slug, list, provider.schema);
-    const skip = await testing.provision(slug, list, infos.get(slug) ?? { key: ID_KEY }, columns);
+    const skip = await testing.provision(slug, list, info, columns);
     if (skip !== null) return refuse(skip.reason);
   }
   // D237: an implicit table has `_id` and `_meta` only.

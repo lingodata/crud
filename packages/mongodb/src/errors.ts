@@ -46,10 +46,10 @@ function onId(keyPattern: unknown, message: string | undefined): boolean {
 /**
  * The error of a write of `ids` (one per document, in write order): a duplicate `_id` is RES_CONFLICT for the
  * document that hit it (the index of a bulk write error, else the only one); a replacement changing a stored `_id`
- * that does not follow the key is D194's UNSUPPORTED; a document the collection's validator refuses is INVALID_INPUT
- * for the document that hit it (the Data source enforces its own schema, D199). Any other error, such as a duplicate
- * on a unique index another tool created, is returned as it is (INTERNAL for the core): the Resource ID does not exist
- * yet.
+ * that does not follow the key is D194's UNSUPPORTED; a document the collection's validator refuses, or a duplicate on
+ * a unique index other than `_id`'s (one another tool created), is INVALID_INPUT, rule REPR_NATIVE_STORAGE, for the
+ * document that hit it: a constraint of the Data source, naming the Resource (S106, D261; the validator is the Data
+ * source enforcing its own schema, D199). Any other error is returned as it is (INTERNAL for the core).
  */
 export function writeError(error: unknown, ids: readonly ResourceId[]): unknown {
   const first = error instanceof MongoBulkWriteError ? [error.writeErrors].flat()[0] : undefined;
@@ -58,9 +58,17 @@ export function writeError(error: unknown, ids: readonly ResourceId[]): unknown 
   if (code === DUPLICATE_KEY) {
     const duplicateOnId = error instanceof MongoBulkWriteError ? onId(undefined, first?.errmsg ?? error.message) : onId((error as { keyPattern?: unknown }).keyPattern, (error as Error).message);
     if (duplicateOnId && id !== undefined) return conflict(id, error);
+    if (id !== undefined) {
+      const index = /index: (\S+) dup key/.exec((first?.errmsg ?? (error as Error).message) ?? "")?.[1];
+      return new CrudError("INVALID_INPUT", `the Resource ${id} does not satisfy a unique index of its collection${index === undefined ? "" : ` (the index ${index})`}`, {
+        rule: "REPR_NATIVE_STORAGE",
+        data: { id },
+        cause: error,
+      });
+    }
   }
   if (code === DOCUMENT_VALIDATION_FAILURE && id !== undefined) {
-    return new CrudError("INVALID_INPUT", `the Resource ${id} does not fit the schema its Data source enforces (the $jsonSchema validator of its collection)`, { data: { id }, cause: error });
+    return new CrudError("INVALID_INPUT", `the Resource ${id} does not fit the schema its Data source enforces (the $jsonSchema validator of its collection)`, { rule: "REPR_NATIVE_STORAGE", data: { id }, cause: error });
   }
   if (code === IMMUTABLE_FIELD) return foreignId("its `_id` differs from the one of the key", error);
   return error;

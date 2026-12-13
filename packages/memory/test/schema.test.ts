@@ -392,4 +392,116 @@ describe("fixedFields (S105, S106: FIELDS_MISSING_AS_NULL, REPR_NATIVE_STORAGE)"
     }, {});
     assert.deepEqual(p.testing.snapshot("people"), [{ _id: "a", nick: "x" }]);
   });
+
+  test("a column removed by applySchema is dropped with its values (S108, D261); without fixedFields the values stay", async () => {
+    const p = fixed();
+    await run(p, insert("people", [{ _id: "a", name: "Ann", age: 3, _meta: { version: 1 } }]));
+    await run(p, applySchema("people", { name: { dbType: "text" } }));
+    assert.deepEqual(p.testing.snapshot("people"), [{ _id: "a", name: "Ann", _meta: { version: 1 } }]);
+    throws(() => p.prepare(insert("people", [{ _id: "b", age: 1 }]), sink()), "UNSUPPORTED");
+    // Rolled back with the transaction that applied it.
+    await assert.rejects(
+      p.transaction!(async (tx) => {
+        const ctx = sink();
+        await tx.execute(tx.prepare(applySchema("people", {}), ctx), ctx);
+        throw new Error("rollback");
+      }, {}),
+      /rollback/,
+    );
+    assert.deepEqual(p.testing.snapshot("people"), [{ _id: "a", name: "Ann", _meta: { version: 1 } }]);
+    const off = withSchema();
+    await run(off, insert("people", [{ _id: "a", name: "Ann", age: 3 }]));
+    await run(off, applySchema("people", { name: { dbType: "text" } }));
+    assert.deepEqual(off.testing.snapshot("people"), [{ _id: "a", name: "Ann", age: 3 }]);
+  });
+});
+
+describe("constraints (S106, D261: INVALID_INPUT naming the Resource, CONFLICT for an existing ID)", () => {
+  const constrained = (fixedFields = true): MemoryProvider =>
+    createMemoryProvider({
+      schema: {
+        ownSchema: { people: { name: "text", email: "text", age: "integer", org: "text" } },
+        fixedFields,
+        constraints: {
+          people: [
+            { name: "people_name_not_null", notNull: "name" },
+            { name: "people_email_key", unique: ["email"] },
+            { name: "people_org_name_key", unique: ["org", "name"] },
+            { name: "people_age_check", check: { "@or": [{ age: null }, { age: { "@gte": 0 } }] } },
+          ],
+        },
+      },
+    });
+  const replace = (id: string, resource: Resource): PrimitiveRequest => ({ kind: "replace", collection: "people", key: ID_KEY, id, resource });
+  async function refused(p: MemoryProvider, request: PrimitiveRequest, id: string, constraint: string): Promise<void> {
+    const error = await rejects(() => run(p, request), "INVALID_INPUT");
+    assert.equal(error.rule, "REPR_NATIVE_STORAGE");
+    assert.deepEqual(error.data, { id });
+    assert.match(error.message, new RegExp(`the Resource ${id} does not satisfy .* constraint of its table \\(the constraint ${constraint}\\)`));
+  }
+
+  test("each kind refuses at execute, before any Resource of the write is stored, the first Resource in order named", async () => {
+    const p = constrained();
+    await run(p, insert("people", [{ _id: "a", name: "Ann", email: "a@x", org: "o" }]));
+    // NOT NULL: a missing column reads null.
+    await refused(p, insert("people", [{ _id: "b", name: "Bo" }, { _id: "c", email: "c@x" }]), "c", "people_name_not_null");
+    await refused(p, insert("people", [{ _id: "b", name: null }]), "b", "people_name_not_null");
+    // Unique against the stored Resources and the earlier ones of the same request; null shares nothing.
+    await refused(p, insert("people", [{ _id: "b", name: "Bo", email: "a@x" }]), "b", "people_email_key");
+    await refused(p, insert("people", [{ _id: "b", name: "Bo", email: "b@x" }, { _id: "c", name: "Cy", email: "b@x" }]), "c", "people_email_key");
+    await refused(p, insert("people", [{ _id: "b", name: "Ann", org: "o" }]), "b", "people_org_name_key");
+    await run(p, insert("people", [{ _id: "b", name: "Ann", org: "p" }, { _id: "c", name: "Ann" }, { _id: "d", name: "Ann" }]));
+    // CHECK: the filter must match.
+    await refused(p, insert("people", [{ _id: "e", name: "Ed", age: -1 }]), "e", "people_age_check");
+    await run(p, insert("people", [{ _id: "e", name: "Ed", age: 0 }]));
+    assert.deepEqual(p.testing.snapshot("people")?.map((r) => r._id), ["a", "b", "c", "d", "e"]);
+  });
+
+  test("an existing ID stays CONFLICT; a replace is checked against the other Resources, not itself", async () => {
+    const p = constrained();
+    await run(p, insert("people", [{ _id: "a", name: "Ann", email: "a@x" }, { _id: "b", name: "Bo", email: "b@x" }]));
+    const conflict = await rejects(() => run(p, insert("people", [{ _id: "a", name: "Ann", email: "a@x" }])), "CONFLICT");
+    assert.equal(conflict.rule, "RES_CONFLICT");
+    await run(p, replace("a", { name: "Ann", email: "a@x", age: 4 }));
+    await refused(p, replace("a", { name: "Ann", email: "b@x" }), "a", "people_email_key");
+    await refused(p, replace("a", { email: "a@x" }), "a", "people_name_not_null");
+    assert.deepEqual(p.testing.snapshot("people"), [
+      { _id: "a", name: "Ann", email: "a@x", age: 4, org: null },
+      { _id: "b", name: "Bo", email: "b@x", age: null, org: null },
+    ]);
+  });
+
+  test("without fixedFields a missing Field reads null for the constraints too; seeding refuses nothing", async () => {
+    const p = constrained(false);
+    await refused(p, insert("people", [{ _id: "a", email: "a@x" }]), "a", "people_name_not_null");
+    p.testing.seed("people", [{ _id: "a" }]);
+    assert.deepEqual(p.testing.snapshot("people"), [{ _id: "a" }]);
+  });
+
+  test("a constraint on a column applySchema removes goes with it; a check constraint stays", async () => {
+    const p = constrained();
+    await run(p, applySchema("people", { email: { dbType: "text" }, age: { dbType: "integer" } }));
+    await run(p, insert("people", [{ _id: "a", email: "a@x" }]));
+    await refused(p, insert("people", [{ _id: "b", email: "a@x" }]), "b", "people_email_key");
+    await refused(p, insert("people", [{ _id: "b", age: -2 }]), "b", "people_age_check");
+  });
+
+  test("constraints are checked when the provider is created (RangeError)", () => {
+    const make = (constraints: unknown, ownSchema: Record<string, Record<string, string>> = { people: { name: "text" } }) => () =>
+      createMemoryProvider({ schema: { ownSchema, constraints: constraints as Record<string, never[]> } });
+    for (const bad of [
+      { notes: [] },
+      { people: {} },
+      { people: [{ notNull: "name" }] },
+      { people: [{ name: "x", notNull: "nick" }] },
+      { people: [{ name: "x", notNull: "name", unique: ["name"] }] },
+      { people: [{ name: "x", unique: [] }] },
+      { people: [{ name: "x", notNull: "name" }, { name: "x", unique: ["name"] }] },
+      { people: [{ name: "x", check: { name: { "@nope": 1 } } }] },
+      { people: [{ name: "x", check: [] }] },
+    ]) {
+      assert.throws(make(bad), RangeError, JSON.stringify(bad));
+    }
+    make({ people: [{ name: "x", check: { name: { "@like": "A%" } } }] })();
+  });
 });

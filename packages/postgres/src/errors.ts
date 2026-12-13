@@ -48,7 +48,8 @@ export function catalogChanged(table: string, cause?: unknown): Error {
 /**
  * D232: an error of a write of the Resource `id`, as the contract's: a duplicate primary key (`primaryKey`, the name
  * of the table's primary key constraint) is CONFLICT; another constraint violation (NOT NULL, CHECK, foreign key, a
- * unique index other than the key) is INVALID_INPUT with `data.id`; other errors go through `transactionError`.
+ * unique index other than the key) is INVALID_INPUT with `data.id`, rule REPR_NATIVE_STORAGE (S106, D261); other errors
+ * go through `transactionError`.
  */
 export function writeError(error: unknown, id: ResourceId | undefined, primaryKey: string | null): unknown {
   const state = sqlState(error);
@@ -57,7 +58,7 @@ export function writeError(error: unknown, id: ResourceId | undefined, primaryKe
   if (state === UNIQUE_VIOLATION && constraint === primaryKey) return conflict(id, error);
   const name = typeof constraint === "string" ? `the constraint ${constraint}` : typeof column === "string" ? `the column ${column}` : "a constraint";
   const what = state === NOT_NULL_VIOLATION ? "a NOT NULL" : state === CHECK_VIOLATION ? "a CHECK" : state === FOREIGN_KEY_VIOLATION ? "a foreign key" : state === UNIQUE_VIOLATION ? "a unique" : "an integrity";
-  return new CrudError("INVALID_INPUT", `the Resource ${id} does not satisfy ${what} constraint of its table (${name})`, { data: { id }, cause: error });
+  return new CrudError("INVALID_INPUT", `the Resource ${id} does not satisfy ${what} constraint of its table (${name})`, { rule: "REPR_NATIVE_STORAGE", data: { id }, cause: error });
 }
 
 /**

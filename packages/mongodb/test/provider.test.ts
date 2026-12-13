@@ -336,20 +336,23 @@ integration(`conflicts: an existing ID or one twice in the request, before writi
   }
 });
 
-integration(`a duplicate on another unique index is not RES_CONFLICT; one on _id is, single or bulk${suffix}`, async () => {
+integration(`a duplicate on another unique index is INVALID_INPUT naming the Resource (S106, D261); one on _id is RES_CONFLICT, single or bulk${suffix}`, async () => {
   const { client, database, provider } = await fresh();
   try {
     await client.db(database).collection("users").createIndex({ email: 1 }, { unique: true });
-    await run(provider, { kind: "insert", collection: "users", key: ID_KEY, resources: [{ _id: "a", email: "e" }] });
-    await assert.rejects(
-      run(provider, { kind: "insert", collection: "users", key: ID_KEY, resources: [{ _id: "b", email: "e" }] }),
-      (error) => error instanceof MongoBulkWriteError && error.code === 11000,
-    );
+    await run(provider, { kind: "insert", collection: "users", key: ID_KEY, resources: [{ _id: "a", email: "e" }, { _id: "z", email: "f" }] });
+    const constraint = (id: string) => (error: CrudError) => {
+      assert.equal(error.code, "INVALID_INPUT");
+      assert.equal(error.rule, "REPR_NATIVE_STORAGE");
+      assert.deepEqual(error.data, { id });
+      assert.match(error.message, /unique index .*email_1/);
+      assert.ok(error.cause instanceof MongoServerError && error.cause.code === 11000);
+    };
+    // insertMany (bulk: the document that hit it), insertOne (progress), replaceOne.
+    await rejects(run(provider, { kind: "insert", collection: "users", key: ID_KEY, resources: [{ _id: "b", email: "x" }, { _id: "c", email: "e" }] }), constraint("c"));
     const progress = ctxOf({ progress: () => {} });
-    await assert.rejects(
-      run(provider, { kind: "insert", collection: "users", key: ID_KEY, resources: [{ _id: "c", email: "e" }] }, progress),
-      (error) => error instanceof MongoServerError && !(error instanceof MongoBulkWriteError) && error.code === 11000,
-    );
+    await rejects(run(provider, { kind: "insert", collection: "users", key: ID_KEY, resources: [{ _id: "c", email: "e" }] }, progress), constraint("c"));
+    await rejects(run(provider, { kind: "replace", collection: "users", key: ID_KEY, id: "z", resource: { _id: "z", email: "e" } }), constraint("z"));
     // insertOne (keyPattern) and insertMany (index name) both report a duplicate `_id` as RES_CONFLICT.
     await rejects(run(provider, { kind: "insert", collection: "users", key: ID_KEY, resources: [{ _id: "a" }] }, progress), (error) => assert.deepEqual(error.data, { id: "a" }));
     await rejects(run(provider, { kind: "insert", collection: "users", key: ID_KEY, resources: [{ _id: "a" }] }), (error) => assert.deepEqual(error.data, { id: "a" }));

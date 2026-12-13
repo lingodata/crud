@@ -155,7 +155,7 @@ A Collection has a schema of its own (Schema extension, section 1.5) when its co
 - `deriveSchema` reads the validator.
 - Storage: MongoDB runs no `collMod` inside a transaction, so the `@schema` Resource of such a Collection is kept in the validator itself, as its `$comment`. The schema change and the write of its `@schema` Resource happen in one transaction; when it ends, the provider checks that nothing else was written, aborts the transaction and runs one `collMod` (or `create`) that changes both, atomic by itself (SCHEMA_SOURCE_APPLY, S100). A change outside a transaction, without its `@schema` Resource, with other writes or for two Collections fails `UNSUPPORTED` before anything changes; deleting that `@schema` Resource fails `UNSUPPORTED` (SCHEMA_SOURCE_DELETE).
 - Before the change, the stored documents are checked in the transaction's snapshot: one the new validator would refuse fails `SCHEMA_INCOMPATIBLE` with `data.field`, `data.dbType` and `data.id`, changing nothing.
-- A write the validator refuses is `INVALID_INPUT` with `data.id`.
+- A write the validator refuses is `INVALID_INPUT` with `data.id`, rule REPR_NATIVE_STORAGE (a constraint of the Data source, S106).
 - Races: a document inserted between the data check and the `collMod` is not checked (later writes are); two concurrent schema writes on one Collection both run their command, the last wins and both may store the same `_meta.version`; a concurrent creation of the same collection fails `INTERNAL`, changing nothing; a command whose outcome is unknown (a network error after sending) leaves the pair consistent, but the Client gets an error for a change that may have happened.
 - `@schema` is read as the union of its collection and the Resources kept in validators, so a `find` on it takes no filter and no View; each access costs one `listCollections`.
 
@@ -173,7 +173,7 @@ A Collection has a schema of its own (Schema extension, section 1.5) when its co
 ```
 
 - Text templates only: an object query is `UNSUPPORTED` (rule VIEW_TEMPLATE_ENCODING), since a bound string could not be told from the pipeline's own `"$field"` paths (S101).
-- Stages allowed (`VIEW_STAGES`): `$match`, `$project`, `$addFields`, `$set`, `$unset`, `$group`, `$sort`, `$limit`, `$skip`, `$count`, `$unwind`, `$bucket`, `$bucketAuto`, `$sortByCount`, `$replaceRoot`, `$replaceWith`, `$facet`, `$setWindowFields`, `$densify`, `$fill`. Any other stage, in sub-pipelines too, and the operators `$where`, `$function`, `$accumulator`, `$rand` and `$sampleRate` at any depth, are `UNSUPPORTED` (rule VIEW_QUERY) in `prepare`. A writing stage (`$out`, `$merge`), at the top or in a sub-pipeline (`$facet`, `$lookup` and `$unionWith` `pipeline`), is also refused when the View is written, `UNSUPPORTED` with rule VIEW_QUERY_READ_ONLY (`checkViewQuery`, S110), checked on renderings whose values are placeholders. `viewStages` replaces the list (never with `$out` or `$merge`); what another stage reads (`$lookup`: other collections) is then the operator's responsibility.
+- Stages allowed (`VIEW_STAGES`): `$match`, `$project`, `$addFields`, `$set`, `$unset`, `$group`, `$sort`, `$limit`, `$skip`, `$count`, `$unwind`, `$bucket`, `$bucketAuto`, `$sortByCount`, `$replaceRoot`, `$replaceWith`, `$facet`, `$setWindowFields`, `$densify`, `$fill`. Any other stage, in sub-pipelines too, and the operators `$where`, `$function`, `$accumulator`, `$rand` and `$sampleRate` at any depth, are `UNSUPPORTED` (rule VIEW_QUERY) in `prepare`. A writing stage (`$out`, `$merge`), at the top or in a sub-pipeline (`$facet`, `$lookup` and `$unionWith` `pipeline`), is `UNSUPPORTED` with rule VIEW_QUERY_READ_ONLY, both when the View is written (`checkViewQuery`, S110, checked on renderings whose values are placeholders) and when it runs (D260). `viewStages` replaces the list (never with `$out` or `$merge`); what another stage reads (`$lookup`: other collections) is then the operator's responsibility.
 - Bound values are BSON values, by position: in `$match` (and `$and`, `$or`, `$nor`, `$elemMatch`) a Field's whole condition (`{ $eq: v }`), the operand of `$eq`, `$gt`, `$gte`, `$lt`, `$lte` and `$ne` (not a regular expression), an element of `$in` and `$nin` (not a regular expression nor a document); in expressions (`$expr`, `$addFields`, `$set`, `$project` values, `$group`, `$replaceWith`, `$replaceRoot.newRoot`, `$sortByCount`, `groupBy` and `output` of `$bucket` and `$bucketAuto`, `partitionBy` and `output` of `$setWindowFields`, `partitionBy` and output `value`s of `$fill`, operator arguments) as `{ $literal: v }`; `$limit` and `$skip` take a non-negative integer. A value anywhere else (a stage option, `$sort`, a member name, inside a string literal) or a plain object is `INVALID_INPUT` (rule VIEW_TEMPLATE_ENCODING).
 - `$$NOW` is one instant for every read of a `list`; `$$CLUSTER_TIME` is refused.
 - Before reading, MongoDB parses and plans the View's stages (`explain`, nothing executed): any server error there is `INVALID_INPUT` (rule VIEW_QUERY) with MongoDB's message. Errors of the Client's filter or of the data stay `INTERNAL`.
@@ -185,14 +185,15 @@ The provider conformance kit (`packages/mongodb/test/conformance.test.ts`, `CRUD
 
 | Topology | Passed | Failed | Skipped |
 | --- | --- | --- | --- |
-| Standalone server | 970 | 0 | 143 |
-| Single-node replica set | 979 | 0 | 134 |
+| Standalone server | 970 | 0 | 148 |
+| Single-node replica set | 979 | 0 | 139 |
 
 A case is skipped only for a configuration MongoDB cannot honour, each with its reason (`SKIP_REASONS` in `test/kit-config.ts`); the run fails on any other skip. The assumptions a case declares, `ownSchema: false` and `collections.<slug>.atomic: false` (S112), are honoured on both topologies: the kit creates no validator, and MongoDB makes several writes atomic only in a transaction.
 
 | Reason | Standalone | Replica set |
 | --- | --- | --- |
-| `schema`: the in-memory `dbType` vocabulary (D149); MongoDB's is the `$jsonSchema` `bsonType` aliases (D199) | 71 | 71 |
+| `schema`: the in-memory `dbType` vocabulary (D149); MongoDB's is the `$jsonSchema` `bsonType` aliases (D199) | 61 | 61 |
+| `fixedFields`: the case declares tables with a fixed set of Fields, a Field without a value read as `null`, and table constraints (S105, S106, D261); a MongoDB document holds any Field and keeps it absent | 15 | 15 |
 | `pipeline`: the in-memory test format `application/vnd.crud-api.memory-pipeline+json`; the MongoDB pipeline format has its own tests (D200) | 36 | 36 |
 | `nativeTypes`: a tag MongoDB has no type for (`$set`, `$map`, `$undefined`, Temporal tags, `$symbol`; D192) | 11 | 11 |
 | `lateWarnings: true`: this provider reports every Warning in `prepare`, never after writing (WRITE_STRICT_LATE_WARNINGS) | 8 | 8 |

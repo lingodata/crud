@@ -154,7 +154,7 @@ Search Query filters (UnQuery) are translated by `@unquery/postgres`, exactly or
 
 Every statement runs with fixed session settings (`SET LOCAL datestyle = 'ISO, YMD'`, `timezone = 'UTC'`, `extra_float_digits = 1`, `bytea_output = 'hex'`, `intervalstyle = 'postgres'`), whatever the pool's defaults. `prepare` works on the table's catalog as `collection()` loaded it; `execute` locks the table and checks that its columns did not change since. If they did (an `ALTER TABLE` committed in between), the primitive fails with a plain `Error` ("changed since the request was prepared", `INTERNAL`) and writes nothing: retry it.
 
-Constraint errors (D232): `NOT NULL`, `CHECK`, foreign key and unique constraints other than the key are `INVALID_INPUT` with `data.id` and the constraint's name (never PostgreSQL's message); in a statement of several rows the provider finds the row that broke the constraint.
+Constraint errors (D232): `NOT NULL`, `CHECK`, foreign key and unique constraints other than the key are `INVALID_INPUT` with `data.id`, rule REPR_NATIVE_STORAGE (S106, D261), and the constraint's name (never PostgreSQL's message); in a statement of several rows the provider finds the row that broke the constraint.
 
 ## System Collections
 
@@ -241,12 +241,12 @@ Every data table has its own schema, its catalog (Schema extension, section 1.5)
 ```
 
 - Text templates only: an object query is `UNSUPPORTED` (rule VIEW_TEMPLATE_ENCODING). Each value segment is bound as a parameter by its model type (`text`, `float8`, `int8`, `numeric`, `bool`, `timestamptz`, `date`, `timestamp`, `time`, `bytea`, arrays of one type), never spliced as text; a value inside a string literal, comment, dollar quote or identifier, or a `$n` written by the author, is `INVALID_INPUT` (rule VIEW_TEMPLATE_ENCODING).
-- Allowed statement (parsed with `libpg-query`, PostgreSQL 18's grammar): one `SELECT` (set operations and `VALUES` included) without `INTO` or `FOR UPDATE`/`FOR SHARE`, whose CTEs are `SELECT`s. Functions, operators and cast types come from closed allow-lists of `pg_catalog` built-ins (`VIEW_FUNCTIONS`: aggregates, window functions, string, math, date and `jsonb` functions that are immutable or stable; `views.functions` adds names). Never allowed: `random`, `clock_timestamp`, `statement_timestamp`, `timeofday`, `set_config`, `current_setting`, `pg_sleep`, advisory locks, `lo_*`, `pg_read_*`, `dblink`, sequence functions, `txid_*`, `pg_notify`, backend control, `TABLESAMPLE`. Malformed SQL is `INVALID_INPUT` and a refused construct `UNSUPPORTED`, both rule VIEW_QUERY.
-- When the View is written (`checkViewQuery`, VIEW_QUERY_READ_ONLY, S110): the template is rendered with a placeholder `$k` at every value, without sections and with every section once, and parsed; a statement other than `SELECT` (alone, among several or as a `WITH` query), `SELECT INTO`, a locking clause, a function that changes data (sequences, `set_config`, advisory locks, `lo_*`, `dblink`, `pg_notify`, backend control) or that is not known to be read-only (outside `pg_catalog` or the allow-list), and an operator or cast type of another schema are refused with `UNSUPPORTED`, rule VIEW_QUERY_READ_ONLY. Everything else, a rendering that does not parse included, is left to the checks above when the View runs.
+- Allowed statement (parsed with `libpg-query`, PostgreSQL 18's grammar): one `SELECT` (set operations and `VALUES` included) without `INTO` or `FOR UPDATE`/`FOR SHARE`, whose CTEs are `SELECT`s. Functions, operators and cast types come from closed allow-lists of `pg_catalog` built-ins (`VIEW_FUNCTIONS`: aggregates, window functions, string, math, date and `jsonb` functions that are immutable or stable; `views.functions` adds names). Never allowed: `random`, `clock_timestamp`, `statement_timestamp`, `timeofday`, `set_config`, `current_setting`, `pg_sleep`, advisory locks, `lo_*`, `pg_read_*`, `dblink`, sequence functions, `txid_*`, `pg_notify`, backend control, `TABLESAMPLE`. Malformed SQL is `INVALID_INPUT` and a refused construct `UNSUPPORTED`, both rule VIEW_QUERY, except what may change data, `UNSUPPORTED` with rule VIEW_QUERY_READ_ONLY (below).
+- When the View is written (`checkViewQuery`, VIEW_QUERY_READ_ONLY, S110): the template is rendered with a placeholder `$k` at every value, without sections and with every section once, and parsed; a statement other than `SELECT` (alone, among several or as a `WITH` query), `SELECT INTO`, a locking clause, a function that changes data (sequences, `set_config`, advisory locks, `lo_*`, `dblink`, `pg_notify`, backend control) or that is not known to be read-only (outside `pg_catalog` or the allow-list), and an operator or cast type of another schema are refused with `UNSUPPORTED`, rule VIEW_QUERY_READ_ONLY. Everything else, a rendering that does not parse included, is left to the checks above when the View runs, which refuse the same constructs with the same rule first (D260), so a View stored before the check fails as it would be refused now.
 - Relations: any table or view the views role may read, joins included, qualified with the provider's schema when unqualified. The Server's system tables (`@...`), PostgreSQL's catalogs (`pg_*`, `information_schema`) and other databases are refused before running.
 - `now()`, `current_timestamp`, `current_date`, `localtimestamp` and the other clock values are one bound instant for every read of a `list`.
 - Execution: on `views.pool`, in its own `REPEATABLE READ READ ONLY` transaction (also when the caller has a transaction open: the View does not see its uncommitted writes), with `search_path = pg_catalog, pg_temp` and `statement_timeout` = `views.timeoutMs`. PostgreSQL first describes the View (`LIMIT 0`): a server error there is `INVALID_INPUT` (rule VIEW_QUERY) with PostgreSQL's message; duplicate column names, names starting with `$` and columns of unsupported types fail too. The Client's filter and sort apply to the View's columns, and ties follow the View's own row order. Items are returned as rows (VIEW_AGGREGATED).
-- Error mappings: insufficient privilege (`42501`) is `ACCESS_DENIED` (rule VIEW_QUERY); a statement timeout (`57014`) is `UNSUPPORTED` (rule VIEW_QUERY, `data.timeoutMs`), a volume limit.
+- Error mappings: insufficient privilege (`42501`) is `ACCESS_DENIED` (rule VIEW_QUERY); a write refused in the `READ ONLY` transaction (`25006`, possible only through a function `views.functions` adds) is `UNSUPPORTED` (rule VIEW_QUERY_READ_ONLY); a statement timeout (`57014`) is `UNSUPPORTED` (rule VIEW_QUERY, `data.timeoutMs`), a volume limit.
 
 ### Role setup
 
@@ -269,13 +269,13 @@ The provider conformance kit (`packages/postgres/test/conformance.test.ts`, `CRU
 
 | Passed | Failed | Skipped |
 | --- | --- | --- |
-| 888 | 0 | 225 |
+| 900 | 0 | 218 |
 
 A case is skipped only for a configuration or content PostgreSQL cannot honour, each with its reason (`SKIP_REASONS` in `test/kit-config.ts`, `PROVISION_REASONS` in `src/testing.ts`); the run fails on any other skip.
 
 | Reason | Cases |
 | --- | --- |
-| `schema`: the in-memory `dbType` vocabulary (D149); PostgreSQL's is its own (D242) | 71 |
+| `schema`: the in-memory `dbType` vocabulary (D149), with the Schema extension or without `fixedFields`; PostgreSQL's is its own (D242). Cases with `schema.fixedFields` and no Schema extension run: the kit creates each table of `schema.ownSchema` with its columns as declared and the constraints of `schema.constraints` (D261) | 64 |
 | `ownSchema`: the case declares `ownSchema: false` (no Collection with a schema of its own); every PostgreSQL table has its own schema (strict, `dbType` on each column, not deletable; D242, S112) | 47 |
 | `pipeline`: the in-memory test format `application/vnd.crud-api.memory-pipeline+json`; the SQL format has its own tests (D243) | 36 |
 | `mixedTypes`: a Field holds values that need two different column types (D230) | 24 |
@@ -291,7 +291,7 @@ A case is skipped only for a configuration or content PostgreSQL cannot honour, 
 | `referenceData`: the case expects a stored reference to keep its `data` (D234) | 2 |
 | `fieldName`: a Field name no column can have (D230) | 1 |
 | `inexactJson`: a value bound for `jsonb` whose plain JSON form `jsonb` does not hold exactly (D233) | 1 |
-| `keyType`, `integers: "unbounded"` | 0 |
+| `keyType`, `integers: "unbounded"`, `integerColumn` (an integer outside `int4` for an `integer` column of `schema.ownSchema`), `checkConstraint` (a check constraint the kit cannot write as SQL exactly) | 0 |
 
 The HTTP notebooks also run against the reference Server on this provider (`bun run notebooks:postgres`, `CRUD_POSTGRES_URL` set), on tables created by `test/notebooks.sql` (generated from the notebooks by `test/notebooks-sql.ts`) with `absentReadsAsNull=true` (D249): 1794 checks (1803 with `--clock`), with no failure or skip outside the 14 expected ones (`EXPECTED_OUTCOMES.postgres` in `scripts/run-notebooks.ts`, D250):
 

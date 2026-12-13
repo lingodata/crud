@@ -23,6 +23,8 @@ export const SKIP_REASONS: Readonly<Record<string, string>> = Object.freeze({
   lateWarnings: "lateWarnings: true: this provider reports every Warning in prepare, never after writing (WRITE_STRICT_LATE_WARNINGS)",
   pipeline: "pipeline: the in-memory test format application/vnd.crud-api.memory-pipeline+json; the MongoDB pipeline format has its own tests (D200)",
   schema: "schema: the in-memory dbType vocabulary (D149); MongoDB's is the $jsonSchema bsonType aliases (D199)",
+  fixedFields:
+    "schema.fixedFields: true: the case declares tables with a fixed set of Fields, a Field without a value read as null and table constraints (S105, S106, D261); a MongoDB document holds any Field and keeps it absent",
   nativeTypes: "nativeTypes: a tag MongoDB has no type for ($set, $map, $undefined, Temporal tags, $symbol; D192)",
   integers: 'integers: "unbounded": MongoDB holds integers within int64 only (D192, D218)',
   atomic: "collections.<slug>.atomic: true without transactions: MongoDB makes several writes atomic only in a transaction",
@@ -43,6 +45,7 @@ function resolvedTransactions(config: ProviderConfig, env: Pick<KitEnv, "transac
 export function skipReasonOf(config: ProviderConfig, env: Pick<KitEnv, "transactionsAvailable">): string | undefined {
   if (config.lateWarnings === true) return "lateWarnings";
   if (config.pipeline !== undefined) return "pipeline";
+  if (isRecord(config.schema) && config.schema.fixedFields === true) return "fixedFields";
   if (config.schema !== undefined) return "schema";
   if (config.integers === "unbounded") return "integers";
   if (Array.isArray(config.nativeTypes) && config.nativeTypes.some((tag) => !MONGO_NATIVE_TAGS.has(tag as string))) return "nativeTypes";
