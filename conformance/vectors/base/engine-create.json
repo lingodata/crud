@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "Engine: create (Base 4.3.1)",
   "cases": [
     {"name":"create: one Resource is written and returned with its generated Resource ID","rule":["SUB_RESOURCES_CREATE","RES_RESOURCES_WRITTEN","RES_WITH_IDS","ID_UUID"],"op":"execute","input":{"operation":"create","collection":"items","resources":{"type":"object","value":{"n":1}}},"fixtures":{"items":[]},"expect":{"result":[{"type":"object","value":{"_id":{"type":"match","kind":"uuidv7"},"n":1}}],"meta":{"modifiedCount":1,"returnApplied":"representation"},"state":{"items":[{"type":"object","value":{"_id":{"type":"match","kind":"uuidv7"},"n":1}}]}}},

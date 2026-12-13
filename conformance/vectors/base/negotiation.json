@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "Content negotiation: Resource Representations and Search Query formats (Base 3.4.1)",
   "cases": [
     {"name":"no declaration: ECSON when supported","rule":"META_RES_FALLBACK","op":"negotiateRepresentation","input":{"accept":null},"expect":"ecson"},

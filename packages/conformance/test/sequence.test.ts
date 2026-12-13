@@ -6,7 +6,7 @@ import { createMemoryProvider } from "@crud-api/memory";
 
 const { describe, test } = harness(import.meta.url);
 
-const file: VectorFile = { format: 1, spec: "@crud-api/async", specVersion: "0.1.0", title: "sequence tests", cases: [] };
+const file: VectorFile = { format: 1, spec: "@crud-api/async", specVersion: "0.2.0", title: "sequence tests", cases: [] };
 
 const item = (id: string, extra: Record<string, unknown> = {}) => ({ type: "object", value: { _id: id, ...extra } });
 const NOW = "2026-12-05T12:00:00.000Z";
@@ -68,7 +68,7 @@ describe("the async extension in the kit (D176)", () => {
     const fake = (id: string): Extension => ({
       name: "fake",
       spec: "@test/fake",
-      versions: ["0.1.0"],
+      versions: ["0.2.0"],
       execution: { support: () => "both", accept: async () => state(id), get: async () => state(id), watch: () => () => {} },
     });
     const testCase = (id: string): VectorCase => ({ ...caseOf({}), op: "execute", input: listAsync, options: {}, expect: { accepted: { status: "pending" }, meta: {} } });
@@ -101,7 +101,7 @@ describe("the async extension in the kit (D176)", () => {
 
   test("a kit-given async instance is not reused: every case builds its own with its manual runner", async () => {
     const testCase: VectorCase = { ...caseOf({}), op: "execute", options: { clock: NOW, server: { extensions: ["async"] } }, input: listAsync, expect: { accepted: { status: "pending" }, meta: {} } };
-    const given: Extension = { name: "async", spec: "async", versions: ["0.1.0"] };
+    const given: Extension = { name: "async", spec: "async", versions: ["0.2.0"] };
     await runEngineCase(testCase, file, createMemoryProvider(), { extensions: [given] });
   });
 });

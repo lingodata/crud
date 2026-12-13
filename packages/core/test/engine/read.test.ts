@@ -40,7 +40,7 @@ describe("get", () => {
     const ext: Extension = {
       name: "x",
       spec: "x",
-      versions: ["0.1.0"],
+      versions: ["0.2.0"],
       warningCodes: ["X_READ"],
       afterRead: ({ resources }, ctx) => {
         ctx.warn({ code: "X_READ", message: "read" });
@@ -58,7 +58,7 @@ describe("get", () => {
     const ext: Extension = {
       name: "x",
       spec: "x",
-      versions: ["0.1.0"],
+      versions: ["0.2.0"],
       warningCodes: ["X_READ"],
       afterRead: ({ resources }, ctx) => {
         ctx.warn({ code: "X_READ", message: "read", ...members });

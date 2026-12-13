@@ -152,7 +152,7 @@ describe("D85: registerProtocol", () => {
     ok(await server.execute({ operation: "get", collection: "items", id: "a", warnings: [condition_] }));
   });
   test("D20: a code owned by another Protocol or by an extension cannot be registered; a failed call registers nothing", async () => {
-    const extension: Extension = { name: "acme", spec: "acme", versions: ["0.1.0"], warningCodes: ["ACME_NOTE"] };
+    const extension: Extension = { name: "acme", spec: "acme", versions: ["0.2.0"], warningCodes: ["ACME_NOTE"] };
     const { server } = setup({ seed, server: { extensions: [extension] } });
     server.registerProtocol({ name: "http", warningCodes: ["CONDITION_IGNORED"] });
     assert.throws(() => server.registerProtocol({ name: "mcp", warningCodes: ["CONDITION_IGNORED"] }), /already registered/);

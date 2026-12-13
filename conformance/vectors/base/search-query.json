@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "Search Queries: UnQuery formats (Base 3.2)",
   "cases": [
     {"name":"UnQuery JSON: equality","rule":"SEARCH_QUERY_UNQUERY","op":"parseSearchQuery","input":{"format":"application/vnd.unquery+json","text":"{\"status\":\"active\"}"},"expect":{"path":["status"],"op":"eq","operand":"active"}},

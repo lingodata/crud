@@ -6,14 +6,14 @@ import type { VectorCase, VectorFile } from "@crud-api/conformance";
 
 /** Specification ids a vector file may declare, with the version of that specification (README, section 1). */
 export const SPEC_IDS: Readonly<Record<string, string>> = {
-  "crud-base": "0.2.0",
-  "@crud-api/async": "0.1.0",
-  "@crud-api/metadata": "0.1.0",
-  "@crud-api/relationships": "0.1.0",
-  "@crud-api/schema": "0.1.0",
-  "@crud-api/views": "0.1.0",
-  "@crud-api/http": "0.2.0",
-  "@crud-api/mcp": "0.2.0",
+  "crud-base": "0.3.0",
+  "@crud-api/async": "0.2.0",
+  "@crud-api/metadata": "0.2.0",
+  "@crud-api/relationships": "0.2.0",
+  "@crud-api/schema": "0.2.0",
+  "@crud-api/views": "0.2.0",
+  "@crud-api/http": "0.3.0",
+  "@crud-api/mcp": "0.3.0",
 };
 
 // The pure types live in the kit; this module adds what reads the disk.

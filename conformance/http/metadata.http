@@ -771,7 +771,7 @@ if-none-match: "5fWJ6A"
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 304,
-    "headers": {"etag":"\"5fWJ6A.e\"","last-modified":{"type":"match","kind":"http-date","bind":"instant:2026-11-01T10:00:00.000Z"},"vary":"Accept","content-type":null,"content-location":null,"crud-specs":{"base":"0.2.0","metadata":"0.1.0"}},
+    "headers": {"etag":"\"5fWJ6A.e\"","last-modified":{"type":"match","kind":"http-date","bind":"instant:2026-11-01T10:00:00.000Z"},"vary":"Accept","content-type":null,"content-location":null,"crud-specs":{"base":"0.3.0","metadata":"0.2.0"}},
     "noBody": true,
     "first": true,
     "last": true

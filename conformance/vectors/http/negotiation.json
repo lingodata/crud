@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "@crud-api/http",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "End-to-end HTTP: content negotiation, request media types and Accept-Query (HTTP section 4.1)",
   "cases": [
     {"name":"table 4.1.1: no Accept gives ECSON","rule":["HTTP_ACCEPT_ECSON_DEFAULT","HTTP_ACCEPT","HTTP_VARY_ACCEPT"],"op":"http","input":{"method":"GET","target":"/items/a"},"fixtures":{"items":[{"type":"object","value":{"_id":"a","at":{"type":"date","value":"2025-12-01T10:00:00.000Z"},"n":1}}]},"expect":{"status":200,"headers":{"content-type":"application/vnd.ecson+json","vary":"Accept"},"body":{"_id":"a","at":{"$date":"2025-12-01T10:00:00.000Z"},"n":1}}},

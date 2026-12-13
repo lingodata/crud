@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "@crud-api/views",
-  "specVersion": "0.1.0",
+  "specVersion": "0.2.0",
   "title": "Views engine: listByView, parameters, combination with a Search Query, Projection and Sorting, native Views and aggregated results (sections 1.4, 1.5)",
   "cases": [
     {"name":"SUB_VIEW: the Subject names the View to run","rule":"SUB_VIEW","op":"execute","input":{"operation":"listByView","collection":"orders","view":"paid"},"options":{"server":{"extensions":["schema","views","metadata"]},"provider":{"nativeTypesIncluding":["$date","$rel"]},"clock":"2026-12-04T12:00:00.000Z"},"fixtures":{"orders":[{"type":"object","value":{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026}},{"type":"object","value":{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026}},{"type":"object","value":{"_id":"o3","month":"feb","total":5,"status":"open","year":2026}},{"type":"object","value":{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025}},{"type":"object","value":{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}}],"orders/@views":[{"type":"object","value":{"_id":"paid","query":{"type":"object","value":{"status":"paid"}},"sort":"total"}}]},"expect":{"result":[{"type":"object","value":{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026}},{"type":"object","value":{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025}},{"type":"object","value":{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026}}],"meta":{},"ordered":true}},

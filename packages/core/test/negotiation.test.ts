@@ -129,11 +129,11 @@ describe("negotiateQueryFormat (META_RES_PREFERENCE, META_RES_FALLBACK, SEARCH_Q
 
 describe("formatSpecList (META_CRUD_SPECS)", () => {
   test("lists each spec with its version", () => {
-    assert.equal(formatSpecList({ base: "0.2.0", async: "0.1.0" }), "base@0.2.0, async@0.1.0");
+    assert.equal(formatSpecList({ base: "0.3.0", async: "0.2.0" }), "base@0.3.0, async@0.2.0");
   });
 
   test("several versions of one spec are separate items", () => {
-    assert.equal(formatSpecList({ base: ["0.2.0", "0.3.1"], async: ["0.1.0"] }), "base@0.2.0, base@0.3.1, async@0.1.0");
+    assert.equal(formatSpecList({ base: ["0.3.0", "0.4.1"], async: ["0.2.0"] }), "base@0.3.0, base@0.4.1, async@0.2.0");
   });
 
   test("an empty set is an empty text", () => assert.equal(formatSpecList({}), ""));
@@ -141,22 +141,22 @@ describe("formatSpecList (META_CRUD_SPECS)", () => {
 
 describe("parseSpecList (META_CRUD_REQUIRE)", () => {
   test("parses versions and ranges with optional whitespace", () => {
-    assert.deepEqual(parseSpecList("base@^0.2.0, async@~0.1.0"), { base: "^0.2.0", async: "~0.1.0" });
-    assert.deepEqual(parseSpecList("base@0.2.0,async@0.1.0"), { base: "0.2.0", async: "0.1.0" });
-    assert.deepEqual(parseSpecList("  base@0.2.0 ,  async@0.1.0  "), { base: "0.2.0", async: "0.1.0" });
+    assert.deepEqual(parseSpecList("base@^0.3.0, async@~0.2.0"), { base: "^0.3.0", async: "~0.2.0" });
+    assert.deepEqual(parseSpecList("base@0.3.0,async@0.2.0"), { base: "0.3.0", async: "0.2.0" });
+    assert.deepEqual(parseSpecList("  base@0.3.0 ,  async@0.2.0  "), { base: "0.3.0", async: "0.2.0" });
   });
 
   test("a range may contain spaces; items split only on commas", () => {
-    assert.deepEqual(parseSpecList("base@>=0.2.0 <0.4.0, async@0.1.0"), { base: ">=0.2.0 <0.4.0", async: "0.1.0" });
-    assert.deepEqual(parseSpecList("base@^0.2.0 || ^0.3.0"), { base: "^0.2.0 || ^0.3.0" });
+    assert.deepEqual(parseSpecList("base@>=0.3.0 <0.5.0, async@0.2.0"), { base: ">=0.3.0 <0.5.0", async: "0.2.0" });
+    assert.deepEqual(parseSpecList("base@^0.3.0 || ^0.4.0"), { base: "^0.3.0 || ^0.4.0" });
   });
 
   test("round-trips the declared form", () => {
-    assert.deepEqual(parseSpecList(formatSpecList({ base: "0.2.0", async: "0.1.0" })), { base: "0.2.0", async: "0.1.0" });
+    assert.deepEqual(parseSpecList(formatSpecList({ base: "0.3.0", async: "0.2.0" })), { base: "0.3.0", async: "0.2.0" });
   });
 
   test("malformed text fails with INVALID_INPUT", () => {
-    for (const text of ["", "base", "base@", "@0.2.0", "base@0.2.0,", ",base@0.2.0", "base@0.2.0 async@0.1.0", "ba se@1.0.0", "base@not.a.range"]) {
+    for (const text of ["", "base", "base@", "@0.3.0", "base@0.3.0,", ",base@0.3.0", "base@0.3.0 async@0.2.0", "ba se@1.0.0", "base@not.a.range"]) {
       const error = failure(() => parseSpecList(text));
       assert.equal(error.code, "INVALID_INPUT", text);
       assert.equal(error.rule, "META_CRUD_REQUIRE", text);
@@ -164,39 +164,39 @@ describe("parseSpecList (META_CRUD_REQUIRE)", () => {
   });
 
   test("a spec named twice fails with INVALID_INPUT", () => {
-    assert.equal(failure(() => parseSpecList("base@^0.2.0, base@^0.3.0")).code, "INVALID_INPUT");
+    assert.equal(failure(() => parseSpecList("base@^0.3.0, base@^0.4.0")).code, "INVALID_INPUT");
   });
 });
 
 describe("negotiateSpecs (META_CRUD_SPECS, META_CRUD_RANGE_MATCH)", () => {
-  const supported = { base: ["0.2.0", "0.3.1"], async: ["0.1.0"] };
+  const supported = { base: ["0.3.0", "0.4.1"], async: ["0.2.0"] };
 
-  test("META_CRUD_RANGE_MATCH: the example selects base 0.2.0 and async 0.1.0", () => {
-    assert.deepEqual(negotiateSpecs(supported, parseSpecList("base@^0.2.0, async@^0.1.0")), { base: "0.2.0", async: "0.1.0" });
+  test("META_CRUD_RANGE_MATCH: the example selects base 0.3.0 and async 0.2.0", () => {
+    assert.deepEqual(negotiateSpecs(supported, parseSpecList("base@^0.3.0, async@^0.2.0")), { base: "0.3.0", async: "0.2.0" });
   });
 
   test("META_CRUD_RANGE_MATCH: the highest satisfying version wins", () => {
-    assert.deepEqual(negotiateSpecs(supported, { base: ">=0.2.0" }), { base: "0.3.1", async: "0.1.0" });
-    assert.deepEqual(negotiateSpecs({ base: ["0.3.1", "0.2.0", "0.2.5"] }, { base: "^0.2.0" }), { base: "0.2.5" });
+    assert.deepEqual(negotiateSpecs(supported, { base: ">=0.3.0" }), { base: "0.4.1", async: "0.2.0" });
+    assert.deepEqual(negotiateSpecs({ base: ["0.4.1", "0.3.0", "0.3.5"] }, { base: "^0.3.0" }), { base: "0.3.5" });
   });
 
   test("META_CRUD_RANGE_MATCH: specs not required get their highest version", () => {
-    assert.deepEqual(negotiateSpecs(supported), { base: "0.3.1", async: "0.1.0" });
-    assert.deepEqual(negotiateSpecs(supported, {}), { base: "0.3.1", async: "0.1.0" });
-    assert.deepEqual(negotiateSpecs({ base: ["0.10.0", "0.9.0"] }), { base: "0.10.0" });
+    assert.deepEqual(negotiateSpecs(supported), { base: "0.4.1", async: "0.2.0" });
+    assert.deepEqual(negotiateSpecs(supported, {}), { base: "0.4.1", async: "0.2.0" });
+    assert.deepEqual(negotiateSpecs({ base: ["0.11.0", "0.10.0"] }), { base: "0.11.0" });
   });
 
-  test("META_CRUD_RANGE_MATCH: a required spec not supported fails with NEGOTIATION (relationships@^0.1.0)", () => {
-    const error = failure(() => negotiateSpecs(supported, { relationships: "^0.1.0" }));
+  test("META_CRUD_RANGE_MATCH: a required spec not supported fails with NEGOTIATION (relationships@^0.2.0)", () => {
+    const error = failure(() => negotiateSpecs(supported, { relationships: "^0.2.0" }));
     assert.equal(error.code, "NEGOTIATION");
     assert.equal(error.rule, "META_CRUD_RANGE_MATCH");
-    assert.deepEqual(error.data["supported"], { base: ["0.2.0", "0.3.1"], async: ["0.1.0"] });
+    assert.deepEqual(error.data["supported"], { base: ["0.3.0", "0.4.1"], async: ["0.2.0"] });
   });
 
   test("META_CRUD_RANGE_MATCH: no supported version satisfies the range", () => {
-    const error = failure(() => negotiateSpecs(supported, { base: "^0.4.0", async: "^0.1.0" }));
+    const error = failure(() => negotiateSpecs(supported, { base: "^0.5.0", async: "^0.2.0" }));
     assert.equal(error.code, "NEGOTIATION");
-    assert.deepEqual(error.data["supported"], { base: ["0.2.0", "0.3.1"], async: ["0.1.0"] });
+    assert.deepEqual(error.data["supported"], { base: ["0.3.0", "0.4.1"], async: ["0.2.0"] });
   });
 
   test("META_CRUD_REQUIRE: an invalid range is INVALID_INPUT (malformed Metadata)", () => {
@@ -207,20 +207,20 @@ describe("negotiateSpecs (META_CRUD_SPECS, META_CRUD_RANGE_MATCH)", () => {
 
   test("META_CRUD_SPECS: supported versions must be valid semver", () => {
     assert.equal(failure(() => negotiateSpecs({ base: ["0.2"] })).code, "INTERNAL");
-    assert.equal(failure(() => negotiateSpecs({ base: ["v0.2.0"] })).code, "INTERNAL");
+    assert.equal(failure(() => negotiateSpecs({ base: ["v0.3.0"] })).code, "INTERNAL");
     assert.equal(failure(() => negotiateSpecs({ base: [] })).code, "INTERNAL");
-    assert.equal(failure(() => negotiateSpecs({ base: [" 0.2.0"] })).code, "INTERNAL");
-    assert.equal(failure(() => negotiateSpecs({ base: ["0.2.0 "] })).code, "INTERNAL");
+    assert.equal(failure(() => negotiateSpecs({ base: [" 0.3.0"] })).code, "INTERNAL");
+    assert.equal(failure(() => negotiateSpecs({ base: ["0.3.0 "] })).code, "INTERNAL");
   });
 
   test("META_CRUD_SPECS: a SemVer version with build metadata is valid", () => {
-    assert.deepEqual(negotiateSpecs({ base: ["0.2.0+b1"] }), { base: "0.2.0+b1" });
-    assert.deepEqual(negotiateSpecs({ base: ["0.2.0-rc.1+b.2", "0.1.0"] }, { base: "^0.2.0-rc.1" }), { base: "0.2.0-rc.1+b.2" });
+    assert.deepEqual(negotiateSpecs({ base: ["0.3.0+b1"] }), { base: "0.3.0+b1" });
+    assert.deepEqual(negotiateSpecs({ base: ["0.3.0-rc.1+b.2", "0.2.0"] }, { base: "^0.3.0-rc.1" }), { base: "0.3.0-rc.1+b.2" });
   });
 
   test("META_CRUD_SPECS: negotiation does not mutate its inputs", () => {
-    const versions = ["0.2.0", "0.3.1"];
+    const versions = ["0.3.0", "0.4.1"];
     negotiateSpecs({ base: versions });
-    assert.deepEqual(versions, ["0.2.0", "0.3.1"]);
+    assert.deepEqual(versions, ["0.3.0", "0.4.1"]);
   });
 });

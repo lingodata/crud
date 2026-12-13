@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "Warnings and the strict preference (Base 3.4.5)",
   "cases": [
     {"name":"without the strict preference no Warning fails the operation","rule":"META_WARN_PREFERENCE","op":"strictPolicy","input":{"warnings":[{"code":"LIMIT_REDUCED","parameter":"limit"},{"code":"PARAM_IGNORED","parameter":"x"}],"strict":false},"expect":{"fail":false,"failing":[]}},

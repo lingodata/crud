@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "Engine: patchById and patchByQuery (Base 4.4)",
   "cases": [
     {"name":"patchById: a merge patch changes the Resource, which is returned","rule":["SUB_MERGE_PATCH","SUB_ID","RES_RESOURCES_WRITTEN","META_MODIFIED_COUNT"],"op":"execute","input":{"operation":"patchById","collection":"items","id":"b","patch":{"type":"merge-patch","doc":{"n":20,"tag":null,"extra":{"x":1}}}},"fixtures":{"items":[{"type":"object","value":{"_id":"a","n":1,"tag":"odd"}},{"type":"object","value":{"_id":"b","n":2,"tag":"even"}},{"type":"object","value":{"_id":"c","n":3,"tag":"odd"}}]},"expect":{"result":[{"type":"object","value":{"_id":"b","n":20,"extra":{"type":"object","value":{"x":1}}}}],"meta":{"modifiedCount":1,"returnApplied":"representation"},"state":{"items":[{"type":"object","value":{"_id":"a","n":1,"tag":"odd"}},{"type":"object","value":{"_id":"b","n":20,"extra":{"type":"object","value":{"x":1}}}},{"type":"object","value":{"_id":"c","n":3,"tag":"odd"}}]}}},

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "Engine: Resource representation (Base 3.1.4)",
   "cases": [
     {"name":"REPR_ECSON: ECSON is the Representation without a preference","rule":["REPR_ECSON","META_RES_PREFERENCE"],"op":"execute","input":{"operation":"get","collection":"items","id":"a"},"fixtures":{"items":[{"type":"object","value":{"_id":"a","at":{"type":"date","value":"2025-12-01T10:00:00.000Z"}}}]},"expect":{"result":{"type":"object","value":{"_id":"a","at":{"type":"date","value":"2025-12-01T10:00:00.000Z"}}},"meta":{"representation":"ecson"}}},

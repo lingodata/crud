@@ -97,7 +97,7 @@ describe("createFetchHandler", () => {
     assert.equal(body.code, "INTERNAL");
     assert.equal(body.status, 500);
     assert.ok(!body.detail.includes("secret"));
-    assert.deepEqual(decodeSpecs(response.headers.get("crud-specs") as string), { base: "0.2.0" });
+    assert.deepEqual(decodeSpecs(response.headers.get("crud-specs") as string), { base: "0.3.0" });
     assert.equal(response.headers.get("correlation-id"), CORRELATION);
 
     const badCodec: CrudServer = {

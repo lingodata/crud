@@ -279,21 +279,21 @@ describe("encodeWarnings and decodeWarnings (HTTP_WARNING, HTTP_WARNING_DATA)", 
 
 describe("encodeSpecs and decodeSpecs (HTTP_CRUD_SPECS, HTTP_CRUD_REQUIRE)", () => {
   test("encode: an SF Dictionary of Strings", () => {
-    assert.equal(encodeSpecs({ base: "0.2.0", async: "0.1.0" }), 'base="0.2.0", async="0.1.0"');
+    assert.equal(encodeSpecs({ base: "0.3.0", async: "0.2.0" }), 'base="0.3.0", async="0.2.0"');
     assert.equal(encodeSpecs({}), "");
   });
   test("decode: the example of HTTP section 4.2", () => {
-    assert.deepEqual(decodeSpecs('base="^0.2.0", async="~0.1.0"'), { base: "^0.2.0", async: "~0.1.0" });
-    assert.deepEqual(decodeSpecs('base="0.2.0", async="0.1.0", relationships="0.1.0"'), { base: "0.2.0", async: "0.1.0", relationships: "0.1.0" });
+    assert.deepEqual(decodeSpecs('base="^0.3.0", async="~0.2.0"'), { base: "^0.3.0", async: "~0.2.0" });
+    assert.deepEqual(decodeSpecs('base="0.3.0", async="0.2.0", relationships="0.2.0"'), { base: "0.3.0", async: "0.2.0", relationships: "0.2.0" });
   });
   test("decode: round trip, parameters ignored, last duplicate wins, empty field", () => {
-    assert.deepEqual(decodeSpecs(encodeSpecs({ base: ">=0.2.0 <0.3.0" })), { base: ">=0.2.0 <0.3.0" });
-    assert.deepEqual(decodeSpecs('base="^0.2.0";x=1'), { base: "^0.2.0" });
+    assert.deepEqual(decodeSpecs(encodeSpecs({ base: ">=0.3.0 <0.4.0" })), { base: ">=0.3.0 <0.4.0" });
+    assert.deepEqual(decodeSpecs('base="^0.3.0";x=1'), { base: "^0.3.0" });
     assert.deepEqual(decodeSpecs('base="1", base="2"'), { base: "2" });
     assert.deepEqual(decodeSpecs(""), {});
   });
   test("decode: malformed fields and non-String values fail with INVALID_INPUT", () => {
-    for (const text of ['base="^0.2.0', "base=^0.2.0", "base", "base=1", "base=(\"1\")", "Base=\"1\"", 'base="1",', "base=?1", 'base=%"1"', "@@@"]) {
+    for (const text of ['base="^0.3.0', "base=^0.3.0", "base", "base=1", "base=(\"1\")", "Base=\"1\"", 'base="1",', "base=?1", 'base=%"1"', "@@@"]) {
       assert.throws(
         () => decodeSpecs(text),
         (error: unknown) => error instanceof CrudError && error.code === "INVALID_INPUT" && error.rule === "HTTP_CRUD_REQUIRE",
@@ -420,6 +420,6 @@ describe("package entry points", () => {
     assert.equal(root.parseEntityTags, parseEntityTags);
     assert.equal(root.formatEntityTag, formatEntityTag);
     assert.equal(root.isEntityTagText, isEntityTagText);
-    assert.deepEqual(root.conformance, { spec: "@crud-api/http", version: "0.2.0", base: "0.2.0", protocol: "@crud-api/http" });
+    assert.deepEqual(root.conformance, { spec: "@crud-api/http", version: "0.3.0", base: "0.3.0", protocol: "@crud-api/http" });
   });
 });

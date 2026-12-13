@@ -324,7 +324,7 @@ Without `CRUD_POSTGRES_URL` the integration tests are skipped; each test file wo
 
 ## Conformance declaration
 
-`conformance` declares the CRUD Base specification `0.2.0` and the ten Base operations (`get`, `list`, `create`, `clone`, `patchById`, `patchByQuery`, `replaceById`, `replaceByQuery`, `deleteById`, `deleteByQuery`), and no extension: the extensions are packages of their own, run over the provider.
+`conformance` declares the CRUD Base specification `0.3.0` and the ten Base operations (`get`, `list`, `create`, `clone`, `patchById`, `patchByQuery`, `replaceById`, `replaceByQuery`, `deleteById`, `deleteByQuery`), and no extension: the extensions are packages of their own, run over the provider.
 
 ```ts
 import { conformance } from "@crud-api/postgres";

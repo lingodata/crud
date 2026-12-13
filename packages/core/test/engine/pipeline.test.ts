@@ -10,17 +10,17 @@ const seed = { items: [{ _id: "a", n: 1 }, { _id: "b", n: 2 }, { _id: "c", n: 3 
 
 describe("step 1: specification versions", () => {
   test("META_CRUD_RANGE_MATCH, META_CRUD_SPECS: selected versions in the Output", async () => {
-    const { exec } = setup({ seed, server: { specs: { base: ["0.1.0", "0.2.0"] } } });
-    assert.deepEqual(ok(await exec({ operation: "list", collection: "items" })).meta.specs, { base: "0.2.0" });
-    assert.deepEqual(ok(await exec({ operation: "list", collection: "items", meta: { require: { base: "~0.1.0" } } })).meta.specs, { base: "0.1.0" });
+    const { exec } = setup({ seed, server: { specs: { base: ["0.2.0", "0.3.0"] } } });
+    assert.deepEqual(ok(await exec({ operation: "list", collection: "items" })).meta.specs, { base: "0.3.0" });
+    assert.deepEqual(ok(await exec({ operation: "list", collection: "items", meta: { require: { base: "~0.2.0" } } })).meta.specs, { base: "0.2.0" });
   });
   test("META_CRUD_RANGE_MATCH: an unsatisfiable range fails with NEGOTIATION listing the versions; meta has defaults", async () => {
     const { exec } = setup({ seed });
     const r = failed(await exec({ operation: "list", collection: "items", meta: { require: { base: "^1.0.0" } } }), "NEGOTIATION", "META_CRUD_RANGE_MATCH");
-    assert.deepEqual(r.error.data.supported, { base: ["0.2.0"] });
-    assert.deepEqual(r.meta.specs, { base: "0.2.0" });
+    assert.deepEqual(r.error.data.supported, { base: ["0.3.0"] });
+    assert.deepEqual(r.meta.specs, { base: "0.3.0" });
     assert.equal(r.meta.representation, "ecson");
-    const missing = failed(await exec({ operation: "list", collection: "items", meta: { require: { async: "^0.1.0" } } }), "NEGOTIATION");
+    const missing = failed(await exec({ operation: "list", collection: "items", meta: { require: { async: "^0.2.0" } } }), "NEGOTIATION");
     assert.equal(missing.error.data.unsatisfied, "async");
   });
 });
@@ -81,7 +81,7 @@ describe("step 4: Collection", () => {
     }
   });
   test("design 6.3 step 4: a reserved Collection claimed by an extension is routed to it (phase 2: UNSUPPORTED, D62)", async () => {
-    const ext: Extension = { name: "schema", spec: "schema", versions: ["0.1.0"], reservedCollections: ["@schema"] };
+    const ext: Extension = { name: "schema", spec: "schema", versions: ["0.2.0"], reservedCollections: ["@schema"] };
     const { exec } = setup({ seed, server: { extensions: [ext] } });
     failed(await exec({ operation: "list", collection: "@schema" }), "UNSUPPORTED");
   });
@@ -257,7 +257,7 @@ describe("step 7: Subject", () => {
     assert.deepEqual(snapshot().find((d) => d._id === "m"), { _id: "m", x: 1 });
   });
   test("FIELDS_RESERVED_UNSUPPORTED: kept when an enabled extension handles the reserved Field", async () => {
-    const ext: Extension = { name: "metadata", spec: "metadata", versions: ["0.1.0"], reservedFields: ["_meta"] };
+    const ext: Extension = { name: "metadata", spec: "metadata", versions: ["0.2.0"], reservedFields: ["_meta"] };
     const { exec } = setup({ seed, server: { extensions: [ext] } });
     const r = okList(await exec({ operation: "create", collection: "items", resources: { _id: "m", _meta: { v: 1 } } }));
     assert.deepEqual(r.resources, [{ _id: "m", _meta: { v: 1 } }]);

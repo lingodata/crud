@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "Error handling (Base 3.4.4)",
   "cases": [
     {"name":"the Base error code INVALID_INPUT is known","rule":"RES_ERROR_DATA","op":"checkCode","input":{"kind":"error","code":"INVALID_INPUT"},"expect":true},
@@ -39,7 +39,7 @@
     {"name":"the error code is in the code member for each Base code","rule":"ERROR_PROBLEM_DETAILS","op":"problemDetails","input":{"code":"STRICT_WARNINGS","message":"Warnings are errors"},"expect":{"type":"about:blank","code":"STRICT_WARNINGS"}},
     {"name":"error data carries additional members: the UnQuery code","rule":"RES_ERROR_MORE_DATA","op":"problemDetails","input":{"code":"INVALID_INPUT","message":"Invalid Search Query","data":{"unqueryCode":"JSON_FILTER"}},"expect":{"type":"about:blank","code":"INVALID_INPUT","unqueryCode":"JSON_FILTER"}},
     {"name":"error data carries additional members: documentation and tracing","rule":"RES_ERROR_MORE_DATA","op":"problemDetails","input":{"code":"INTERNAL","message":"The Data source failed","data":{"docs":"https://example.com/errors/internal","traceId":"abc123"}},"expect":{"type":"about:blank","code":"INTERNAL","docs":"https://example.com/errors/internal","traceId":"abc123"}},
-    {"name":"a NEGOTIATION error lists the supported versions","rule":["RES_ERROR_MORE_DATA","META_CRUD_RANGE_MATCH"],"op":"problemDetails","input":{"code":"NEGOTIATION","message":"relationships is not supported","data":{"supported":{"base":["0.2.0"],"async":["0.1.0"]}}},"expect":{"type":"about:blank","code":"NEGOTIATION","supported":{"base":["0.2.0"],"async":["0.1.0"]}}},
+    {"name":"a NEGOTIATION error lists the supported versions","rule":["RES_ERROR_MORE_DATA","META_CRUD_RANGE_MATCH"],"op":"problemDetails","input":{"code":"NEGOTIATION","message":"relationships is not supported","data":{"supported":{"base":["0.3.0"],"async":["0.2.0"]}}},"expect":{"type":"about:blank","code":"NEGOTIATION","supported":{"base":["0.3.0"],"async":["0.2.0"]}}},
     {"name":"a STRICT_WARNINGS error reports the Warnings in the error data","rule":["META_WARN_PREFERENCE","RES_ERROR_MORE_DATA","WARN_DATA"],"op":"problemDetails","input":{"code":"STRICT_WARNINGS","message":"The operation produced Warnings","status":422,"data":{"warnings":[{"code":"LIMIT_REDUCED","message":"limit reduced to 100","parameter":"limit"},{"code":"PARAM_IGNORED","message":"colour ignored","parameter":"colour"}]}},"expect":{"type":"about:blank","code":"STRICT_WARNINGS","status":422,"warnings":[{"code":"LIMIT_REDUCED","message":"limit reduced to 100","parameter":"limit"},{"code":"PARAM_IGNORED","message":"colour ignored","parameter":"colour"}]}},
     {"name":"a custom error code is the code member","rule":"ERROR_CUSTOM_CODES","op":"problemDetails","input":{"code":"acme.QUOTA_EXCEEDED","message":"Quota exceeded","status":429},"expect":{"type":"about:blank","code":"acme.QUOTA_EXCEEDED","status":429}},
     {"name":"an error code of an extension is the code member","rule":"ERROR_EXTENSION_CODES","op":"problemDetails","input":{"code":"OPERATION_EXPIRED","message":"The operation expired"},"expect":{"type":"about:blank","code":"OPERATION_EXPIRED"}},

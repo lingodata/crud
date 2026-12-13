@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "Engine: Resource IDs that are not Slugs, and invalid Resource IDs (Base 3.1.3)",
   "cases": [
     {"name":"create: São Paulo is a valid Client Resource ID","rule":["ID_STRING","ID_SLUG","SUB_WITH_IDS"],"op":"execute","input":{"operation":"create","collection":"cities","resources":{"type":"object","value":{"_id":"Belo Horizonte","pop":2}}},"fixtures":{"cities":[{"type":"object","value":{"_id":"São Paulo","pop":12}},{"type":"object","value":{"_id":"Rio de Janeiro","pop":6}}]},"expect":{"result":[{"type":"object","value":{"_id":"Belo Horizonte","pop":2}}],"meta":{"modifiedCount":1},"state":{"cities":[{"type":"object","value":{"_id":"São Paulo","pop":12}},{"type":"object","value":{"_id":"Rio de Janeiro","pop":6}},{"type":"object","value":{"_id":"Belo Horizonte","pop":2}}]}},"note":"a Slug is only recommended (ID_SLUG, SHOULD); any non-empty string without control characters is a Resource ID"},

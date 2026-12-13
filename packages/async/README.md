@@ -1,6 +1,6 @@
 # @crud-api/async
 
-The [Asynchronous operations extension](https://lingodata.3gr.am/crud/async/) (`async 0.1.0`) of the CRUD API reference implementation: an operation the Client asks to run asynchronously is accepted at once with an Operation ID (a UUIDv7), runs in the background through a runner, and its state (pending, with progress when the provider reports it, then the exact result or error a synchronous execution would have returned) is kept as a Resource of the `@operations` system Collection until it expires, for the Protocols to look up.
+The [Asynchronous operations extension](https://lingodata.3gr.am/crud/async/) (`async 0.2.0`) of the CRUD API reference implementation: an operation the Client asks to run asynchronously is accepted at once with an Operation ID (a UUIDv7), runs in the background through a runner, and its state (pending, with progress when the provider reports it, then the exact result or error a synchronous execution would have returned) is kept as a Resource of the `@operations` system Collection until it expires, for the Protocols to look up.
 
 ESM only, requires Node 24 or later (also runs on Bun and Deno). Apache-2.0.
 
@@ -24,7 +24,7 @@ const accepted = await server.execute({
   meta: { async: "prefer", waitUntil: (promise) => running.push(promise) },
 });
 // { ok: true, resources: null, accepted: { id: "01a2...", status: "pending", createdAt, expiresAt, pollInterval: 1000, ... },
-//   meta: { specs: { base: "0.2.0", async: "0.1.0" }, correlationId, warnings: [] } }
+//   meta: { specs: { base: "0.3.0", async: "0.2.0" }, correlationId, warnings: [] } }
 
 if (accepted.ok && accepted.accepted !== undefined) {
   await server.operations?.get(accepted.accepted.id); // { ok: true, state: { status: "pending", ... } }
@@ -49,7 +49,7 @@ The extension needs a system storage (design 6.10: by default the data provider,
   - `generateId` (default the Server's UUIDv7 generator, over its injected clock and random source): new Operation IDs, which must be UUIDv7 in `uuid-hex` (ASYNC_OPERATION_ID); another value makes the accept fail with `INTERNAL`.
   - `owner(principal)` (default none): the owner of a state, from the Client's identity (`meta.principal`); see "Owner" below.
 - `inProcessRunner()`, `manualRunner()`, `AsyncRunner`: the runners (D170).
-- `OPERATIONS_COLLECTION`: `"@operations"`; `ASYNC_VERSION`: `"0.1.0"`; `AsyncOptions`; `conformance`: see below.
+- `OPERATIONS_COLLECTION`: `"@operations"`; `ASYNC_VERSION`: `"0.2.0"`; `AsyncOptions`; `conformance`: see below.
 
 It plugs into the core through the execution hook of `@crud-api/core` 0.7.0 (D167): the core applies the negotiation matrix, validates the request as for a synchronous call, and hands the execution to the extension as a closure; `server.operations` (`get`, `watch`, `support`) exposes the states to the Protocols.
 
@@ -104,4 +104,4 @@ Decisions D167 to D170 and D179 in `docs/decisions.md` record each reading, and 
 import { conformance } from "@crud-api/async";
 ```
 
-`conformance` declares the Asynchronous operations extension specification `0.1.0` (vector spec id `@crud-api/async`) over the CRUD Base specification `0.2.0`. The engine vectors (`conformance/vectors/async/`: 42 cases in `engine-negotiation.json` and `engine-states.json`, many of them `sequence` cases with `execute`, `lookup`, `settle` and `clock` steps) run in the provider conformance kit of `@crud-api/conformance`, which enables `asyncOperations()` per case with a manual runner (D176). The HTTP (43) and MCP (21) vectors of the Async mappings live with the other Protocol vectors. Every rule of `specs/async` is covered (`conformance/COVERAGE.md`).
+`conformance` declares the Asynchronous operations extension specification `0.2.0` (vector spec id `@crud-api/async`) over the CRUD Base specification `0.3.0`. The engine vectors (`conformance/vectors/async/`: 42 cases in `engine-negotiation.json` and `engine-states.json`, many of them `sequence` cases with `execute`, `lookup`, `settle` and `clock` steps) run in the provider conformance kit of `@crud-api/conformance`, which enables `asyncOperations()` per case with a manual runner (D176). The HTTP (43) and MCP (21) vectors of the Async mappings live with the other Protocol vectors. Every rule of `specs/async` is covered (`conformance/COVERAGE.md`).

@@ -108,7 +108,7 @@ describe("toOperationRequest: mapping", () => {
   test("early responses carry CRUD-Specs and echo a Correlation-ID", async () => {
     const id = "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90";
     const p = await fails(map("GET", "/", { headers: { "correlation-id": id } }), 404, "NOT_FOUND");
-    assert.equal(p.headers.get("crud-specs"), 'base="0.2.0"');
+    assert.equal(p.headers.get("crud-specs"), 'base="0.3.0"');
     assert.equal(p.headers.get("correlation-id"), id);
     assert.equal((await problem(map("GET", "/"))).headers.get("correlation-id"), null);
   });
@@ -266,7 +266,7 @@ describe("toOperationRequest: headers (HTTP section 4)", () => {
   });
 
   test("CRUD-Require: an SF Dictionary of Strings, malformed is 400 (HTTP_CRUD_REQUIRE)", async () => {
-    assert.deepEqual((await operation(map("GET", "/orders", { headers: { "crud-require": 'base="^0.2.0"' } }))).meta?.require, { base: "^0.2.0" });
+    assert.deepEqual((await operation(map("GET", "/orders", { headers: { "crud-require": 'base="^0.3.0"' } }))).meta?.require, { base: "^0.3.0" });
     for (const value of ["base=1", "???", 'base="x", (', "base"]) {
       await fails(map("GET", "/orders", { headers: { "crud-require": value } }), 400, "INVALID_INPUT", "HTTP_CRUD_REQUIRE");
     }

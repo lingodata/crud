@@ -52,7 +52,7 @@ describe("accept (ASYNC_OPERATION_ID, D169)", () => {
         // ASYNC_STALLED: the Metadata of the accepted result, kept for the failure of a stalled operation (D186).
         meta: JSON.stringify({
           representation: "ecson",
-          specs: { base: "0.2.0", async: "0.1.0" },
+          specs: { base: "0.3.0", async: "0.2.0" },
           correlationId: "c-1",
           warnings: [{ code: "PARAM_IGNORED", message: "the Parameter bogus is not recognized and was ignored", parameter: "bogus" }],
         }),
@@ -107,7 +107,7 @@ describe("lookups (ASYNC_POLL_PENDING, ASYNC_POLL_SUCCESS, ASYNC_POLL_FAILURE)",
     assert.equal(done.status, "succeeded");
     assert.equal(done.completedAt, NOW);
     const expectedPlain = plain(expected) as { meta: { specs: Record<string, string> } };
-    expectedPlain.meta.specs = { ...expectedPlain.meta.specs, async: "0.1.0" };
+    expectedPlain.meta.specs = { ...expectedPlain.meta.specs, async: "0.2.0" };
     assert.deepEqual(plain(done.result), expectedPlain);
     const resource = (ok(done.result).resources as Resource[])[0] as Resource;
     assert.ok(resource.at instanceof Date);

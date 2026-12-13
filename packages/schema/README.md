@@ -1,6 +1,6 @@
 # @crud-api/schema
 
-The [Schema extension](https://lingodata.3gr.am/crud/schema/schema/) (`schema 0.1.0`) of the CRUD API reference implementation: a JSON Schema 2020-12 per Collection, kept as the Resources of the reserved Collection `@schema` and managed with the Base operations, the validation and conversion of every Resource written to a Collection with a registered schema, the CRUD Schema vocabulary (`refCollection`, `dbType`) and the [ESType](https://github.com/lingodata/estype) vocabulary (`estype`), and the provider hooks of Data sources that enforce a schema of their own.
+The [Schema extension](https://lingodata.3gr.am/crud/schema/schema/) (`schema 0.2.0`) of the CRUD API reference implementation: a JSON Schema 2020-12 per Collection, kept as the Resources of the reserved Collection `@schema` and managed with the Base operations, the validation and conversion of every Resource written to a Collection with a registered schema, the CRUD Schema vocabulary (`refCollection`, `dbType`) and the [ESType](https://github.com/lingodata/estype) vocabulary (`estype`), and the provider hooks of Data sources that enforce a schema of their own.
 
 ESM only, requires Node 24 or later (also runs on Bun and Deno). Apache-2.0.
 
@@ -64,7 +64,7 @@ Over HTTP, `@crud-api/http` maps `/@schema`, the alias `/:collection/@schema`, `
 - `vocabularyMetaSchema`: the meta-schema of the CRUD Schema vocabulary (`refCollection` a Collection Slug, `dbType` a non-empty string); `VOCABULARY_URI` (`https://lingodata.dev/crud/schema/vocab/0.1`) and `META_SCHEMA_URI` (`https://lingodata.dev/crud/schema/meta/0.1`), both provisional as the specification says; `SUPPORTED_DIALECTS`: JSON Schema 2020-12 and the ESType dialect.
 - `checkSchemaDefinition(schema, validator, rule?)` (D157): the checks of a written schema without the `_id` and `_meta` steps (dialect, meta-schema, ESType compile, `refCollection` placement, validator compile), for schemas held in other Fields; the `INVALID_INPUT` failures carry `rule` (default SCHEMA_META_SCHEMA, with SCHEMA_REF_COLLECTION for the placement), the dialect failure stays `NEGOTIATION`, rule SCHEMA_DIALECT. `@crud-api/views` checks the `params` and `schema` of a View with it (rule VIEW_DEFINITION_VALIDATE).
 - `checkValue(schema, value, { validator, codec, input, convertDbType? })` (D157): validates and converts one value as a write would (validation units, `refCollection`, `estype` and `dbType` conversion) without the strict or lenient policy, and returns `{ units, value }`, `value` converted when there is no unit; check the schema with `checkSchemaDefinition` first, since a schema it cannot compile throws. `@crud-api/views` validates and converts View parameters with it.
-- `SCHEMA_VERSION`: `"0.1.0"` (the version of the specification); `conformance`: see below.
+- `SCHEMA_VERSION`: `"0.2.0"` (the version of the specification); `conformance`: see below.
 
 It declares the reserved Collection `@schema`, the error code `SCHEMA_INCOMPATIBLE`, the Warning codes `SCHEMA_VIOLATION` and `VALIDATION_FORCED`, and two Parameters: `derive` (`create`, `replaceById`, `replaceByQuery`; a boolean; sent with another Collection than `@schema`, `false` included, it is `INVALID_INPUT`, SCHEMA_DERIVE_COLLECTION) and `compiled` (`get`, `list`; `true`, set by the Protocols to get the compiled schemas as the annotation `compiled`). It uses the hook points of `@crud-api/core` 0.5.0 (D138) and `jsonTree` of `@crud-api/core` 0.6.0: a reserved provider for `@schema`, `attach`, placeholders, owned values, Parameters scoped to a Collection, result annotations and `meta.input`.
 
@@ -136,7 +136,7 @@ A provider whose Data source enforces a schema (tables, typed properties) implem
 
 ## Conformance
 
-`conformance` declares the Schema extension specification `0.1.0` (vector spec id `@crud-api/schema`) over the CRUD Base specification `0.2.0`. The engine vectors (`conformance/vectors/schema/`) run in the provider conformance kit of `@crud-api/conformance`, which enables `schema()` per case; cases that need a separate system storage call the provider factory twice, and cases of Data sources with their own schema run only against providers with `schema` hooks (D153). SCHEMA_LIST_CACHE (a MAY) is not used: the Collections of the Data source are never cached (D150).
+`conformance` declares the Schema extension specification `0.2.0` (vector spec id `@crud-api/schema`) over the CRUD Base specification `0.3.0`. The engine vectors (`conformance/vectors/schema/`) run in the provider conformance kit of `@crud-api/conformance`, which enables `schema()` per case; cases that need a separate system storage call the provider factory twice, and cases of Data sources with their own schema run only against providers with `schema` hooks (D153). SCHEMA_LIST_CACHE (a MAY) is not used: the Collections of the Data source are never cached (D150).
 
 ```ts
 import { conformance } from "@crud-api/schema";

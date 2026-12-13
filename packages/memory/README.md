@@ -108,7 +108,7 @@ const text = '{ "filter": { "status": "paid" }, "group": { "by": { "month": "mon
 
 ## Conformance
 
-`conformance` declares the CRUD Base specification `0.2.0` with the ten Base operations (`get`, `list`, `create`, `clone`, `patchById`, `patchByQuery`, `replaceById`, `replaceByQuery`, `deleteById`, `deleteByQuery`) and no extension.
+`conformance` declares the CRUD Base specification `0.3.0` with the ten Base operations (`get`, `list`, `create`, `clone`, `patchById`, `patchByQuery`, `replaceById`, `replaceByQuery`, `deleteById`, `deleteByQuery`) and no extension.
 
 ```ts
 import { conformance } from "@crud-api/memory";

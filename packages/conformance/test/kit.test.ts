@@ -23,7 +23,7 @@ function caseOf(partial: Partial<VectorCase>): VectorCase {
   };
 }
 
-const fileOf = (...cases: VectorCase[]): BundledVectorFile => ({ file: "base/kit.json", format: 1, spec: "crud-base", specVersion: "0.2.0", title: "kit tests", cases });
+const fileOf = (...cases: VectorCase[]): BundledVectorFile => ({ file: "base/kit.json", format: 1, spec: "crud-base", specVersion: "0.3.0", title: "kit tests", cases });
 
 /** A memory provider honouring the members the tests use (transactions only). */
 const memory = (config: ProviderConfig): Provider => createMemoryProvider(config.transactions === false ? { transactions: false } : {});
@@ -215,7 +215,7 @@ describe("runVectorFiles", () => {
   });
 
   test("extensions reach the server of every case", async () => {
-    const extension: Extension = { name: "test", spec: "@test/ext", versions: ["0.1.0"], afterRead: ({ resources }) => resources.map((r) => ({ ...r, seen: true })) };
+    const extension: Extension = { name: "test", spec: "@test/ext", versions: ["0.2.0"], afterRead: ({ resources }) => resources.map((r) => ({ ...r, seen: true })) };
     const report = await runVectorFiles([fileOf(caseOf({}))], { createProvider: memory, extensions: [extension] });
     assert.equal(report.outcomes[0]?.status, "failed"); // the hook added a member the case does not expect
     assert.match(report.outcomes[0]?.reason as string, /seen/);

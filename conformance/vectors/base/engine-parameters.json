@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "Engine: Parameters (Base 3.3, 4.2.3 to 4.2.5)",
   "cases": [
     {"name":"PROJECTION_ID table: name,address","rule":["PROJECTION_ID","PARAM_PROJECTION","PROJECTION_EXCLUDE"],"op":"execute","input":{"operation":"get","collection":"users","id":"u1","params":{"fields":"name,address"}},"fixtures":{"users":[{"type":"object","value":{"_id":"u1","name":"Ana","address":{"type":"object","value":{"street":"Rua A","zip":"01000"}},"password":"s3cret"}}]},"expect":{"result":{"type":"object","value":{"_id":"u1","name":"Ana","address":{"type":"object","value":{"street":"Rua A","zip":"01000"}}}}},"note":"returns _id, name and address"},

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "Engine: replaceById and replaceByQuery (Base 4.5)",
   "cases": [
     {"name":"replaceById: the Resource is replaced as a whole; Resource ID in the Subject","rule":["SUB_ID_REPLACE","SUB_RESOURCE_REPLACE","RES_RESOURCES_WRITTEN","META_UPSERTED"],"op":"execute","input":{"operation":"replaceById","collection":"items","id":"b","resource":{"type":"object","value":{"x":true}}},"fixtures":{"items":[{"type":"object","value":{"_id":"a","n":1,"tag":"odd"}},{"type":"object","value":{"_id":"b","n":2,"tag":"even"}},{"type":"object","value":{"_id":"c","n":3,"tag":"odd"}}]},"expect":{"result":[{"type":"object","value":{"_id":"b","x":true}}],"meta":{"modifiedCount":1,"upserted":false},"state":{"items":[{"type":"object","value":{"_id":"a","n":1,"tag":"odd"}},{"type":"object","value":{"_id":"b","x":true}},{"type":"object","value":{"_id":"c","n":3,"tag":"odd"}}]}}},

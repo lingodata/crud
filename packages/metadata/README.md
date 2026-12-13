@@ -1,6 +1,6 @@
 # @crud-api/metadata
 
-The [Metadata extension](https://lingodata.3gr.am/crud/metadata/metadata/) (`metadata 0.1.0`) of the CRUD API reference implementation: every Resource gets a reserved Field `_meta` with its version, a content hash, the events that happened to it (`created`, `updated`, status events), an optional status and its provenance (`ancestor`, `origin`), all managed by the Server; writes can be made conditional on the expected hash.
+The [Metadata extension](https://lingodata.3gr.am/crud/metadata/metadata/) (`metadata 0.2.0`) of the CRUD API reference implementation: every Resource gets a reserved Field `_meta` with its version, a content hash, the events that happened to it (`created`, `updated`, status events), an optional status and its provenance (`ancestor`, `origin`), all managed by the Server; writes can be made conditional on the expected hash.
 
 ESM only, requires Node 24 or later (also runs on Bun and Deno). Apache-2.0.
 
@@ -34,7 +34,7 @@ The HTTP adapter (`@crud-api/http`) mirrors `_meta` in `ETag` and `Last-Modified
 
 - `metadata(options?)`: the extension, for `createCrudServer({ extensions })`. `options.author(principal)` gives the `author` of the events a write records from `request.meta.principal`; by default the principal when it is a non-empty string, otherwise no `author` (META_EVENT_AUTHOR is a SHOULD).
 - `metaHash(resource, codec?)`: the content hash of META_DOC_HASH. `contentOf` and `canonicalContent` give the content it is computed from; `crc32` and `base64url` are the two steps.
-- `METADATA_VERSION`: `"0.1.0"`.
+- `METADATA_VERSION`: `"0.2.0"`.
 
 It reads the stored form of a Resource through the hook context (`stored`, D128) and the Client's patch through `beforeWrite`, both from `@crud-api/core` 0.3.0. The extension declares the error code `PRECONDITION_FAILED`, the Warning code `META_IGNORED` and the Parameter `ifMatch` (`patchById`, `patchByQuery`, `replaceById`, `replaceByQuery`, `deleteById`, `deleteByQuery`). Put it last in `extensions` when other extensions change Resources in `beforeWrite` (such as `relationships()`, which drops the `data` of references, `schema()`, which converts values, and `views()`, which normalizes View Resources), so the hash covers their changes; those extensions declare it (`before`), and the other order fails when the server is built.
 

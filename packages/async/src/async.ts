@@ -19,7 +19,7 @@ import { inProcessRunner, type AsyncRunner } from "./runner.ts";
 import { isOperationId, OperationStore, pendingExpiresAt, stallsAt, StateWriter, type Lifetimes, type OperationDocument } from "./store.ts";
 
 /** The version of the Asynchronous operations specification this package implements. */
-export const ASYNC_VERSION = "0.1.0";
+export const ASYNC_VERSION = "0.2.0";
 
 export interface AsyncOptions {
   /** The operations that may run asynchronously; default every Base operation and `listByView`. The others are sync only. */

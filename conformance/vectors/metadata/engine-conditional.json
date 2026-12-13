@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "@crud-api/metadata",
-  "specVersion": "0.1.0",
+  "specVersion": "0.2.0",
   "title": "Metadata engine: conditional writes (section 1.2, META_DOC_CONDITIONAL)",
   "cases": [
     {"name":"META_DOC_CONDITIONAL: the expected hash matches, so the patch is written","rule":"META_DOC_CONDITIONAL","op":"execute","input":{"operation":"patchById","collection":"items","id":"a","patch":{"type":"merge-patch","doc":{"total":11}},"params":{"ifMatch":"5fWJ6A"}},"options":{"server":{"extensions":["metadata"]},"provider":{"nativeTypesIncluding":["$date","$rel"]},"clock":"2026-11-04T15:30:00.000Z"},"fixtures":{"items":[{"type":"object","value":{"_id":"a","name":"Ana","total":10,"_meta":{"type":"object","value":{"version":2,"hash":"5fWJ6A","events":{"type":"object","value":{"created":{"type":"object","value":{"timestamp":{"type":"date","value":"2026-11-01T10:00:00.000Z"},"author":"gustavo@example.com"}},"updated":{"type":"object","value":{"timestamp":{"type":"date","value":"2026-11-03T08:00:00.000Z"},"author":"gustavo@example.com","comments":"old"}}}}}}}}]},"expect":{"result":[{"type":"object","value":{"_id":"a","name":"Ana","total":11,"_meta":{"type":"object","value":{"version":3,"hash":"_O64qQ","events":{"type":"object","value":{"created":{"type":"object","value":{"timestamp":{"type":"date","value":"2026-11-01T10:00:00.000Z"},"author":"gustavo@example.com"}},"updated":{"type":"object","value":{"timestamp":{"type":"date","value":"2026-11-04T15:30:00.000Z"}}}}}}}}}],"meta":{"modifiedCount":1}}},

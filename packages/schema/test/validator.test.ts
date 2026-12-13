@@ -28,7 +28,7 @@ describe("constants and meta-schema (D143)", () => {
 
   test("the conformance declaration names the specification", () => {
     assert.equal(conformance.spec, "@crud-api/schema");
-    assert.equal(conformance.version, "0.1.0");
+    assert.equal(conformance.version, "0.2.0");
   });
 });
 

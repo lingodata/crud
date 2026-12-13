@@ -13,7 +13,7 @@ function serverWith(extensions: readonly Extension[] = [], specs?: Record<string
   return createCrudServer({ provider, extensions, ...(specs === undefined ? {} : { specs }) });
 }
 
-const extension = (spec: string, versions: string[] = ["0.1.0"]): Extension => ({ name: spec, spec, versions });
+const extension = (spec: string, versions: string[] = ["0.2.0"]): Extension => ({ name: spec, spec, versions });
 
 function byName(tools: readonly Tool[]): Record<string, Tool> {
   return Object.fromEntries(tools.map((tool) => [tool.name, tool]));
@@ -30,8 +30,8 @@ describe("package surface", () => {
     assert.equal(MCP_VERSION, "2026-07-28");
     assert.equal(MCP_EXTENSION_ID, "dev.lingodata/crud");
     assert.equal(root.conformance.spec, "@crud-api/mcp");
-    assert.equal(root.conformance.version, "0.2.0");
-    assert.equal(root.conformance.base, "0.2.0");
+    assert.equal(root.conformance.version, "0.3.0");
+    assert.equal(root.conformance.base, "0.3.0");
   });
 });
 
@@ -256,19 +256,19 @@ describe("listTools: Collection tools (MCP_COLLECTION_TOOLS)", () => {
 
 describe("capabilities (MCP_EXTENSION_ID, MCP_SPEC_RANGES)", () => {
   test("a Base Server declares tools and the extension with its specs", () => {
-    assert.deepEqual(createMcpTools(serverWith()).capabilities(), { tools: {}, extensions: { "dev.lingodata/crud": { specs: { base: "0.2.0" } } } });
+    assert.deepEqual(createMcpTools(serverWith()).capabilities(), { tools: {}, extensions: { "dev.lingodata/crud": { specs: { base: "0.3.0" } } } });
   });
 
   test("specs hold the highest supported version of each specification", () => {
-    const server = serverWith([extension("relationships", ["0.1.0", "0.1.4", "0.1.10"]), extension("metadata")], { base: ["0.2.0", "0.2.1"] });
-    assert.deepEqual(createMcpTools(server).capabilities().extensions[MCP_EXTENSION_ID].specs, { base: "0.2.1", relationships: "0.1.10", metadata: "0.1.0" });
+    const server = serverWith([extension("relationships", ["0.2.0", "0.2.4", "0.2.10"]), extension("metadata")], { base: ["0.3.0", "0.3.1"] });
+    assert.deepEqual(createMcpTools(server).capabilities().extensions[MCP_EXTENSION_ID].specs, { base: "0.3.1", relationships: "0.2.10", metadata: "0.2.0" });
   });
 
   test("the result is a fresh object each call", () => {
     const mcp = createMcpTools(serverWith());
     const first = mcp.capabilities();
     first.extensions[MCP_EXTENSION_ID].specs["base"] = "9.9.9";
-    assert.equal(mcp.capabilities().extensions[MCP_EXTENSION_ID].specs["base"], "0.2.0");
+    assert.equal(mcp.capabilities().extensions[MCP_EXTENSION_ID].specs["base"], "0.3.0");
   });
 
   test("is plain JSON", () => {

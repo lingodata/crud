@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "@crud-api/schema",
-  "specVersion": "0.1.0",
+  "specVersion": "0.2.0",
   "title": "Schema engine: the @schema Collection, its list, placeholders and reads (sections 1.1, 1.2, 1.6 and 1.7)",
   "cases": [
     {"name":"SCHEMA_COLLECTION: a schema is a Resource of @schema, read from a separate system storage","rule":"SCHEMA_COLLECTION","op":"execute","input":{"operation":"get","collection":"@schema","id":"items"},"options":{"server":{"system":"separate","extensions":["schema","metadata"]},"provider":{"nativeTypesIncluding":["$date","$rel"]}},"fixtures":{"items":[],"@schema":[{"type":"object","value":{"_id":"items","validation":"lenient","schema":{"type":"object","value":{"type":"object","properties":{"type":"object","value":{"_id":{"type":"object","value":{"type":"string"}}}}}},"_meta":{"type":"object","value":{"version":3}}}}]},"expect":{"result":{"type":"object","value":{"_id":"items","validation":"lenient","schema":{"type":"object","value":{"type":"object","properties":{"type":"object","value":{"_id":{"type":"object","value":{"type":"string"}}}}}},"_meta":{"type":"object","value":{"version":3}}}},"meta":{},"state":{"items":[],"@schema":[{"type":"object","value":{"_id":"items","validation":"lenient","schema":{"type":"object","value":{"type":"object","properties":{"type":"object","value":{"_id":{"type":"object","value":{"type":"string"}}}}}},"_meta":{"type":"object","value":{"version":3}}}}]}}},

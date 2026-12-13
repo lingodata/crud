@@ -111,7 +111,7 @@ describe("negotiation and the 202 (HTTP_ASYNC_PREFER, HTTP_ASYNC_EXPECT, HTTP_AS
     assert.equal(response.headers.get("preference-applied"), "respond-async");
     assert.equal(response.headers.get("content-type"), "application/json");
     assert.equal(response.headers.get("correlation-id"), CORRELATION);
-    assert.deepEqual(decodeSpecs(response.headers.get("crud-specs") as string), { base: "0.2.0", async: "0.1.0" });
+    assert.deepEqual(decodeSpecs(response.headers.get("crud-specs") as string), { base: "0.3.0", async: "0.2.0" });
     assert.deepEqual(await json(response), { status: "pending", expiresAt: new Date(NOW + DAY).toISOString() });
     // Nothing ran yet: the data is untouched until the runner settles.
     assert.equal(s.provider.testing.snapshot("orders")?.length, 4);
@@ -267,7 +267,7 @@ describe("the operation URL (HTTP_ASYNC_POLL_425, HTTP_ASYNC_POLL_DONE, HTTP_ASY
     assert.equal(response.headers.get("cache-control"), "no-cache");
     assert.equal(response.headers.get("content-type"), "application/json");
     assert.equal(response.headers.get("correlation-id"), CORRELATION, "the original request's when the poll sends none");
-    assert.deepEqual(decodeSpecs(response.headers.get("crud-specs") as string), { base: "0.2.0", async: "0.1.0" });
+    assert.deepEqual(decodeSpecs(response.headers.get("crud-specs") as string), { base: "0.3.0", async: "0.2.0" });
     assert.deepEqual(await json(response), { status: "pending", expiresAt: "2026-12-06T12:00:00.000Z" });
     const head = await s.send("HEAD", `/@operations/${id}`);
     assert.equal(head.status, 425);
@@ -293,7 +293,7 @@ describe("the operation URL (HTTP_ASYNC_POLL_425, HTTP_ASYNC_POLL_DONE, HTTP_ASY
     const response = await s.send("GET", `/@operations/${id}`);
     assert.equal(response.status, 500);
     assert.equal(response.headers.get("correlation-id"), correlation);
-    assert.deepEqual(decodeSpecs(response.headers.get("crud-specs") as string), { base: "0.2.0", async: "0.1.0" });
+    assert.deepEqual(decodeSpecs(response.headers.get("crud-specs") as string), { base: "0.3.0", async: "0.2.0" });
     assert.deepEqual(decodeWarnings([response.headers.get("warning") as string]).map((w) => [w.code, w.parameter]), [["PARAM_IGNORED", "@bogus"]]);
     const body = await problem(response);
     assert.equal(body.code, "INTERNAL");

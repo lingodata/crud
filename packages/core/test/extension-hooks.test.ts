@@ -19,7 +19,7 @@ function fake(options: { fail?: (input: PreconditionInput) => boolean } = {}): {
   const extension: Extension = {
     name: "fake",
     spec: "fake",
-    versions: ["0.1.0"],
+    versions: ["0.2.0"],
     reservedFields: ["_meta"],
     errorCodes: ["FAKE_FAILED"],
     parameters: [
@@ -123,7 +123,7 @@ describe("precondition (D116)", () => {
     const extension: Extension = {
       name: "once",
       spec: "once",
-      versions: ["0.1.0"],
+      versions: ["0.2.0"],
       warningCodes: ["ONCE"],
       beforeWrite: ({ next }, ctx) => {
         ctx.warnOnce({ code: "ONCE", message: `for ${String(next._id)}`, field: "f" });
@@ -183,7 +183,7 @@ describe("afterRead input and HookCtx.read (D129)", () => {
     const extension: Extension = {
       name: "reader",
       spec: "reader",
-      versions: ["0.1.0"],
+      versions: ["0.2.0"],
       parameters: [{ name: "y", operations: ["get", "list"] }],
       afterRead: async (input, ctx) => {
         inputs.push({ operation: input.operation, collection: input.collection, params: input.params, projection: input.projection });
@@ -219,7 +219,7 @@ describe("afterRead input and HookCtx.read (D129)", () => {
     const { extension } = reader(async (ctx) => {
       for (const collection of ["nope", "a b", "@schema"]) got.push(await ctx.read(collection, ["u1"]));
     });
-    const claim: Extension = { name: "schema", spec: "schema", versions: ["0.1.0"], reservedCollections: ["@schema"] };
+    const claim: Extension = { name: "schema", spec: "schema", versions: ["0.2.0"], reservedCollections: ["@schema"] };
     const s = setup({ seed: users, server: { extensions: [extension, claim] } });
     ok(await s.exec({ operation: "get", collection: "items", id: "a" }));
     assert.deepEqual(got, [null, null, null]);
@@ -261,7 +261,7 @@ describe("afterRead input and HookCtx.read (D129)", () => {
     const extension: Extension = {
       name: "w",
       spec: "w",
-      versions: ["0.1.0"],
+      versions: ["0.2.0"],
       beforeWrite: async ({ next }, ctx) => {
         got = await ctx.read("users", ["u1"]);
         return next;
@@ -274,7 +274,7 @@ describe("afterRead input and HookCtx.read (D129)", () => {
 });
 
 describe("ordering and the shared hook state (D137)", () => {
-  const ext = (name: string, extra: Partial<Extension> = {}): Extension => ({ name, spec: name, versions: ["0.1.0"], ...extra });
+  const ext = (name: string, extra: Partial<Extension> = {}): Extension => ({ name, spec: name, versions: ["0.2.0"], ...extra });
   test("an extension declared before another must come first", () => {
     assert.throws(() => setup({ server: { extensions: [ext("b"), ext("a", { before: ["b"] })] } }), /extension a must come before extension b/);
     setup({ server: { extensions: [ext("a", { before: ["b"] }), ext("b")] } });

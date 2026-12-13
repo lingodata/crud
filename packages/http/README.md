@@ -1,6 +1,6 @@
 # @crud-api/http
 
-The HTTP Protocol of the CRUD API reference implementation (HTTP Protocol specification `0.2.0`, `specs/http`), both sides of it:
+The HTTP Protocol of the CRUD API reference implementation (HTTP Protocol specification `0.3.0`, `specs/http`), both sides of it:
 
 - `@crud-api/http`: the Server side. It maps HTTP requests to the operations of a `CrudServer` from `@crud-api/core` and their results back to HTTP responses, as a standard `fetch` handler that runs on Bun, Deno and Node.
 - `@crud-api/http/client`: the Client side. One method per Base operation, built on the standard `fetch`.
@@ -192,7 +192,7 @@ correlationIdOf(new Headers({ traceparent: "00-0190a5f27c3e7b1a9f4e2d8c6b1e4a90-
 - `representationWeights(accept)`: the weights `Accept` gives ECSON (`application/vnd.ecson+json`) and plain JSON (`application/json`), from the most specific matching media range (`*/*` and `application/*` match both; an invalid `q` gives its range weight 0; no field gives both weight 1). `parseAccept(accept)` returns them as the `Accepted` entries `negotiateRepresentation` of `@crud-api/core` takes (`[]` without a field). Never throws.
 - `parsePrefer(prefer)`: `return` (`minimal`, `representation`), `handling` (`strict`, `lenient`), `allow` (the codes of the `allow` parameter of `handling=strict`) and `unknown` (names of the preferences not understood), per RFC 7240. Never throws. `formatPreferenceApplied({ return?, handling? })` writes `Preference-Applied` (null when nothing was applied).
 - `encodeWarnings(warnings)`: the `Warning` field, a Structured Field List of Strings, each the Warning code with a `message` parameter and the other members as String parameters (non-string values with `JSON.stringify`, bigints as decimal text; never throws). Members keep their names; text outside printable ASCII is sent as a Display String (D93), and a member whose name does not follow WARN_MEMBER_NAMES (lowercase ASCII letters, digits, `_` and `-`, starting with a letter) is left out (D114). `decodeWarnings(fieldLines)` reads one or several field lines back, keeping unknown codes and ignoring parameters whose names do not follow WARN_MEMBER_NAMES; a field that is not a Structured Field List fails with `INVALID_INPUT`.
-- `encodeSpecs(specs)` and `decodeSpecs(text)`: the `CRUD-Specs` and `CRUD-Require` fields, Structured Field Dictionaries of Strings (`base="0.2.0", async="0.1.0"`); `decodeSpecs` fails with `INVALID_INPUT` (rule HTTP_CRUD_REQUIRE) for anything else.
+- `encodeSpecs(specs)` and `decodeSpecs(text)`: the `CRUD-Specs` and `CRUD-Require` fields, Structured Field Dictionaries of Strings (`base="0.3.0", async="0.2.0"`); `decodeSpecs` fails with `INVALID_INPUT` (rule HTTP_CRUD_REQUIRE) for anything else.
 - `correlationIdOf(headers)`: the `Correlation-ID` when it is `uuid-hex`, else the trace-id of a valid `traceparent` (W3C Trace Context) as `uuid-hex`, else undefined.
 - `formatLinks(links)` and `parseLinks(link)`: the `Link` field (RFC 8288) of paginated responses.
 - `formatHttpDate(ms)`: an IMF-fixdate (`Expires`, D172); `expects202Accepted(expect)`: whether `Expect` holds `202-accepted`; `parsePrefer` reads `respond-async; async=require` as `requireAsync: true`; `prefersEventStream(accept)`: whether `Accept` prefers `text/event-stream` to ECSON and JSON; `formatPreferenceApplied` also writes `respond-async`.
@@ -214,7 +214,7 @@ Only `v2a` and `v1` (S88).
 
 ## Conformance
 
-`conformance` declares the HTTP Protocol specification `0.2.0` (vector spec id `@crud-api/http`) over the CRUD Base specification `0.2.0`.
+`conformance` declares the HTTP Protocol specification `0.3.0` (vector spec id `@crud-api/http`) over the CRUD Base specification `0.3.0`.
 
 ```ts
 import { conformance } from "@crud-api/http";
@@ -222,7 +222,7 @@ import { conformance } from "@crud-api/http";
 
 The package implements every rule of the HTTP specification, those of the Metadata, Relationships, Schema, Views and Async mappings included; 560 end to end vectors (43 of them in `async.json`) (`conformance/vectors/http/`, op `http`, run by the repository runner against `@crud-api/memory`) and 67 header codec vectors (`headers.json`) cover them, and `conformance/COVERAGE.md` lists each rule. The `Warning` and Structured Field codecs also pass the httpwg `structured-field-tests` suite except 52 known serialisation and date entries that none of the codecs reaches (D92).
 
-`@crud-api/http/client` exports the same `conformance` object, which declares the HTTP Protocol specification `0.2.0` the Client speaks (vector spec id `@crud-api/http`) over the CRUD Base specification `0.2.0`. The Client is checked by its own tests against the Server adapter (`createFetchHandler`) in one process; the vectors cover the Server side.
+`@crud-api/http/client` exports the same `conformance` object, which declares the HTTP Protocol specification `0.3.0` the Client speaks (vector spec id `@crud-api/http`) over the CRUD Base specification `0.3.0`. The Client is checked by its own tests against the Server adapter (`createFetchHandler`) in one process; the vectors cover the Server side.
 
 ```ts
 import { conformance } from "@crud-api/http/client";

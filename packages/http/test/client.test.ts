@@ -128,14 +128,14 @@ describe("requests", () => {
   });
 
   test("CRUD-Require is an SF Dictionary of Strings (HTTP_CRUD_REQUIRE); the call replaces the client default", async () => {
-    const { client, sent } = rig({ require: { base: "^0.2.0" } });
+    const { client, sent } = rig({ require: { base: "^0.3.0" } });
     const ok = await client.get("orders", "r1");
-    assert.deepEqual(decodeSpecs(sent[0]?.headers.get("crud-require") as string), { base: "^0.2.0" });
+    assert.deepEqual(decodeSpecs(sent[0]?.headers.get("crud-require") as string), { base: "^0.3.0" });
     assert.equal(ok.ok, true);
-    const refused = await client.get("orders", "r1", { require: { base: "^0.1.0" } });
+    const refused = await client.get("orders", "r1", { require: { base: "^0.2.0" } });
     assert.equal(refused.ok, false);
     assert.equal(refused.error?.code, "NEGOTIATION");
-    assert.deepEqual(decodeSpecs(sent[1]?.headers.get("crud-require") as string), { base: "^0.1.0" });
+    assert.deepEqual(decodeSpecs(sent[1]?.headers.get("crud-require") as string), { base: "^0.2.0" });
   });
 
   test("conditions, @q and control parameters are written in the query string with @ names (HTTP_CONTROL_PARAMS)", async () => {
@@ -345,7 +345,7 @@ describe("every operation, against the handler over @crud-api/memory", () => {
     assert.equal(found.ok, true);
     assert.equal(found.status, 200);
     assert.deepEqual(found.resources, { _id: "r1", n: 1 });
-    assert.deepEqual(found.meta.specs, { base: "0.2.0" });
+    assert.deepEqual(found.meta.specs, { base: "0.3.0" });
     assert.ok(isUuidHex(found.meta.correlationId as string));
     assert.deepEqual(found.meta.warnings, []);
     const missing = await client.get("orders", "nope");
@@ -594,7 +594,7 @@ describe("failures and Warnings", () => {
     assert.equal(result.error?.code, "CONFLICT");
     assert.equal(result.error?.status, 409);
     assert.equal(result.resources, null);
-    assert.deepEqual(result.meta.specs, { base: "0.2.0" });
+    assert.deepEqual(result.meta.specs, { base: "0.3.0" });
     assert.ok(isUuidHex(result.meta.correlationId as string));
   });
 
@@ -631,7 +631,7 @@ describe("failures and Warnings", () => {
           status: 200,
           headers: {
             "content-type": "application/vnd.ecson+json",
-            "crud-specs": 'base="0.2.0"',
+            "crud-specs": 'base="0.3.0"',
             warning: '"CACHE_STALE";message="served from cache";age="30", "acme:SOMETHING_NEW";message="vendor code";docurl="https://acme.test/w", "LIMIT_REDUCED";message="limit reduced";parameter="@limit"',
           },
         }),

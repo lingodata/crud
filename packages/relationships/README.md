@@ -1,6 +1,6 @@
 # @crud-api/relationships
 
-The [Relationships extension](https://lingodata.3gr.am/crud/relationships/relationships/) (`relationships 0.1.0`) of the CRUD API reference implementation: Fields whose value is an ECSON reference (`$rel`) are stored and returned as references, the internal references a write introduces are checked, and the Expand Parameter puts the referenced Resources in the `data` member of their references.
+The [Relationships extension](https://lingodata.3gr.am/crud/relationships/relationships/) (`relationships 0.2.0`) of the CRUD API reference implementation: Fields whose value is an ECSON reference (`$rel`) are stored and returned as references, the internal references a write introduces are checked, and the Expand Parameter puts the referenced Resources in the `data` member of their references.
 
 ESM only, requires Node 24 or later (also runs on Bun and Deno). Apache-2.0.
 
@@ -36,7 +36,7 @@ Over HTTP the Expand Parameter is `@expand` (`GET /posts/p1?@expand=author`), ov
   - `maxDepth` (default `3`): how many relationships an Expand path may cross, the first one included; `1` turns nested expansion off (REL_EXPAND_NESTED).
   - `maxExpanded` (default `10000`): how many Resources nested expansion (depth 2 and beyond) may place in one Result; a level that would go beyond is not expanded (REL_EXPAND_NESTED).
 - `parseExpand(value)`: the Expand Parameter as field paths; `expand(resources, paths, ctx, maxDepth)` and `withoutData(resource)`: the two halves of the hooks, for hosts that compose their own.
-- `RELATIONSHIPS_VERSION`: `"0.1.0"`; `DEFAULT_MAX_DEPTH`: `3`; `DEFAULT_MAX_EXPANDED`: `10000`.
+- `RELATIONSHIPS_VERSION`: `"0.2.0"`; `DEFAULT_MAX_DEPTH`: `3`; `DEFAULT_MAX_EXPANDED`: `10000`.
 
 It declares the Warning codes `REFERENCE_NOT_FOUND`, `EXPAND_IGNORED` and `EXPAND_DEPTH_LIMITED` and the Parameter `expand` (`get`, `list`), and reads other Collections through the hook context (`read`, D129) of `@crud-api/core` 0.4.0. The Server's codec must know `$rel` (the References type set, on in the default codec of `@ecson/core` 0.2.0); the provider must store `$rel` natively (REL_FIELD). When `metadata()` is enabled too, `relationships()` must come before it, so the content hash covers the references as they are stored, without `data`; the other order fails when the server is built (`Extension.before`). `schema()` of `@crud-api/schema`, when enabled, comes before both: it converts the values of `estype: "rel"` Fields to references first.
 

@@ -76,13 +76,13 @@ describe("invalidWarningMembers (WARN_MEMBER_NAMES)", () => {
 
 describe("compareError", () => {
   test("code and rule are compared, target and data when listed", () => {
-    const error = new Failure("NOT_FOUND", "RES_NOT_FOUND", "resource", { supported: ["0.2.0"], warnings: [{ code: "W", message: "m", x: 1 }] });
+    const error = new Failure("NOT_FOUND", "RES_NOT_FOUND", "resource", { supported: ["0.3.0"], warnings: [{ code: "W", message: "m", x: 1 }] });
     compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND" });
-    compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND", target: "resource", data: { supported: ["0.2.0"], warnings: [{ code: "W" }] } });
+    compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND", target: "resource", data: { supported: ["0.3.0"], warnings: [{ code: "W" }] } });
     assert.throws(() => compareError(error, { rule: "RES_NOT_FOUND", code: "CONFLICT" }));
     assert.throws(() => compareError(error, { rule: "OTHER", code: "NOT_FOUND" }));
     assert.throws(() => compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND", target: "collection" }));
-    assert.throws(() => compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND", data: { supported: ["0.3.0"] } }));
+    assert.throws(() => compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND", data: { supported: ["0.4.0"] } }));
     assert.throws(() => compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND", data: { warnings: [] } }));
     assert.throws(() => compareError(error, { rule: "RES_NOT_FOUND", code: "NOT_FOUND", data: { missing: 1 } }));
   });

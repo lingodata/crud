@@ -32,7 +32,7 @@ const negotiateQueryFormatOp: OperationHandler = {
 
 /**
  * `negotiateSpecs`: input `{ supported: { "<spec>": ["<version>", ...] }, require: <text> | null }` (`require` is the text
- * the Client sends, such as `base@^0.2.0, async@~0.1.0`); expect (JSON) the selected versions `{ "<spec>": "<version>" }`.
+ * the Client sends, such as `base@^0.3.0, async@~0.2.0`); expect (JSON) the selected versions `{ "<spec>": "<version>" }`.
  * Errors: `NEGOTIATION` with `data.supported` (the supported versions of every spec) and `data.unsatisfied`;
  * `INVALID_INPUT` for a malformed `require`.
  */
@@ -44,7 +44,7 @@ const negotiateSpecsOp: OperationHandler = jsonOp((input) => {
 
 /**
  * `formatSpecList`: input `{ specs: { "<spec>": "<version>" | ["<version>", ...] } }`; expect the text a Server declares
- * (`base@0.2.0, async@0.1.0`).
+ * (`base@0.3.0, async@0.2.0`).
  */
 const formatSpecListOp: OperationHandler = {
   run(input) {

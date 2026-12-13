@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "Engine: Collections (Base 3.1.1)",
   "cases": [
     {"name":"COLLECTION_NOT_FOUND: get on a Collection that does not exist","rule":"COLLECTION_NOT_FOUND","op":"execute","input":{"operation":"get","collection":"nope","id":"a"},"fixtures":{"items":[{"type":"object","value":{"_id":"a","n":1}}]},"error":{"rule":"COLLECTION_NOT_FOUND","code":"NOT_FOUND","target":"collection"}},

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "@crud-api/schema",
-  "specVersion": "0.1.0",
+  "specVersion": "0.2.0",
   "title": "Schema engine: validation of Resources (section 1.6, D147)",
   "cases": [
     {"name":"SCHEMA_STRICT: a non-conforming Resource is not written; INVALID_INPUT with the output units and the Resource ID","rule":["SCHEMA_STRICT","SCHEMA_VIOLATION_DETAILS","SCHEMA_VALIDATE_WRITES"],"op":"execute","input":{"operation":"create","collection":"orders","resources":{"type":"object","value":{"_id":"o1","age":"x"}}},"options":{"server":{"extensions":["schema","metadata"]},"provider":{"nativeTypesIncluding":["$date","$rel"]},"clock":"2026-12-04T12:00:00.000Z"},"fixtures":{"orders":[],"users":[],"@schema":[{"type":"object","value":{"_id":"orders","validation":"strict","schema":{"type":"object","value":{"type":"object","properties":{"type":"object","value":{"_id":{"type":"object","value":{"type":"string"}},"age":{"type":"object","value":{"type":"integer"}}}}}},"_meta":{"type":"object","value":{"version":1,"events":{"type":"object","value":{"created":{"type":"object","value":{"timestamp":{"type":"date","value":"2026-12-01T00:00:00.000Z"}}}}}}}}}]},"error":{"rule":"SCHEMA_STRICT","code":"INVALID_INPUT","data":{"errors":[{"instanceLocation":"/age","keywordLocation":"/properties/age/type","error":"must be integer"}],"id":"o1"},"state":{"orders":[]}}},

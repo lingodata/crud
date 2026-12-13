@@ -7,7 +7,7 @@ const integration = skipReason === undefined ? test : test.skip;
 
 test("mongodb declares the CRUD Base spec for the MongoDB provider", () => {
   assert.equal(conformance.spec, "crud-base");
-  assert.equal(conformance.version, "0.2.0");
+  assert.equal(conformance.version, "0.3.0");
   assert.equal(conformance.provider, "@crud-api/mongodb");
   assert.deepEqual(conformance.extensions, []);
   assert.ok(Object.isFrozen(conformance));

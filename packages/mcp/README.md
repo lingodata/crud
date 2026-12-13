@@ -1,6 +1,6 @@
 # @crud-api/mcp
 
-MCP Protocol adapter of the CRUD API reference implementation (MCP Protocol specification `0.2.0`, `specs/mcp`, MCP revision `2026-07-28`). The tool layer depends only on `@crud-api/core` (and its peer `@ecson/core`); it uses only standard APIs, no `node:*` module. ESM only, requires Node 24 or later (also runs on Bun and Deno). Apache-2.0.
+MCP Protocol adapter of the CRUD API reference implementation (MCP Protocol specification `0.3.0`, `specs/mcp`, MCP revision `2026-07-28`). The tool layer depends only on `@crud-api/core` (and its peer `@ecson/core`); it uses only standard APIs, no `node:*` module. ESM only, requires Node 24 or later (also runs on Bun and Deno). Apache-2.0.
 
 This version has the tool definitions, the capability declaration, tool calls, the MCP Tasks extension for asynchronous operations, a JSON-RPC dispatcher and a binding to the official MCP TypeScript SDK v2 (subpath `@crud-api/mcp/sdk`).
 
@@ -12,11 +12,11 @@ const server = createCrudServer({ provider });
 const mcp = createMcpTools(server, { collectionTools: ["orders"] });
 
 await mcp.listTools();     // crud.get ... crud.delete, then orders.get ... orders.delete
-mcp.capabilities();  // { tools: {}, extensions: { "dev.lingodata/crud": { specs: { base: "0.2.0" } } } }
+mcp.capabilities();  // { tools: {}, extensions: { "dev.lingodata/crud": { specs: { base: "0.3.0" } } } }
 
 await mcp.callTool("crud.list", { collection: "orders", query: { status: "paid" }, sort: "-total", limit: 2 }, { traceparent });
 // { isError: false, structuredContent: [...], content: [{ type: "text", text: "[...]" }],
-//   _meta: { "dev.lingodata/crud.specs": { base: "0.2.0" }, "dev.lingodata/crud.matchedCount": 37, traceparent } }
+//   _meta: { "dev.lingodata/crud.specs": { base: "0.3.0" }, "dev.lingodata/crud.matchedCount": 37, traceparent } }
 ```
 
 ## Tools
@@ -143,7 +143,7 @@ const sdkServer = createSdkServer(mcp, { name: "orders-api", version: "1.0.0" })
 
 ## Conformance
 
-`conformance` declares the MCP Protocol specification `0.2.0` (vector spec id `@crud-api/mcp`, MCP revision `2026-07-28`) over the CRUD Base specification `0.2.0`.
+`conformance` declares the MCP Protocol specification `0.3.0` (vector spec id `@crud-api/mcp`, MCP revision `2026-07-28`) over the CRUD Base specification `0.3.0`.
 
 ```ts
 import { conformance } from "@crud-api/mcp";

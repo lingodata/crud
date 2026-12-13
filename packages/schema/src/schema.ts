@@ -8,7 +8,7 @@ import { ajvValidator, type SchemaValidator } from "./validator.ts";
 import { checkDelete, ownsSchema, writeSchema } from "./writes.ts";
 
 /** The specification version this package implements. */
-export const SCHEMA_VERSION = "0.1.0";
+export const SCHEMA_VERSION = "0.2.0";
 
 /** Options of `schema()` (D139). */
 export interface SchemaOptions {

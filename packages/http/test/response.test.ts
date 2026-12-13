@@ -143,7 +143,7 @@ describe("toResponse: header fields on every response", () => {
     const { send } = setup();
     for (const target of ["/orders", "/orders/missing"]) {
       const response = await send("GET", target, { headers: { "correlation-id": CORRELATION } });
-      assert.deepEqual(decodeSpecs(response.headers.get("crud-specs") as string), { base: "0.2.0" }, target);
+      assert.deepEqual(decodeSpecs(response.headers.get("crud-specs") as string), { base: "0.3.0" }, target);
       assert.equal(response.headers.get("correlation-id"), CORRELATION, target);
     }
     const generated = await send("GET", "/orders");
@@ -406,7 +406,7 @@ describe("toResponse: error status and body (HTTP_ERROR_STATUS, HTTP_ERROR_BODY)
 });
 
 function meta(overrides: Partial<ResultMeta> = {}): ResultMeta {
-  return { representation: "ecson", specs: { base: "0.2.0" }, correlationId: CORRELATION, warnings: [], ...overrides };
+  return { representation: "ecson", specs: { base: "0.3.0" }, correlationId: CORRELATION, warnings: [], ...overrides };
 }
 
 function fakeResult(overrides: Partial<ResultMeta> = {}): OperationResult {

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "Projection Parameter (Base 3.3.2)",
   "cases": [
     {"name":"spec table: name,address","rule":["PROJECTION_INCLUDE_DEFAULT","PROJECTION_ID","PROJECTION_FIELD_LIST"],"op":"applyProjection","input":{"resource":{"type":"object","value":{"_id":"a1","name":"Ana","address":{"type":"object","value":{"city":"SP","zip":"01000"}},"password":"x"}},"fields":"name,address"},"expect":{"type":"object","value":{"_id":"a1","name":"Ana","address":{"type":"object","value":{"city":"SP","zip":"01000"}}}}},

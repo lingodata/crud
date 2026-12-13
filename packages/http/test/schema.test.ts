@@ -24,7 +24,7 @@ const CORRELATION = "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90";
 /** A Server that declares the Schema extension (the engine is not needed to map requests), or one without it. */
 function makeServer(withSchema: boolean, customParams: string[] = []): CrudServer {
   const provider = createMemoryProvider({ collections: { orders: {}, customers: {} } });
-  const extensions = withSchema ? [{ name: "schema", spec: "schema", versions: ["0.1.0"] }] : [];
+  const extensions = withSchema ? [{ name: "schema", spec: "schema", versions: ["0.2.0"] }] : [];
   const server = createCrudServer({ provider, customParams, extensions });
   server.registerProtocol(HTTP_PROTOCOL);
   return server;
@@ -55,7 +55,7 @@ function failure(method: string, path: string, options: { schema?: boolean } = {
 }
 
 function metaOf(extra: Partial<ResultMeta> = {}): ResultMeta {
-  return { representation: "json", specs: { base: "0.5.0" }, correlationId: CORRELATION, warnings: [], ...extra };
+  return { representation: "json", specs: { base: "0.6.0" }, correlationId: CORRELATION, warnings: [], ...extra };
 }
 
 async function respond(server: CrudServer, request: Request, result: OperationResult, options = {}): Promise<Response> {

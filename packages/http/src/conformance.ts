@@ -4,7 +4,7 @@
  */
 export const conformance = Object.freeze({
   spec: "@crud-api/http",
-  version: "0.2.0",
-  base: "0.2.0",
+  version: "0.3.0",
+  base: "0.3.0",
   protocol: "@crud-api/http",
 });

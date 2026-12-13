@@ -144,7 +144,7 @@ describe("ETag and Last-Modified (HTTP_META_ETAG, META_PROTOCOL_MIRROR)", () => 
     const result = (reserved: unknown): OperationResult => ({
       ok: true,
       resources: { _id: "a" },
-      meta: { specs: { base: "0.2.0" }, correlationId: CORRELATION, warnings: [], representation: "ecson", reserved: { _meta: reserved } },
+      meta: { specs: { base: "0.3.0" }, correlationId: CORRELATION, warnings: [], representation: "ecson", reserved: { _meta: reserved } },
     });
     const sent = (reserved: unknown): [string | null, string | null] => {
       const response = toResponse(server, mapping, result(reserved));
@@ -288,7 +288,7 @@ describe("If-None-Match (HTTP_META_IF_NONE_MATCH)", () => {
       assert.equal(response.headers.get("last-modified"), CREATED_TEXT);
       assert.equal(response.headers.get("vary"), "Accept");
       assert.equal(response.headers.get("correlation-id"), CORRELATION);
-      assert.ok(response.headers.get("crud-specs")?.includes('metadata="0.1.0"'));
+      assert.ok(response.headers.get("crud-specs")?.includes('metadata="0.2.0"'));
       assert.deepEqual(decodeWarnings([response.headers.get("warning") as string]).map((w) => w.code), ["PARAM_IGNORED"]);
       assert.equal(response.headers.get("content-type"), null);
       assert.equal(response.headers.get("content-location"), null);

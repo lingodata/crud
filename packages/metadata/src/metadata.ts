@@ -18,7 +18,7 @@ const PATCHES: ReadonlySet<OperationName> = new Set(["patchById", "patchByQuery"
 const EVENT_INPUT = ["reason", "comments"] as const;
 
 /** The specification version this package implements. */
-export const METADATA_VERSION = "0.1.0";
+export const METADATA_VERSION = "0.2.0";
 
 const defaultAuthor = (principal: unknown): string | undefined => (typeof principal === "string" && principal !== "" ? principal : undefined);
 
