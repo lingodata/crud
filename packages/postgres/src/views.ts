@@ -137,7 +137,10 @@ const CAST_TYPES: ReadonlySet<string> = new Set([
   "date", "time", "timetz", "timestamp", "timestamptz", "interval", "jsonb", "json", "bytea", "uuid",
 ]);
 
-/** The parse tree's node types a View may hold; anything else is refused (UNSUPPORTED, rule VIEW_QUERY). */
+/**
+ * The parse tree's node types a View may hold; anything else is refused (UNSUPPORTED, rule VIEW_QUERY, or rule
+ * VIEW_QUERY_READ_ONLY for a statement other than SELECT, `INTO` and a locking clause, D260).
+ */
 const NODE_TYPES: ReadonlySet<string> = new Set([
   "SelectStmt", "ResTarget", "ColumnRef", "A_Star", "A_Const", "String", "Integer", "Float", "Boolean", "BitString", "List",
   "RangeVar", "Alias", "RangeSubselect", "RangeFunction", "JoinExpr", "FuncCall", "A_Expr", "BoolExpr", "TypeCast", "TypeName",
@@ -388,16 +391,18 @@ function walkValue(value: unknown, walk: Walk, ctes: ReadonlySet<string>): void 
 
 /** A field of a struct: the unwrapped ones that need a check (`typeName`, `intoClause`, `lockingClause`). */
 function walkField(key: string, member: unknown, walk: Walk, ctes: ReadonlySet<string>): void {
-  if (key === "intoClause" && member !== undefined) throw unsupported(`${NODE_REASONS.IntoClause}: not allowed in a View`);
-  if (key === "lockingClause" && Array.isArray(member) && member.length > 0) throw unsupported(`${NODE_REASONS.LockingClause}: not allowed in a View`);
+  if (key === "intoClause" && member !== undefined) throw notReadOnly(NODE_REASONS.IntoClause as string);
+  if (key === "lockingClause" && Array.isArray(member) && member.length > 0) throw notReadOnly(NODE_REASONS.LockingClause as string);
   if (key === "typeName" && isNode(member)) checkType(member);
   walkValue(member, walk, ctes);
 }
 
 function walkNode(type: string, body: unknown, walk: Walk, ctes: ReadonlySet<string>): void {
   if (!NODE_TYPES.has(type)) {
-    const reason = NODE_REASONS[type] ?? (type.endsWith("Stmt") ? "a statement other than SELECT" : `the SQL construct ${type}`);
-    throw unsupported(`${reason}: not allowed in a View`);
+    // D260: what may change data is VIEW_QUERY_READ_ONLY, as when the View is written.
+    if (type.endsWith("Stmt")) throw notReadOnly(`a statement other than SELECT (${type})`);
+    if (type === "IntoClause" || type === "LockingClause") throw notReadOnly(NODE_REASONS[type] as string);
+    throw unsupported(`${NODE_REASONS[type] ?? `the SQL construct ${type}`}: not allowed in a View`);
   }
   if (!isNode(body)) return;
   switch (type) {
@@ -445,7 +450,7 @@ function walkSelect(body: Node, walk: Walk, outer: ReadonlySet<string>): void {
     (defs as Node[]).forEach((def, i) => {
       const query = def.ctequery;
       const statement = isNode(query) ? Object.keys(query)[0] : undefined;
-      if (statement !== "SelectStmt") throw unsupported(`a WITH query of a View is a SELECT, not ${statement ?? "this query"}, which writes`);
+      if (statement !== "SelectStmt") throw notReadOnly(`a WITH query of a View is a SELECT, not ${statement ?? "this query"}, which writes`);
       const scope = new Set([...outer, ...(withClause.recursive === true ? cteNames : cteNames.slice(0, i))]);
       walkSelect((query as Node).SelectStmt as Node, walk, scope);
       const { ctequery: _query, ...rest } = def;
@@ -485,16 +490,17 @@ function checkRelation(body: Node, walk: Walk, ctes: ReadonlySet<string>): void 
 function checkFunction(body: Node, walk: Walk): boolean {
   const parts = names(body.funcname);
   const name = catalogName(parts);
-  if (name === undefined) throw unsupported(`the function ${parts.join(".")} is not allowed in a View: only the built-in functions of pg_catalog are`);
+  if (name === undefined) throw notReadOnly(`the function ${parts.join(".")} is not a built-in function of pg_catalog and may change data`);
   const args = Array.isArray(body.args) ? body.args : [];
   if (PINNED_FUNCTIONS.has(name)) {
     if (args.length > 0 || body.over !== undefined || body.agg_star === true) throw invalid(`${name}() takes no arguments`);
     walk.edits.push({ start: location(body), end: spanAt(walk, location(body), true), text: `($${walk.nowParam}::timestamptz)` });
     return true;
   }
-  const reason = refusal(name);
-  if (reason !== undefined) throw unsupported(`the function ${name} ${reason} and is not allowed in a View`);
-  if (!walk.functions.has(name)) throw unsupported(`the function ${name} is not in the allow-list of View functions (option views.functions adds names)`);
+  const refused = refusalOf(name);
+  if (refused?.writes === true) throw notReadOnly(`the function ${name} ${refused.reason}`);
+  if (refused !== undefined) throw unsupported(`the function ${name} ${refused.reason} and is not allowed in a View`);
+  if (!walk.functions.has(name)) throw notReadOnly(`the function ${name} is not in the allow-list of View functions, so it is not known to be read-only (option views.functions adds names)`);
   if (name === "age" && args.length !== 2) throw unsupported("age() with one argument reads the current date: write age(a, b), with current_date if needed");
   return false;
 }
@@ -504,12 +510,14 @@ function checkOperator(body: Node): void {
   if (KEYWORD_KINDS.has(kind)) return;
   const parts = names(body.name);
   const name = catalogName(parts);
+  if (parts.length > 1 && parts[0] !== "pg_catalog") throw notReadOnly(`the operator ${parts.join(".")} is not a built-in one and may change data`);
   if (name === undefined || !OPERATORS.has(name)) throw unsupported(`the operator ${parts.join(".")} is not allowed in a View`);
 }
 
 function checkType(body: Node): void {
   const parts = names(body.names);
   const name = catalogName(parts);
+  if (parts.length > 1 && parts[0] !== "pg_catalog") throw notReadOnly(`the type ${parts.join(".")} is not a built-in one: a cast to it may run code that changes data`);
   if (body.pct_type === true || body.setof === true || name === undefined || !CAST_TYPES.has(name)) {
     throw unsupported(`the type ${parts.join(".")} is not allowed in a View (casts to the types of pg_catalog it stores and computes with only)`);
   }
@@ -544,8 +552,12 @@ export interface ViewDeps {
   readonly functions: ReadonlySet<string>;
 }
 
-/** One parse: the one SelectStmt, or INVALID_INPUT (a syntax error, several statements) / UNSUPPORTED (another statement). */
-function parseOne(parser: SqlParser, text: string): { select: Node; start: number; length: number } {
+/**
+ * One parse: the one SelectStmt, or INVALID_INPUT (a syntax error, several statements) / UNSUPPORTED (another
+ * statement). D260: the read-only walk of `checkViewReadOnly` runs first, over every statement, so that what may
+ * change data is refused with rule VIEW_QUERY_READ_ONLY when the View runs as when it is written.
+ */
+function parseOne(parser: SqlParser, text: string, functions: ReadonlySet<string>): { select: Node; start: number; length: number } {
   let tree: unknown;
   try {
     tree = parser.parse(text);
@@ -553,11 +565,12 @@ function parseOne(parser: SqlParser, text: string): { select: Node; start: numbe
     throw invalid((error as Error).message);
   }
   const stmts = isNode(tree) && Array.isArray(tree.stmts) ? tree.stmts : [];
+  for (const raw of stmts) assertReadOnly(isNode(raw) ? raw.stmt : undefined, functions);
   if (stmts.length !== 1) throw invalid(`a View is exactly one SQL statement, not ${stmts.length}`);
   const raw = stmts[0] as Node;
   const stmt = isNode(raw.stmt) ? raw.stmt : {};
   const type = Object.keys(stmt)[0];
-  if (type !== "SelectStmt") throw unsupported(`a View is one SELECT, not ${type ?? "this statement"}`);
+  if (type !== "SelectStmt") throw notReadOnly(`a View is one SELECT, not ${type ?? "this statement"}`);
   return { select: stmt.SelectStmt as Node, start: typeof raw.stmt_location === "number" ? raw.stmt_location : 0, length: typeof raw.stmt_len === "number" ? raw.stmt_len : 0 };
 }
 
@@ -598,8 +611,9 @@ const PLACE = "a value of the View's parameters stands where SQL takes a value: 
  * place of its value segment, and the tree holds no other parameter (a value inside a literal, a comment, a dollar
  * quote or an identifier, or a `$n` written by the author: INVALID_INPUT, rule VIEW_TEMPLATE_ENCODING). Unqualified
  * relations get the provider's schema and clock values become `$<k+1>::timestamptz` (cast back to their type), spliced
- * at the parser's locations; the spliced text is parsed and checked again. UNSUPPORTED, rule VIEW_QUERY, for what a
- * View may not do; INVALID_INPUT, rule VIEW_QUERY, for a malformed query.
+ * at the parser's locations; the spliced text is parsed and checked again. UNSUPPORTED, rule VIEW_QUERY_READ_ONLY, for
+ * what may change data, the refusals of `checkViewReadOnly` (D260), checked first; UNSUPPORTED, rule VIEW_QUERY, for
+ * anything else a View may not do; INVALID_INPUT, rule VIEW_QUERY, for a malformed query.
  *
  * Decision (VIEW_TEMPLATE_ENCODING, S101): an object query (`json`) is refused, UNSUPPORTED: SQL is text, and a value
  * replacing a tag in an object would have no place in it.
@@ -612,7 +626,7 @@ export function prepareView(query: FindRequest["view"] & object, codec: Codec, d
   }
   const { text, places, values } = render(rendered.segments, codec);
   const nowParam = values.length + 1;
-  const first = parseOne(deps.parser, text);
+  const first = parseOne(deps.parser, text, deps.functions);
   const walk = walkTree(first.select, text, deps, nowParam);
   // VIEW_TEMPLATE_ENCODING: every placeholder is one parameter of the tree, at its place; no other parameter exists.
   for (const place of places) {
@@ -622,7 +636,7 @@ export function prepareView(query: FindRequest["view"] & object, codec: Codec, d
   const pinned = walk.edits.some((edit) => edit.text.startsWith(`($${nowParam}::`));
   const spliced = splice(text, walk.edits);
   // The spliced text, parsed and checked again: nothing left to rewrite, parameters $1..$k once each, plus the instant.
-  const second = parseOne(deps.parser, spliced);
+  const second = parseOne(deps.parser, spliced, deps.functions);
   const again = walkTree(second.select, spliced, deps, nowParam);
   if (again.edits.length > 0) throw invalid("the rewritten View does not check as written");
   for (let number = 1; number <= values.length; number++) {
@@ -699,8 +713,9 @@ function checkCallReadOnly(body: Node, functions: ReadonlySet<string>): void {
  * or as a WITH query: INSERT, UPDATE, DELETE, MERGE, DDL, ...), `SELECT INTO`, a locking clause (`FOR UPDATE`, `FOR
  * SHARE`, ...), a function the provider does not know to be read-only (outside `pg_catalog`, outside the allow-list, or
  * refused because it writes: `nextval`, `setval`, `set_config`, advisory locks, large objects, `dblink`, `pg_notify`,
- * backend control), and an operator or cast type qualified with another schema. Everything else is left to
- * `prepareView` when the View runs, which keeps all its checks and rule codes: a text that does not parse (also because
+ * backend control), and an operator or cast type qualified with another schema. `prepareView` runs the same walk first
+ * when the View runs (D260), so a View stored before this check is refused with the same rule. Everything else is left
+ * to `prepareView` when the View runs, which keeps all its checks and rule codes: a text that does not parse (also because
  * of a placeholder), several SELECTs, catalog and system relations, TABLESAMPLE, functions refused for determinism
  * (`random`, `clock_timestamp`, ...), node types, operators and types outside the allow-lists, misplaced values. An
  * object query has no SQL text and is left to `prepareView` too (VIEW_TEMPLATE_ENCODING).
@@ -843,16 +858,19 @@ function describedPlan(plan: ViewFindPlan, columns: readonly Column[], viewValue
 /**
  * D243: a PostgreSQL error of a View as the contract's. Decision: `42501` (insufficient_privilege: the views role may
  * not read a relation or column the View names, GRANTs and row-level security being the access control, author ruling
- * Q3 (b)) is ACCESS_DENIED, rule VIEW_QUERY; `57014` (the View ran past `views.timeoutMs`) is UNSUPPORTED, rule
+ * Q3 (b)) is ACCESS_DENIED, rule VIEW_QUERY; `25006` (read_only_sql_transaction: the View tried to write, through a
+ * function the host added to `views.functions`) is UNSUPPORTED, rule VIEW_QUERY_READ_ONLY (D260), nothing written since
+ * the View runs in a `READ ONLY` transaction; `57014` (the View ran past `views.timeoutMs`) is UNSUPPORTED, rule
  * VIEW_QUERY, a limit of the Data source on volume, as D238's in-memory sort bound (author ruling Q4); while PostgreSQL
  * describes the View, any other server error is the View's (INVALID_INPUT, rule VIEW_QUERY, with the server's message,
  * as D212); later, other errors (the data, the Client's filter) stay as they are (INTERNAL).
  */
-function viewError(error: unknown, describing: boolean, timeoutMs: number): unknown {
+export function viewError(error: unknown, describing: boolean, timeoutMs: number): unknown {
   const state = sqlState(error);
   if (state === undefined) return error;
   const message = (error as Error).message;
   if (state === "42501") return new CrudError("ACCESS_DENIED", `the View reads what its database role may not: ${message}`, { rule: "VIEW_QUERY", cause: error });
+  if (state === "25006") return new CrudError("UNSUPPORTED", `the View tried to change data, and a View only reads: ${message}`, { rule: "VIEW_QUERY_READ_ONLY", cause: error });
   if (state === "57014") return new CrudError("UNSUPPORTED", `the View ran longer than ${timeoutMs} ms (views.timeoutMs)`, { rule: "VIEW_QUERY", data: { timeoutMs }, cause: error });
   if (describing) return new CrudError("INVALID_INPUT", `invalid SQL View: ${message}`, { rule: "VIEW_QUERY", cause: error });
   return error;

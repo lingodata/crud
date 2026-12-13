@@ -194,8 +194,6 @@ test("malformed pipelines fail INVALID_INPUT, rule VIEW_QUERY", () => {
 test("stages outside the allow-list, server-side JavaScript and random operators fail UNSUPPORTED, rule VIEW_QUERY, at any depth", () => {
   const no = refused("UNSUPPORTED", "VIEW_QUERY");
   for (const stage of [
-    { $out: "stolen" },
-    { $merge: { into: "stolen" } },
     { $lookup: { from: "users", localField: "u", foreignField: "_id", as: "user" } },
     { $graphLookup: { from: "users", startWith: "$u", connectFromField: "u", connectToField: "_id", as: "x" } },
     { $unionWith: "users" },
@@ -218,10 +216,19 @@ test("stages outside the allow-list, server-side JavaScript and random operators
   assert.throws(() => parse(plain([{ $addFields: { r: { $rand: {} } } }])), no);
   assert.throws(() => parse(plain([{ $match: { $sampleRate: 0.5 } }])), no);
   assert.throws(() => parse(plain([{ $project: { x: { $literal: { $where: 1 } } } }])), no);
-  assert.throws(() => parse(text('[{ "$match": { "a": ', { value: 1 }, ' } }, { "$out": "stolen" }]')), no);
   // Names spelled with JSON escapes are the same names.
-  assert.throws(() => parse(text('[{ "\\u0024out": "stolen" }]')), no);
   assert.throws(() => parse(text('[{ "$match": { "\\u0024where": "true" } }]')), no);
+});
+
+test("D260: a writing stage fails UNSUPPORTED, rule VIEW_QUERY_READ_ONLY, when the View runs as when it is written, at any depth", () => {
+  const readOnly = refused("UNSUPPORTED", "VIEW_QUERY_READ_ONLY");
+  for (const stage of [{ $out: "stolen" }, { $merge: { into: "stolen" } }]) assert.throws(() => parse(plain([stage])), readOnly, JSON.stringify(stage));
+  assert.throws(() => parse(text('[{ "$match": { "a": ', { value: 1 }, ' } }, { "$out": "stolen" }]')), readOnly);
+  assert.throws(() => parse(plain([{ $facet: { a: [{ $match: {} }], b: [{ $merge: "x" }] } }])), readOnly);
+  assert.throws(() => parse(plain([{ $lookup: { from: "users", as: "u", pipeline: [{ $out: "x" }] } }]), new Set([...VIEW_STAGES, "$lookup"])), readOnly);
+  // Before the allow-list: a host that allows nothing still sees why.
+  assert.throws(() => parse(plain([{ $out: "x" }]), new Set(["$match"])), readOnly);
+  assert.throws(() => parse(text('[{ "\\u0024out": "stolen" }]')), readOnly);
 });
 
 test("viewStages replaces the allow-list: sub-pipelines are checked against it; $out and $merge are never allowed", async () => {
@@ -246,7 +253,8 @@ test("prepare refuses a View with a forbidden stage, a native Search Query in th
   const provider = await createMongoProvider({ client: offline, database: "x", transactions: false });
   const ctx: PrepareCtx = { warn: () => {}, codec };
   const base = { kind: "find", collection: "orders", key: ID_KEY, filter: null, sort: [], projection: null, page: { kind: "offset", offset: 0, limit: null }, count: false } as const;
-  assert.throws(() => provider.prepare({ ...base, view: { format: MONGO_PIPELINE_FORMAT, query: plain([{ $out: "stolen" }]) } }, ctx), refused("UNSUPPORTED", "VIEW_QUERY"));
+  assert.throws(() => provider.prepare({ ...base, view: { format: MONGO_PIPELINE_FORMAT, query: plain([{ $out: "stolen" }]) } }, ctx), refused("UNSUPPORTED", "VIEW_QUERY_READ_ONLY"));
+  assert.throws(() => provider.prepare({ ...base, view: { format: MONGO_PIPELINE_FORMAT, query: plain([{ $graphLookup: {} }]) } }, ctx), refused("UNSUPPORTED", "VIEW_QUERY"));
   assert.throws(() => provider.prepare({ ...base, native: { format: MONGO_PIPELINE_FORMAT, text: "[]" } }, ctx), refused("UNSUPPORTED", "SEARCH_QUERY_FORMATS"));
   assert.throws(() => provider.prepare({ ...base, view: { format: "application/x-other", query: plain([]) } }, ctx), refused("UNSUPPORTED", "VIEW_QUERY_FORMAT"));
 });
@@ -472,7 +480,8 @@ integration(`$out, $lookup, $function nested in $facet and $where in $match fail
   const { client, database, provider, server } = await rig();
   try {
     const before = await provider.testing.snapshot("orders");
-    for (const view of FORBIDDEN) failed(await byView(server, view._id as string), "UNSUPPORTED", "VIEW_QUERY");
+    // D260: the writing ones cite VIEW_QUERY_READ_ONLY when they run, as when they are written.
+    for (const view of FORBIDDEN) failed(await byView(server, view._id as string), "UNSUPPORTED", WRITING.has(view._id) ? "VIEW_QUERY_READ_ONLY" : "VIEW_QUERY");
     assert.deepEqual(await provider.testing.snapshot("orders"), before);
     const names = (await client.db(database).listCollections({}, { nameOnly: true }).toArray()).map((collection) => collection.name);
     assert.ok(!names.includes("stolen"), "$out wrote nothing");

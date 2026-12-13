@@ -3,7 +3,7 @@
 import { assert, harness } from "../../../test-support/harness.ts";
 import { CrudError, type RenderedQuery } from "@crud-api/core";
 import { createCodec, OpaqueTemporal, type Codec } from "@ecson/core";
-import { bindValue, checkViewReadOnly, loadSqlParser, prepareView, SQL_VIEW_FORMAT, VIEW_FUNCTIONS, viewFunctions, type PreparedView, type ViewDeps } from "../src/views.ts";
+import { bindValue, checkViewReadOnly, loadSqlParser, prepareView, SQL_VIEW_FORMAT, VIEW_FUNCTIONS, viewError, viewFunctions, type PreparedView, type ViewDeps } from "../src/views.ts";
 
 const { test } = harness(import.meta.url);
 
@@ -27,6 +27,8 @@ function refused(code: string, rule: string, pattern?: RegExp): (error: unknown)
 }
 const notAllowed = (pattern?: RegExp) => refused("UNSUPPORTED", "VIEW_QUERY", pattern);
 const malformed = refused("INVALID_INPUT", "VIEW_QUERY");
+// D260: what may change data is VIEW_QUERY_READ_ONLY when the View runs, as when it is written.
+const readOnly = (pattern?: RegExp) => refused("UNSUPPORTED", "VIEW_QUERY_READ_ONLY", pattern);
 const encoding = refused("INVALID_INPUT", "VIEW_TEMPLATE_ENCODING");
 
 test("a value segment is a bound parameter cast by its model type; relations get the provider's schema", () => {
@@ -74,38 +76,47 @@ test("refused: two statements, statements other than SELECT, writing CTEs, SELEC
   assert.throws(() => prepare("SELECT 1; SELECT 2"), malformed);
   assert.throws(() => prepare(""), malformed);
   assert.throws(() => prepare("SELEC 1"), malformed);
-  assert.throws(() => prepare("DELETE FROM orders"), notAllowed(/DeleteStmt/));
-  assert.throws(() => prepare("SELECT 1; DELETE FROM orders"), malformed);
-  assert.throws(() => prepare("WITH x AS (DELETE FROM orders RETURNING *) SELECT * FROM x"), notAllowed(/WITH query/));
-  assert.throws(() => prepare("WITH x AS (UPDATE orders SET s = 'x' RETURNING *) SELECT * FROM x"), notAllowed(/WITH query/));
-  assert.throws(() => prepare("SELECT * FROM (WITH x AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM x) y"), notAllowed(/WITH query/));
-  assert.throws(() => prepare("SELECT * INTO stolen FROM orders"), notAllowed(/SELECT INTO/));
-  assert.throws(() => prepare("SELECT * FROM orders FOR UPDATE"), notAllowed(/FOR UPDATE/));
-  assert.throws(() => prepare("SELECT * FROM (SELECT * FROM orders FOR SHARE) x"), notAllowed(/FOR UPDATE/));
-  assert.throws(() => prepare("SELECT 1 UNION SELECT * FROM orders FOR UPDATE"), notAllowed());
+  assert.throws(() => prepare("DELETE FROM orders"), readOnly(/DeleteStmt/));
+  assert.throws(() => prepare("EXPLAIN SELECT 1"), readOnly(/ExplainStmt/));
+  // D260: a writing statement among several is refused for writing, before the count of statements.
+  assert.throws(() => prepare("SELECT 1; DELETE FROM orders"), readOnly(/DeleteStmt/));
+  assert.throws(() => prepare("WITH x AS (DELETE FROM orders RETURNING *) SELECT * FROM x"), readOnly(/DeleteStmt/));
+  assert.throws(() => prepare("WITH x AS (UPDATE orders SET s = 'x' RETURNING *) SELECT * FROM x"), readOnly(/UpdateStmt/));
+  assert.throws(() => prepare("SELECT * FROM (WITH x AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM x) y"), readOnly(/InsertStmt/));
+  assert.throws(() => prepare("SELECT * INTO stolen FROM orders"), readOnly(/SELECT INTO/));
+  assert.throws(() => prepare("SELECT * FROM orders FOR UPDATE"), readOnly(/FOR UPDATE/));
+  assert.throws(() => prepare("SELECT * FROM (SELECT * FROM orders FOR SHARE) x"), readOnly(/FOR UPDATE/));
+  assert.throws(() => prepare("SELECT 1 UNION SELECT * FROM orders FOR UPDATE"), readOnly());
 });
 
 test("refused: functions outside the allow-list, at any depth, and those no option allows", () => {
-  for (const call of ["set_config('search_path', 'x', true)", "current_setting('is_superuser')", "pg_sleep(1)", "pg_sleep_for('1 s')", "random()", "clock_timestamp()", "statement_timestamp()", "timeofday()", "pg_advisory_lock(1)", "lo_import('/etc/passwd')", "pg_read_file('/etc/passwd')", "pg_ls_dir('.')", "dblink('x', 'y')", "nextval('s')", "txid_current()", "pg_notify('c', 'p')", "gen_random_uuid()"]) {
+  // Refused for another reason than writing: rule VIEW_QUERY.
+  for (const call of ["current_setting('is_superuser')", "pg_sleep(1)", "pg_sleep_for('1 s')", "random()", "clock_timestamp()", "statement_timestamp()", "timeofday()", "pg_read_file('/etc/passwd')", "pg_ls_dir('.')", "txid_current()", "gen_random_uuid()"]) {
     assert.throws(() => prepare(`SELECT ${call}`), notAllowed(/not allowed in a View/), call);
   }
-  // Not built-in: any other schema, or a name outside the list.
-  assert.throws(() => prepare("SELECT public.f(1)"), notAllowed(/pg_catalog/));
-  assert.throws(() => prepare("SELECT version()"), notAllowed(/allow-list/));
+  // D260: refused because they may change data: rule VIEW_QUERY_READ_ONLY.
+  for (const call of ["set_config('search_path', 'x', true)", "pg_advisory_lock(1)", "lo_import('/etc/passwd')", "dblink('x', 'y')", "nextval('s')", "pg_catalog.setval('s', 1)", "pg_notify('c', 'p')", "pg_terminate_backend(1)"]) {
+    assert.throws(() => prepare(`SELECT ${call}`), readOnly(/a View only reads/), call);
+  }
+  // Not built-in, or outside the list: not known to be read-only.
+  assert.throws(() => prepare("SELECT public.f(1)"), readOnly(/pg_catalog/));
+  assert.throws(() => prepare("SELECT version()"), readOnly(/allow-list/));
   assert.throws(() => prepare("SELECT * FROM pg_catalog.pg_ls_dir('.')"), notAllowed());
   assert.throws(() => prepare("SELECT * FROM orders WHERE total > (SELECT max(x) FROM (SELECT random() AS x) r)"), notAllowed(/random/));
   assert.throws(() => prepare("SELECT age(at) FROM orders"), notAllowed(/age/));
   assert.ok(VIEW_FUNCTIONS.has("count") && !VIEW_FUNCTIONS.has("random"));
   // `views.functions` widens the list, never with a refused or pinned function.
   prepareView(view(text("SELECT md5(s) FROM orders")), codec, { ...deps, functions: viewFunctions(["md5"]) });
-  assert.throws(() => prepare("SELECT md5(s) FROM orders"), notAllowed(/md5/));
+  assert.throws(() => prepare("SELECT md5(s) FROM orders"), readOnly(/md5/));
   for (const name of ["pg_sleep", "random", "set_config", "now", "Upper", "a.b"]) assert.throws(() => viewFunctions([name]), RangeError, name);
 });
 
 test("refused: operators and casts outside the allow-lists, TABLESAMPLE, catalogs and system tables", () => {
-  assert.throws(() => prepare("SELECT 1 OPERATOR(public.===) 1"), notAllowed(/operator/));
+  // D260: an operator or a type of another schema runs user code, which may change data.
+  assert.throws(() => prepare("SELECT 1 OPERATOR(public.===) 1"), readOnly(/operator/));
+  assert.throws(() => prepare("SELECT 1 OPERATOR(pg_catalog.!!) 1"), notAllowed(/operator/));
   assert.throws(() => prepare("SELECT 'pg_authid'::regclass"), notAllowed(/regclass/));
-  assert.throws(() => prepare("SELECT CAST(x AS public.secret) FROM orders"), notAllowed(/type/));
+  assert.throws(() => prepare("SELECT CAST(x AS public.secret) FROM orders"), readOnly(/type/));
   assert.throws(() => prepare("SELECT * FROM orders TABLESAMPLE SYSTEM (10)"), notAllowed(/TABLESAMPLE/));
   assert.throws(() => prepare("SELECT * FROM pg_catalog.pg_authid"), notAllowed(/pg_catalog/));
   assert.throws(() => prepare("SELECT * FROM information_schema.tables"), notAllowed(/information_schema/));
@@ -171,7 +182,6 @@ test("now() and the SQL clock values are pinned to one bound instant, their type
 
 const HOLE = { value: null };
 const check = (...segments: Segment[]): void => checkViewReadOnly(text(...segments), codec, deps);
-const readOnly = (pattern?: RegExp) => refused("UNSUPPORTED", "VIEW_QUERY_READ_ONLY", pattern);
 
 test("refused when written: statements other than SELECT, alone, among several or as WITH queries", () => {
   assert.throws(() => check("INSERT INTO orders VALUES (", HOLE, ")"), readOnly(/writing statement/));
@@ -202,6 +212,28 @@ test("refused when written: SELECT INTO, locking clauses and functions that chan
   // Operators and cast types of another schema run user code.
   assert.throws(() => check("SELECT 1 OPERATOR(public.===) 1"), readOnly(/operator/));
   assert.throws(() => check("SELECT CAST(x AS public.secret) FROM orders"), readOnly(/type/));
+});
+
+test("D260: every query refused when written is refused with the same rule when it runs", () => {
+  for (const sql of [
+    "UPDATE orders SET s = 'x'",
+    "TRUNCATE orders",
+    "COPY orders TO '/tmp/x'",
+    "SELECT 1; DELETE FROM orders",
+    "SELECT * FROM orders FOR NO KEY UPDATE SKIP LOCKED",
+    "SELECT nextval('s')",
+    "SELECT pg_reload_conf()",
+    "SELECT * FROM orders WHERE public.audit(_id)",
+  ]) {
+    assert.throws(() => check(sql), readOnly(), sql);
+    assert.throws(() => prepare(sql), readOnly(), sql);
+  }
+});
+
+test("D260: a write PostgreSQL refuses in the View's READ ONLY transaction is VIEW_QUERY_READ_ONLY", () => {
+  const server = (code: string) => Object.assign(new Error("cannot execute nextval() in a read-only transaction"), { code });
+  for (const describing of [true, false]) assert.throws(() => { throw viewError(server("25006"), describing, 1000); }, readOnly(/only reads/));
+  assert.throws(() => { throw viewError(server("42601"), true, 1000); }, malformed);
 });
 
 test("a writing statement hidden in a section is refused in the rendering that takes it", () => {

@@ -390,6 +390,8 @@ function stagesOf(node: unknown, walk: Walk, where: string): Document[] {
     const name = Object.keys(stage)[0] as string;
     checkName(name);
     if (!name.startsWith("$")) throw invalid(`${where}[${i}]: ${JSON.stringify(name)} is not a stage name`);
+    // D260: a writing stage cites VIEW_QUERY_READ_ONLY when the View runs, as when it is written.
+    if (WRITING_STAGES.has(name)) throw writingStage(`${where}[${i}]`, name);
     if (!walk.allowed.has(name)) throw unsupported(`the stage ${name} is not allowed in a View (D200)`);
     const out: Document = {};
     define(out, name, stageArgument(name, stage[name], walk, `${where}[${i}]`));
@@ -406,8 +408,9 @@ function stagesOf(node: unknown, walk: Walk, where: string): Document[] {
  * `$bucket` and `$bucketAuto` `groupBy` and `output`, `$setWindowFields` `partitionBy` and `output`, `$expr`, any
  * operator's argument), inside `$literal`, and a non-negative integer for `$limit` and `$skip`; anywhere else
  * INVALID_INPUT, rule VIEW_TEMPLATE_ENCODING. Operator names are kept as written. INVALID_INPUT, rule VIEW_QUERY, for a
- * malformed pipeline; UNSUPPORTED, rule VIEW_QUERY, for a stage outside `allowed` (sub-pipelines of `$facet`, `$lookup`
- * and `$unionWith` included) or a refused operator at any depth (`FORBIDDEN_OPERATORS`).
+ * malformed pipeline; UNSUPPORTED, rule VIEW_QUERY_READ_ONLY, for a writing stage (`$out`, `$merge`, D260);
+ * UNSUPPORTED, rule VIEW_QUERY, for another stage outside `allowed` (sub-pipelines of `$facet`, `$lookup` and
+ * `$unionWith` included) or a refused operator at any depth (`FORBIDDEN_OPERATORS`).
  *
  * Decision (D200): an object query (`json`) is refused, UNSUPPORTED, rule VIEW_TEMPLATE_ENCODING: its values arrive in
  * place of the tags, so a bound string cannot be told from the pipeline's own `"$field"` paths (VIEW_TEMPLATE_OBJECT).
@@ -429,13 +432,16 @@ function subPipelines(name: string, argument: unknown): unknown[] {
   return [];
 }
 
+const writingStage = (where: string, name: string): CrudError =>
+  new CrudError("UNSUPPORTED", `${where}: the stage ${name} writes, and a View only reads (D200)`, { rule: "VIEW_QUERY_READ_ONLY" });
+
 /** VIEW_QUERY_READ_ONLY: a writing stage (`WRITING_STAGES`) wherever a stage stands, sub-pipelines included. */
 function assertNoWritingStage(node: unknown, where: string): void {
   if (!Array.isArray(node)) return;
   node.forEach((stage, i) => {
     if (!isPlainObject(stage)) return;
     for (const name of Object.keys(stage)) {
-      if (WRITING_STAGES.has(name)) throw new CrudError("UNSUPPORTED", `${where}[${i}]: the stage ${name} writes, and a View only reads (D200)`, { rule: "VIEW_QUERY_READ_ONLY" });
+      if (WRITING_STAGES.has(name)) throw writingStage(`${where}[${i}]`, name);
       for (const pipeline of subPipelines(name, stage[name])) assertNoWritingStage(pipeline, `${where}[${i}].${name}`);
     }
   });
@@ -446,7 +452,7 @@ function assertNoWritingStage(node: unknown, where: string): void {
  * VIEW_QUERY_READ_ONLY, for a writing stage (`$out`, `$merge`) at the top or in a sub-pipeline. Pure. The query's value
  * segments are placeholders, so nothing else is checked here: a text that is not JSON, a misplaced value, a stage
  * outside the allow-list or a refused operator are left to `parsePipeline` when the View runs (it refuses the writing
- * stages too, as stages outside the allow-list, rule VIEW_QUERY). An object query is walked as it is (it never runs:
+ * stages too, with the same rule, D260). An object query is walked as it is (it never runs:
  * VIEW_TEMPLATE_ENCODING).
  */
 export function checkPipelineReadOnly(query: RenderedQuery): void {

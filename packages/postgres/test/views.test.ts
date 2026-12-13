@@ -52,7 +52,7 @@ const VIEWS: Resource[] = [
  * as a View stored before that check, so that the check at execution is still tested.
  */
 const FORBIDDEN: readonly (readonly [Resource, string?])[] = [
-  [sqlView("two", "SELECT 1; DELETE FROM orders"), "INVALID_INPUT"],
+  [sqlView("two", "SELECT 1; DELETE FROM orders")],
   [sqlView("delete-cte", "WITH d AS (DELETE FROM orders RETURNING *) SELECT * FROM d")],
   [sqlView("into", "SELECT * INTO stolen FROM orders")],
   [sqlView("for-update", "SELECT * FROM orders FOR UPDATE")],
@@ -218,7 +218,11 @@ integration(`refused Views fail before any I/O; values inside literals, comments
   try {
     r = await rig();
     const before = await r.provider.testing?.snapshot("orders");
-    for (const [view, code] of FORBIDDEN) failed(await byView(r.server, view._id as string), code ?? "UNSUPPORTED", "VIEW_QUERY");
+    // D260: those that may change data cite VIEW_QUERY_READ_ONLY when they run too.
+    for (const [view, code] of FORBIDDEN) {
+      const id = view._id as string;
+      failed(await byView(r.server, id), code ?? "UNSUPPORTED", NOT_READ_ONLY.has(id) ? "VIEW_QUERY_READ_ONLY" : "VIEW_QUERY");
+    }
     // VIEW_QUERY_READ_ONLY (S110): a query that may change data is refused when the View is written.
     for (const [view] of FORBIDDEN.filter(([view]) => NOT_READ_ONLY.has(view._id as string))) {
       const write = { ...view, _id: `${view._id as string}-again` };
