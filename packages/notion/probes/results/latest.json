@@ -1,0 +1,548 @@
+{
+  "meta": {
+    "requests": 162
+  },
+  "P1": {
+    "afterCreate": "45 of 45 visible",
+    "schemaAddVisible": "addToExisting then immediate query with filter_properties=ID: see P14.existingPageAfterAdd",
+    "afterUpdate": "blank",
+    "afterTrash": 0
+  },
+  "P2": {
+    "filter:text.equals.lower": "case:ABC | text:c0",
+    "filter:text.equals.exact": "case:ABC | text:c0",
+    "filter:text.contains.lower": "case:ABC | text:annotated | text:c0 | text:cr | text:crlf | text:del | text:lineSeparator | text:loneSurrogate | text:nonCharacter | text:nul | text:split | text:tab",
+    "filter:text.starts_with.lower": "case:ABC | text:c0 | text:cr | text:lineSeparator | text:loneSurrogate | text:nul | text:split",
+    "filter:text.ends_with.lower": "case:ABC | text:c0",
+    "filter:text.equals.nfd": "case:café",
+    "filter:text.equals.trailingSpace": "case:ABC | text:c0",
+    "filter:title.equals.lower": "case:ABC",
+    "filter:url.equals.lower": "case:ABC | url:value",
+    "filter:select.equals.lower": "400 validation_error: select option \"b\" not found for property \"Sel\". Available options: \"a\", \"B\"."
+  },
+  "P3": {
+    "filter:text.equals.empty": "blank | case:ABC | case:café | date:beforeEpoch | date:dateOnly | date:millis | date:offset | date:range | date:seconds | date:timeZone | date:year1 | email:value | multi:empty | multi:zx | multi:zxx | num:beyond2p53 | num:exp | num:integer | num:manyDigits | num:max | num:minSubnormal | num:negZero | num:pointThree | sel:b | sel:spaces | stat:done | stat:null | text:annotated | text:bom | text:c0 | text:cr | text:crlf | text:del | text:emoji | text:emoji_1000 | text:empty | text:emptyArray | text:lineSeparator | text:loneSurrogate | text:nfd | text:nonCharacter | text:nul | text:spaces | text:split | text:tab | text:u16_2000 | url:value",
+    "filter:text.does_not_equal.ABC": "blank | case:café | date:beforeEpoch | date:dateOnly | date:millis | date:offset | date:range | date:seconds | date:timeZone | date:year1 | email:value | multi:empty | multi:zx | multi:zxx | num:beyond2p53 | num:exp | num:integer | num:manyDigits | num:max | num:minSubnormal | num:negZero | num:pointThree | sel:b | sel:spaces | stat:done | stat:null | text:annotated | text:bom | text:cr | text:crlf | text:del | text:emoji | text:emoji_1000 | text:empty | text:emptyArray | text:lineSeparator | text:loneSurrogate | text:nfd | text:nonCharacter | text:nul | text:spaces | text:split | text:tab | text:u16_2000 | url:value",
+    "filter:text.does_not_contain.a": "blank | date:beforeEpoch | date:dateOnly | date:millis | date:offset | date:range | date:seconds | date:timeZone | date:year1 | email:value | multi:empty | multi:zx | multi:zxx | num:beyond2p53 | num:exp | num:integer | num:manyDigits | num:max | num:minSubnormal | num:negZero | num:pointThree | sel:b | sel:spaces | stat:done | stat:null | text:annotated | text:emoji | text:emoji_1000 | text:empty | text:emptyArray | text:nfd | url:value",
+    "filter:select.does_not_equal.a": "blank | case:ABC | case:café | date:beforeEpoch | date:dateOnly | date:millis | date:offset | date:range | date:seconds | date:timeZone | date:year1 | email:value | multi:empty | multi:zx | multi:zxx | num:beyond2p53 | num:exp | num:integer | num:manyDigits | num:max | num:minSubnormal | num:negZero | num:pointThree | sel:b | stat:done | stat:null | text:annotated | text:bom | text:c0 | text:cr | text:crlf | text:del | text:emoji | text:emoji_1000 | text:empty | text:emptyArray | text:lineSeparator | text:loneSurrogate | text:nfd | text:nonCharacter | text:nul | text:spaces | text:split | text:tab | text:u16_2000 | url:value",
+    "filter:multi.does_not_contain.x": "blank | case:ABC | case:café | date:beforeEpoch | date:dateOnly | date:millis | date:offset | date:range | date:seconds | date:timeZone | date:year1 | email:value | multi:empty | num:beyond2p53 | num:exp | num:integer | num:manyDigits | num:max | num:minSubnormal | num:negZero | num:pointThree | sel:b | sel:spaces | stat:done | stat:null | text:annotated | text:bom | text:c0 | text:cr | text:crlf | text:del | text:emoji | text:emoji_1000 | text:empty | text:emptyArray | text:lineSeparator | text:loneSurrogate | text:nfd | text:nonCharacter | text:nul | text:spaces | text:split | text:tab | text:u16_2000 | url:value",
+    "filter:num.does_not_equal.1": "blank | case:ABC | case:café | date:beforeEpoch | date:dateOnly | date:millis | date:offset | date:range | date:seconds | date:timeZone | date:year1 | email:value | multi:empty | multi:zx | multi:zxx | num:beyond2p53 | num:exp | num:manyDigits | num:max | num:minSubnormal | num:negZero | num:pointThree | sel:b | sel:spaces | stat:done | stat:null | text:annotated | text:bom | text:c0 | text:cr | text:crlf | text:del | text:emoji | text:emoji_1000 | text:empty | text:emptyArray | text:lineSeparator | text:loneSurrogate | text:nfd | text:nonCharacter | text:nul | text:spaces | text:split | text:tab | text:u16_2000 | url:value",
+    "filter:text.is_empty": "blank | date:beforeEpoch | date:dateOnly | date:millis | date:offset | date:range | date:seconds | date:timeZone | date:year1 | email:value | multi:empty | multi:zx | multi:zxx | num:beyond2p53 | num:exp | num:integer | num:manyDigits | num:max | num:minSubnormal | num:negZero | num:pointThree | sel:b | sel:spaces | stat:done | stat:null | text:empty | text:emptyArray | url:value",
+    "filter:text.is_not_empty": "case:ABC | case:café | text:annotated | text:bom | text:c0 | text:cr | text:crlf | text:del | text:emoji | text:emoji_1000 | text:lineSeparator | text:loneSurrogate | text:nfd | text:nonCharacter | text:nul | text:spaces | text:split | text:tab | text:u16_2000",
+    "filter:chk.does_not_equal.true": "blank | case:ABC | case:café | date:beforeEpoch | date:dateOnly | date:millis | date:offset | date:range | date:seconds | date:timeZone | date:year1 | email:value | multi:empty | multi:zx | multi:zxx | num:beyond2p53 | num:exp | num:integer | num:manyDigits | num:max | num:minSubnormal | num:negZero | num:pointThree | sel:b | sel:spaces | stat:done | stat:null | text:annotated | text:bom | text:c0 | text:cr | text:crlf | text:del | text:emoji | text:emoji_1000 | text:empty | text:emptyArray | text:lineSeparator | text:loneSurrogate | text:nfd | text:nonCharacter | text:nul | text:spaces | text:split | text:tab | text:u16_2000 | url:value",
+    "filter:phone.is_empty": "blank | case:ABC | case:café | date:beforeEpoch | date:dateOnly | date:millis | date:offset | date:range | date:seconds | date:timeZone | date:year1 | email:value | multi:empty | multi:zx | multi:zxx | num:beyond2p53 | num:exp | num:integer | num:manyDigits | num:max | num:minSubnormal | num:negZero | num:pointThree | sel:b | sel:spaces | stat:done | stat:null | text:annotated | text:bom | text:c0 | text:cr | text:crlf | text:del | text:emoji | text:emoji_1000 | text:empty | text:emptyArray | text:lineSeparator | text:loneSurrogate | text:nfd | text:nonCharacter | text:nul | text:spaces | text:split | text:tab | text:u16_2000 | url:value"
+  },
+  "P4": {
+    "write:spaces": "ok",
+    "write:crlf": "ok",
+    "write:tab": "ok",
+    "write:nul": "ok",
+    "write:loneSurrogate": "ok",
+    "write:emoji": "ok",
+    "write:nfd": "ok",
+    "write:split": "ok",
+    "write:empty": "ok",
+    "write:emptyArray": "ok",
+    "write:u16_2000": "ok",
+    "write:u16_2001": "400 validation_error: body failed validation: body.properties.Text.rich_text[0].text.content.length should be ≤ `2000`, instead was `2001`.",
+    "write:emoji_1000": "ok",
+    "write:emoji_1001": "400 validation_error: body failed validation: body.properties.Text.rich_text[0].text.content.length should be ≤ `2000`, instead was `2002`.",
+    "write:annotated": "ok",
+    "write:cr": "ok",
+    "write:c0": "ok",
+    "write:del": "ok",
+    "write:lineSeparator": "ok",
+    "write:nonCharacter": "ok",
+    "write:bom": "ok",
+    "read:spaces": {
+      "objects": 1,
+      "same": true,
+      "length": 18,
+      "sample": "\"  lead and trail  \""
+    },
+    "read:crlf": {
+      "objects": 1,
+      "same": false,
+      "length": 3,
+      "sample": "\"a\\nb\""
+    },
+    "read:tab": {
+      "objects": 1,
+      "same": true,
+      "length": 3,
+      "sample": "\"a\\tb\""
+    },
+    "read:nul": {
+      "objects": 1,
+      "same": false,
+      "length": 2,
+      "sample": "\"ab\""
+    },
+    "read:loneSurrogate": {
+      "objects": 1,
+      "same": false,
+      "length": 2,
+      "sample": "\"ab\""
+    },
+    "read:emoji": {
+      "objects": 1,
+      "same": true,
+      "length": 2,
+      "sample": "\"😀\""
+    },
+    "read:nfd": {
+      "objects": 1,
+      "same": true,
+      "length": 2,
+      "sample": "\"é\""
+    },
+    "read:split": {
+      "objects": 2,
+      "same": true,
+      "length": 4,
+      "sample": "\"abcd\""
+    },
+    "read:empty": {
+      "objects": 1,
+      "same": true,
+      "length": 0,
+      "sample": "\"\""
+    },
+    "read:emptyArray": {
+      "objects": 0,
+      "same": true,
+      "length": 0,
+      "sample": "\"\""
+    },
+    "read:u16_2000": {
+      "objects": 1,
+      "same": true,
+      "length": 2000,
+      "sample": "\"aaaaaaaaaaaaaaaaaaaaaaaa\""
+    },
+    "read:emoji_1000": {
+      "objects": 1,
+      "same": true,
+      "length": 2000,
+      "sample": "\"😀😀😀😀😀😀😀😀😀😀😀😀\""
+    },
+    "read:annotated": {
+      "objects": 1,
+      "same": true,
+      "length": 4,
+      "sample": "\"bold\""
+    },
+    "read:cr": {
+      "objects": 1,
+      "same": false,
+      "length": 2,
+      "sample": "\"ab\""
+    },
+    "read:c0": {
+      "objects": 1,
+      "same": false,
+      "length": 3,
+      "sample": "\"abc\""
+    },
+    "read:del": {
+      "objects": 1,
+      "same": true,
+      "length": 3,
+      "sample": "\"ab\""
+    },
+    "read:lineSeparator": {
+      "objects": 1,
+      "same": false,
+      "length": 2,
+      "sample": "\"ab\""
+    },
+    "read:nonCharacter": {
+      "objects": 1,
+      "same": true,
+      "length": 3,
+      "sample": "\"a￾b\""
+    },
+    "read:bom": {
+      "objects": 1,
+      "same": true,
+      "length": 2,
+      "sample": "\"﻿a\""
+    },
+    "read:annotations": {
+      "bold": true,
+      "italic": false,
+      "strikethrough": false,
+      "underline": false,
+      "code": false,
+      "color": "default"
+    }
+  },
+  "P5": {
+    "createResponse:negZero": "0",
+    "createResponse:beyond2p53": "9007199254740992",
+    "createResponse:max": "1e+308",
+    "createResponse:minSubnormal": "5e-324",
+    "createResponse:pointThree": "0.30000000000000004",
+    "createResponse:manyDigits": "123456789.12345679",
+    "createResponse:integer": "1",
+    "createResponse:exp": "1500",
+    "queryRead:negZero": "0",
+    "queryRead:beyond2p53": "9007199254740992",
+    "queryRead:max": "1e+308",
+    "queryRead:minSubnormal": "5e-324",
+    "queryRead:pointThree": "0.30000000000000004",
+    "queryRead:manyDigits": "123456789.12345679",
+    "queryRead:integer": "1",
+    "queryRead:exp": "1500"
+  },
+  "P6": {
+    "write:millis": "ok",
+    "write:seconds": "ok",
+    "write:offset": "ok",
+    "write:dateOnly": "ok",
+    "write:timeZone": "ok",
+    "write:range": "ok",
+    "write:year1": "ok",
+    "write:beforeEpoch": "ok",
+    "read:millis": {
+      "start": "2026-12-14T10:11:00.000+00:00",
+      "end": null,
+      "time_zone": null
+    },
+    "read:seconds": {
+      "start": "2026-12-14T10:11:00.000+00:00",
+      "end": null,
+      "time_zone": null
+    },
+    "read:offset": {
+      "start": "2026-12-14T10:11:00.000-03:00",
+      "end": null,
+      "time_zone": null
+    },
+    "read:dateOnly": {
+      "start": "2026-12-14",
+      "end": null,
+      "time_zone": null
+    },
+    "read:timeZone": {
+      "start": "2026-12-14T10:11:00.000-03:00",
+      "end": null,
+      "time_zone": null
+    },
+    "read:range": {
+      "start": "2026-12-14",
+      "end": "2026-12-15",
+      "time_zone": null
+    },
+    "read:year1": {
+      "start": "0001-01-01",
+      "end": null,
+      "time_zone": null
+    },
+    "read:beforeEpoch": {
+      "start": "1900-01-01T00:00:00.000+00:00",
+      "end": null,
+      "time_zone": null
+    }
+  },
+  "P7": {
+    "select:existingOtherCase": "ok",
+    "select:spaces": "ok",
+    "select:comma": "400 validation_error: Invalid select option, commas not allowed: a,b",
+    "multi:orderAndDuplicates": "ok",
+    "multi:order": "ok",
+    "multi:empty": "ok",
+    "read:sel:b": {
+      "select": "B",
+      "multi": [],
+      "status": "Not started"
+    },
+    "read:sel:spaces": {
+      "select": "a",
+      "multi": [],
+      "status": "Not started"
+    },
+    "read:multi:zxx": {
+      "select": null,
+      "multi": [
+        "z",
+        "x"
+      ],
+      "status": "Not started"
+    },
+    "read:multi:zx": {
+      "select": null,
+      "multi": [
+        "z",
+        "x"
+      ],
+      "status": "Not started"
+    },
+    "read:multi:empty": {
+      "select": null,
+      "multi": [],
+      "status": "Not started"
+    },
+    "selectOptionsAfterWrites": [
+      "a",
+      "B"
+    ]
+  },
+  "P8": {
+    "statusOptionsOnCreate": [
+      "Not started",
+      "In progress",
+      "Done"
+    ],
+    "status:null": "ok",
+    "status:unknown": "400 validation_error: Invalid status option. Status option \"nope\" does not exist\".",
+    "status:done": "ok",
+    "read:stat:null": {
+      "select": null,
+      "multi": [],
+      "status": "Not started"
+    },
+    "read:stat:done": {
+      "select": null,
+      "multi": [],
+      "status": "Done"
+    },
+    "read:blank": {
+      "select": null,
+      "multi": [],
+      "status": "Not started"
+    },
+    "filter:status.is_empty": 0
+  },
+  "P9": {
+    "twoLevels": "ok",
+    "threeLevels": "400 validation_error: body failed validation. Fix one:\nbody.filter.and[0].or[0].title should be defined, instead was `undefined`.\nbody.filter.and[0].or[0].rich_text should be defined",
+    "items100": "ok",
+    "items101": "400 validation_error: body failed validation: body.filter.or.length should be ≤ `100`, instead was `101`.",
+    "isEmptyFalse": "400 validation_error: body failed validation. Fix one:\nbody.filter.number.equals should be defined, instead was `undefined`.\nbody.filter.number.does_not_equal should be defined, inst"
+  },
+  "P10": {
+    "property:_meta.version": "ok",
+    "property:a.b": "ok",
+    "property:$x": "ok",
+    "property:@y": "ok",
+    "property:c/d": "ok",
+    "property:name": "ok",
+    "property:x*200": "ok",
+    "namesAfter": [
+      "$x",
+      "@y",
+      "ID",
+      "Name",
+      "Num",
+      "_meta.version",
+      "a.b",
+      "c/d",
+      "name",
+      "x*200"
+    ],
+    "database:@schema:8": "ok",
+    "database:items/@views:9": "ok",
+    "database:items/@views:10": "ok"
+  },
+  "P11": {
+    "retype": "ok",
+    "writeOldType": "400 validation_error: Num is expected to be rich_text.",
+    "valueAfterRetype": {
+      "id": "w%3Btn",
+      "type": "rich_text",
+      "rich_text": [
+        {
+          "type": "text",
+          "text": {
+            "content": "1",
+            "link": null
+          },
+          "annotations": {
+            "bold": false,
+            "italic": false,
+            "strikethrough": false,
+            "underline": false,
+            "code": false,
+            "color": "default"
+          },
+          "plain_text": "1",
+          "href": null
+        }
+      ]
+    },
+    "writeRemovedProperty": "400 validation_error: Gone is not a property that exists."
+  },
+  "P12": {
+    "url:empty": "400 validation_error: body failed validation. Fix one:\nbody.properties.Url.title should be defined, instead was `undefined`.\nbody.properties.Url.rich_text should be defined, instead ",
+    "email:empty": "400 validation_error: body failed validation. Fix one:\nbody.properties.Email.title should be defined, instead was `undefined`.\nbody.properties.Email.rich_text should be defined, inst",
+    "phone:empty": "400 validation_error: body failed validation. Fix one:\nbody.properties.Phone.title should be defined, instead was `undefined`.\nbody.properties.Phone.rich_text should be defined, inst",
+    "url:value": "ok",
+    "email:value": "ok",
+    "read:url:value": {
+      "url": "HTTPS://Example.com/A",
+      "email": null,
+      "phone": null
+    },
+    "read:email:value": {
+      "url": null,
+      "email": "A@Example.com",
+      "phone": null
+    }
+  },
+  "P13": {
+    "databaseInsideRowPage": "ok",
+    "checkboxUnset": "see read:blank",
+    "read:blank": {
+      "text": [],
+      "num": null,
+      "chk": false,
+      "date": null,
+      "url": null,
+      "id": {
+        "prefix": null,
+        "number": 45
+      },
+      "createdTimeWholeMinute": true,
+      "createdBy": "user"
+    },
+    "getTrashed": {
+      "in_trash": true,
+      "is_archived": false
+    },
+    "runPageTrashed": "ok"
+  },
+  "P14": {
+    "filter:id.equals.1": "text:spaces",
+    "addToExisting": "ok",
+    "existingPageAfterAdd": [
+      {
+        "prefix": null,
+        "number": 1
+      }
+    ],
+    "secondUniqueId": "400 validation_error: A data source can only contain a single unique ID property."
+  },
+  "P15": {
+    "unchangedPatchMovesLastEditedTime": true,
+    "lastEditedTimeWholeMinute": true
+  },
+  "P16": {
+    "retryAfterObserved": []
+  },
+  "P17": {
+    "S:ascending": "r9,r8,r4,r3,r11,r2,r1,r6,r5,r10,r7",
+    "S:descending": "r10,r5,r6,r1,r2,r11,r3,r4,r8,r9,r7",
+    "N:ascending": "r2,r8,r3,r7,r1,r11,r10,r6,r5,r9,r4",
+    "N:descending": "r5,r6,r11,r10,r1,r7,r8,r3,r2,r9,r4",
+    "D:ascending": "r5,r6,r4,r2,r1,r8,r11,r10,r9,r7,r3",
+    "D:descending": "r8,r1,r2,r6,r4,r5,r11,r10,r9,r7,r3",
+    "C:ascending": "r11,r10,r9,r8,r7,r6,r5,r3,r2,r4,r1",
+    "C:descending": "r4,r1,r11,r10,r9,r8,r7,r6,r5,r3,r2",
+    "Sel:ascending": "r5,r1,r2,r7,r4,r11,r10,r9,r8,r6,r3",
+    "Sel:descending": "r7,r4,r2,r5,r1,r11,r10,r9,r8,r6,r3",
+    "ID:ascending": "r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11",
+    "ID:descending": "r11,r10,r9,r8,r7,r6,r5,r4,r3,r2,r1",
+    "Name:ascending": "r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11",
+    "Name:descending": "r11,r10,r9,r8,r7,r6,r5,r4,r3,r2,r1",
+    "created_time:ascending": "r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11",
+    "noSort": "r11,r10,r9,r8,r7,r6,r5,r4,r3,r2,r1",
+    "rows": {
+      "r1": {
+        "s": "b",
+        "n": 2,
+        "d": "2026-01-02",
+        "c": true,
+        "sel": "zeta"
+      },
+      "r2": {
+        "s": "B",
+        "n": -1,
+        "d": "2026-01-01T12:00:00.000Z",
+        "c": false,
+        "sel": "Alpha"
+      },
+      "r3": {
+        "s": "a",
+        "n": 0,
+        "d": null,
+        "c": false,
+        "sel": null
+      },
+      "r4": {
+        "s": "A",
+        "n": null,
+        "d": "2026-01-01",
+        "c": true,
+        "sel": "beta"
+      },
+      "r5": {
+        "s": "é",
+        "n": 10,
+        "d": "2025-12-31",
+        "c": false,
+        "sel": "zeta"
+      },
+      "r6": {
+        "s": "e",
+        "n": 9,
+        "d": "2026-01-01T00:00:00.000Z",
+        "c": false,
+        "sel": null
+      },
+      "r7": {
+        "s": "",
+        "n": 1.5,
+        "d": null,
+        "c": false,
+        "sel": "beta"
+      },
+      "r8": {
+        "s": "10",
+        "n": 0,
+        "d": "2026-01-03",
+        "c": false,
+        "sel": null
+      },
+      "r9": {
+        "s": "9",
+        "n": null,
+        "d": null,
+        "c": false,
+        "sel": null
+      },
+      "r10": {
+        "s": "Z",
+        "n": 3,
+        "d": null,
+        "c": false,
+        "sel": null
+      },
+      "r11": {
+        "s": "ä",
+        "n": 3,
+        "d": null,
+        "c": false,
+        "sel": null
+      }
+    }
+  },
+  "P18": {
+    "filter:select.equals.unknown": "400 validation_error: select option \"nope\" not found for property \"Sel\". Available options: \"a\", \"B\".",
+    "filter:multi.contains.x": "multi:zx | multi:zxx",
+    "filter:num.equals.0": "num:negZero",
+    "filter:num.equals.pointThree": "num:pointThree",
+    "filter:num.equals.0.3": 0,
+    "filter:num.greater_than.1e307": "num:max",
+    "filter:num.less_than.1e307": "num:beyond2p53 | num:exp | num:integer | num:manyDigits | num:minSubnormal | num:negZero | num:pointThree",
+    "filter:date.equals.midnightUtc": "date:dateOnly | date:range",
+    "filter:date.equals.minuteUtc": "date:millis | date:seconds",
+    "filter:date.after.dateOnly": 0,
+    "filter:date.before.dateOnly": "date:beforeEpoch | date:year1",
+    "filter:date.equals.dateOnly": "date:dateOnly | date:millis | date:offset | date:range | date:seconds | date:timeZone",
+    "filter:date.equals.millis": "date:millis | date:seconds",
+    "filter:date.before.millis": "date:beforeEpoch | date:dateOnly | date:range | date:year1",
+    "filter:date.on_or_after.dateOnly15": 0,
+    "filter:status.equals.default": "blank | case:ABC | case:café | date:beforeEpoch | date:dateOnly | date:millis | date:offset | date:range | date:seconds | date:timeZone | date:year1 | email:value | multi:empty | multi:zx | multi:zxx | num:beyond2p53 | num:exp | num:integer | num:manyDigits | num:max | num:minSubnormal | num:negZero | num:pointThree | sel:b | sel:spaces | stat:null | text:annotated | text:bom | text:c0 | text:cr | text:crlf | text:del | text:emoji | text:emoji_1000 | text:empty | text:emptyArray | text:lineSeparator | text:loneSurrogate | text:nfd | text:nonCharacter | text:nul | text:spaces | text:split | text:tab | text:u16_2000 | url:value"
+  }
+}

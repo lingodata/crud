@@ -158,6 +158,19 @@ A workflow `.github/workflows/<provider>.yml` like [`mongodb.yml`](../.github/wo
 
 It stays here unless one of these holds: its CI needs more than service containers or public images and a few minutes; its release cadence must differ from the core's; its dependencies conflict with the workspace. Then it moves to its own repository, keeping the kit and the notebooks as its acceptance tests.
 
+### 4.16 Setting up an existing Data source (recommended for every provider)
+
+A provider often needs something in the user's Data source that the user's own schema does not have: a column or property for `_meta`, an ID column, a type, an index, a grant for a read-only role. The author's rule (2026-12-14, first applied by `@crud-api/notion`, D296): the provider proposes and automates it, and never alters a user's Data source silently.
+
+1. **A clear error.** An operation that needs something missing fails before writing anything (`UNSUPPORTED`, rule `REPR_NATIVE_STORAGE` or the feature's own rule), naming every missing item with its type and quoting the setup command that adds it.
+2. **An idempotent setup function**, exported (for example `setupNotionCollection(client, id, { features })`): it adds exactly what is missing for the features asked, reports what it added, and reports (never changes) an item that exists with a wrong type.
+3. **A CLI** in the package's `bin` (for example `crud-api-notion setup <id> [--metadata] [--id] [--dry-run]`), reading credentials from the environment, printing what it added or that nothing was missing.
+4. **An opt-in `autoSetup` option** (default false) for hosts that want the provider to run the same function on first use.
+5. **Collections the provider creates** (explicit or implicit creation, system Collections) get everything their enabled features need automatically.
+6. **The README** lists, per feature, what the provider needs in the Data source, the setup command, and the permissions the setup itself needs.
+
+Existing providers without it, to be added separately: `@crud-api/postgres` (the `_meta` composite column and the read-only Views role are documented for a DBA, with no setup function or CLI) and `@crud-api/mongodb` (validators and indexes for its conventions are created only with the Collection).
+
 ## 5. Pitfalls MongoDB and PostgreSQL revealed
 
 Each of these will come back in some form with the next Data source. Ask the question for yours before coding the step.
@@ -290,6 +303,7 @@ Adding a provider is one branch of the `configure` function's `case`. PostgreSQL
 - [ ] Sorting exact (native, in memory, or `UNSUPPORTED`), pagination, Matched Count, projection
 - [ ] Transactions detected; degraded paths explicit; snapshot reads
 - [ ] System Collections `@schema`, `<collection>/@views`, `@operations` (typed store: fixed containers)
+- [ ] Setup of existing Data sources (section 4.16): error naming what is missing, idempotent setup function, CLI, opt-in `autoSetup`, created Collections set up automatically
 - [ ] Managed `_meta` storage in a typed store; Relationships storage; own schema hooks if any; native View format if any (section 5.6)
 - [ ] Kit: 0 failed, every skip justified in `SKIP_REASONS` (typed store: provisioning, `absentReadsAsNull` if needed)
 - [ ] Notebooks: 0 failures (with and without `--clock`); typed store: DDL fixture, fixed prefix, `EXPECTED_OUTCOMES` with reasons

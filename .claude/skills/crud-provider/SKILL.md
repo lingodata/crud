@@ -31,8 +31,9 @@ Read [`docs/building-a-provider.md`](../../../docs/building-a-provider.md) first
 10. Transactions and snapshot reads, detected at creation.
 11. System storage through CRUD itself: `@schema`, `<collection>/@views`, `@operations` (typed store: fixed containers following each extension's shape).
 12. Extension hooks: Metadata (typed store: managed `_meta` storage), Relationships, Schema (own schema), Views (native format: real parser, bound parameters only, allow-lists, read-only, timeout), Async.
-13. Conformance kit with `SKIP_REASONS`: 0 failed, every skip justified (typed store: provisioning through `createProvider(config, testCase)` and `caseResources`, content reasons, `absentReadsAsNull` if reads carry every column).
-14. HTTP notebooks with `--provider <provider>`: 0 failures (typed store: generated DDL fixture, fixed Collection prefix, `absentReadsAsNull` variable, `EXPECTED_OUTCOMES` with reasons).
-15. Path-filtered CI workflow using `scripts/test-db.sh`.
-16. README (required sections: where `_meta` lives, and the Data source permissions each feature needs, with the exact commands an administrator runs), decisions, spec issues, session changelog, `CHANGELOG.md` entry.
-17. `bun install --frozen-lockfile && bun run verify` green on Node, Bun and Deno; report.
+13. Setup of existing Data sources (guide 4.16): an error naming everything a feature needs and is missing, an idempotent setup function and CLI that add it, an opt-in `autoSetup`, Collections the provider creates set up automatically.
+14. Conformance kit with `SKIP_REASONS`: 0 failed, every skip justified (typed store: provisioning through `createProvider(config, testCase)` and `caseResources`, content reasons, `absentReadsAsNull` if reads carry every column).
+15. HTTP notebooks with `--provider <provider>`: 0 failures (typed store: generated DDL fixture, fixed Collection prefix, `absentReadsAsNull` variable, `EXPECTED_OUTCOMES` with reasons).
+16. Path-filtered CI workflow using `scripts/test-db.sh`.
+17. README (required sections: where `_meta` lives, and the Data source permissions each feature needs, with the exact commands an administrator runs), decisions, spec issues, session changelog, `CHANGELOG.md` entry.
+18. `bun install --frozen-lockfile && bun run verify` green on Node, Bun and Deno; report.
