@@ -1,0 +1,38 @@
+# Tells the site (lingodata/site) to rebuild when the specifications of this repository change on main: the site
+# builds every spec from the main branch of its repository, so a push here only needs a repository_dispatch event of
+# type "specs-updated" there (its deploy workflow listens for it).
+#
+# Authentication: the SITE_DISPATCH_TOKEN organization secret, a fine-grained token scoped to lingodata/site only,
+# with Contents: read and write (the permission GitHub requires to create a repository dispatch event). Without the
+# secret the job only leaves a notice, and the site is rebuilt by hand (workflow_dispatch on its deploy workflow).
+name: notify-site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'specs/**'
+      - .github/workflows/notify-site.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch specs-updated to lingodata/site
+        env:
+          GH_TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::SITE_DISPATCH_TOKEN is not set: the site was not notified"
+            exit 0
+          fi
+          gh api repos/lingodata/site/dispatches \
+            -f event_type=specs-updated \
+            -f "client_payload[repository]=${{ github.repository }}" \
+            -f "client_payload[sha]=${{ github.sha }}"
+          echo "lingodata/site notified (specs-updated, ${{ github.repository }}@${{ github.sha }})"
