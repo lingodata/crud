@@ -144,9 +144,9 @@ A workflow `.github/workflows/<provider>.yml` like [`mongodb.yml`](../.github/wo
 - Decisions, spec issues, session changelog and `CHANGELOG.md` entry (section 7).
 - Release is the coordinator's ([`release.yml`](../.github/workflows/release.yml), npm trusted publishing; a package's first publication needs the author): publish the translator first, then `bun install` to write `bun.lock`, check `bun install --frozen-lockfile`, then the provider. A provider change that bumps the core's 0.x minor forces patch releases of every package depending on it (D187, D216). Burned versions go to `DENIED_VERSIONS` in `scripts/release.ts`. `npm view <pkg>` returns 404 both for a name never published and for one fully unpublished, whose versions can never be reused: before a package's first publication, ask the coordinator (who asks the author) whether burned versions exist (D247).
 
-### 4.15 Where a provider lives (D269)
+### 4.15 When a provider leaves the monorepo (D202)
 
-Every provider lives in this monorepo, whatever its Data source (a database, a hosted service, a file). A separate repository is a decision of the author, not something to propose from a checklist.
+It stays here unless one of these holds: its CI needs more than service containers or public images and a few minutes; its release cadence must differ from the core's; its dependencies conflict with the workspace. Then it moves to its own repository, keeping the kit and the notebooks as its acceptance tests.
 
 ## 5. Pitfalls MongoDB and PostgreSQL revealed
 
