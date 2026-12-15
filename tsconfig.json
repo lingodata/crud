@@ -8,6 +8,7 @@
       "@crud-api/memory": ["./packages/memory/src/index.ts"],
       "@crud-api/mongodb": ["./packages/mongodb/src/index.ts"],
       "@crud-api/postgres": ["./packages/postgres/src/index.ts"],
+      "@crud-api/notion": ["./packages/notion/src/index.ts"],
       "@crud-api/metadata": ["./packages/metadata/src/index.ts"],
       "@crud-api/relationships": ["./packages/relationships/src/index.ts"],
       "@crud-api/schema": ["./packages/schema/src/index.ts"],
