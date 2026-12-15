@@ -91,7 +91,7 @@ Databases the provider creates get an `ID` column of type `unique_id`; for a use
 
 ## Sorting
 
-Native or `UNSUPPORTED` (author ruling 2; D287), only where Notion's order is exactly the spec's: `number` descending (Notion puts empties last, the spec's `nullsLowest` descending); `checkbox` in both directions; `_meta.events.created.timestamp` and `_meta.events.updated.timestamp` in both directions. Everything else is `UNSUPPORTED` (rule SORTING_TYPES): `number` ascending (Notion puts empties last, the spec first), text, `select`, `status`, `multi_select`, `url`, `email`, `phone_number` (a collation or the option order), `date` (date-only and datetime values mix), and `_id` (numeric against string order). Several keys: each must be native. The ID column ascending is always appended as the tie-breaker, so pages are stable; without a sort, a listing comes in ID order.
+Native or `UNSUPPORTED` (author ruling 2; D287), only where Notion's order is exactly the spec's: `number` descending (Notion puts empties last, the spec's `nullsLowest` descending); `checkbox` in both directions; `_meta.events.created.timestamp` and `_meta.events.updated.timestamp` in both directions. Everything else is `UNSUPPORTED` (rule SORTING_TYPES): `number` ascending (Notion puts empties last, the spec first), text, `select`, `status`, `multi_select`, `url`, `email`, `phone_number` (a collation or the option order), `date` (date-only and datetime values mix), and `_id` descending or before another key (numeric against string order). Several keys: each must be native. The ID column ascending is always appended as the tie-breaker, so pages are stable; the `_id` ascending key the core puts last (SORTING_DEFAULT) is that column, so without a sort a listing comes in Notion's numeric ID order (D301).
 
 ## Pagination and counts
 
@@ -158,23 +158,26 @@ Every data source types its properties, so `ownSchema` is true, but changing the
 
 ## Conformance
 
-The kit (`packages/notion/test/conformance.test.ts`, `NOTION_TOKEN` and `NOTION_TEST_DATABASE_ID` set) runs live against Notion, under one run page of the shared test database that is trashed at the end. By default it runs the smoke subset, the first case of every rule code; `NOTION_KIT=full` runs every case (an hour or more at the live rate; manual dispatch and releases). Measured on 2026-12-15, smoke subset of 165 cases: 3 passed, 0 failed, 162 skipped, 22 requests, 0 retries.
+The kit (`packages/notion/test/conformance.test.ts`, `NOTION_TOKEN` and `NOTION_TEST_DATABASE_ID` set) runs live against Notion, under one run page of the shared test database that is trashed at the end. By default it runs the smoke subset, the first case of every rule code; `NOTION_KIT=full` runs every case (an hour or more at the live rate; manual dispatch and releases). It runs with `assignedIds` (D299): the fixtures are seeded without their `_id` and the IDs Notion assigns stand for the vectors'. Measured on 2026-12-15, smoke subset of 165 cases: 41 passed, 0 failed, 124 skipped, 230 requests, 0 retries.
 
-A case is skipped only for a configuration or content Notion cannot honour, each with its reason (`SKIP_REASONS` in `test/kit-config.ts`); the run fails on any other skip. The large count comes from one reason:
+A case is skipped only for a configuration or content Notion cannot honour, each with its reason (`SKIP_REASONS` in `test/kit-config.ts`); the run fails on any other skip:
 
 | Reason | Smoke |
 | --- | --- |
-| `clientIds`: the case chooses Resource IDs (`clientIds: true`, or fixtures and writes carrying `_id`); every ID of a Notion Collection is Notion's own (D284). The kit has no option yet to run such a case with assigned IDs (open question 1 of the plan) | 116 |
+| `nativeTypesIncluding`: a tag Notion has no property type for | 33 |
+| `assignedIds`: the case writes an ID of its own, names a View like a fixture, holds a `$rel` or a composite key, or depends on an ID's value (D299, D284) | 26 |
 | `schema`: the in-memory `dbType` vocabulary (D149) | 16 |
-| `nativeTypesIncluding`: a tag Notion has no property type for | 8 |
+| `operators`: a filter; every filter is `UNSUPPORTED` until the collation ruling lands (D287, D297) | 11 |
+| `nestedValue`: an object or a nested array (D282) | 7 |
 | `ownSchema: false`: every Notion data source types its properties (D290) | 6 |
+| `untypedValue`: a value no property holds exactly (D282) | 6 |
 | `compositeKey`: a composite key (D284) | 5 |
 | `pipeline`: the in-memory pipeline format (D287) | 4 |
 | `generator`: `generator: "core"` or an expected core-format ID (D284) | 3 |
 | `transactions: true` (D286) | 2 |
-| `idKinds` (D284), `lateWarnings: true` | 1 each |
+| `idKinds` (D284), `lateWarnings: true`, `mixedTypes` (D282), `nativeTypes` (D282), `nonStringArray` (D282) | 1 each |
 
-The HTTP notebooks run against the reference Server on this provider with `bun run notebooks:notion` (same variables). Measured on 2026-12-15: 419 cases, 0 failed, 397 skipped because they seed fixtures through `POST` with their own `_id`, which this provider refuses (listed in `EXPECTED_OUTCOMES.notion` of `scripts/run-notebooks.ts`), 22 skipped as on every provider (extension checks, the clock case). They stay skipped until open question 1 is ruled. CI (`.github/workflows/notion.yml`) runs the offline tests on every change and the live probes, tests and smoke kit on dispatch and weekly (D293).
+The HTTP notebooks run against the reference Server on this provider with `bun run notebooks:notion` (same variables), with assigned IDs (D300). Measured on 2026-12-15: 419 cases, 0 failed, 397 skipped because they POST their fixtures into a Collection the Server creates implicitly, a database with no Field property, so the first Field written is `UNSUPPORTED` (D281, D282; listed in `EXPECTED_OUTCOMES.notion` of `scripts/run-notebooks.ts`), 22 skipped as on every provider (extension checks, the clock case). CI (`.github/workflows/notion.yml`) runs the offline tests on every change and the live probes, tests and smoke kit on dispatch and weekly (D293).
 
 ## Probes
 

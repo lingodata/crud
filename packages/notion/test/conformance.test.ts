@@ -54,6 +54,7 @@ const filter = FULL ? undefined : smokeFilter();
  * honour, or `nativeTypesIncluding` when the case needs a tag Notion has no property type for; undefined for any other skip.
  */
 function skipKey(reason: string, testCase: VectorCase | undefined, env: KitEnv): string | undefined {
+  if (reason.startsWith("assignedIds: ")) return "assignedIds";
   if (CANNOT_HONOUR.test(reason)) return testCase === undefined ? undefined : env.skips.get(testCase);
   const tags = UNMET_TAGS.exec(reason)?.[1];
   if (tags !== undefined && (JSON.parse(tags) as string[]).some((tag) => !NOTION_NATIVE_TAGS.has(tag))) return "nativeTypesIncluding";
@@ -92,7 +93,7 @@ if (skipReason !== undefined) {
   };
 
   if (PER_CASE)
-    defineProviderConformance({ createProvider, ...(filter === undefined ? {} : { filter }) }, (name, fn) =>
+    defineProviderConformance({ createProvider, assignedIds: true, ...(filter === undefined ? {} : { filter }) }, (name, fn) =>
       timedTest(`notion kit > ${name}`, CASE_TIMEOUT, () =>
         tracked(
           (async () => {
@@ -124,6 +125,8 @@ if (skipReason !== undefined) {
     const cases = new Map<string, VectorCase[]>();
     const report = await runProviderConformance({
       ...(filter === undefined ? {} : { filter }),
+      // D299: Notion assigns every Resource ID; the kit seeds without them and swaps.
+      assignedIds: true,
       createProvider: async (config, testCase) => {
         if (testCase !== previous) await trashCasePages(current);
         previous = testCase;
@@ -134,6 +137,7 @@ if (skipReason !== undefined) {
     });
     await trashCasePages(current);
     const counts = new Map<string, number>();
+    const unexplained: string[] = [];
     for (const outcome of report.outcomes.filter((o) => o.status === "skipped")) {
       const where = `${outcome.file} > ${outcome.name}`;
       // The harness checks live in a file of the kit's own (`checks`), absent from `vectorFiles`: a name with one case is enough.
@@ -141,13 +145,17 @@ if (skipReason !== undefined) {
       const inFile = vectorFiles.find((f) => f.file === outcome.file)?.cases;
       const testCase = named.length === 1 ? named[0] : named.find((c) => inFile?.includes(c));
       const key = skipKey(outcome.reason ?? "", testCase, current);
-      assert.ok(key !== undefined && Object.hasOwn(SKIP_REASONS, key), `${where}: skipped for a reason SKIP_REASONS does not explain: ${outcome.reason}`);
+      if (key === undefined || !Object.hasOwn(SKIP_REASONS, key)) {
+        unexplained.push(`${where}: skipped for a reason SKIP_REASONS does not explain: ${outcome.reason}`);
+        continue;
+      }
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     console.log(`notion kit (${FULL ? "full" : "smoke"}): ${report.passed} passed, ${report.failed} failed, ${report.skipped} skipped; ${current.client.requests - requestsBefore} requests, ${current.client.retries} retries`);
     for (const [key, count] of [...counts].sort()) console.log(`  skipped ${count} (${key}): ${SKIP_REASONS[key]}`);
     const failed = report.outcomes.filter((o) => o.status === "failed").map((o) => `${o.file} > ${o.name}: ${o.reason}`);
     assert.deepEqual(failed, []);
+    assert.deepEqual(unexplained, []);
   }
 
   timedTest("notion kit: cleanup", CLEANUP_TIMEOUT, async () => {

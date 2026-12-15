@@ -93,8 +93,14 @@ export function nativeSort(key: SortKey, catalog: Catalog): NotionSort {
   }
 }
 
-/** D287: the Notion sorts of a request: every key native, then the ID column ascending as the tie-breaker (a total order, stable pages); without keys, the ID column when there is one. */
+/**
+ * D287: the Notion sorts of a request: every key native, then the ID column ascending as the tie-breaker (a total order,
+ * stable pages); without keys, the ID column when there is one. D301: the core ends every `list` with `_id` ascending
+ * (SORTING_DEFAULT, a SHOULD); that last key is the ID column ascending itself, Notion's numeric order of its IDs.
+ */
 export function sortsOf(keys: readonly SortKey[], catalog: Catalog, capabilities: ProviderCapabilities): NotionSort[] {
+  const last = keys.at(-1);
+  if (last !== undefined && last.direction === "asc" && last.path.length === 1 && last.path[0] === "_id") keys = keys.slice(0, -1);
   if (keys.length > 0 && !capabilities.sort.fields) throw new CrudError("UNSUPPORTED", "sorting is not supported", { rule: "PARAM_SORTING" });
   const sorts = keys.map((key) => nativeSort(key, catalog));
   if (catalog.uniqueId !== undefined) sorts.push({ property: catalog.uniqueId.id, direction: "ascending" });

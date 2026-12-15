@@ -90,7 +90,7 @@ For Notion (D297, implemented after the core and Schema change lands on `main` a
 
 ## Open questions (author)
 
-1. **The kit and notebooks with IDs Notion assigns (D294).** Almost every vector seeds fixtures with fixed `_id`s (`"a"`, `"b"`) and compares them; with ruling 1 no Notion Collection can hold them, so the kit would skip nearly everything. Suggested: a kit minor (D214) with an `assignedIds` option: `testing.seed` returns, per Collection, the ID Notion assigned to each fixture; the engine replaces each fixture `_id` by its assigned ID in the request and the expected result, and the cases whose outcome depends on the ID's value (sorting by `_id`, ranges on `_id`, ID format rules, Client IDs) skip with the reason `assignedIds`. The notebooks get the same treatment through variables. Alternative: run only the cases without fixture IDs (a few dozen).
+1. **The kit and notebooks with IDs Notion assigns (D294).** Almost every vector seeds fixtures with fixed `_id`s (`"a"`, `"b"`) and compares them; with ruling 1 no Notion Collection can hold them, so the kit would skip nearly everything. Suggested: a kit minor (D214) with an `assignedIds` option: `testing.seed` returns, per Collection, the ID Notion assigned to each fixture; the engine replaces each fixture `_id` by its assigned ID in the request and the expected result, and the cases whose outcome depends on the ID's value (sorting by `_id`, ranges on `_id`, ID format rules, Client IDs) skip with the reason `assignedIds`. The notebooks get the same treatment through variables. Alternative: run only the cases without fixture IDs (a few dozen). **Done (2026-12-15): D299 (kit) and D300 (notebooks), `@crud-api/conformance` 0.15.0; the fixtures are seeded one at a time and the assigned IDs read from the snapshots, so `testing.seed` keeps its signature.**
 2. **Missing text Field on a write (S115; Client-visible).** By ruling 5 an empty text property reads `""`, so a Resource written without a text Field (a full write leaving it out, a Merge Patch removing it) would read back with `""`. Suggested: refuse it as `null` is refused, `INVALID_INPUT` (REPR_NATIVE_STORAGE, `data.id`), the same outcome as checkbox and status, and the kit compares through that rule.
 3. **Edits made in Notion and `_meta` (S116).** A user editing a page in Notion changes `last_edited_time` (so `updated`) but not `_meta.version` or `_meta.hash`; the stored hash then no longer covers the Resource read (META_DOC_HASH). Suggested: the provider recomputes `_meta.hash` on read when `last_edited_time` is later than the time the provider wrote (kept in `_meta.written`, a date property) and increments `_meta.version` on the next write; until ruled, the README states the limitation and `_meta` reads as stored.
 
@@ -228,15 +228,15 @@ Each task test-first: failing test, implementation, commit (`feat(notion): ...`)
 
 ### Task 12: Fake Notion (probe suite passes against it identically) (done 2026-12-15, `aae0ef4`)
 
-### Task 13: Conformance kit (D294; smoke subset first, full run once) (done 2026-12-15, `52c4bea`: smoke 3 passed, 0 failed, 162 skipped, 116 of them `clientIds`; 22 requests, 0 retries, about 35 s)
+### Task 13: Conformance kit (D294; smoke subset first, full run once) (done 2026-12-15, `52c4bea`: smoke 3 passed, 0 failed, 162 skipped, 116 of them `clientIds`; 22 requests, 0 retries, about 35 s. With `assignedIds` (D299, D301): smoke 41 passed, 0 failed, 124 skipped, 26 of them `assignedIds`; 230 requests, 0 retries, about 10 min)
 
-### Task 14: HTTP notebooks (done 2026-12-15: `test/notebooks-provider.ts`, `--provider notion`, `EXPECTED_OUTCOMES.notion`; measured: 419 cases, 0 failed, 397 skipped for fixtures carrying `_id`, 22 expected skips)
+### Task 14: HTTP notebooks (done 2026-12-15: `test/notebooks-provider.ts`, `--provider notion`, `EXPECTED_OUTCOMES.notion`; measured: 419 cases, 0 failed, 397 skipped for fixtures carrying `_id`, 22 expected skips. With assigned IDs (D300): the same 397 skip because an implicitly created database has no Field property (D281, D282), 22 expected skips, about 75 min)
 
 ### Task 15: CI (`.github/workflows/notion.yml`) (done 2026-12-15, `ea75c8f`)
 
 ### Task 16: Documentation records (README: where `_meta` lives and which properties, how to add the ID column, integration capabilities per feature, what runs natively and what fails, the setup command, empty values, limitations; decisions, spec issues, changelog, guide gaps into `docs/building-a-provider.md`) (done 2026-12-15)
 
-### Task 17: Final verification and report (in progress)
+### Task 17: Final verification and report (done 2026-12-15: `bun run verify` exit 0 without Notion credentials; Node 8682 passed, 0 failed, 163 skipped; Bun 8682 passed, 0 failed; Deno 4434 passed, 0 failed, 161 ignored; memory notebooks 1797 tests, 0 failures, with assigned IDs 1793 tests, 0 failures)
 
 ## Guide gaps found while planning
 

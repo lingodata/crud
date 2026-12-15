@@ -114,7 +114,12 @@ test("find: pages in ID order by default, native sorts only, offset and cursor p
   assert.deepEqual(desc.resources.map((r) => r._id), ["1", "3", "2"]);
   const byCheckbox = (await run(provider, find("items", { sort: [{ path: ["b"], direction: "asc" }, { path: ["n"], direction: "desc" }] }))) as Extract<PrimitiveResult, { kind: "find" }>;
   assert.deepEqual(byCheckbox.resources.map((r) => r._id), ["3", "2", "1"]);
-  for (const sort of [[{ path: ["n"], direction: "asc" as const }], [{ path: ["s"], direction: "asc" as const }], [{ path: ["_id"], direction: "asc" as const }], [{ path: ["d"], direction: "desc" as const }], [{ path: ["n", "x"], direction: "desc" as const }]]) {
+  // D301: the core's SORTING_DEFAULT key (`_id` ascending, last) is the ID column ascending.
+  const withDefault = (await run(provider, find("items", { sort: [{ path: ["n"], direction: "desc" }, { path: ["_id"], direction: "asc" }] }))) as Extract<PrimitiveResult, { kind: "find" }>;
+  assert.deepEqual(withDefault.resources.map((r) => r._id), ["1", "3", "2"]);
+  const byId = (await run(provider, find("items", { sort: [{ path: ["_id"], direction: "asc" }] }))) as Extract<PrimitiveResult, { kind: "find" }>;
+  assert.deepEqual(byId.resources.map((r) => r._id), ["1", "2", "3"]);
+  for (const sort of [[{ path: ["n"], direction: "asc" as const }], [{ path: ["s"], direction: "asc" as const }], [{ path: ["_id"], direction: "desc" as const }], [{ path: ["_id"], direction: "asc" as const }, { path: ["b"], direction: "asc" as const }], [{ path: ["d"], direction: "desc" as const }], [{ path: ["n", "x"], direction: "desc" as const }]]) {
     assert.throws(() => provider.prepare(find("items", { sort }), ctx), (error: unknown) => error instanceof CrudError && error.code === "UNSUPPORTED" && error.rule === "SORTING_TYPES");
   }
   // Filters wait for @unquery/notion (Task U1).

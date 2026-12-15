@@ -22,8 +22,9 @@ export interface KitEnv {
  * holds, and why. The README lists the same reasons; `conformance.test.ts` checks that every skipped case has one.
  */
 export const SKIP_REASONS: Readonly<Record<string, string>> = Object.freeze({
-  clientIds:
-    "the case chooses Resource IDs (clientIds: true, or fixtures and writes carrying _id): every ID of a Notion Collection is Notion's own (D284, RES_NO_IDS); the kit has no option yet to run such a case with assigned IDs (open question 1)",
+  clientIds: "clientIds: true: the case declares a Data source that accepts the Client's Resource IDs; every ID of a Notion Collection is Notion's own (D284, RES_NO_IDS)",
+  assignedIds:
+    "the kit runs with assignedIds (D299): fixtures are seeded without their _id and Notion's IDs stand for the vectors'; a case that writes an ID of its own, gives a clone's ID, names a View like a fixture, holds a $rel or a composite key, or depends on an ID's value cannot run, as every Notion ID is Notion's (D284, RES_NO_IDS)",
   generator: 'generator: "core", or an expected ID matching the core\'s format (a uuidv7 or uuid-base64url matcher): Notion assigns every ID, as a number or a page ID, so the generator is the provider (D284)',
   lateWarnings: "lateWarnings: true: this provider reports every Warning in prepare, never after writing (WRITE_STRICT_LATE_WARNINGS)",
   pipeline: "pipeline: the in-memory test format application/vnd.crud-api.memory-pipeline+json; Notion runs queries natively or not at all (D287)",
@@ -32,7 +33,7 @@ export const SKIP_REASONS: Readonly<Record<string, string>> = Object.freeze({
   operators: "operators: the case needs filter operators; every filter is UNSUPPORTED until the text collation layer lands (D287, D297)",
   schema: "schema: the in-memory dbType vocabulary (D149); a Notion data source's own schema is its property types (D290)",
   ownSchema: "ownSchema: false: the case declares a Data source where no Collection has a schema of its own; every Notion data source types its properties (D290)",
-  nativeTypes: "nativeTypes: a tag Notion has no property type for (D282)",
+  nativeTypes: "nativeTypes: the case declares native ECSON types other than Notion's ($date and $plaindate, both in a date property: D282)",
   nativeTypesIncluding: "nativeTypesIncluding: the case needs a tag Notion has no property type for; the kit skips it as an unmet requirement (D124)",
   idKinds: "idKinds: Notion Resource IDs are strings only (D284)",
   integers: "integers: Notion numbers are doubles; integers beyond 2^53 are not held exactly (D282)",
@@ -56,7 +57,8 @@ export function skipReasonOf(config: ProviderConfig): string | undefined {
   if (Array.isArray(config.operators) && config.operators.length > 0) return "operators";
   if (config.schema !== undefined) return "schema";
   if (config.ownSchema === false) return "ownSchema";
-  if (Array.isArray(config.nativeTypes) && config.nativeTypes.some((tag) => !NOTION_NATIVE_TAGS.has(tag as string))) return "nativeTypes";
+  // `nativeTypes` declares the Data source's set exactly (the kit compares it whole): only Notion's own set runs.
+  if (Array.isArray(config.nativeTypes) && (config.nativeTypes.length !== NOTION_NATIVE_TAGS.size || config.nativeTypes.some((tag) => !NOTION_NATIVE_TAGS.has(tag as string)))) return "nativeTypes";
   if (Array.isArray(config.idKinds) && config.idKinds.some((kind) => kind !== "string")) return "idKinds";
   if (config.integers === "unbounded") return "integers";
   if (config.transactions === true) return "transactions";
@@ -79,10 +81,6 @@ function infosOf(config: ProviderConfig): Map<string, Partial<Omit<CollectionInf
   return infos;
 }
 
-/** D284: whether a Resource of a data Collection carries an ID the case chose (a non-empty string; a matcher reads as `""` or `undefined`). */
-const choosesId = (resource: Resource): boolean => typeof resource._id === "string" && resource._id !== "";
-
-/** Whether a request (or a sequence step) carries a filter or a conditional write Notion cannot run yet. */
 /** D284: whether the case expects an ID in the core generator's format (a `uuidv7` or `uuid-base64url` matcher); Notion's IDs are numbers or page IDs. */
 function expectsCoreId(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(expectsCoreId);
@@ -91,6 +89,7 @@ function expectsCoreId(value: unknown): boolean {
   return Object.values(value).some(expectsCoreId);
 }
 
+/** Whether a case expects a core ID, or a request (or a sequence step) carries a filter or a conditional write Notion cannot run yet. */
 function needs(testCase: VectorCase): "operators" | "conditionalWrite" | "generator" | undefined {
   if (expectsCoreId(testCase.expect) || expectsCoreId(testCase.error) || (testCase.op === "sequence" && expectsCoreId(testCase.input))) return "generator";
   const inputs: unknown[] = testCase.op === "sequence" && Array.isArray(testCase.input) ? testCase.input.map((step) => (isRecord(step) ? step.input : undefined)) : [testCase.input];
@@ -99,6 +98,9 @@ function needs(testCase: VectorCase): "operators" | "conditionalWrite" | "genera
     if (input.ifVersion !== undefined) return "conditionalWrite";
     const query = isRecord(input.query) ? input.query : input;
     if (query.filter !== undefined && query.filter !== null) return "operators";
+    // A Search Query as text (`{ format, text }`): its filter needs operators too.
+    if (typeof query.text === "string" && query.text.trim() !== "") return "operators";
+    if (typeof input.query === "string" && input.query.trim() !== "") return "operators";
   }
   return undefined;
 }
@@ -150,7 +152,6 @@ export async function notionProviderFor(config: ProviderConfig, testCase: Vector
   const resources = caseResources(testCase);
   const infos = infosOf(config);
   for (const info of infos.values()) if (info.key !== undefined && info.key.kind !== "id") return refuse("compositeKey");
-  for (const [slug, list] of resources) if (!slug.startsWith("@") && list.some(choosesId)) return refuse("clientIds");
   const {
     failWrites,
     collections: _collections,
