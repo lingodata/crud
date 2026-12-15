@@ -1,0 +1,141 @@
+# Runs the Notion provider's tests (D293). Notion is a cloud-only Data source: no container to start, and every live
+# request spends the integration's rate limit, which the author's workspace shares (D280). So the workflow has two parts.
+# `offline`, on every pull request and push to main that touches the provider, the core, the conformance kit, the
+# vectors, the specs, the notebook scripts, the shared test tools, the root manifest, the lockfile or this file: the unit
+# and fake-backed tests on Node, Bun and Deno, without any secret (the live tests skip without NOTION_TOKEN).
+# `live`, on manual dispatch and once a week: the probe suite compared with its committed results (a Notion semantic
+# that changed silently fails the run), the live provider tests and the smoke subset of the conformance kit (the first
+# case of every rule code); with `scope: full`, the whole kit and the HTTP notebooks too (an hour or more at the live
+# rate: before releases). Without the secret the live job leaves a notice and succeeds, so forks and the scheduled run
+# of a repository without the integration stay green. One live run at a time (`concurrency`), never cancelled: two runs
+# would share the rate budget.
+# Secrets and variables: `NOTION_TOKEN` (repository secret, the internal integration's token) and
+# `NOTION_TEST_DATABASE_ID` (repository variable, the shared database "crud-api tests"); the coordinator sets both.
+name: notion
+
+on:
+  pull_request:
+    paths:
+      - packages/notion/**
+      - packages/core/**
+      - packages/conformance/**
+      - conformance/**
+      - specs/**
+      - scripts/notebooks-server.ts
+      - scripts/run-notebooks.ts
+      - test-support/**
+      - package.json
+      - bun.lock
+      - .github/workflows/notion.yml
+  push:
+    branches: [main]
+    paths:
+      - packages/notion/**
+      - packages/core/**
+      - packages/conformance/**
+      - conformance/**
+      - specs/**
+      - scripts/notebooks-server.ts
+      - scripts/run-notebooks.ts
+      - test-support/**
+      - package.json
+      - bun.lock
+      - .github/workflows/notion.yml
+  schedule:
+    # Mondays at 05:17 UTC: the smoke scope, against the live Notion.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "smoke: probes, live tests and the smoke subset of the kit; full: the whole kit and the HTTP notebooks too"
+        type: choice
+        options: [smoke, full]
+        default: smoke
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.19
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - name: Notion tests on Node (the live tests skip without NOTION_TOKEN)
+        run: node --conditions=@crud-api/source --test "packages/notion/test/**/*.test.ts"
+      - name: Notion tests on Bun
+        run: bun test --conditions=@crud-api/source packages/notion
+      - name: Notion tests on Deno
+        run: deno test -A --no-check --conditions=@crud-api/source "packages/notion/test/**/*.test.ts"
+
+  live:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    concurrency:
+      group: notion-live
+      cancel-in-progress: false
+    env:
+      NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+      NOTION_TEST_DATABASE_ID: ${{ vars.NOTION_TEST_DATABASE_ID }}
+      SCOPE: ${{ github.event_name == 'workflow_dispatch' && inputs.scope || 'smoke' }}
+    steps:
+      - name: Skip without the integration
+        if: env.NOTION_TOKEN == '' || env.NOTION_TEST_DATABASE_ID == ''
+        run: echo "::notice::NOTION_TOKEN or NOTION_TEST_DATABASE_ID is not set: the live Notion tests did not run"
+
+      - uses: actions/checkout@v4
+        if: env.NOTION_TOKEN != '' && env.NOTION_TEST_DATABASE_ID != ''
+
+      - uses: oven-sh/setup-bun@v2
+        if: env.NOTION_TOKEN != '' && env.NOTION_TEST_DATABASE_ID != ''
+        with:
+          bun-version: 1.2.19
+
+      - uses: actions/setup-node@v4
+        if: env.NOTION_TOKEN != '' && env.NOTION_TEST_DATABASE_ID != ''
+        with:
+          node-version: 24
+
+      - run: bun install --frozen-lockfile
+        if: env.NOTION_TOKEN != '' && env.NOTION_TEST_DATABASE_ID != ''
+      - run: bun run build
+        if: env.NOTION_TOKEN != '' && env.NOTION_TEST_DATABASE_ID != ''
+
+      - name: Probe suite against the committed results
+        if: env.NOTION_TOKEN != '' && env.NOTION_TEST_DATABASE_ID != ''
+        run: bun packages/notion/probes/run.ts --check
+
+      - name: Live provider tests on Node
+        if: env.NOTION_TOKEN != '' && env.NOTION_TEST_DATABASE_ID != ''
+        run: node --conditions=@crud-api/source --test "packages/notion/test/**/*.live.test.ts"
+
+      - name: Conformance kit, smoke subset (the first case of every rule code)
+        if: env.NOTION_TOKEN != '' && env.NOTION_TEST_DATABASE_ID != '' && env.SCOPE == 'smoke'
+        run: node --conditions=@crud-api/source --test packages/notion/test/conformance.test.ts
+
+      - name: Conformance kit, every case
+        if: env.NOTION_TOKEN != '' && env.NOTION_TEST_DATABASE_ID != '' && env.SCOPE == 'full'
+        run: node --conditions=@crud-api/source --test packages/notion/test/conformance.test.ts
+        env:
+          NOTION_KIT: full
+
+      - name: HTTP notebooks against Notion
+        if: env.NOTION_TOKEN != '' && env.NOTION_TEST_DATABASE_ID != '' && env.SCOPE == 'full'
+        run: bun run notebooks:notion
