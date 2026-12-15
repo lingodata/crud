@@ -231,6 +231,21 @@ SQL drivers' default parsers lose precision: `pg` reads `jsonb` through `JSON.pa
 
 Typed stores also change values on assignment without an error: `varchar(n)` drops trailing spaces beyond `n`, `numeric(p,s)` rounds to `s` digits, `float4` rounds a double, `timestamptz(p)` with `p < 3` rounds milliseconds, `int4` from `float8` rounds, identifiers over 63 bytes are truncated. Check each per value in `prepare` against the column's type and modifier (`src/values.ts`) and fail `UNSUPPORTED` (Review Focus 1 of the PostgreSQL plan).
 
+### 5.12 Cloud-only Data sources (what `@crud-api/notion` taught)
+
+A Data source you cannot start in Docker (Notion, Airtable, a SaaS API) changes most of the mechanics above; the author's rulings of 2026-12-14 for Notion (crud D279 to D298) are the reference.
+
+- **Credentials and a shared test workspace.** No `scripts/test-db.sh`: the author shares a test container (for Notion, one database) and a secret read from the environment (`NOTION_TOKEN`); every live run creates one run container inside it (`run-<timestamp>-<random>`), does everything there and trashes it at the end, with a sweep for the leftovers of crashed runs. Tests and the kit skip with a printed reason when the secret is absent; CI runs the offline suite on every push and the live suite on `workflow_dispatch` and a weekly schedule, every live step guarded by the secret and under a `concurrency` group (one live run at a time, since the rate limit is the author's). Never print the secret.
+- **Settle the source's behaviour empirically first.** Documentation is silent on what matters (text matching, the order of empty values in sorts, dropped seconds, option name matching, result caps). Write a probe suite (`probes/run.ts`) that records each observation in a committed JSON file and fails `--check` when the source changed; cite the probes in the decisions (P1, P2, ...). The fake used offline must pass the same probes.
+- **No locks, no transactions.** The catalog snapshot cannot be checked under a lock: reload it at the start of every operation (one request), write every column by ID with a payload shaped for the snapshot's type, and let the source refuse a drifted write (never coerce). Declare `transactions: false`, `conditionalWrite: false` and every Collection `atomic: false`: a write on several Resources that fails midway is partial (`WRITE_PARTIAL`), and `WRITE_ATOMIC_STRICT` is a `NEGOTIATION` in the core.
+- **Provider-assigned IDs.** When the only unique keys are the source's (`RES_NO_IDS`, `generator: "provider"`, `clientIds: false`), a create with an `_id` is a `NEGOTIATION` in the core and composite keys are not offered. Nearly every kit vector and notebook seeds fixtures with fixed `_id`s, so they skip with one reason until the kit grows an option for assigned IDs (crud open question, Notion plan).
+- **Native or `UNSUPPORTED`.** The author ruled for Notion (and it is the family's default for any source whose evaluation differs from the spec's): a filter or sort runs in the source exactly as the spec defines it or fails `UNSUPPORTED` in `prepare`, statically; no in-memory filtering or sorting, no opt-in (`sortInMemoryLimit` is for sources that can hand back a bounded candidate set exactly, such as a SQL table under a Collation the spec's comparison equals). Text comparisons that ignore case or trailing spaces are not exact: they wait for a declared collation (the `collation` keyword of the Schema extension).
+- **Rate limits and transient unavailability.** Pace requests evenly below the documented rate, retry 429 and 529 after `Retry-After` with exponential backoff, and give up with `INTERNAL` after a bounded number of retries (Base has no code for it: S114). Count requests and retries in tests and print them: a kit or notebook run against a cloud source costs one request per page of 100 results, per count, per document, and the full kit may take hours; run a smoke subset (the first case of every rule code) by default and the full kit on dispatch.
+- **Native times at minute precision.** When `_meta.events.created` and `updated` come from the source's own times and identities, say so in the README: the precision (Notion keeps the minute) and the author (the source's user, not the Client's identity; S113). Edits made in the source by hand move those times without updating `_meta.version` or `_meta.hash` (S116): state that `_meta` reads as stored until the author rules.
+- **Empty values the source cannot tell apart.** Beyond `NULL` (5.10): `""` and empty text, `[]` and an empty multi-value, an unset checkbox and `false`, a status reset to its default. Read the type's empty value, refuse `null` where the source cannot store it, and keep the convention in one module so a ruling changes one file (Notion: `src/nulls.ts`, D285; S115).
+- **Exact reads of values other tools wrote.** Formatted text another tool wrote reads back as its plain text; a value in a property type the provider does not map fails the read. Say which types are not mapped.
+- **Columns a feature needs in a user's container** follow 4.16: name them in the error, offer the idempotent setup function and CLI, never add them silently.
+
 ## 6. The test database script
 
 [`scripts/test-db.sh`](../scripts/test-db.sh) starts the Data source with Docker, public images only, nothing built. CI runs the same script, so a local run starts exactly what CI starts.
@@ -293,7 +308,7 @@ Adding a provider is one branch of the `configure` function's `case`. PostgreSQL
 
 - [ ] Plan written, decisions pre-numbered (each repository in its own numbering), open questions listed, translator location agreed with the coordinator
 - [ ] Package scaffolded from memory; driver and identity-sensitive libraries as peers and devDependencies of the package, never the root
-- [ ] `scripts/test-db.sh` branch and `test/support.ts`
+- [ ] `scripts/test-db.sh` branch and `test/support.ts` (cloud-only source: shared test container, run pages trashed at the end, probe suite with `--check`; section 5.12)
 - [ ] Every ECSON tag: native, downgraded with a Warning, or `UNSUPPORTED`; reads exact (raw text decoded by type, no driver parsers)
 - [ ] Data source limits and silent coercions checked in `prepare`
 - [ ] Typed store: catalog snapshot loaded in `collection()`, drift checked under the lock in `execute`
@@ -307,6 +322,6 @@ Adding a provider is one branch of the `configure` function's `case`. PostgreSQL
 - [ ] Managed `_meta` storage in a typed store; Relationships storage; own schema hooks if any; native View format if any (section 5.6)
 - [ ] Kit: 0 failed, every skip justified in `SKIP_REASONS` (typed store: provisioning, `absentReadsAsNull` if needed)
 - [ ] Notebooks: 0 failures (with and without `--clock`); typed store: DDL fixture, fixed prefix, `EXPECTED_OUTCOMES` with reasons
-- [ ] CI workflow, path-filtered, on `scripts/test-db.sh`
+- [ ] CI workflow, path-filtered, on `scripts/test-db.sh` (cloud-only source: offline on push, live on dispatch and schedule, skipped without the secret, one live run at a time)
 - [ ] README (with where `_meta` lives and the permissions each feature needs), decisions, spec issues, changelog; burned npm versions checked with the coordinator before a first publication
 - [ ] `bun install --frozen-lockfile && bun run verify` green; rebased; not pushed

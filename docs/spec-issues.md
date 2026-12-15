@@ -899,3 +899,35 @@ Format: rule, problem, interpretation adopted, proposal.
 - **Interpretation:** the factory skips them by name or content with a reason, and the report test fails on any other skip.
 - **Proposal:** add vector options for both assumptions (for example `ownSchema: false` and `atomic: false` on a Collection), so a Provider declares what it cannot honour instead of inferring it.
 - **Status:** resolved on 2026-12-11 in the vector format, without spec change: `options.provider.ownSchema: false` (no Collection of the case has a schema of its own) and `collections.<slug>.atomic: false` (writes on several Resources of that Collection are not atomic) state the two assumptions; 72 vectors declare the first and 7 the second, and the PostgreSQL factory skips on them instead of its content heuristic and by-name list (D255).
+
+## S113 Metadata events from native times
+
+- **Rule:** `META_FIELD`, `META_EVENT_AUTHOR` (Metadata 2, 3).
+- **Problem:** Notion keeps `created_time` and `last_edited_time` to the minute and records the Notion user or integration as the author. `@crud-api/notion` maps them to `_meta.events.created` and `updated` (D288), so the mapped events differ from what the extension records on other providers: milliseconds, and the Client identity of `META_EVENT_AUTHOR` (a SHOULD).
+- **Interpretation:** accepted by the author (ruling 3 of 2026-12-14) when documented; the README says so.
+- **Proposal:** a note under `META_FIELD`: members mapped onto the Data source's own times and identities carry its precision and identity.
+- **Status:** open.
+
+## S114 Throttled or unavailable Data source
+
+- **Rule:** error codes (Base 8).
+- **Problem:** Base has no code for a Data source that throttles (Notion's 429 with `Retry-After`) or is briefly unavailable (529); after retrying, `@crud-api/notion` reports `INTERNAL` (D280), which hides a condition the Client could act on.
+- **Interpretation:** `INTERNAL` after `maxRetries`.
+- **Proposal:** a Base code for it (for example `UNAVAILABLE`, HTTP 503 with `Retry-After`).
+- **Status:** open.
+
+## S115 Text Fields that cannot be missing
+
+- **Rule:** `FIELDS_MISSING_AS_NULL` (Base 2), `REPR_NATIVE_STORAGE`.
+- **Problem:** a Notion text property cannot tell an empty value from `""` (nor multi_select from `[]`, checkbox from `false`, status from its default option). `FIELDS_MISSING_AS_NULL` lets a missing Field read as `null` on a Data source with a fixed set of Fields; Notion cannot even read `null` there.
+- **Interpretation:** `@crud-api/notion` reads the type's empty value (D285) and refuses `null` on those types; a Resource written without the Field reads back with `""`. Open question 2 of the plan records the alternative: refusing the write as `INVALID_INPUT`.
+- **Proposal:** extend `FIELDS_MISSING_AS_NULL` to "the Data source's empty value of the type", documented per provider.
+- **Status:** open (author's ruling pending).
+
+## S116 Edits made outside the API and `_meta`
+
+- **Rule:** `META_DOC_HASH`, `META_VERSION` (Metadata 2).
+- **Problem:** on a Data source whose native times feed `_meta.events.updated` (D288), a user editing a page in Notion moves `updated` but not `_meta.version` or `_meta.hash`, so the stored hash no longer covers the Resource read.
+- **Interpretation:** `_meta` reads as stored; the README states the limitation.
+- **Proposal:** either the provider recomputes `_meta.hash` on read when the native time is later than the time it wrote (kept in a `_meta.written` property) and increments `_meta.version` on the next write, or the extension allows a stale hash on Data sources edited outside the API, with a Warning.
+- **Status:** open (open question 3 of the plan).
