@@ -174,7 +174,7 @@ A case is skipped only for a configuration or content Notion cannot honour, each
 | `transactions: true` (D286) | 2 |
 | `idKinds` (D284), `lateWarnings: true` | 1 each |
 
-The HTTP notebooks run against the reference Server on this provider with `bun run notebooks:notion` (same variables); their cases seed fixtures through `POST` with `_id`, which this provider refuses, so they skip for the same reason until open question 1 is ruled. CI (`.github/workflows/notion.yml`) runs the offline tests on every change and the live probes, tests and smoke kit on dispatch and weekly (D293).
+The HTTP notebooks run against the reference Server on this provider with `bun run notebooks:notion` (same variables). Measured on 2026-12-15: 419 cases, 0 failed, 397 skipped because they seed fixtures through `POST` with their own `_id`, which this provider refuses (listed in `EXPECTED_OUTCOMES.notion` of `scripts/run-notebooks.ts`), 22 skipped as on every provider (extension checks, the clock case). They stay skipped until open question 1 is ruled. CI (`.github/workflows/notion.yml`) runs the offline tests on every change and the live probes, tests and smoke kit on dispatch and weekly (D293).
 
 ## Probes
 

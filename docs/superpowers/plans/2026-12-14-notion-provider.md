@@ -230,7 +230,7 @@ Each task test-first: failing test, implementation, commit (`feat(notion): ...`)
 
 ### Task 13: Conformance kit (D294; smoke subset first, full run once) (done 2026-12-15, `52c4bea`: smoke 3 passed, 0 failed, 162 skipped, 116 of them `clientIds`; 22 requests, 0 retries, about 35 s)
 
-### Task 14: HTTP notebooks (done 2026-12-15: `test/notebooks-provider.ts`, `--provider notion`, `EXPECTED_OUTCOMES.notion`)
+### Task 14: HTTP notebooks (done 2026-12-15: `test/notebooks-provider.ts`, `--provider notion`, `EXPECTED_OUTCOMES.notion`; measured: 419 cases, 0 failed, 397 skipped for fixtures carrying `_id`, 22 expected skips)
 
 ### Task 15: CI (`.github/workflows/notion.yml`) (done 2026-12-15, `ea75c8f`)
 

@@ -362,10 +362,11 @@ describe("run-notebooks reports", () => {
     assert.deepEqual(checkOutcomes(report, {}, ["base.http"]).failed, ["base_001_get: body"]);
   });
 
-  test("EXPECTED_OUTCOMES lists nothing for memory and MongoDB, and gives each PostgreSQL case a reason citing a decision", () => {
+  test("EXPECTED_OUTCOMES lists nothing for memory and MongoDB, and gives each PostgreSQL and Notion case a reason citing a decision", () => {
     assert.deepEqual(EXPECTED_OUTCOMES.memory, {});
     assert.deepEqual(EXPECTED_OUTCOMES.mongodb, {});
     for (const [id, { reason }] of Object.entries(EXPECTED_OUTCOMES.postgres)) assert.match(reason, /\(D\d+/, id);
+    for (const [id, { reason }] of Object.entries(EXPECTED_OUTCOMES.notion)) assert.match(reason, /\(D\d+/, id);
   });
 });
 
@@ -382,7 +383,7 @@ describe("run-notebooks command line", () => {
   });
 
   test("parseArgs fails on an unknown or missing --provider", () => {
-    assert.throws(() => parseArgs(["--provider", "notion"]), /--provider takes memory, mongodb or postgres, not notion/);
+    assert.throws(() => parseArgs(["--provider", "sqlite"]), /--provider takes memory, mongodb, postgres or notion, not sqlite/);
     assert.throws(() => parseArgs(["--provider"]), /not nothing/);
   });
 

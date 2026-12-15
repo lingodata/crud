@@ -13,7 +13,11 @@
 // Server tells the runner the Collection prefix each notebook must use (`prefixOf`). The helper is
 // packages/postgres/test/notebooks-provider.ts, imported only then (the root never imports `pg`).
 //
-//   node --conditions=@crud-api/source scripts/notebooks-server.ts [port] [--provider mongodb|postgres]
+// With the `notion` provider, it stores them in databases created implicitly under a fresh run page of the shared
+// Notion test database (`NOTION_TOKEN`, `NOTION_TEST_DATABASE_ID`, D293), trashed when the Server closes. The helper is
+// packages/notion/test/notebooks-provider.ts, imported only then.
+//
+//   node --conditions=@crud-api/source scripts/notebooks-server.ts [port] [--provider mongodb|postgres|notion]
 //     serves until stopped (0: a free port)
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -31,7 +35,7 @@ import { views } from "@crud-api/views";
 export const RETENTION_MS = 3000;
 
 /** The providers the reference Server can run on. */
-export const REFERENCE_PROVIDERS = ["memory", "mongodb", "postgres"] as const;
+export const REFERENCE_PROVIDERS = ["memory", "mongodb", "postgres", "notion"] as const;
 export type ReferenceProvider = (typeof REFERENCE_PROVIDERS)[number];
 
 export interface RunningServer {
@@ -98,7 +102,18 @@ async function postgresStorage(): Promise<Storage> {
   return { options: { provider }, prefixOf: notebookPrefix, variables: ["absentReadsAsNull=true"], release };
 }
 
-const STORAGES: Readonly<Record<ReferenceProvider, () => Storage | Promise<Storage>>> = { memory: memoryStorage, mongodb: mongoStorage, postgres: postgresStorage };
+/**
+ * A fresh run page of the shared Notion test database (`NOTION_TOKEN`, `NOTION_TEST_DATABASE_ID`), under which the
+ * Collections are created implicitly (D281, D293); trashed at the end. The run pays Notion's rate limit: minutes.
+ */
+async function notionStorage(): Promise<Storage> {
+  const { startNotionProvider } = await import("../packages/notion/test/notebooks-provider.ts");
+  const { provider, release } = await startNotionProvider();
+  // No `system`: the provider keeps the system Collections in databases of the run page (D289, D6's normal case).
+  return { options: { provider }, release };
+}
+
+const STORAGES: Readonly<Record<ReferenceProvider, () => Storage | Promise<Storage>>> = { memory: memoryStorage, mongodb: mongoStorage, postgres: postgresStorage, notion: notionStorage };
 
 /** Starts the reference Server on `port` (0: a free one) of 127.0.0.1, on the `provider` storage (default `memory`). */
 export async function startReferenceServer(port = 0, options: { readonly provider?: ReferenceProvider } = {}): Promise<RunningServer> {
