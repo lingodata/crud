@@ -31,7 +31,7 @@
     },
     "packages/conformance": {
       "name": "@crud-api/conformance",
-      "version": "0.15.0",
+      "version": "0.16.0",
       "bin": {
         "crud-api-conformance": "bin/crud-api-conformance.mjs",
       },
@@ -165,7 +165,7 @@
       },
       "dependencies": {
         "@crud-api/core": "workspace:^",
-        "@unquery/core": "^0.2.0",
+        "@unquery/core": "^0.3.0",
       },
       "devDependencies": {
         "@crud-api/metadata": "workspace:^",
