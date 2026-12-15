@@ -386,6 +386,7 @@ function variablesOf($context) {
     settleTimeout: pick('settleTimeout'),
     maxClockWait: pick('maxClockWait'),
     absentReadsAsNull: pick('absentReadsAsNull'),
+    assignedIds: pick('assignedIds'),
   };
 }
 
@@ -397,6 +398,8 @@ async function init(ctx) {
   ctx.exports.c = {};
   try {
     await setup(ctx);
+    // The hooks of the global region apply to every request of the notebook (httpyac merges them per request).
+    if (ctx.$global.crudConformance.assignedIds) swapRequests(ctx.$global.crudConformance, ctx.httpRegion);
   } catch (error) {
     // httpyac exits 0 when the global region throws and no request runs: every request fails instead (begin).
     ctx.$global.crudConformance = { error: error.message };
@@ -423,6 +426,7 @@ async function setup(ctx) {
       settleTimeout: Number(vars.settleTimeout ?? DEFAULTS.settleTimeout),
       maxClockWait: Number(vars.maxClockWait ?? DEFAULTS.maxClockWait),
       absentReadsAsNull: vars.absentReadsAsNull === 'true',
+      assignedIds: vars.assignedIds === 'true',
       cases: 0,
       specs: await probeSpecs(baseUrl, `${prefix}-probe`),
       current: undefined,
@@ -493,7 +497,7 @@ async function begin(ctx, spec) {
   // enables the Metadata extension, only for the Resources seeded without `_meta` (the vector's expectation then
   // omits it); a `_meta` the case says must be absent (META_PROTOCOL_MIRROR) is compared everywhere else.
   const match = { ignoreMeta: run.specs.metadata !== undefined, metaIds: spec.extensions.includes('metadata') ? idsWithoutMeta(spec.fixtures) : undefined, absentReadsAsNull: run.absentReadsAsNull };
-  const current = { id: spec.id, prefix, names, bindings: new Map(), accepted: [], skipped: undefined, extensions: spec.extensions, clock: undefined, match };
+  const current = { id: spec.id, prefix, names, bindings: new Map(), accepted: [], skipped: undefined, extensions: spec.extensions, clock: undefined, match, assigned: new Map(), pendingSkip: undefined };
   run.current = current;
   if (run.collection !== undefined) {
     // Only the Collections the case seeds and its requests, state or references name need a Collection of the
@@ -599,7 +603,9 @@ async function verify(ctx, expect) {
   const current = run.current;
   if (current === undefined || current.skipped !== undefined) return;
   try {
-    const response = normalize(run, current, ctx.response);
+    if (current.pendingSkip !== undefined) return void (await skipAfter(ctx, run, current, current.pendingSkip));
+    const requestCollection = ctx.request && typeof ctx.request.url === 'string' ? collectionOfUrl(run, restore(run, current, ctx.request.url)) : undefined;
+    const response = normalize(run, current, ctx.response, requestCollection);
     const problem = problemOf(response);
     // A capability the Server lacks, met by the case's first request where the vector expects success. Where the
     // vector expects a failure (a 4xx or 5xx), or later in a sequence, the answer is compared as any other.
@@ -643,14 +649,14 @@ async function skipAfter(ctx, run, current, reason) {
 }
 
 /** The response as `{ status, headers, text }`, with this case's Collection names and the base URL put back. */
-function normalize(run, current, response) {
+function normalize(run, current, response, collection) {
   const headers = {};
   for (const [name, value] of Object.entries(response.headers ?? {})) {
     const text = Array.isArray(value) ? value.join(', ') : String(value);
     headers[name.toLowerCase()] = restore(run, current, text);
   }
   const body = response.body === undefined || response.body === null ? '' : typeof response.body === 'string' ? response.body : Buffer.from(response.body).toString('utf8');
-  return { status: response.statusCode, headers, text: restore(run, current, body) };
+  return { status: response.statusCode, headers, text: restoreBodyIds(current, restore(run, current, body), collection) };
 }
 
 /** Replaces the base URL by the vectors' origin and the case's Collection names by the vectors' names. */
@@ -666,7 +672,7 @@ function restore(run, current, text) {
       out = out.replace(new RegExp(`("collection"\\s*:\\s*")${slug}(?=")`, 'g'), `$1${vector}`);
     }
   }
-  return out;
+  return restorePathIds(current, out);
 }
 
 function problemOf(response) {
@@ -754,6 +760,8 @@ function compareWarnings(response, expected, current) {
       check(textOf(value) !== undefined, `Warning ${code}: parameter ${name} is not a String: ${field}`);
       warning[name] = textOf(value);
     }
+    // assignedIds: the Resource a Warning names (`id`) by the vector's ID.
+    if (typeof warning.id === 'string' && current.assigned !== undefined) for (const map of current.assigned.values()) if (map.from.has(warning.id)) warning.id = map.from.get(warning.id);
     reported.push(warning);
   }
   const invalid = invalidWarningMembers(reported);
@@ -854,15 +862,32 @@ function renamed(current, value, schemaDoc = false) {
 /** Seeds `fixtures` (`{ name: [ECSON resources] }`): `@schema` first, then data, then Views. Returns a failure or undefined. */
 async function seed(run, current, fixtures) {
   const order = (name) => (name === '@schema' ? 0 : name.includes('/') ? 2 : 1);
-  for (const name of Object.keys(fixtures).sort((a, b) => order(a) - order(b))) {
-    const resources = fixtures[name].map((r) => renamed(current, r, name === '@schema'));
+  // assignedIds: a Collection whose Resources others reference (`$rel`) is created first, so the references carry its assigned IDs.
+  // Transitively: a Collection is created after every Collection its fixtures reference.
+  const refers = (from, to) => from !== to && JSON.stringify(fixtures[from]).includes(`"collection":"${to}"`);
+  const depth = (name, seen = new Set()) => {
+    if (!run.assignedIds || seen.has(name)) return 0;
+    seen.add(name);
+    let d = 0;
+    for (const other of Object.keys(fixtures)) if (refers(name, other)) d = Math.max(d, 1 + depth(other, new Set(seen)));
+    return d;
+  };
+  const names = Object.keys(fixtures).sort((a, b) => order(a) - order(b) || depth(a) - depth(b));
+  for (const name of names) {
+    // assignedIds: a data Collection's fixtures are created without their `_id`, in the order of the vectors' IDs, and
+    // the IDs the Server assigns stand for them in requests and responses (`swapRequests`, `restorePathIds`, `swapIds`).
+    const assign = run.assignedIds && !name.startsWith('@') && !name.includes('/');
+    let resources = fixtures[name].map((r) => renamed(current, r, name === '@schema'));
+    if (assign) resources = [...resources].sort((a, b) => compareVectorIds(a._id, b._id));
     const path = pathOf(current, name);
     if (resources.length === 0) {
       // An empty Collection that exists: created by a write, then emptied (COLLECTION_CREATE_IMPLICIT).
-      const created = await call(run, 'POST', path, { body: { _id: 'crud-conformance-seed' } });
+      const created = await call(run, 'POST', path, { body: assign ? { crudConformanceSeed: 1 } : { _id: 'crud-conformance-seed' } });
       if (created.status >= 300) return seedFailure(`POST ${name}`, created);
-      const removed = await call(run, 'DELETE', `${path}/crud-conformance-seed`);
-      if (removed.status >= 300) return seedFailure(`DELETE ${name}/crud-conformance-seed`, removed);
+      const id = assign ? createdIds(created)[0] : 'crud-conformance-seed';
+      if (id === undefined) return { text: `POST ${name}: the Server returned no created Resource`, capability: false };
+      const removed = await call(run, 'DELETE', `${path}/${encodeURIComponent(id)}`);
+      if (removed.status >= 300) return seedFailure(`DELETE ${name}/${id}`, removed);
       continue;
     }
     // A Resource whose fixture carries `_meta` (version N, Metadata extension) is written N times, alternating its
@@ -871,15 +896,44 @@ async function seed(run, current, fixtures) {
     // as a read returns it (META_DOC_HASH, S111); the order of the POST keeps the fixtures' insertion order.
     const versions = resources.map((r) => (isRecord(r._meta) && Number.isInteger(r._meta.version) ? r._meta.version : 1));
     const bodies = resources.map((r, i) => {
-      const { _meta, ...content } = r;
+      const { _meta, ...plain } = r;
+      const content = run.assignedIds ? swapIds(current, plain, undefined, 'to') : plain;
+      if (assign) delete content._id;
       return (versions[i] - 1) % 2 === 0 ? content : variant(content);
     });
     const created = await call(run, 'POST', path, { body: bodies });
     if (created.status >= 300) return seedFailure(`POST ${name}`, created);
+    if (assign) {
+      let ids = createdIds(created);
+      if (ids.length !== resources.length) return { text: `POST ${name}: the Server returned ${ids.length} created Resources for ${resources.length} fixtures`, capability: false };
+      // The vectors expect the fixtures in their IDs' order wherever the Server lists by ID: the assigned IDs must
+      // keep it. A Server that assigns IDs out of creation order within one write gets the fixtures one write each.
+      if (!(await idOrderKept(run, path, ids))) {
+        for (const id of ids) await call(run, 'DELETE', `${path}/${encodeURIComponent(id)}`);
+        ids = [];
+        for (const body of bodies) {
+          await new Promise((resolve) => setTimeout(resolve, 2));
+          const one = await call(run, 'POST', path, { body });
+          if (one.status >= 300) return seedFailure(`POST ${name}`, one);
+          ids.push(...createdIds(one));
+        }
+        if (!(await idOrderKept(run, path, ids))) return { text: `the IDs the Server assigned to the fixtures of ${name} do not list in the order of the vectors' IDs`, capability: true };
+      }
+      const map = { to: new Map(), from: new Map() };
+      for (const [i, r] of resources.entries()) {
+        if (typeof r._id !== 'string') continue;
+        map.to.set(r._id, ids[i]);
+        map.from.set(ids[i], r._id);
+      }
+      current.assigned.set(name, map);
+    }
     for (const [i, r] of resources.entries()) {
       if (!isRecord(r._meta)) continue;
-      const { _meta, ...content } = r;
-      const item = `${path}/${encodeURIComponent(String(content._id))}`;
+      const { _meta, ...plain } = r;
+      const content = run.assignedIds ? swapIds(current, plain, undefined, 'to') : plain;
+      const itemId = assign ? current.assigned.get(name).to.get(content._id) : content._id;
+      if (assign) delete content._id;
+      const item = `${path}/${encodeURIComponent(String(itemId))}`;
       for (let version = 2; version <= versions[i]; version++) {
         const body = (versions[i] - version) % 2 === 0 ? content : variant(content);
         const replaced = await call(run, 'PUT', item, { body });
@@ -893,6 +947,228 @@ async function seed(run, current, fixtures) {
     }
   }
   return undefined;
+}
+
+/** The `_id`s of the Resources a `POST` created, in order (its body: the created Resources). */
+function createdIds(response) {
+  const body = response.json;
+  const list = Array.isArray(body) ? body : isRecord(body) ? [body] : [];
+  return list.map((r) => (isRecord(r) && typeof r._id === 'string' ? r._id : undefined)).filter((id) => id !== undefined);
+}
+
+/** Whether the Server lists the Resources `ids` (created in that order) in that order: a listing of the Collection. */
+async function idOrderKept(run, path, ids) {
+  if (ids.length < 2) return true;
+  const listed = [];
+  let url = `${run.baseUrl}${path}`;
+  for (let page = 0; url !== undefined && page < 100; page++) {
+    const response = await fetch(url, { headers: { accept: ECSON } });
+    const text = await response.text();
+    if (response.status !== 200) return true; // the case's own requests meet whatever stops the listing
+    for (const r of JSON.parse(text)) if (isRecord(r) && ids.includes(r._id)) listed.push(r._id);
+    const link = response.headers.get('link');
+    const next = link === null ? undefined : decodeLinks(link).next;
+    url = next === undefined ? undefined : new URL(next, url).href;
+  }
+  return listed.length !== ids.length || listed.every((id, i) => id === ids[i]);
+}
+
+/** The order the fixtures are created in under assignedIds: their vector IDs' (code unit order), Resources without one last. */
+function compareVectorIds(a, b) {
+  if (typeof a !== 'string') return typeof b === 'string' ? 1 : 0;
+  if (typeof b !== 'string') return -1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// assignedIds: a Data source whose Server assigns every Resource ID (RES_NO_IDS, NEGOTIATION for a Client's ID).
+// The fixtures are created without their IDs (`seed`); each request has the vectors' IDs of the fixtures replaced by
+// the assigned ones before it is sent (`swapRequests`), and each response the assigned ones by the vectors' before it
+// is compared (`restorePathIds`, `swapIds`). A request whose outcome depends on the value of an ID, not only on which
+// Resource it names, skips with the reason. A case that writes an ID of its own meets the Server's NEGOTIATION and
+// skips as any missing capability.
+
+/** The operators on `_id` whose outcome depends on the ID's value (ordering, patterns), not on which Resource it is. */
+const VALUE_OPERATORS = ['$gt', '$gte', '$lt', '$lte', '$regex', '$regexp', '$like', '$startsWith', '$endsWith', '$contains'];
+
+/** The vector name of the Collection a request URL (already restored) names, if it is one of the case's. */
+function collectionOfUrl(run, url) {
+  let path;
+  try {
+    path = new URL(url, ORIGIN).pathname;
+  } catch {
+    return undefined;
+  }
+  const first = path.split('/')[1];
+  return first === undefined || first === '' ? undefined : decodeURIComponent(first);
+}
+
+/** Registers, once per request region, the httpyac `onRequest` hook that puts the assigned IDs into the request. */
+function swapRequests(run, region) {
+  if (region === undefined || region.hooks === undefined || region.crudAssignedIds === true) return;
+  region.crudAssignedIds = true;
+  region.hooks.onRequest.addHook('crudConformanceAssignedIds', async (request) => {
+    const current = run.current;
+    if (current === undefined || current.skipped !== undefined || current.assigned.size === 0) return;
+    const reasons = [];
+    if (typeof request.url === 'string') request.url = swapUrl(run, current, request.url, reasons);
+    if (typeof request.body === 'string' && request.body.trim() !== '') {
+      const restored = restore(run, current, request.url);
+      const collection = collectionOfUrl(run, restored);
+      // Below a Collection's `@` segment (its Views) the `_id`s are not Resource IDs: a View named like a fixture
+      // Resource conflicts with it by name, which the assigned IDs no longer do.
+      const system = /^\/[^/?#]+\/@/.test(new URL(restored, ORIGIN).pathname);
+      try {
+        const parsed = JSON.parse(request.body);
+        const map = collection === undefined ? undefined : current.assigned.get(collection);
+        if (system && map !== undefined) for (const r of Array.isArray(parsed) ? parsed : [parsed]) if (isRecord(r) && map.to.has(r._id)) reasons.push(`the case names a View ${r._id}, the ID of a fixture Resource the Server gave another ID`);
+        request.body = JSON.stringify(swapIds(current, parsed, system ? undefined : collection, 'to', reasons));
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      }
+    }
+    if (reasons.length > 0 && current.pendingSkip === undefined) current.pendingSkip = `assignedIds: ${reasons[0]}`;
+  }, { after: ['js'] }); // after the `{{@request}}` scripts that set the bodies httpyac must not interpolate (`body`)
+}
+
+/** The vector name of a Server Collection name (the case's), or the name itself. */
+function vectorName(run, current, slug) {
+  const found = Object.keys(current.names).find((n) => current.names[n] === slug);
+  return found ?? slug;
+}
+
+/** The request URL with the assigned IDs: the item segment after a case's Collection, and the `@q` query JSON. */
+function swapUrl(run, current, url, reasons) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  const base = new URL(run.baseUrl).pathname.replace(/\/+$/, '');
+  if (!parsed.pathname.startsWith(base)) return url;
+  const segments = parsed.pathname.slice(base.length).split('/');
+  const collection = segments[1] === undefined ? undefined : vectorName(run, current, decodeURIComponent(segments[1]));
+  const map = collection === undefined ? undefined : current.assigned.get(collection);
+  if (map !== undefined && segments[2] !== undefined && segments[2] !== '' && !segments[2].startsWith('@')) {
+    const id = decodeURIComponent(segments[2]);
+    segments[2] = encodeURIComponent(swapId(current, map, id, 'to', reasons));
+    parsed.pathname = base + segments.join('/');
+  }
+  const queries = parsed.searchParams.getAll('@q');
+  if (queries.length > 0) {
+    const before = parsed.search;
+    parsed.searchParams.delete('@q');
+    for (const q of queries) {
+      let swapped = q;
+      try {
+        swapped = JSON.stringify(swapIds(current, JSON.parse(q), collection, 'to', reasons));
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      }
+      parsed.searchParams.append('@q', swapped);
+    }
+    if (parsed.searchParams.getAll('@q').every((q, i) => q === queries[i])) parsed.search = before;
+  }
+  return parsed.href;
+}
+
+/** One ID swapped (`to`: vector to assigned; `from`: back). An ID the Server assigned to another fixture, named by the request, is ambiguous. */
+function swapId(current, map, id, direction, reasons) {
+  if (direction === 'from') return map.from.get(id) ?? id;
+  if (map.to.has(id)) {
+    if ([...current.bindings.values()].includes(id)) reasons.push(`the ID ${id} is both a fixture's and one the Server assigned during the case`);
+    return map.to.get(id);
+  }
+  if (map.from.has(id) && ![...current.bindings.values()].includes(id)) reasons.push(`the case names the ID ${id}, which the Server assigned to the fixture ${map.from.get(id)}`);
+  return id;
+}
+
+/**
+ * A JSON value (a body, a Query, a state) with the IDs swapped: `_id` members (a string, or an operator object on
+ * `_id`), `$rel` references and `ids` lists, for the Collection `collection` (vector name) unless a `$rel` names one.
+ */
+function swapIds(current, value, collection, direction, reasons = [], rootMap = undefined) {
+  const mapOf = (name) => (name === undefined ? undefined : current.assigned.get(name));
+  const targetOf = (name) => mapOf(typeof name === 'string' ? (direction === 'to' ? vectorOfServerName(current, name) : name) : collection);
+  // A reference (`$rel`, or its plain JSON form `{ collection, id, data }`): the ID and the expanded Resource by the target's map.
+  const reference = (item, depth) => {
+    const target = targetOf(item.collection);
+    if (target === undefined) return visit(item, undefined, depth);
+    const out = { ...item };
+    if (typeof item.id === 'string') out.id = swapId(current, target, item.id, direction, reasons);
+    if (isRecord(item.data)) out.data = visit(item.data, target, depth);
+    return out;
+  };
+  const plainReference = (v) =>
+    direction === 'from' && typeof v.collection === 'string' && typeof v.id === 'string' && current.assigned.has(v.collection) && Object.keys(v).every((k) => k === 'collection' || k === 'id' || k === 'data');
+  const visit = (v, map, depth = 0) => {
+    if (depth > 200) return v; // a body nested past any depth limit carries no ID the runtime swaps
+    if (Array.isArray(v)) return v.map((item) => visit(item, map, depth + 1));
+    if (!isRecord(v)) return v;
+    if (plainReference(v)) return reference(v, depth + 1);
+    const out = {};
+    for (const [k, item] of Object.entries(v)) {
+      if (k === '$rel' && isRecord(item)) out[k] = reference(item, depth + 1);
+      else if ((k === '_id' || k === 'ids') && map !== undefined) out[k] = swapIdValue(current, item, map, direction, reasons);
+      else out[k] = visit(item, map, depth + 1);
+    }
+    return out;
+  };
+  return visit(value, rootMap ?? mapOf(collection));
+}
+
+/** The vector name of a Collection a request names by its Server name (requests carry the case's names). */
+function vectorOfServerName(current, slug) {
+  return Object.keys(current.names).find((n) => current.names[n] === slug) ?? slug;
+}
+
+/** The value of an `_id` (or `ids`) member swapped: a string, a list of them, or an operator object on `_id`. */
+function swapIdValue(current, value, map, direction, reasons) {
+  if (typeof value === 'string') return swapId(current, map, value, direction, reasons);
+  if (Array.isArray(value)) return value.map((v) => swapIdValue(current, v, map, direction, reasons));
+  if (!isRecord(value)) return value;
+  const out = {};
+  for (const [op, operand] of Object.entries(value)) {
+    if (direction === 'to' && VALUE_OPERATORS.includes(op)) reasons.push(`the request compares _id with ${op}, whose outcome depends on the ID's value`);
+    out[op] = swapIdValue(current, operand, map, direction, reasons);
+  }
+  return out;
+}
+
+/** A response's text with the assigned IDs in URL paths (`/<collection>/<id>`, vector names) put back to the vectors'. */
+function restorePathIds(current, text) {
+  if (current === undefined || current.assigned === undefined || current.assigned.size === 0) return text;
+  let out = text;
+  for (const [name, map] of current.assigned) {
+    const ids = [...map.from.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp);
+    if (ids.length === 0) continue;
+    out = out.replace(new RegExp(`(/${escapeRegExp(encodeURIComponent(name))}/)(${ids.join('|')})(?=[/?#"<>;,\\s]|$)`, 'g'), (_, head, id) => head + encodeURIComponent(map.from.get(id)));
+  }
+  return out;
+}
+
+/** A JSON body with the assigned IDs swapped back (`swapIds`), for the Collection the request named; other text as is. */
+function restoreBodyIds(current, text, collection) {
+  if (current === undefined || current.assigned === undefined || current.assigned.size === 0 || text === '') return text;
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  // A body of no case Collection (an operation's replayed result, under `@operations`): the IDs any fixture got, unless two got the same.
+  let rootMap;
+  if (collection === undefined || !current.assigned.has(collection)) {
+    const from = new Map();
+    const clash = new Set();
+    for (const map of current.assigned.values()) for (const [id, vector] of map.from) if (from.has(id) && from.get(id) !== vector) clash.add(id); else from.set(id, vector);
+    for (const id of clash) from.delete(id);
+    rootMap = { to: new Map(), from };
+  }
+  const swapped = swapIds(current, parsed, collection, 'from', [], rootMap);
+  const out = JSON.stringify(swapped);
+  return out === JSON.stringify(parsed) ? text : out;
 }
 
 /**
@@ -948,7 +1224,7 @@ async function readState(run, current, expected) {
         break;
       }
       if (response.status !== 200) throw new Mismatch(`reading the state of ${name}: GET ${path} answered ${response.status} ${text.slice(0, 300)}`);
-      items.push(...JSON.parse(restore(run, current, text)));
+      items.push(...swapIds(current, JSON.parse(restore(run, current, text)), name, 'from'));
       const link = response.headers.get('link');
       const next = link === null ? undefined : decodeLinks(link).next;
       url = next === undefined ? undefined : new URL(next, url).href;
@@ -1040,4 +1316,8 @@ module.exports = {
   restore,
   variablesOf,
   defaultPrefix,
+  swapIds,
+  swapUrl,
+  restoreBodyIds,
+  restorePathIds,
 };

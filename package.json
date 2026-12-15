@@ -29,6 +29,7 @@
     "notebooks": "node --conditions=@crud-api/source scripts/http-notebooks.ts",
     "notebooks:check": "node --conditions=@crud-api/source scripts/http-notebooks.ts --check",
     "notebooks:run": "node --conditions=@crud-api/source scripts/run-notebooks.ts",
+    "notebooks:assigned-ids": "node --conditions=@crud-api/source scripts/run-notebooks.ts --assigned-ids",
     "notebooks:mongodb": "node --conditions=@crud-api/source scripts/run-notebooks.ts --provider mongodb",
     "notebooks:postgres": "node --conditions=@crud-api/source scripts/run-notebooks.ts --provider postgres",
     "notebooks:notion": "node --conditions=@crud-api/source scripts/run-notebooks.ts --provider notion",
@@ -56,6 +57,7 @@
       "vectors:check",
       "notebooks:check",
       "notebooks:run",
+      "notebooks:assigned-ids",
       "coverage:check"
     ]
   }

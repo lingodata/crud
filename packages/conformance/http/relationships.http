@@ -22,7 +22,7 @@
 {{
   const crud = require('./crud-conformance.cjs');
   exports.crud = crud;
-  await crud.init({ exports, $global, $context });
+  await crud.init({ exports, $global, $context, httpRegion });
 }}
 
 ###

@@ -372,12 +372,12 @@ describe("run-notebooks reports", () => {
 
 describe("run-notebooks command line", () => {
   test("parseArgs defaults to the memory provider, every notebook, no clock", () => {
-    assert.deepEqual(parseArgs([]), { clock: false, provider: "memory", junitFile: undefined, notebooks: [] });
+    assert.deepEqual(parseArgs([]), { clock: false, assignedIds: false, provider: "memory", junitFile: undefined, notebooks: [] });
   });
 
   test("parseArgs reads --provider, --clock, --junit and notebook names, flag values are not notebooks", () => {
-    const options = parseArgs(["--provider", "mongodb", "--clock", "--junit", "out.http", "base.http", "views.http"]);
-    assert.deepEqual(options, { clock: true, provider: "mongodb", junitFile: "out.http", notebooks: ["base.http", "views.http"] });
+    const options = parseArgs(["--provider", "mongodb", "--clock", "--assigned-ids", "--junit", "out.http", "base.http", "views.http"]);
+    assert.deepEqual(options, { clock: true, assignedIds: true, provider: "mongodb", junitFile: "out.http", notebooks: ["base.http", "views.http"] });
     assert.equal(parseArgs(["--provider", "memory"]).provider, "memory");
     assert.equal(parseArgs(["--provider", "postgres"]).provider, "postgres");
   });

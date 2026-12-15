@@ -5,7 +5,7 @@ const { describe, test } = harness(import.meta.url);
 
 // The runtime is CommonJS (httpyac's script sandbox cannot import ES modules), so it is loaded with `require`.
 const runtime = createRequire(import.meta.url)("../conformance/http/crud-conformance.cjs");
-const { defaultPrefix, parseList, parseDictionary, decodeSpecs, decodeLinks, decodeAcceptQuery, matchesJson, warningsMatch, restore, variablesOf } = runtime;
+const { defaultPrefix, parseList, parseDictionary, decodeSpecs, decodeLinks, decodeAcceptQuery, matchesJson, warningsMatch, restore, variablesOf, swapIds, swapUrl, restoreBodyIds, restorePathIds } = runtime;
 
 const ID = "0190a5f2-9a00-7c00-8000-00000000abcd";
 const INSTANT = "2025-12-01T00:00:00.000Z";
@@ -218,10 +218,69 @@ describe("http-notebooks runtime warnings, restore and variables", () => {
       settleTimeout: undefined,
       maxClockWait: undefined,
       absentReadsAsNull: undefined,
+      assignedIds: undefined,
     });
     assert.equal(variablesOf({ variables: { settleTimeout: 500, prefix: null } }).settleTimeout, "500");
     assert.equal(variablesOf({ variables: { prefix: null } }).prefix, undefined);
     assert.equal(variablesOf({ variables: { absentReadsAsNull: true } }).absentReadsAsNull, "true");
+    assert.equal(variablesOf({ variables: { assignedIds: true } }).assignedIds, "true");
     assert.equal(variablesOf(undefined).baseUrl, undefined);
+  });
+});
+
+describe("http-notebooks runtime assignedIds", () => {
+  // A case whose fixtures `users` u1, u2 and `posts` p1 got the IDs the Server assigned; Collection names unchanged.
+  const pair = (entries: [string, string][]) => ({ to: new Map(entries), from: new Map(entries.map(([a, b]) => [b, a])) });
+  const current = () => ({
+    names: { users: "users", posts: "posts" },
+    bindings: new Map<string, string>(),
+    assigned: new Map([
+      ["users", pair([["u1", "10"], ["u2", "11"]])],
+      ["posts", pair([["p1", "20"]])],
+    ]),
+  });
+  const run = { baseUrl: "http://h:1", collection: undefined };
+
+  test("swapIds swaps _id, ids and $rel references, and the expanded Resource by the target's IDs", () => {
+    const c = current();
+    const sent = { _id: "p1", author: { $rel: { collection: "users", id: "u2" } }, ids: ["p1", "zz"] };
+    assert.deepEqual(swapIds(c, sent, "posts", "to"), { _id: "20", author: { $rel: { collection: "users", id: "11" } }, ids: ["20", "zz"] });
+    const read = { _id: "20", author: { $rel: { collection: "users", id: "11", data: { _id: "11", name: "Ana" } } } };
+    assert.deepEqual(swapIds(c, read, "posts", "from"), { _id: "p1", author: { $rel: { collection: "users", id: "u2", data: { _id: "u2", name: "Ana" } } } });
+  });
+
+  test("swapIds reads the plain JSON form of a reference and stops at a depth no ID reaches", () => {
+    const c = current();
+    assert.deepEqual(swapIds(c, { author: { collection: "users", id: "10", data: { _id: "10" } } }, "posts", "from"), { author: { collection: "users", id: "u1", data: { _id: "u1" } } });
+    let deep: unknown = { _id: "20" };
+    for (let i = 0; i < 100_000; i++) deep = { a: deep };
+    assert.doesNotThrow(() => swapIds(c, deep, "posts", "from"));
+  });
+
+  test("swapIds reports an _id compared by value and an ID the Server gave another fixture", () => {
+    const reasons: string[] = [];
+    swapIds(current(), { _id: { $gt: "u1" } }, "users", "to", reasons);
+    assert.match(reasons[0]!, /\$gt/);
+    const ambiguous: string[] = [];
+    swapIds(current(), { _id: "11" }, "users", "to", ambiguous);
+    assert.match(ambiguous[0]!, /assigned to the fixture u2|which the Server assigned/);
+  });
+
+  test("swapUrl swaps the item segment and every @q, and leaves other URLs as they are", () => {
+    const c = current();
+    assert.equal(swapUrl(run, c, "http://h:1/users/u1?x=1", []), "http://h:1/users/10?x=1");
+    const url = new URL(swapUrl(run, c, `http://h:1/users?@q=${encodeURIComponent('{"_id":"u1"}')}&@q=${encodeURIComponent('{"_id":"u2"}')}`, []));
+    assert.deepEqual(url.searchParams.getAll("@q"), ['{"_id":"10"}', '{"_id":"11"}']);
+    const untouched = "http://h:1/users?b=1&@q=%7B%22n%22%3A1%7D&a=2";
+    assert.equal(swapUrl(run, c, untouched, []), untouched);
+    assert.equal(swapUrl(run, c, "http://h:1/users/@views", []), "http://h:1/users/@views");
+  });
+
+  test("restorePathIds and restoreBodyIds put the vectors' IDs back, a body of no case Collection by every fixture's ID", () => {
+    const c = current();
+    assert.equal(restorePathIds(c, '</users/10>; rel="self", /posts/20/x'), '</users/u1>; rel="self", /posts/p1/x');
+    assert.equal(restoreBodyIds(c, '[{"_id":"10"},{"_id":"99"}]', "users"), '[{"_id":"u1"},{"_id":"99"}]');
+    assert.equal(restoreBodyIds(c, '[{"_id":"20"}]', undefined), '[{"_id":"p1"}]');
+    assert.equal(restoreBodyIds(c, "not json", "users"), "not json");
   });
 });

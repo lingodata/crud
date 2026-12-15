@@ -110,7 +110,8 @@ async function notionStorage(): Promise<Storage> {
   const { startNotionProvider } = await import("../packages/notion/test/notebooks-provider.ts");
   const { provider, release } = await startNotionProvider();
   // No `system`: the provider keeps the system Collections in databases of the run page (D289, D6's normal case).
-  return { options: { provider }, release };
+  // D284: Notion assigns every Resource ID; the notebooks seed the fixtures without theirs and swap the assigned IDs in.
+  return { options: { provider }, variables: ["assignedIds=true"], release };
 }
 
 const STORAGES: Readonly<Record<ReferenceProvider, () => Storage | Promise<Storage>>> = { memory: memoryStorage, mongodb: mongoStorage, postgres: postgresStorage, notion: notionStorage };

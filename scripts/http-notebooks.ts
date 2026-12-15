@@ -657,7 +657,7 @@ const HEADER = (notebook: Notebook, count: number): string => `# CRUD API confor
 {{
   const crud = require('./${RUNTIME}');
   exports.crud = crud;
-  await crud.init({ exports, $global, $context });
+  await crud.init({ exports, $global, $context, httpRegion });
 }}
 `;
 

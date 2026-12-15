@@ -130,7 +130,7 @@ export function mergeJunit(reports: readonly string[]): string {
  */
 export async function runNotebooks(
   notebooks: readonly string[],
-  options: { clock?: boolean; provider?: ReferenceProvider } = {},
+  options: { clock?: boolean; provider?: ReferenceProvider; assignedIds?: boolean } = {},
 ): Promise<NotebookRun> {
   const server = await startReferenceServer(0, {
     provider: options.provider ?? "memory",
@@ -140,7 +140,8 @@ export async function runNotebooks(
       `baseUrl=${server.url}`,
       "confirmWrites=true",
       ...(options.clock === true ? ["clockTests=true"] : []),
-      ...(server.variables ?? []),
+      ...(options.assignedIds === true ? ["assignedIds=true"] : []),
+      ...(server.variables ?? []).filter((v) => !(options.assignedIds === true && v === "assignedIds=true")),
     ];
     const { prefixOf } = server;
     const runs = prefixOf === undefined ? [await httpyac(notebooks, vars)] : [];
@@ -192,6 +193,8 @@ export const failuresOf = (junit: string): string[] => [
 const EXPECTED_SKIPS = [
   /^skipped: the case checks a Server without [a-z, ]+, and this Server announces it$/,
   /^skipped: the case moves the clock: set clockTests=true to run it$/,
+  // assignedIds (a Server that assigns every ID): a case whose outcome depends on an ID's value, with the reason.
+  /^skipped: assignedIds: /,
   /^request is skipped$/,
 ];
 
@@ -226,8 +229,11 @@ const REGEXP_FIXTURE =
  * never outlives its reason). Not listed, because the runtime compares them as absent (absentReadsAsNull): the `null`
  * of a column a Resource does not set (D231, S105).
  */
-/** The notebook cases whose fixtures carry `_id` (measured on 2026-12-15): every one of them skips on Notion (D284). */
-const NOTION_FIXTURE_ID_CASES: readonly string[] = [
+/**
+ * The notebook cases whose fixtures cannot be created on Notion (measured on 2026-12-15, with assigned IDs, D300): each
+ * POSTs its fixtures into a Collection the Server creates implicitly, a database with no Field property (D281, D282).
+ */
+const NOTION_UNTYPED_FIXTURE_CASES: readonly string[] = [
   "async_001",
   "async_002",
   "async_003",
@@ -664,14 +670,14 @@ export const EXPECTED_OUTCOMES: Readonly<
     ),
   },
   notion: {
-    // Measured on 2026-12-15 against Notion: 419 cases, 397 skipped here, 22 skipped as EXPECTED_SKIPS allows, 0 failed.
+    // Measured on 2026-12-15 against Notion with assigned IDs (D300): 419 cases, 397 skipped here, 22 skipped as EXPECTED_SKIPS allows, 0 failed.
     ...Object.fromEntries(
-      NOTION_FIXTURE_ID_CASES.map((id) => [
+      NOTION_UNTYPED_FIXTURE_CASES.map((id) => [
         id,
         {
           outcome: "skipped",
           reason:
-            "the case seeds fixtures through POST with their own _id, and every Resource ID of a Notion Collection is Notion's own (D284, RES_NO_IDS): the runtime skips the case when the seeding answers NEGOTIATION; the kit and the notebooks have no option yet to run such a case with assigned IDs (open question 1 of the Notion plan)",
+            "the case POSTs its fixtures into a Collection the Server creates implicitly, a Notion database with the ID and Metadata columns and no Field property, and a write naming a Field the database has no property for is UNSUPPORTED (D281, D282): the runtime skips the case when its fixtures cannot be created",
         } satisfies ExpectedOutcome,
       ]),
     ),
@@ -719,6 +725,8 @@ export function checkOutcomes(
 
 export interface RunOptions {
   readonly clock: boolean;
+  /** `--assigned-ids`: seed the fixtures without their IDs and swap the ones the Server assigns (as for Notion, D284). */
+  readonly assignedIds: boolean;
   readonly provider: ReferenceProvider;
   readonly junitFile: string | undefined;
   /** The notebooks named on the command line (none: every notebook). */
@@ -745,6 +753,7 @@ export function parseArgs(argv: readonly string[]): RunOptions {
   );
   return {
     clock: argv.includes("--clock"),
+    assignedIds: argv.includes("--assigned-ids"),
     provider: (provider.value as ReferenceProvider | undefined) ?? "memory",
     junitFile: junit.value,
     notebooks: argv.filter((a, i) => a.endsWith(".http") && !values.has(i)),
@@ -752,14 +761,14 @@ export function parseArgs(argv: readonly string[]): RunOptions {
 }
 
 export async function main(argv: readonly string[]): Promise<number> {
-  const { clock, provider, junitFile, notebooks: named } = parseArgs(argv);
+  const { clock, assignedIds, provider, junitFile, notebooks: named } = parseArgs(argv);
   const notebooks =
     named.length > 0
       ? named
       : readdirSync(join(repoRoot, "conformance", "http"))
           .filter((f) => f.endsWith(".http"))
           .sort();
-  const run = await runNotebooks(notebooks, { clock, provider });
+  const run = await runNotebooks(notebooks, { clock, provider, assignedIds });
   if (junitFile !== undefined) writeFileSync(junitFile, run.junit);
   const { tests, failures, errors, skipped } = run.summary;
   const outcomes = checkOutcomes(
