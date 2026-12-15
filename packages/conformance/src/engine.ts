@@ -13,6 +13,7 @@ import { views, type ViewsOptions } from "@crud-api/views";
 import { createCodec } from "@ecson/core";
 import type { Codec, JsonValue } from "@ecson/core";
 import { parsePath } from "@unquery/core";
+import { assignedIdsBlocker, CaseSkipped, isSystemSlug, mergedMap, restoreResource, restoreResult, seedAssigned, swapInput, type AssignedIds, type IdMap } from "./assigned.ts";
 import { check, compareError, compareMeta, ConformanceMismatch, show, warningsMatch } from "./compare.ts";
 import { fromDescription, matches } from "./describe.ts";
 import type { DescriptionOptions } from "./describe.ts";
@@ -38,6 +39,16 @@ export interface EngineCaseOptions {
    * provider. Members inside a Field, and a `null` the case expects, are compared as always.
    */
   readonly absentReadsAsNull?: boolean;
+  /**
+   * D299: every Resource ID of the provider's Data Collections is its own (`clientIds: false` with the generator
+   * `"provider"`, as Notion's, D284). The fixtures of a Data Collection are seeded one at a time without their `_id`, in
+   * the order of the vectors' IDs, and each ID the provider assigns stands for the vector's: swapped into the request,
+   * swapped back in the result and the state. A case whose outcome depends on an ID's value, or that writes an ID of its
+   * own, throws `CaseSkipped` (the kit reports it skipped). Test tooling only, never a capability.
+   */
+  readonly assignedIds?: boolean;
+  /** With `assignedIds`: called once the fixtures are seeded, with the IDs the provider assigned (the kit points `failWrites` at them). */
+  readonly onAssigned?: (ids: AssignedIds) => void;
 }
 
 /** A provider seeded with a case's `fixtures` and the server built for the case, ready to run its request. */
@@ -61,6 +72,8 @@ export interface PreparedEngineCase {
   readonly internalErrors: readonly unknown[];
   /** `EngineCaseOptions.absentReadsAsNull` (D248): how `result` and `state` Resources are compared. */
   readonly absentReadsAsNull: boolean;
+  /** `EngineCaseOptions.assignedIds` (D299): the IDs the provider assigned to the fixtures, by Collection; undefined without the option. */
+  readonly assignedIds?: AssignedIds;
   /**
    * `expect.state` / `error.state`: each listed Collection must hold exactly the described Resources (any order unless
    * `ordered`); `null` means the Collection does not exist. Read through `provider.testing.snapshot`; `where` names
@@ -104,6 +117,8 @@ export function failWritesOf(value: unknown): FailWrites | undefined {
     }
     return entry as { id: string; code: string; rule?: string; data?: Record<string, unknown>; on?: FailedWriteRequest["kind"] };
   });
+  // Each entry's `id` is read at every write, not copied: with `assignedIds` the kit points it at the ID the provider
+  // assigned once the fixtures are seeded (D299).
   return (request, resource) => {
     const id = idOf(resource, request.key);
     const entry = entries.find((e) => e.id === id && (e.on === undefined || e.on === request.kind));
@@ -281,7 +296,6 @@ export function separateSystem(testCase: Pick<VectorCase, "options">): boolean {
  * A Collection whose name starts with `@` (`@schema`) or has a segment starting with `@` (`orders/@views`, D165) is a
  * system Collection (design 6.10): with a separate system, it lives there.
  */
-const isSystemSlug = (slug: string): boolean => slug.startsWith("@") || slug.includes("/@");
 
 /** The instant used when a case gives no `options.clock`: 2025-12-01T00:00:00Z (D84). */
 const DEFAULT_CLOCK = 1_764_547_200_000;
@@ -407,12 +421,29 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
 
   const infos = collectionInfos(providerConfigOf(testCase));
   const fixtures = testCase.fixtures ?? {};
+  const assignedIds = new Map<string, IdMap>();
+  if (options.assignedIds === true) {
+    const blocker = assignedIdsBlocker(testCase as Parameters<typeof assignedIdsBlocker>[0]);
+    if (blocker !== undefined) throw new CaseSkipped(blocker);
+  }
   for (const slug of new Set([...infos.keys(), ...Object.keys(fixtures)])) {
     const resources = (fixtures[slug] ?? []).map((r) => fromDescription(r, descriptionOptions) as Resource);
     const info = infos.get(slug);
+    if (options.assignedIds === true && !isSystemSlug(slug)) {
+      assignedIds.set(slug, await seedAssigned(harnessFor(slug), slug, resources, info, fixtures[slug] ?? []));
+      continue;
+    }
     if (info === undefined) await harnessFor(slug).seed(slug, resources);
     else await harnessFor(slug).seed(slug, resources, info);
   }
+  if (options.assignedIds === true) options.onAssigned?.(assignedIds);
+  const merged = mergedMap(assignedIds);
+  // The IDs of `slug` back to the vectors', and those of the other Collections where they do not clash (a result can
+  // hold Resources of another Collection: an expansion, a Warning naming one).
+  const mapFor = (slug: string | undefined): IdMap => {
+    const own = slug === undefined ? undefined : assignedIds.get(slug);
+    return own === undefined ? merged : { to: own.to, from: new Map([...merged.from, ...own.from]) };
+  };
 
   // D176: one mutable instant per case; the Server and its extensions read it at every call.
   let now = opts.clock === undefined ? DEFAULT_CLOCK : instantOf(opts.clock);
@@ -440,7 +471,8 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
     if (expected === undefined) return;
     if (!isRecord(expected)) throw new Error(`${where} must be an object of Collections`);
     for (const [slug, want] of Object.entries(expected)) {
-      const got = await harnessFor(slug).snapshot(slug);
+      const read = await harnessFor(slug).snapshot(slug);
+      const got = read === undefined || assignedIds.size === 0 ? read : read.map((r) => restoreResource(r, mapFor(slug)));
       if (want === null) {
         check(got === undefined, `${where}.${slug}: expected no Collection, got ${show(got, descriptionOptions)}`);
         continue;
@@ -451,7 +483,7 @@ export async function prepareEngineCase(testCase: VectorCase, file: VectorFile, 
     }
   };
 
-  return { server, provider, ...(system === undefined ? {} : { system }), runner, clock, setClock, descriptionOptions, internalErrors, absentReadsAsNull, compareState };
+  return { server, provider, ...(system === undefined ? {} : { system }), runner, clock, setClock, descriptionOptions, internalErrors, absentReadsAsNull, ...(options.assignedIds === true ? { assignedIds } : {}), compareState };
 }
 
 /**
@@ -469,9 +501,15 @@ export async function runEngineCase(testCase: VectorCase, file: VectorFile, prov
 
 /** Runs the request of an `execute` case or step (`input`, as JSON) on the prepared server; a throw is a mismatch. */
 export async function executeRequest(prepared: PreparedEngineCase, input: unknown): Promise<OperationResult> {
-  const request = requestOf(input, prepared.descriptionOptions);
+  const assigned = prepared.assignedIds;
+  const request = requestOf(assigned === undefined ? input : swapInput(input, assigned), prepared.descriptionOptions);
   try {
-    return await prepared.server.execute(request);
+    const result = await prepared.server.execute(request);
+    if (assigned === undefined || assigned.size === 0) return result;
+    const slug = isRecord(input) && typeof input.collection === "string" ? input.collection : undefined;
+    const own = slug === undefined ? undefined : assigned.get(slug);
+    const merged = mergedMap(assigned);
+    return restoreResult(result, own === undefined ? merged : { to: own.to, from: new Map([...merged.from, ...own.from]) });
   } catch (error) {
     // `execute` reports failures as results; a throw is an engine bug.
     throw new ConformanceMismatch(`execute threw instead of returning a result: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
@@ -565,7 +603,12 @@ export async function runInspectNativeCase(testCase: VectorCase, file: VectorFil
   if (want.warnings !== undefined && !Array.isArray(want.warnings)) throw new Error("inspectNative: expect.warnings must be a list");
 
   const prepared = await prepareEngineCase(testCase, file, provider, options);
-  const resource = fromDescription(input.resource, prepared.descriptionOptions) as Resource;
+  let resource = fromDescription(input.resource, prepared.descriptionOptions) as Resource;
+  // D299: the Data source assigns the ID; how a value is stored does not depend on it.
+  if (prepared.assignedIds !== undefined) {
+    const { _id: _omit, ...rest } = resource as Resource & { _id?: unknown };
+    resource = rest as Resource;
+  }
   const result = await prepared.server.execute({ operation: "create", collection: input.collection, resources: [resource] } as OperationRequest);
   if (!result.ok) {
     const cause = prepared.internalErrors.length > 0 ? `; original: ${prepared.internalErrors.map((e) => (e instanceof Error ? e.message : String(e))).join(" | ")}` : "";

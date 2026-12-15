@@ -5,6 +5,7 @@ import { conformance as base } from "@crud-api/core";
 import type { Extension, Provider } from "@crud-api/core";
 import { harnessChecks, SCRATCH } from "./checks.ts";
 import type { HarnessCheck } from "./checks.ts";
+import { CaseSkipped, mergedTo, type AssignedIds } from "./assigned.ts";
 import { ConformanceMismatch } from "./compare.ts";
 import { caseExtensionList, extensionItemName, providerConfigOf, runEngineCase, runInspectNativeCase, separateSystem } from "./engine.ts";
 import type { EngineCaseOptions, ProviderConfig } from "./engine.ts";
@@ -34,6 +35,12 @@ export interface ProviderConformanceOptions {
    * for such a Data source, not a capability (`EngineCaseOptions.absentReadsAsNull`).
    */
   absentReadsAsNull?: boolean;
+  /**
+   * D299: every Resource ID of the provider's Data Collections is its own (as Notion's, D284). The kit seeds the fixtures
+   * without their IDs and swaps the IDs the provider assigns (`EngineCaseOptions.assignedIds`); a case that depends on
+   * an ID's value, or writes an ID of its own, is skipped with the reason. Test tooling, not a capability.
+   */
+  assignedIds?: boolean;
   /** Keeps a case when true. */
   filter?(testCase: VectorCase, file: VectorFile): boolean;
 }
@@ -104,6 +111,19 @@ function checksFile(checks: readonly HarnessCheck[]): BundledVectorFile {
   return { file: "checks", format: 1, spec: base.spec, specVersion: base.version, title: "Provider harness checks (design 10.4)", cases };
 }
 
+/** D299: points the `failWrites` entries of a case's configuration (as `failWritesOf` reads them) at the assigned IDs. */
+function pointFailWrites(config: ProviderConfig, ids: AssignedIds): void {
+  const entries = config.failWrites;
+  if (!Array.isArray(entries)) return;
+  const to = mergedTo(ids);
+  for (const entry of entries as unknown[]) {
+    if (typeof entry === "object" && entry !== null && typeof (entry as { id?: unknown }).id === "string") {
+      const record = entry as { id: string };
+      record.id = to.get(record.id) ?? record.id;
+    }
+  }
+}
+
 type Attempt = { status: "passed" } | { status: "skipped"; reason: string } | { status: "failed"; reason: string; error: unknown };
 
 const failure = (error: unknown, prefix = ""): Attempt => ({
@@ -154,7 +174,7 @@ function selectedCases(files: readonly BundledVectorFile[], options: ProviderCon
     checks.forEach((check, i) => {
       const testCase = file.cases[i] as VectorCase;
       if (options.filter !== undefined && !options.filter(testCase, file)) return;
-      selected.push({ file, testCase, runner: { run: (_c, _f, provider) => check.run(provider) }, testName: testCase.name });
+      selected.push({ file, testCase, runner: { run: (_c, _f, provider, engine) => check.run(provider, { assignedIds: engine?.assignedIds === true }) }, testName: testCase.name });
     });
   }
   return selected;
@@ -182,6 +202,8 @@ async function attempt({ testCase, file, runner }: Selected, options: ProviderCo
   } catch (error) {
     return failure(error);
   }
+  // D299: a copy of the case's configuration, whose `failWrites` entries are pointed at the assigned IDs once seeded.
+  if (options.assignedIds === true) config = structuredClone(config) as ProviderConfig;
   let provider: Provider | null;
   try {
     provider = await options.createProvider(config, testCase);
@@ -208,9 +230,12 @@ async function attempt({ testCase, file, runner }: Selected, options: ProviderCo
       ...(options.extensions === undefined ? {} : { extensions: options.extensions }),
       ...(system === undefined ? {} : { system }),
       ...(options.absentReadsAsNull === true ? { absentReadsAsNull: true } : {}),
+      ...(options.assignedIds === true ? { assignedIds: true, onAssigned: (ids: AssignedIds) => pointFailWrites(config, ids) } : {}),
     });
     return { status: "passed" };
   } catch (error) {
+    // D299: a case that cannot run with the IDs the provider assigns is skipped with the reason.
+    if (error instanceof CaseSkipped) return { status: "skipped", reason: error.reason };
     return failure(error);
   }
 }

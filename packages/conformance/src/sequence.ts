@@ -3,6 +3,7 @@
 // `expect.state`. The kit knows the engine steps (`execute`, `lookup`, `settle`, `clock`); the repository runner adds
 // the Protocol steps (`http`, `mcp`) through `steps`, sharing the same prepared case.
 import type { OperationLookupMeta, OperationState, Provider } from "@crud-api/core";
+import { mergedMap, restoreResult } from "./assigned.ts";
 import { check, compareError, ConformanceMismatch, show } from "./compare.ts";
 import { compareExecution, executeRequest, prepareEngineCase } from "./engine.ts";
 import type { EngineCaseOptions, PreparedEngineCase } from "./engine.ts";
@@ -81,7 +82,8 @@ async function compareState(state: OperationState, expected: unknown, prepared: 
   }
   check(state.result !== undefined, `state.result: expected ${JSON.stringify(want)}, got none (status ${state.status})`);
   try {
-    await compareExecution(state.result, "error" in want ? { error: want.error as VectorError } : { expect: want }, prepared);
+    const result = prepared.assignedIds === undefined ? state.result : restoreResult(state.result, mergedMap(prepared.assignedIds));
+    await compareExecution(result, "error" in want ? { error: want.error as VectorError } : { expect: want }, prepared);
   } catch (mismatch) {
     if (!(mismatch instanceof ConformanceMismatch)) throw mismatch;
     throw new ConformanceMismatch(`state.result: ${mismatch.message}`);

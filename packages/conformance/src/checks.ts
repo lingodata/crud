@@ -7,6 +7,7 @@ import { createCodec, isTypedValue } from "@ecson/core";
 import type { Codec } from "@ecson/core";
 import { check, ConformanceMismatch, show } from "./compare.ts";
 import { hostEquals } from "./describe.ts";
+import { seedAssigned } from "./assigned.ts";
 import type { ProviderConfig } from "./engine.ts";
 
 /** One harness check: the configuration of its provider (as a case's `options.provider`) and what it runs. */
@@ -22,8 +23,16 @@ export interface HarnessCheck {
    * typed storage (`caseResources`) sees them; the check seeds its Collection itself.
    */
   readonly resources?: readonly unknown[];
-  /** Resolves when the provider has the property; throws `ConformanceMismatch` when it does not. */
-  run(provider: Provider): Promise<void>;
+  /**
+   * Resolves when the provider has the property; throws `ConformanceMismatch` when it does not. With `assignedIds`
+   * (D299) the check seeds without IDs and uses the ones the provider assigned.
+   */
+  run(provider: Provider, options?: CheckOptions): Promise<void>;
+}
+
+/** What the kit passes a check: `assignedIds` as in `ProviderConformanceOptions` (D299). */
+export interface CheckOptions {
+  readonly assignedIds?: boolean;
 }
 
 /** The Collection the checks seed and inspect. */
@@ -99,16 +108,23 @@ function prepareOnce(provider: Provider, request: PrimitiveRequest): PrepareOutc
  * be the same throw), the same Warnings, a value rather than a Promise, and no change seen through `testing.snapshot`.
  * The core relies on it to collect every failure and Warning before writing (WRITE_ATOMIC_STRICT, META_WARN_PREFERENCE).
  */
-export async function checkPreparePurity(provider: Provider): Promise<void> {
+export async function checkPreparePurity(provider: Provider, options: CheckOptions = {}): Promise<void> {
   const testing = harnessOf(provider, "prepare purity");
-  await testing.seed(SCRATCH, [{ _id: "a", n: 1 }, { _id: "b", n: 2 }], { key: ID_KEY });
+  const seeded: Resource[] = [{ _id: "a", n: 1 }, { _id: "b", n: 2 }];
+  let id = (vector: string): string => vector;
+  if (options.assignedIds === true) {
+    // D299: the provider assigns every ID; the inserted Resource goes without one.
+    const map = await seedAssigned(testing, SCRATCH, seeded, { key: ID_KEY }, seeded);
+    id = (vector) => map.to.get(vector) as string;
+  } else await testing.seed(SCRATCH, seeded, { key: ID_KEY });
   const base = { collection: SCRATCH, key: ID_KEY } as const;
+  const inserted: Resource = { n: 3, at: new Date(0) };
   const requests: PrimitiveRequest[] = [
     { kind: "find", ...base, filter: null, sort: [{ path: ["_id"], direction: "asc" }], projection: null, page: { kind: "offset", offset: 0, limit: null }, count: false },
-    { kind: "findByIds", ...base, ids: ["a"], projection: null },
-    { kind: "insert", ...base, resources: [{ _id: "c", n: 3, at: new Date(0) }] },
-    { kind: "replace", ...base, id: "a", resource: { _id: "a", n: 10 } },
-    { kind: "remove", ...base, ids: ["b"] },
+    { kind: "findByIds", ...base, ids: [id("a")], projection: null },
+    { kind: "insert", ...base, resources: [options.assignedIds === true ? inserted : { _id: "c", ...inserted }] },
+    { kind: "replace", ...base, id: id("a"), resource: { _id: id("a"), n: 10 } },
+    { kind: "remove", ...base, ids: [id("b")] },
   ];
   for (const request of requests) {
     const before = await testing.snapshot(SCRATCH);

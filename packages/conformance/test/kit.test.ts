@@ -296,6 +296,77 @@ describe("an asynchronous harness", () => {
   });
 });
 
+describe("assignedIds (D299)", () => {
+  /** The memory provider assigning every Resource ID itself (sequential numbers), refusing the Client's, as Notion's (D284). */
+  const assigning = (config: ProviderConfig): Provider => memoryProviderFor({ ...config, generator: "provider", clientIds: false });
+
+  test("the bundled vectors pass or skip with an assignedIds reason against a provider that assigns every ID", async () => {
+    const plain = await runProviderConformance({ createProvider: (config) => memoryProviderFor(config) });
+    const report = await runProviderConformance({ assignedIds: true, createProvider: assigning });
+    assert.equal(report.failed, 0, report.outcomes.filter((o) => o.status === "failed").map((o) => `${o.file} > ${o.name}: ${o.reason}`).join("\n"));
+    const others = report.outcomes.filter((o) => o.status === "skipped" && !(o.reason ?? "").startsWith("assignedIds: "));
+    assert.deepEqual(others, []);
+    assert.ok(report.passed > plain.passed / 2, `${report.passed} of ${plain.passed} passed`);
+    assert.equal(report.passed + report.skipped, plain.passed + plain.skipped);
+  });
+
+  test("fixtures are seeded without their IDs, and the assigned ones are swapped in the request, the result and the state", async () => {
+    const seen: Resource[][] = [];
+    const report = await runVectorFiles(
+      [
+        fileOf(
+          caseOf({
+            name: "patch b",
+            rule: "RES_RESOURCES_FOUND",
+            input: { operation: "patchById", collection: "items", id: "b", patch: { type: "merge-patch", doc: { n: 2 } } },
+            fixtures: { items: [item("b", { n: 0 }), item("a", { n: 1 })] },
+            expect: { result: [item("b", { n: 2 })], meta: { ids: ["b"] }, state: { items: [item("a", { n: 1 }), item("b", { n: 2 })] } },
+          }),
+        ),
+      ],
+      {
+        assignedIds: true,
+        createProvider: (config) => {
+          const provider = assigning(config) as MemoryProvider;
+          const { seed } = provider.testing;
+          return { ...provider, testing: { ...provider.testing, seed: (collection: string, resources: readonly Resource[], info?: object) => (seen.push([...resources]), seed(collection, resources, info)) } } as Provider;
+        },
+      },
+    );
+    assert.deepEqual([report.passed, report.failed], [1, 0], report.outcomes[0]?.reason);
+    // One empty seed (the Collection), then one per fixture in the order of the vectors' IDs, none carrying `_id`.
+    assert.deepEqual(seen, [[], [{ n: 1 }], [{ n: 0 }]]);
+  });
+
+  test("a request that writes an ID of its own is skipped with the reason", async () => {
+    const report = await runVectorFiles(
+      [fileOf(caseOf({ name: "create z", input: { operation: "create", collection: "items", resources: [item("z")] }, expect: { result: [item("z")], meta: { ids: ["z"] } } }))],
+      { assignedIds: true, createProvider: assigning },
+    );
+    assert.equal(report.skipped, 1);
+    assert.match(report.outcomes[0]?.reason as string, /^assignedIds: the request writes the Resource ID z of its own/);
+  });
+
+  test("failWrites entries name the vectors' IDs and follow the assigned ones", async () => {
+    const report = await runVectorFiles(
+      [
+        fileOf(
+          caseOf({
+            name: "delete b fails",
+            rule: "WRITE_PARTIAL",
+            input: { operation: "deleteById", collection: "items", id: "b" },
+            fixtures: { items: [item("a"), item("b")] },
+            options: { provider: { failWrites: [{ id: "b", code: "CONFLICT", rule: "RES_CONFLICT" }] } },
+            error: { rule: "RES_CONFLICT", code: "CONFLICT", state: { items: [item("a"), item("b")] } },
+          }),
+        ),
+      ],
+      { assignedIds: true, createProvider: assigning },
+    );
+    assert.deepEqual([report.passed, report.failed], [1, 0], report.outcomes[0]?.reason);
+  });
+});
+
 describe("defineVectorFiles", () => {
   /** Collects the tests registered through the `test` argument. */
   function collect(): { tests: { name: string; fn: () => Promise<void> }[]; test: (name: string, fn: () => Promise<void>) => void } {

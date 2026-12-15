@@ -1,6 +1,8 @@
 export { conformance } from "./conformance.ts";
 export { fromDescription, hostEquals, matches, matchesJson, matchesKind, MATCHER_KINDS, toDescription } from "./describe.ts";
 export type { DescriptionOptions, MatcherKind } from "./describe.ts";
+export { CaseSkipped } from "./assigned.ts";
+export type { AssignedIds, IdMap } from "./assigned.ts";
 export { compareError, compareExpect, compareMeta, ConformanceMismatch, invalidWarningMembers, warningsMatch } from "./compare.ts";
 export { compareExecution, executeRequest, failWritesOf, keySpecOf, prepareEngineCase, providerConfigOf, runEngineCase, runInspectNativeCase, separateSystem } from "./engine.ts";
 export type { EngineCaseOptions, FailedWriteRequest, FailWrites, PreparedEngineCase, ProviderConfig } from "./engine.ts";
