@@ -5,11 +5,13 @@
 // types; null and missing (one tier, D231) first ascending and last descending. Everything else (bytea, arrays, `jsonb`
 // paths, indexed paths, `_meta` members) sorts in memory with `compareResources`, up to `sortInMemoryLimit`.
 
-import { CrudError, formatFieldPath, samePath, type SortKey, type SortPath } from "@crud-api/core";
+import { CrudError, formatFieldPath, mapUnQueryError, samePath, type SortKey, type SortPath } from "@crud-api/core";
+import { DEFAULT_COLLATION, UnQueryError } from "@unquery/core";
+import { textKey } from "@unquery/postgres";
 import type { Catalog, Column } from "./catalog.ts";
 import { escapeName } from "./json.ts";
 import { metaMember } from "./meta.ts";
-import { quoteIdentifier, type Params } from "./sql.ts";
+import { Params, quoteIdentifier } from "./sql.ts";
 import { isSupported, type ColumnKind } from "./types.ts";
 
 /**
@@ -65,22 +67,39 @@ export function orderItems(column: Pick<Column, "name" | "kind">, direction: Sor
 }
 
 /** The ORDER BY items of a native key `path` (`keyMode` gave `native`): its column, or a `_meta` member (D235). */
-export function nativeOrderItems(catalog: Pick<Catalog, "byName">, path: SortPath, direction: SortKey["direction"]): string[] {
+export function nativeOrderItems(catalog: Pick<Catalog, "byName">, path: SortPath, direction: SortKey["direction"], collation?: string, params?: Params): string[] {
   const column = columnAt(catalog, path) as Column;
   if (isSupported(column.kind) && column.kind.model === "meta") {
     const member = metaMember(path[1] as string) as NonNullable<ReturnType<typeof metaMember>>;
     return orderItemsOf(member.expression, member.kind, direction);
   }
-  return orderItems(column, direction);
+  return orderItemsOf(quoteIdentifier(column.name), column.kind as ColumnKind, direction, collation, params);
 }
 
-function orderItemsOf(name: string, kind: ColumnKind, direction: SortKey["direction"]): string[] {
+/**
+ * D270 (Schema SCHEMA_COLLATION_RESOLVE): the ORDER BY text of a string column under `collation`: `COLLATE "C"` for
+ * `exact`; the named collations as `@unquery/postgres` compares them (`casefold`, `normalize`, `regexp_replace`, the
+ * same `textKey` the filter uses, with the ties then in code point order); a native `postgres:<name>` as
+ * `COLLATE "<name>"`. The uuid text is always exact: a uuid has no collation. An unknown name fails UNSUPPORTED.
+ */
+function collatedText(name: string, kind: ColumnKind, collation: string | undefined, params: Params | undefined): string {
+  if (kind.scalar === "uuid") return `${name}::text COLLATE "C"`;
+  if (collation === undefined || collation === DEFAULT_COLLATION) return `${name} COLLATE "C"`;
+  try {
+    return textKey(collation, [name], params ?? new Params()).left(name);
+  } catch (error) {
+    if (error instanceof UnQueryError) throw mapUnQueryError(error);
+    throw error;
+  }
+}
+
+function orderItemsOf(name: string, kind: ColumnKind, direction: SortKey["direction"], collation?: string, params?: Params): string[] {
   const nulls = direction === "asc" ? "ASC NULLS FIRST" : "DESC NULLS LAST";
   const items: string[] = [];
   const nan = kind.scalar === "float4" || kind.scalar === "float8" ? "'NaN'::float8" : kind.scalar === "numeric" ? "'NaN'::numeric" : undefined;
   // NaN before the numbers ascending, after them descending; the NULL rows keep their place (first, last).
   if (nan !== undefined) items.push(`(${name} = ${nan}) ${direction === "asc" ? "DESC NULLS FIRST" : "ASC NULLS LAST"}`);
-  const value = kind.model !== "string" ? name : kind.scalar === "uuid" ? `${name}::text COLLATE "C"` : `${name} COLLATE "C"`;
+  const value = kind.model !== "string" ? name : collatedText(name, kind, collation, params);
   items.push(`${value} ${nulls}`);
   return items;
 }

@@ -813,7 +813,7 @@ function describedPlan(plan: ViewFindPlan, columns: readonly Column[], viewValue
   const { request, offset, limit } = plan;
   const target = { columns, byName: new Map(columns.map((column) => [column.name, column])) };
   const source = `(SELECT v.*, row_number() OVER () AS ${ROW} FROM (\n${plan.view.sql}\n) AS v) AS v`;
-  const filter = request.filter === null ? null : translateFilter(request.filter, target, codec, operators, viewValues.length + 1, { implementation: name, tableAlias: "v" });
+  const filter = request.filter === null ? null : translateFilter(request.filter, target, codec, operators, viewValues.length + 1, { implementation: name, tableAlias: "v", ...(request.collation === undefined ? {} : { collation: request.collation }) });
   const where = filter === null ? "" : ` WHERE ${filter.text}`;
   const first = viewValues.length + (filter?.values.length ?? 0) + 1;
   const statement = (text: string, params: Params): Statement => boundedStatement({ text, values: [...viewValues, ...(filter?.values ?? []), ...params.values] }); // D266

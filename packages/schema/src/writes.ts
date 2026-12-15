@@ -2,6 +2,7 @@
 // Collection it describes (D145) and the Data sources with their own schema (D148).
 import { CrudError, isPlainObject, isSlug, jsonTree, type BeforeWriteInput, type HookCtx, type OperationName, type OwnedValues, type PreconditionInput, type Resource } from "@crud-api/core";
 import { children, compile, EstypeError } from "@estype/core";
+import { checkCollations } from "./collation.ts";
 import { SCHEMA_COLLECTION, type SchemaEnv } from "./collection.ts";
 import type { SchemaValidator } from "./validator.ts";
 import { SUPPORTED_DIALECTS } from "./vocabulary.ts";
@@ -171,6 +172,7 @@ export async function writeSchema(env: SchemaEnv, validator: SchemaValidator, in
   }
 
   checkWrittenSchema(schema, validator); // D142
+  checkCollations(schema, provider, id); // SCHEMA_COLLATION_SOURCE (D270): before any store or Data source change
 
   // D148: Data sources with their own schema.
   const hooks = provider.schema;

@@ -1,6 +1,7 @@
 // The Schema extension (specs/schema, design 7.4): a JSON Schema per Collection, kept as the Resources of the reserved
 // Collection `@schema` (D139, D140).
 import { CrudError, type Extension, type ExtensionEnv, type ExtensionParameter, type Provider } from "@crud-api/core";
+import { collationResolver } from "./collation.ts";
 import { SCHEMA_COLLECTION, schemaProvider, type SchemaEnv } from "./collection.ts";
 import { readSchema } from "./reads.ts";
 import { ownedByRegistered, validateWrite } from "./validate.ts";
@@ -8,7 +9,7 @@ import { ajvValidator, type SchemaValidator } from "./validator.ts";
 import { checkDelete, ownsSchema, writeSchema } from "./writes.ts";
 
 /** The specification version this package implements. */
-export const SCHEMA_VERSION = "0.2.0";
+export const SCHEMA_VERSION = "0.3.0";
 
 /** Options of `schema()` (D139). */
 export interface SchemaOptions {
@@ -102,5 +103,7 @@ export function schema(options: SchemaOptions = {}): Extension & { readonly vali
     beforeWrite: (input, ctx) => (onSchema(input.collection) ? writeSchema(attached(), validator, input, ctx) : validateWrite(attached(), validator, input, ctx)), // D141, D147
     precondition: (input) => checkDelete(attached(), input),
     afterRead: (input, ctx) => readSchema(attached(), input, ctx),
+    // D270, SCHEMA_COLLATION_RESOLVE: the collations the registered schema declares, for the filter and the sort.
+    collation: (input, ctx) => (onSchema(input.collection) ? Promise.resolve(null) : collationResolver(attached(), input.collection, ctx)),
   };
 }

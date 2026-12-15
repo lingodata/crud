@@ -133,6 +133,13 @@ export type PrimitiveRequest =
       readonly projection: Projection | null;
       readonly page: Page;
       readonly count: boolean;
+      /**
+       * The declared collation of the Field at `path` (Schema `SCHEMA_COLLATION_RESOLVE`, D270), for the conditions of
+       * `filter` that name none; `undefined` means `exact`. Given to the UnQuery translator or evaluator (its
+       * `collation` option). Absent: no extension declares collations, every Field is `exact`. The sort keys carry
+       * theirs in `SortKey.collation`.
+       */
+      readonly collation?: CollationResolver;
     }
   | { readonly kind: "findByIds"; readonly collection: string; readonly key: KeySpec; readonly ids: readonly ResourceId[]; readonly projection: Projection | null }
   | { readonly kind: "insert"; readonly collection: string; readonly key: KeySpec; readonly resources: readonly Resource[] }
@@ -153,6 +160,9 @@ export type PrimitiveResult =
   | { readonly kind: "replace"; readonly resource: Resource }
   | { readonly kind: "remove"; readonly removed: number }
   | { readonly kind: "applySchema" };
+
+/** The declared collation of a Field, by path (D270): a UnQuery named collation or a provider's native name; `undefined` is `exact`. */
+export type CollationResolver = (path: readonly (string | number)[]) => string | undefined;
 
 /** The native form of a primitive, produced by `prepare`; opaque to the core except for `request`. */
 export interface Prepared {
@@ -247,5 +257,12 @@ export interface Provider {
   transaction?<T>(fn: (tx: ProviderTx) => Promise<T>, ctx: Ctx): Promise<T>;
   /** The Data source's own schema, for the Schema extension (design 7.4, D138); absent: none (D148). */
   readonly schema?: ProviderSchemaHooks;
+  /**
+   * Schema `SCHEMA_COLLATION_SOURCE` (D270): whether this provider honours the collation `name` exactly on every text
+   * comparison and sort of a Field declared with it (a UnQuery named collation, or a native name of its own). Pure.
+   * Absent: `exact` only. The Schema extension asks before storing a schema with the `collation` keyword, and fails
+   * the write with UNSUPPORTED when the answer is false.
+   */
+  acceptsCollation?(name: string): boolean;
   readonly testing?: TestHarness;
 }

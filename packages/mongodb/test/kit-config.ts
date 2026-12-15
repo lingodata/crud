@@ -17,7 +17,7 @@ export interface KitEnv {
 /**
  * D201: the configurations MongoDB cannot honour, by member of `options.provider`, and why. The README lists the same
  * reasons; `conformance.test.ts` checks that every skipped case has one: the factory returns null for each of them but
- * `nativeTypesIncluding`, which the kit itself skips as an unmet requirement.
+ * `nativeTypesIncluding` and `collationsIncluding`, which the kit itself skips as unmet requirements.
  */
 export const SKIP_REASONS: Readonly<Record<string, string>> = Object.freeze({
   lateWarnings: "lateWarnings: true: this provider reports every Warning in prepare, never after writing (WRITE_STRICT_LATE_WARNINGS)",
@@ -30,6 +30,8 @@ export const SKIP_REASONS: Readonly<Record<string, string>> = Object.freeze({
   atomic: "collections.<slug>.atomic: true without transactions: MongoDB makes several writes atomic only in a transaction",
   transactions: "transactions: true on a standalone server: MongoDB has transactions only on a replica set or mongos (D197)",
   nativeTypesIncluding: "nativeTypesIncluding: the case needs a tag MongoDB has no type for ($set, application tags); the kit skips it as an unmet requirement (D124)",
+  collationsIncluding:
+    "collationsIncluding: the case needs a UnQuery named collation (case-insensitive, case-accent-insensitive), which no MongoDB collation compares exactly (UnQuery D63); the kit skips it as an unmet requirement (D270)",
   dropEmptyCollection:
     "implicitCollections: true with failWrites and no transactions: a create that fails must remove the Collection it created, and MongoDB has no conditional drop, so the provider has no dropEmptyCollection (D197)",
 });

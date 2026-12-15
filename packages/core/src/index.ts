@@ -6,6 +6,7 @@ export type { CrudErrorOptions, ErrorData, ProblemDetails } from "./errors.ts";
 export { allows, BASE_WARNING_CODES, CodeRegistry, isWarningMemberName, LENIENT, strictPolicy, WarningSink } from "./warnings.ts";
 export type { StrictPreference, Warning } from "./warnings.ts";
 export type {
+  CollationResolver,
   CollectionInfo,
   Ctx,
   ExecCtx,
@@ -33,7 +34,7 @@ export { formatFieldList, formatFieldPath, parseFieldList } from "./field-list.t
 export type { FieldListItem, FieldListOptions } from "./field-list.ts";
 export { applyProjection, intersectProjections, keyPaths, normalizeProjection, samePath } from "./projection.ts";
 export { jsonTree } from "./json-tree.ts";
-export { compareResources, compareSortValues, crossesArray, getPath, sortArrayPathWarning, sortArrayPathWarnings, sortKeys } from "./sorting.ts";
+export { collatedKeys, compareResources, compareSortValues, crossesArray, getPath, sortArrayPathWarning, sortArrayPathWarnings, sortKeys } from "./sorting.ts";
 export type { SortOptions } from "./sorting.ts";
 export { assertWritableDepth, DEPTH_LIMIT, exceedsDepth, RESOURCE_MAX_DEPTH } from "./depth.ts";
 export { downgrade, tagOf } from "./downgrade.ts";
@@ -46,6 +47,7 @@ export { ExtensionRegistry, KNOWN_RESERVED_FIELDS } from "./extensions.ts";
 export type {
   AfterReadInput,
   BeforeWriteInput,
+  CollationInput,
   ExecutionHook,
   Extension,
   ExtensionEnv,

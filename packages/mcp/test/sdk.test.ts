@@ -135,11 +135,11 @@ describe("createMcpFetchHandler (2026-07-28 era)", () => {
 
 describe("resources with the Schema extension (MCP_SCHEMA_RESOURCES, D152)", () => {
   const SCHEMA_RESOURCES = [{ _id: "orders", schema: null }, { _id: "customers", validation: "lenient", schema: { type: "object" }, _meta: { version: "3" } }];
-  const meta = { representation: "ecson", specs: { base: "0.3.0", schema: "0.2.0" }, correlationId: "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90", warnings: [] } as const;
+  const meta = { representation: "ecson", specs: { base: "0.3.0", schema: "0.3.0" }, correlationId: "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90", warnings: [] } as const;
 
   /** A Server that supports `schema` whose `execute` answers `list` and `get` on `@schema` as the engine does. */
   function schemaTools(): McpTools {
-    const base = createCrudServer({ provider: createMemoryProvider({ collections: { orders: {}, customers: {} } }), extensions: [{ name: "schema", spec: "schema", versions: ["0.2.0"] }] });
+    const base = createCrudServer({ provider: createMemoryProvider({ collections: { orders: {}, customers: {} } }), extensions: [{ name: "schema", spec: "schema", versions: ["0.3.0"] }] });
     const execute = async (request: { operation: string; id?: unknown }): Promise<OperationResult> => {
       if (request.operation === "list") return { ok: true, resources: SCHEMA_RESOURCES, meta: { ...meta, warnings: [] } };
       const one = SCHEMA_RESOURCES.find((resource) => resource._id === request.id);

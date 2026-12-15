@@ -34,6 +34,7 @@ import { capabilitiesOf, resolveOptions, type PostgresProviderOptions, type Writ
 import { inTransaction, Params, run, type Access, type Scope, type Statement } from "./sql.ts";
 import { inspectMeta, setupMeta } from "./meta.ts";
 import { checkTableName } from "./names.ts";
+import { acceptsCollation } from "./collation.ts";
 import { executeSchemaPlan, planSchema, schemaHooks, type SchemaPlan } from "./schema.ts";
 import { createSystemTable, isSystemTable, systemCatalog, systemInfo, tableExists } from "./system.ts";
 import { createTestHarness, type PostgresTestHarness } from "./testing.ts";
@@ -310,6 +311,8 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
 
     // D242: every table has its own schema, written through the Schema extension with transactional DDL.
     schema: schemaHooks(deps, nativeTypes),
+    // D270 (SCHEMA_COLLATION_SOURCE): the three UnQuery named collations (expressions) and every `postgres:<name>`.
+    acceptsCollation,
   };
   if (options.testing === true) {
     (provider as { testing?: PostgresTestHarness }).testing = createTestHarness({ pool, collections: deps, native: nativeTypes, systemCollections: settings.systemCollections, codec: () => serverCodec });

@@ -90,11 +90,21 @@ In a typed store the key is the container's own (D236): PostgreSQL reads the pri
 
 ### 4.6 Filters exact by construction
 
-Through the translator (section 3). Order of checks in `prepare` (D207): declared `operators`, the core's operand checks (`INVALID_INPUT`), the provider's exactness checks, then translation. Every comparison uses the Data source's binary/simple collation (PostgreSQL: `COLLATE "C"` on every comparison and ordering, whatever the column's). Test each operator against the evaluator on mixed data, `NULL`s included in a typed store.
+Through the translator (section 3). Order of checks in `prepare` (D207): declared `operators`, the core's operand checks (`INVALID_INPUT`), the provider's exactness checks, then translation. Every comparison uses the Data source's binary/simple collation (PostgreSQL: `COLLATE "C"` on every comparison and ordering, whatever the column's), unless a collation is declared (section 4.7.1). Test each operator against the evaluator on mixed data, `NULL`s included in a typed store.
 
 ### 4.7 Sorting, pagination, counts, projection
 
 Sorting must give the spec's order (`SORTING_TYPES`, `SORTING_SAME_TYPE`, `SORTING_ARRAY_PATH`). MongoDB (D195): native sort only when every matched value has a type whose native order equals the spec's, otherwise an exact in-memory sort with the core's `compareResources` up to `sortInMemoryLimit`, otherwise `UNSUPPORTED`; paths that cross an array report `SORT_ARRAY_PATH` over every matched Resource, not only the page. A typed column never mixes ranks, so native `ORDER BY` is exact for scalar types once the order is checked per type (PostgreSQL D238: strings `COLLATE "C"`, `uuid` as text since it has no collation, `NaN` first within numbers, `NULLS FIRST`/`LAST` for missing); only containers, arrays and bytes take the in-memory path. The bound is a resource limit on volume, which principle 4 allows (author ruling Q4); say so in the README. Cursors may be an opaque offset (D196, as memory's D41). The Matched Count and the page must agree (section 4.8). Projection push-down is optional; the core applies it again.
+
+#### 4.7.1 Text collations
+
+The Schema extension lets a schema declare how a Field's text compares and sorts (`collation`, Schema 0.3.0, D270): a UnQuery named collation (`exact`, `case-insensitive`, `case-accent-insensitive`) or a native name of the Data source (`postgres:<name>`, `mongodb:<locale>[/<strength>]`, `notion`). The rule is exact or fail, as for operators: accept only what the Data source honours exactly, and let the schema write fail otherwise.
+
+- **`acceptsCollation(name)`** (pure): `true` for each collation the provider honours exactly. Without it only `exact` is accepted. Prove a named collation against UnQuery's evaluator before accepting it; a near match is a refusal (MongoDB refuses the named ones: `en/2` makes full-width letters equal, D271). A native name may be accepted by its prefix, as long as anything the Data source then refuses fails `UNSUPPORTED` (rule SCHEMA_COLLATION_SOURCE) before any change (PostgreSQL checks the name in its catalog before the DDL, D272).
+- **`find.collation`**: the resolver of the declared collations (a Field path to a collation name, `undefined` for `exact`), for the filter conditions that name none. Give it to the UnQuery translator (`collation` option), which resolves each condition (UnQuery COLLATION_RESOLVE) and fails what it cannot honour.
+- **`SortKey.collation`**: the declared collation of each sort key. Sort strings under it natively; the in-memory fallback (`compareResources`) honours the named collations and throws `UNSUPPORTED` for a native one, so a native collation means no in-memory sort.
+- **Own schema**: a root `collation` is the default of the Collection's Fields, a Field's its own. Write what the Data source keeps (a column's `COLLATE`, a collection's default collation) in `applySchema`, refuse what it cannot keep (MongoDB: one default per collection, so a Field must equal the root), and state it in `deriveSchema` when it is not code point order (SCHEMA_COLLATION_DERIVE).
+- **Conformance**: the vectors that need a collation declare it in `options.collationsIncluding`; the kit skips them for a provider that does not accept it (D273). Cover native collations in the provider's own tests against a real Data source.
 
 ### 4.8 Transactions and snapshot reads
 

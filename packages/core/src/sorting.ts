@@ -1,6 +1,8 @@
 // Sorting Parameter (Base section 4.2.3): sort keys and the total order of values.
 import { createCodec, isTypedValue, UnknownTag, type Codec } from "@ecson/core";
-import { compareValues, MISSING, parseDecimal, typeOf, type Decimal } from "@unquery/core";
+import { collationKey, compareValues, DEFAULT_COLLATION, MISSING, parseDecimal, typeOf, type Decimal } from "@unquery/core";
+import type { CollationResolver } from "./provider.ts";
+import { CrudError } from "./errors.ts";
 import { formatFieldPath, type FieldListItem } from "./field-list.ts";
 import { keyPaths, samePath } from "./projection.ts";
 import type { KeySpec, Resource, SortKey, SortPath } from "./types.ts";
@@ -14,6 +16,12 @@ import type { Warning } from "./warnings.ts";
  */
 export interface SortOptions {
   codec?: Codec;
+  /**
+   * D270: the collation strings compare under (Schema `SCHEMA_COLLATION_RESOLVE`): a UnQuery named collation; `exact`
+   * or absent is code point order (SORTING_SAME_TYPE). A native collation name throws UNSUPPORTED: only the Data
+   * source knows it. `compareResources` takes each key's own (`SortKey.collation`).
+   */
+  collation?: string;
 }
 
 const DEFAULT_CODEC: Codec = createCodec();
@@ -121,6 +129,33 @@ const sign = (n: number): number => (n < 0 ? -1 : n > 0 ? 1 : 0);
 
 // ORDER_STRINGS: by Unicode code point (UnQuery compares code points, not UTF-16 code units).
 const compareText = (a: string, b: string): number => compareValues(a, b) as number;
+
+/**
+ * D270: the string comparison of a collation, the key transform of a UnQuery named collation then code point order
+ * (UnQuery COLLATION_NAMED); a name this core cannot honour (a native collation of a Data source) fails with
+ * UNSUPPORTED, rule SCHEMA_COLLATION_RESOLVE, never another order.
+ */
+function textComparator(collation: string | undefined): (a: string, b: string) => number {
+  if (collation === undefined || collation === DEFAULT_COLLATION) return compareText;
+  const key = collationKey(collation);
+  if (key === undefined) {
+    throw new CrudError("UNSUPPORTED", `strings cannot be sorted in memory under the collation "${collation}": only its Data source knows it`, { rule: "SCHEMA_COLLATION_RESOLVE", data: { collation } });
+  }
+  return (a, b) => compareText(key(a), key(b));
+}
+
+/**
+ * D270: the sort keys with the collation the resolver declares for each key's Field, when not `exact`; `null` or a
+ * resolver that answers nothing leaves the keys as they are.
+ */
+export function collatedKeys(keys: readonly SortKey[], resolver: CollationResolver | null): SortKey[] {
+  if (resolver === null) return [...keys];
+  return keys.map((key) => {
+    const declared = resolver(key.path);
+    if (declared === undefined || declared === DEFAULT_COLLATION) return key;
+    return { ...key, collation: declared };
+  });
+}
 
 // SORTING_SAME_TYPE: ECSON canonical serialization (CANONICAL_JCS) with the codec's types, by code point.
 function canonical(value: unknown, codec: Codec): string {
@@ -251,10 +286,10 @@ function compareArrays(a: readonly unknown[], b: readonly unknown[], codec: Code
  * canonical serializations come from `options.codec` (see `SortOptions`).
  */
 export function compareSortValues(a: unknown, b: unknown, options: SortOptions = {}): number {
-  return compareWith(a, b, options.codec ?? DEFAULT_CODEC);
+  return compareWith(a, b, options.codec ?? DEFAULT_CODEC, textComparator(options.collation));
 }
 
-function compareWith(a: unknown, b: unknown, codec: Codec): number {
+function compareWith(a: unknown, b: unknown, codec: Codec, text: (a: string, b: string) => number = compareText): number {
   const ca = classify(a, codec);
   const cb = classify(b, codec);
   if (ca.rank !== cb.rank) return ca.rank < cb.rank ? -1 : 1;
@@ -264,7 +299,7 @@ function compareWith(a: unknown, b: unknown, codec: Codec): number {
     case NUMBERS:
       return compareNumbers(a, b, codec);
     case STRINGS:
-      return compareText(a as string, b as string);
+      return text(a as string, b as string); // D270: under the key's collation; code point order for exact
     case ARRAYS:
       return compareArrays(a as unknown[], b as unknown[], codec);
     case BOOLEANS:
@@ -354,9 +389,10 @@ export function sortArrayPathWarnings(resources: Iterable<Resource>, keys: reado
  */
 export function compareResources(keys: readonly SortKey[], options: SortOptions = {}): (a: Resource, b: Resource) => number {
   const codec = options.codec ?? DEFAULT_CODEC;
+  const texts = keys.map((key) => textComparator(key.collation ?? options.collation)); // D270: checked before any comparison
   return (a, b) => {
-    for (const key of keys) {
-      const c = compareWith(getPath(a, key.path), getPath(b, key.path), codec);
+    for (const [i, key] of keys.entries()) {
+      const c = compareWith(getPath(a, key.path), getPath(b, key.path), codec, texts[i]);
       if (c !== 0) return key.direction === "desc" ? -c : c;
     }
     return 0;

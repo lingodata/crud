@@ -13,6 +13,8 @@ export interface PendingSchema {
   readonly existed: boolean;
   /** The `$jsonSchema` of the validator. */
   readonly jsonSchema: Document;
+  /** D270: the default collation of the collection `commit` creates (the schema's root `collation`), when not binary. */
+  collation?: { readonly locale: string; readonly strength?: number };
   /** The `@schema` Resource as BSON (`prepareDocument`), the validator's `$comment`; absent until it is written. */
   resource?: Document;
 }

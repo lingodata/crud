@@ -28,6 +28,11 @@ export interface FilterOptions {
   readonly implementation?: string;
   /** Qualifies the columns as `"alias"."column"` (a View's subquery, D243). */
   readonly tableAlias?: string;
+  /**
+   * D270 (Schema SCHEMA_COLLATION_RESOLVE): the declared collation of a Field, for the conditions that name none.
+   * Given to `@unquery/postgres`, which compares each condition under it (UnQuery D62).
+   */
+  readonly collation?: (path: readonly (string | number)[]) => string | undefined;
 }
 
 /** A translated filter: the boolean expression (no `WHERE`) and its parameter texts, `$firstParam` onwards. */
@@ -109,6 +114,7 @@ export function translateFilter(filter: Filter, target: FilterTarget, codec: Cod
       nativeValue,
       escapeName,
       ...(options.tableAlias === undefined ? {} : { tableAlias: options.tableAlias }),
+      ...(options.collation === undefined ? {} : { collation: options.collation }),
     });
     // The translator binds strings, booleans and integers, each with its cast: as text, as `run` sends every value.
     return Object.freeze({ text, values: Object.freeze(params.map((value) => (value === null || value === undefined ? null : String(value)))) });

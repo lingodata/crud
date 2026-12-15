@@ -2,6 +2,7 @@ import { assert, harness } from "../../../test-support/harness.ts";
 import { defineProviderConformance, providerConfigOf, runProviderConformance, vectorFiles } from "@crud-api/conformance";
 import type { ProviderConfig } from "@crud-api/conformance";
 import { MONGO_NATIVE_TAGS } from "../src/index.ts";
+import { acceptsCollation } from "../src/schema.ts";
 import { mongoProviderFor, SKIP_REASONS, skipReasonOf, type KitEnv } from "./kit-config.ts";
 import { cleanup, connect, dropDatabases, skipReason } from "./support.ts";
 
@@ -23,6 +24,8 @@ const CANNOT_HONOUR = /^provider cannot honour configuration( \(system storage\)
 
 /** The kit's reason for a case needing ECSON tags the provider does not declare (D124 subset requirement). */
 const UNMET_TAGS = /^unmet requirements: nativeTypesIncluding: requested at least (\[[^\]]*\]), the provider declares /;
+/** D270: the kit's reason for a case needing a collation the provider does not honour (`acceptsCollation`). */
+const UNMET_COLLATIONS = /^unmet requirements: collationsIncluding: the provider does not honour the collations? (.+) \(provider\.acceptsCollation\)/;
 
 /**
  * The `SKIP_REASONS` key of a skipped case (D201): the factory's reason for a configuration MongoDB cannot honour, or
@@ -32,6 +35,8 @@ function skipKey(reason: string, config: ProviderConfig, env: KitEnv): string | 
   if (CANNOT_HONOUR.test(reason)) return skipReasonOf(config, env);
   const tags = UNMET_TAGS.exec(reason)?.[1];
   if (tags !== undefined && (JSON.parse(tags) as string[]).some((tag) => !MONGO_NATIVE_TAGS.has(tag))) return "nativeTypesIncluding";
+  const collations = UNMET_COLLATIONS.exec(reason)?.[1];
+  if (collations !== undefined && collations.split(", ").every((name) => !acceptsCollation(name))) return "collationsIncluding";
   return undefined;
 }
 

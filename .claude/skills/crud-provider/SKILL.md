@@ -27,7 +27,7 @@ Read [`docs/building-a-provider.md`](../../../docs/building-a-provider.md) first
 6. Typed store: null versus missing ruled by the author, isolated in one module, consequences recorded as `Snn`.
 7. Resource IDs, composite keys included; no ID twins; no key types with loose equality.
 8. Filters exact by construction (translator), checked against the UnQuery evaluator.
-9. Sorting (exact or in-memory fallback or `UNSUPPORTED`), pagination, counts, projection.
+9. Sorting (exact or in-memory fallback or `UNSUPPORTED`), pagination, counts, projection. Text collations (guide section 4.7.1): `acceptsCollation` only for what the Data source honours exactly, `find.collation` given to the translator, `SortKey.collation` in the native sort, the own schema's `collation` written and derived.
 10. Transactions and snapshot reads, detected at creation.
 11. System storage through CRUD itself: `@schema`, `<collection>/@views`, `@operations` (typed store: fixed containers following each extension's shape).
 12. Extension hooks: Metadata (typed store: managed `_meta` storage), Relationships, Schema (own schema), Views (native format: real parser, bound parameters only, allow-lists, read-only, timeout), Async.

@@ -114,7 +114,7 @@ A collection reference with one `id`, no `data` and a collection name without a 
 
 ## Sorting
 
-Sorting follows Base SORTING_TYPES and SORTING_SAME_TYPE exactly. Each sort key is resolved by an aggregation expression without array traversal (a name after an array is missing, SORTING_ARRAY_PATH, with one `SORT_ARRAY_PATH` Warning per path) and ranked by its BSON type. MongoDB's order equals the spec's within missing and null, numbers (int, long, double), strings (under the simple collation: code point order), `ObjectId`, booleans and dates:
+Sorting follows Base SORTING_TYPES and SORTING_SAME_TYPE exactly. Each sort key is resolved by an aggregation expression without array traversal (a name after an array is missing, SORTING_ARRAY_PATH, with one `SORT_ARRAY_PATH` Warning per path) and ranked by its BSON type. MongoDB's order equals the spec's within missing and null, numbers (int, long, double), strings (under the simple collation: code point order, unless the Field declares a collation: see Text collation), `ObjectId`, booleans and dates:
 
 - When every matched value has one of these types and the sort has at most 15 keys, MongoDB sorts natively, ties by `_id`.
 - Otherwise (documents, references, arrays, bytes, regular expressions, timestamps, decimals, ...), the matched Resources are sorted in memory with the core's `compareResources` when they are at most `sortInMemoryLimit` (default 10 000; `0` never sorts in memory).
@@ -135,7 +135,17 @@ Search Query filters (UnQuery) are translated by `@unquery/mongodb` with the Ser
 - `in` and `nin` elements that are regular expressions or `{ $rel }` references, and `ne` with a regular expression, are rewritten to equalities with the same meaning.
 - Equality with `null` on a path of several segments (`a.b`) fails: MongoDB does not match `a: []` and arrays of non-documents, where the model reads `a.b` as missing.
 - Exact types (D224): MongoDB compares int32, int64, double and Decimal128 as one family, and its `$regex` also matches stored regular expressions. `@unquery/mongodb` restricts each numeric comparison to the operand's BSON types (a number to `int` and `double`, a `bigint` to `long`, a decimal to `decimal`) and each `like` and `regex` to strings, for the same value it compares (`$elemMatch` per array on the path), so one query returns what the model matches, whatever the Fields hold: `5` never matches `5n`, and `ne 5` matches it. No read of the data comes before, and no refusal depends on it. Array and object operands holding numbers (references with numeric IDs among them) add an `$expr` with the types at each position. Inside `elemMatch` such operands fail `UNSUPPORTED`, as do numeric, `like` and `regex` conditions on paths of more than six segments.
-- Every comparison uses the simple collation, whatever the collection's default collation.
+- Every comparison uses the simple collation, whatever the collection's default collation, unless the Field declares one (see Text collation).
+
+## Text collation
+
+The Schema extension's `collation` keyword (Schema 0.3.0, D270, D271) declares how a Field's text compares and sorts. `acceptsCollation` takes only native names, `mongodb:<locale>[/<strength>]` (for example `mongodb:pt/2`, the `locale` and `strength` of a MongoDB collation); the UnQuery named collations `case-insensitive` and `case-accent-insensitive` fail the schema write with `UNSUPPORTED` (rule SCHEMA_COLLATION_SOURCE), since no MongoDB collation compares as Unicode case folding does (full-width letters, for one, are equal under `en/2`).
+
+- MongoDB runs a query under one collation option, so a `list` has one: the filter's, when a condition compares strings (`exact` included, the binary `{ locale: "simple" }`), otherwise the sort keys'. The sort keys' collations must agree with each other and with the filter's; a disagreement fails `UNSUPPORTED` before any read. A sort key that compares exactly while the query runs under another collation fails only if it meets a string; the Resource key's paths are exempt (IDs equal under the collation then tie).
+- A sort under a native collation never falls back to the in-memory sort: past what MongoDB sorts natively it fails `UNSUPPORTED`.
+- Own schema: the root `collation` becomes the default collation of the collection created with the schema. A collection that already exists keeps its own default (MongoDB cannot change it), which does not matter for reads, since each one passes its collation as an option. A Field-level collation must equal the root's (`UNSUPPORTED` naming the Field): a collection has one default.
+- `deriveSchema` states a collection's non-simple default collation as `mongodb:<locale>[/<strength>]`.
+
 
 ## Transactions
 
@@ -181,18 +191,18 @@ A Collection has a schema of its own (Schema extension, section 1.5) when its co
 
 ## Conformance
 
-The provider conformance kit (`packages/mongodb/test/conformance.test.ts`, `CRUD_MONGODB_URL` set) runs the 1100 cases of `@crud-api/conformance` 0.11.0 against a fresh database per case. On MongoDB 8.3.17:
+The provider conformance kit (`packages/mongodb/test/conformance.test.ts`, `CRUD_MONGODB_URL` set) runs the 1137 cases of `@crud-api/conformance` 0.15.0 against a fresh database per case. On MongoDB 8.3.17:
 
 | Topology | Passed | Failed | Skipped |
 | --- | --- | --- | --- |
-| Standalone server | 970 | 0 | 148 |
-| Single-node replica set | 979 | 0 | 139 |
+| Standalone server | 977 | 0 | 160 |
+| Single-node replica set | 986 | 0 | 151 |
 
 A case is skipped only for a configuration MongoDB cannot honour, each with its reason (`SKIP_REASONS` in `test/kit-config.ts`); the run fails on any other skip. The assumptions a case declares, `ownSchema: false` and `collections.<slug>.atomic: false` (S112), are honoured on both topologies: the kit creates no validator, and MongoDB makes several writes atomic only in a transaction.
 
 | Reason | Standalone | Replica set |
 | --- | --- | --- |
-| `schema`: the in-memory `dbType` vocabulary (D149); MongoDB's is the `$jsonSchema` `bsonType` aliases (D199) | 61 | 61 |
+| `schema`: the in-memory `dbType` vocabulary (D149); MongoDB's is the `$jsonSchema` `bsonType` aliases (D199) | 64 | 64 |
 | `fixedFields`: the case declares tables with a fixed set of Fields, a Field without a value read as `null`, and table constraints (S105, S106, D261); a MongoDB document holds any Field and keeps it absent | 15 | 15 |
 | `pipeline`: the in-memory test format `application/vnd.crud-api.memory-pipeline+json`; the MongoDB pipeline format has its own tests (D200) | 36 | 36 |
 | `nativeTypes`: a tag MongoDB has no type for (`$set`, `$map`, `$undefined`, Temporal tags, `$symbol`; D192) | 11 | 11 |
@@ -200,6 +210,7 @@ A case is skipped only for a configuration MongoDB cannot honour, each with its 
 | `transactions: true` on a standalone server: MongoDB has transactions only on a replica set or `mongos` (D197) | 7 | 0 |
 | `implicitCollections: true` with `failWrites` and no transactions: a `create` that fails must remove the Collection it created, and MongoDB has no conditional drop, so the provider has no `dropEmptyCollection` (D197) | 4 | 2 |
 | `collections.<slug>.atomic: true` without transactions: MongoDB makes several writes atomic only in a transaction | 3 | 3 |
+| `collationsIncluding`: the case needs a UnQuery named collation (`case-insensitive`, `case-accent-insensitive`), which no MongoDB collation compares exactly (UnQuery D63); the kit skips it as an unmet requirement | 9 | 9 |
 | `nativeTypesIncluding`: the case needs a tag MongoDB has no type for (`$set`, application tags); the kit skips it as an unmet requirement (D124) | 3 | 3 |
 | `integers: "unbounded"`: MongoDB holds integers within int64 only (D192, D218) | 0 | 0 |
 
@@ -228,7 +239,8 @@ Without a topology, `up` and `url` mean `standalone`.
 - Views: items equal for MongoDB but distinct for the CRUD model (`1` and `1n`, an int and a double) tie, and their order may differ between the reads of one `list`, so offset pages over such ties may repeat or skip one; on a standalone server a tied `$sort` or `$limit` inside a View may also differ between reads; a parameter used as a Field name (`$getField: { field: {{f}} }`) lets Clients pick the Field read, which is the author's choice; each `list` by View costs one more round trip (`explain`).
 - Own schema: the races listed above; one Collection per transaction.
 - Member names starting with `$` are stored escaped (`$$name`), which other tools and a View's stages see.
-- Collections created by another tool with a non-simple default collation: their `_id` index compares with it (`A` and `a` conflict), while the provider reads with the simple collation.
+- Collections with a non-simple default collation (created by another tool, or by a schema with a root `collation`): their `_id` index compares with it (`A` and `a` conflict), while reads use the collation of the query (the simple one when none is declared).
+- Text collations: native `mongodb:` names only, one per query (see Text collation).
 - The replica-set kit is slow (about 110 ms per case, about 4 minutes in all, against 20 seconds on a standalone server).
 
 ## Conformance declaration

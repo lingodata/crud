@@ -59,6 +59,11 @@ export type Requirement =
   | { readonly kind: "configurable"; readonly option: string }
   /** The provider has Data source schema hooks (`provider.schema`, `options.provider.schema`, D149): unmet without them. */
   | { readonly kind: "schemaHooks"; readonly option: string }
+  /**
+   * D270: the provider honours each of these text collations exactly (`provider.acceptsCollation`, Schema
+   * SCHEMA_COLLATION_SOURCE): `collationsIncluding`, the collations a case's schemas and Search Queries name.
+   */
+  | { readonly kind: "collations"; readonly option: string; readonly value: readonly string[] }
   /** An enabled extension needs system storage (design 6.10): the system storage declares `systemCollections` (D153 amended). */
   | { readonly kind: "systemStorage"; readonly option: string }
   /** An enabled extension lists the Collections of the data provider: it has `listCollections` (D153 amended). */
@@ -127,6 +132,10 @@ export function requirementsOf(config: ProviderConfig, extensions: readonly stri
     } else if (option === "collections") {
       // Seeded with their Collection info through `testing.seed` (D88).
       requirements.push({ kind: "harness", option, member: "seed" });
+    } else if (option === "collationsIncluding") {
+      // D270: a requirement only, as nativeTypesIncluding: the text collations the case needs.
+      if (!isStringList(value)) invalid(option, "a list of strings");
+      requirements.push({ kind: "collations", option, value: value as string[] });
     } else if (option === "schema") {
       // D149: the Data source schema simulation of `@crud-api/memory`; a provider meets it by having `schema` hooks.
       if (!isRecord(value)) invalid(option, "an object");
@@ -230,6 +239,11 @@ export function unmetRequirements(requirements: readonly Requirement[], capabili
       case "schemaHooks":
         if (provider.schema === undefined) unmet.push(`${option}: the provider has no schema hooks (provider.schema)`);
         break;
+      case "collations": {
+        const refused = requirement.value.filter((name) => name !== "exact" && provider.acceptsCollation?.(name) !== true);
+        if (refused.length > 0) unmet.push(`${option}: the provider does not honour the collation${refused.length > 1 ? "s" : ""} ${refused.join(", ")} (provider.acceptsCollation)`);
+        break;
+      }
       case "systemStorage":
         if (role !== "data" && !capabilities.systemCollections) unmet.push(`${option}: the system storage does not declare systemCollections`);
         break;

@@ -10,6 +10,7 @@ import { CrudError, idOf, isPlainObject, type Ctx, type KeySpec, type PrimitiveR
 import { createCodec, UnknownTag, type Codec } from "@ecson/core";
 import type { ClientBase } from "pg";
 import { describeColumns, loadCatalog, readFormOf, sameColumns, type Catalog, type Column } from "./catalog.ts";
+import { acceptsCollation, derivedCollation, NATIVE_PREFIX, nativeCollation } from "./collation.ts";
 import type { CollectionsDeps } from "./collections.ts";
 import { decodeRow } from "./decode.ts";
 import { catalogChanged, CHECK_VIOLATION, NOT_NULL_VIOLATION, sqlState, UNDEFINED_TABLE } from "./errors.ts";
@@ -277,7 +278,9 @@ export function derivedSchema(catalog: Catalog): Record<string, unknown> | null 
     const kind = column.kind;
     let schema = kind.array ? { type: "array", items: nullable(derivedField({ ...kind, array: false })) } : derivedField(kind);
     if (!column.notNull) schema = nullable(schema);
-    define(column.name, { ...schema, dbType: dbTypeText(kind) });
+    // SCHEMA_COLLATION_DERIVE (D270): a string column under a collation that is not code point order states it.
+    const collation = kind.model === "string" && kind.scalar !== "uuid" ? derivedCollation(column.collation) : undefined;
+    define(column.name, { ...schema, dbType: dbTypeText(kind), ...(collation === undefined ? {} : { collation }) });
     if (column.notNull) required.push(column.name);
   }
   return required.length === 0 ? { type: "object", properties } : { type: "object", properties, required };
@@ -294,6 +297,12 @@ export interface DescribedColumn {
   readonly dbType: string;
   /** `required` (NOT NULL). */
   readonly notNull: boolean;
+  /**
+   * D270 (SCHEMA_COLLATION_SOURCE): the PostgreSQL collation of a string column, from a native `postgres:<name>` on
+   * the Field or at the root of the schema (`COLLATE "<name>"` in the DDL); absent for `exact` and the UnQuery named
+   * collations, which are expressions over the stored text and leave the column as it is.
+   */
+  readonly collation?: string;
 }
 
 /** What `prepare` makes of an `applySchema` request: the columns the schema describes. */
@@ -342,6 +351,8 @@ export function planSchema(request: Extract<PrimitiveRequest, { kind: "applySche
   const properties = isPlainObject(schema) && isPlainObject(schema.properties) ? schema.properties : {};
   const required = new Set(isPlainObject(schema) && Array.isArray(schema.required) ? schema.required.filter((name): name is string => typeof name === "string") : []);
   checkNested(schema, new Set(Object.values(properties)));
+  const rootCollation = isPlainObject(schema) && typeof schema.collation === "string" ? schema.collation : undefined;
+  if (rootCollation !== undefined && !acceptsCollation(rootCollation)) throw unsupportedCollation(rootCollation, undefined);
   const columns: DescribedColumn[] = [];
   for (const [name, property] of Object.entries(properties)) {
     if (name === META_FIELD || property === false || (property !== true && !isPlainObject(property))) continue;
@@ -356,7 +367,8 @@ export function planSchema(request: Extract<PrimitiveRequest, { kind: "applySche
     if (kind === undefined || !compatible(kind, field)) {
       throw incompatible(`the Data source does not accept the dbType ${dbType} (${name})`, "SCHEMA_DB_TYPE_CLIENT", { field: name, dbType });
     }
-    columns.push(Object.freeze({ name, kind, dbType: dbTypeText(kind), notNull: required.has(name) }));
+    const collation = columnCollation(name, kind, field, rootCollation);
+    columns.push(Object.freeze({ name, kind, dbType: dbTypeText(kind), notNull: required.has(name), ...(collation === undefined ? {} : { collation }) }));
   }
   const described = new Set(columns.map((column) => column.name));
   for (const name of required) {
@@ -366,6 +378,34 @@ export function planSchema(request: Extract<PrimitiveRequest, { kind: "applySche
   // count, dropped columns included, under the lock.
   if (columns.length > MAX_COLUMNS) throw tooManyColumns(columns.length);
   return Object.freeze({ columns: Object.freeze(columns) });
+}
+
+/** SCHEMA_COLLATION_SOURCE: UNSUPPORTED naming the Field (or none for the root) and the collation. */
+function unsupportedCollation(collation: string, field: string | undefined): CrudError {
+  const where = field === undefined ? "the Collection" : `the Field ${field}`;
+  return new CrudError("UNSUPPORTED", `the Data source cannot compare the text of ${where} under the collation "${collation}": PostgreSQL honours exact, the UnQuery named collations and its own postgres:<name> collations`, {
+    rule: "SCHEMA_COLLATION_SOURCE",
+    data: field === undefined ? { collation } : { field, collation },
+  });
+}
+
+/**
+ * D270: the PostgreSQL collation of a described column: the Field's `collation`, else the root's; a native
+ * `postgres:<name>` on a string column (not uuid: a uuid has no collation) is the column's `COLLATE`; `exact` and the
+ * named collations need nothing in the table (an expression compares them); any other name fails UNSUPPORTED
+ * (SCHEMA_COLLATION_SOURCE). A native collation on a column that cannot hold one fails the same way.
+ */
+function columnCollation(name: string, kind: ColumnKind, field: Field, root: string | undefined): string | undefined {
+  const declared = typeof field.collation === "string" ? field.collation : root;
+  if (declared === undefined) return undefined;
+  if (!acceptsCollation(declared)) throw unsupportedCollation(declared, name);
+  const native = nativeCollation(declared);
+  if (native === undefined) return undefined; // exact or a named collation: an expression, nothing in the table
+  if (kind.model !== "string" || kind.scalar === "uuid") {
+    if (typeof field.collation !== "string") return undefined; // the root's collation reaches text columns only
+    throw unsupportedCollation(declared, name);
+  }
+  return native;
 }
 
 /**
@@ -455,6 +495,23 @@ export async function executeSchemaPlan(client: ClientBase, request: Extract<Pri
     if (last + added > MAX_COLUMNS) throw tooManyColumns(last + added);
   }
 
+  // D270 (SCHEMA_COLLATION_SOURCE): a native collation must name a deterministic collation the database knows and
+  // finds on its search path; refused before any DDL, so an unknown name never reaches `COLLATE` as an internal error.
+  // A nondeterministic one would compare loosely, and the column would become unreadable (D230).
+  const natives = [...new Set(plan.columns.flatMap((column) => (column.collation === undefined ? [] : [column.collation])))];
+  if (natives.length > 0) {
+    const { rows } = await run(client, {
+      text: `SELECT collname, collisdeterministic FROM pg_catalog.pg_collation
+              WHERE collname IN (SELECT pg_catalog.jsonb_array_elements_text($1::jsonb)) AND pg_catalog.pg_collation_is_visible(oid)
+                AND collencoding IN (-1, pg_catalog.pg_char_to_encoding(pg_catalog.getdatabaseencoding()))`,
+      values: [JSON.stringify(natives)],
+    });
+    const usable = new Set(rows.filter((row) => row[1] === "t").map((row) => String(row[0])));
+    for (const column of plan.columns) {
+      if (column.collation !== undefined && !usable.has(column.collation)) throw unsupportedCollation(`${NATIVE_PREFIX}${column.collation}`, column.name);
+    }
+  }
+
   /** The Resource ID of the first row (in key order) matching `condition`, as the transaction's snapshot sees it. */
   async function firstId(condition: string): Promise<ResourceId | undefined> {
     const columns = keyColumns(current as Catalog);
@@ -510,21 +567,25 @@ export async function executeSchemaPlan(client: ClientBase, request: Extract<Pri
       if (!same) throw incompatible(`${name} is a key column of ${current.qualified} (${existing?.typeName ?? "?"}): its type cannot change to ${dbType}`, "SCHEMA_SOURCE_INCOMPATIBLE", { field: name, dbType });
       continue;
     }
+    const collate = wanted.collation === undefined ? "" : ` COLLATE ${quoteIdentifier(wanted.collation)}`; // D270
     if (existing === undefined) {
-      await alter(`ADD COLUMN ${quoteIdentifier(name)} ${dbType}`);
+      await alter(`ADD COLUMN ${quoteIdentifier(name)} ${dbType}${collate}`);
       if (wanted.notNull) await setNotNull(name, dbType);
       continue;
     }
-    const retype = !isSupported(existing.kind) || dbTypeText(existing.kind) !== dbType;
+    // D270: a column whose collation is not the one the schema asks for changes it (`ALTER COLUMN TYPE ... COLLATE`,
+    // a rewrite that keeps every value); a schema that asks for none leaves the column's collation as it is.
+    const recollate = wanted.collation !== undefined && existing.collation !== wanted.collation;
+    const retype = !isSupported(existing.kind) || dbTypeText(existing.kind) !== dbType || recollate;
     if (!existing.writable && (retype || existing.notNull !== wanted.notNull)) {
       throw incompatible(`${name} is computed by PostgreSQL (a generated or identity column): the schema cannot change it`, "SCHEMA_SOURCE_INCOMPATIBLE", { field: name, dbType });
     }
     if (retype) {
-      if (isSupported(existing.kind) && widens(existing.kind, kind)) {
-        await alter(`ALTER COLUMN ${quoteIdentifier(name)} TYPE ${dbType}`);
+      if (isSupported(existing.kind) && (dbTypeText(existing.kind) === dbType || widens(existing.kind, kind))) {
+        await alter(`ALTER COLUMN ${quoteIdentifier(name)} TYPE ${dbType}${collate}`);
       } else {
         await requireEmpty(existing, `${name} cannot change from ${existing.typeName} to ${dbType}: a stored Resource has a value for it`, { field: name, dbType });
-        await alter(`ALTER COLUMN ${quoteIdentifier(name)} TYPE ${dbType} USING NULL::${dbType}`);
+        await alter(`ALTER COLUMN ${quoteIdentifier(name)} TYPE ${dbType}${collate} USING NULL::${dbType}`);
       }
     }
     if (wanted.notNull && !existing.notNull) await setNotNull(name, dbType);

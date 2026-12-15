@@ -5,7 +5,7 @@ import { CrudError } from "../errors.ts";
 import { applyProjection, intersectProjections } from "../projection.ts";
 import { viewQueryFormats, type PrimitiveRequest, type PrimitiveResult } from "../provider.ts";
 import { assertOperators, parseSearchQuery } from "../query.ts";
-import { sortKeys } from "../sorting.ts";
+import { collatedKeys, sortKeys } from "../sorting.ts";
 import type { Page, Projection, Resource, ResourceId, SortKey } from "../types.ts";
 import { checkStrict, execCtx, hookCtx, keepReserved, notFound, prepare, read, searchQueryOptions, type OpContext } from "./context.ts";
 
@@ -164,7 +164,20 @@ export async function list(ctx: OpContext): Promise<Resource[]> {
   const providerMax = ctx.caps.pagination.maxLimit;
   const { projection, ...target } = shape(ctx); // D155
   const pushed = pushdown(ctx, projection);
-  const request = (p: Page, withCount: boolean): PrimitiveRequest => ({ kind: "find", collection: ctx.info.slug, key: ctx.info.key, ...target, projection: pushed, page: p, count: withCount });
+  // D270: the declared collations of the Collection's Fields, for the filter (the resolver) and the sort keys.
+  const collation = ctx.collation ?? null;
+  const sort = collatedKeys(target.sort, collation);
+  const request = (p: Page, withCount: boolean): PrimitiveRequest => ({
+    kind: "find",
+    collection: ctx.info.slug,
+    key: ctx.info.key,
+    ...target,
+    sort,
+    ...(collation === null ? {} : { collation }),
+    projection: pushed,
+    page: p,
+    count: withCount,
+  });
   // One more Resource than the limit tells whether a next page exists, when no count is available and the provider
   // serves pages that large (D64).
   const probe = page.kind === "offset" && page.limit !== null && !count && (providerMax === undefined || page.limit < providerMax);

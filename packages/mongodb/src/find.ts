@@ -5,7 +5,9 @@ import {
   applyProjection,
   compareResources,
   CrudError,
+  formatFieldPath,
   keyPaths,
+  mapUnQueryError,
   samePath,
   sortArrayPathWarning,
   sortArrayPathWarnings,
@@ -16,9 +18,12 @@ import {
   type Projection,
   type ProviderCapabilities,
   type Resource,
+  type SortKey,
   type SortPath,
 } from "@crud-api/core";
 import { createCodec, type Codec } from "@ecson/core";
+import { UnQueryError } from "@unquery/core";
+import { collationOption, type MongoCollation } from "@unquery/mongodb";
 import type { ClientSession, Db, Document } from "mongodb";
 import { viewPipelineError } from "./errors.ts";
 import { translateFilter } from "./filter.ts";
@@ -45,6 +50,13 @@ export interface FindPlan {
   readonly request: FindRequest;
   /** The matched documents: the View's stages and the filter's `$match` (`sourceStages`). */
   readonly source: readonly Document[];
+  /**
+   * D270: the one collation every read of this find runs under: the filter's (UnQuery D63) and the sort keys' native
+   * `mongodb:` collation, which must agree; `{ locale: "simple" }` (binary, `exact`) when none is declared.
+   */
+  readonly collation: MongoCollation;
+  /** D270: the sort keys that compare exactly under a query that runs under another collation (`findCollation`). */
+  readonly exactKeys: readonly number[];
   /** The View's stages alone (`source` without the filter), or none without a View. */
   readonly rows: readonly Document[];
   /** Whether a View gives the items (VIEW_AGGREGATED): they are returned as they are, without Resource ID checks. */
@@ -77,7 +89,7 @@ export interface FindPlan {
 const DEFAULT_CODEC: Codec = createCodec();
 
 /** Binary comparison of strings, whatever the collection's default collation (Global Constraints). */
-const SIMPLE = Object.freeze({ locale: "simple" });
+const SIMPLE: MongoCollation = Object.freeze({ locale: "simple" });
 
 // ---------------------------------------------------------------------------------------------------------------
 // Cursors (PAGINATION_CURSOR, D196: opaque to the Client): the base64url next offset, as `@crud-api/memory`.
@@ -123,18 +135,71 @@ function viewStages(request: FindRequest, codec: Codec, deps: FindDeps): Documen
  * the View's items when there is one (VIEW_COMBO_QUERY). Decision: the pipeline format is declared for Views only
  * (`viewFormats`, D203), so the core never negotiates a native Search Query; one that still arrives fails.
  */
-function sourceStages(request: FindRequest, codec: Codec, deps: FindDeps): { rows: Document[]; stages: Document[] } {
+function sourceStages(request: FindRequest, codec: Codec, deps: FindDeps): { rows: Document[]; stages: Document[]; collation: MongoCollation; textual: boolean } {
   if (request.native !== undefined) {
     throw new CrudError("UNSUPPORTED", `the Search Query format ${request.native.format} is not supported (${MONGO_PIPELINE_FORMAT} is a View format only)`, {
       rule: "SEARCH_QUERY_FORMATS",
     });
   }
   const rows = viewStages(request, codec, deps);
-  if (request.filter === null) return { rows, stages: rows };
+  if (request.filter === null) return { rows, stages: rows, collation: SIMPLE, textual: false };
   const hiddenId = request.view === undefined && keyShape(request.key) === "top"; // D194; a View's items show their own `_id`
-  const { match } = translateFilter(request.filter, codec, deps.capabilities.operators, { hiddenId, implementation: deps.name });
-  return { rows, stages: [...rows, { $match: match }] };
+  const { match, collation, textual } = translateFilter(request.filter, codec, deps.capabilities.operators, {
+    hiddenId,
+    implementation: deps.name,
+    ...(request.collation === undefined ? {} : { collation: request.collation }),
+  });
+  return { rows, stages: [...rows, { $match: match }], collation, textual };
 }
+
+/**
+ * D270: the one collation of the find. The filter's, when it compares text (`exact` included); the sort keys' declared
+ * collations (Schema SCHEMA_COLLATION_RESOLVE, carried on `SortKey.collation`) must be native `mongodb:` names
+ * (`collationOption`; a named collation fails, COLLATION_UNSUPPORTED_FAIL) and agree with each other and with the
+ * filter's: MongoDB runs a query under one collation (UnQuery D63). Also returns the keys that compare exactly while
+ * the query runs under another collation: `execute` fails if one meets a string (`exactKeys`). The Resource key's
+ * paths are exempt: they are the total order's last keys, and IDs equal under the collation tie (a known limit).
+ */
+function findCollation(request: FindRequest, filter: MongoCollation, textual: boolean): { collation: MongoCollation; exactKeys: number[] } {
+  let chosen = textual ? { option: filter, where: "the Search Query" } : undefined;
+  const exact: number[] = [];
+  const keyPathsOf = keyPaths(request.key);
+  request.sort.forEach((key, i) => {
+    if (keyPathsOf.some((path) => samePath(path, key.path))) return;
+    let option: MongoCollation = SIMPLE;
+    if (key.collation !== undefined) {
+      try {
+        option = collationOption(key.collation, key.path);
+      } catch (error) {
+        if (error instanceof UnQueryError) throw mapUnQueryError(error);
+        throw error;
+      }
+    }
+    if (option.locale === "simple") {
+      exact.push(i);
+      return;
+    }
+    const where = `the sort key ${formatFieldPath(key.path)} (${String(key.collation)})`;
+    if (chosen === undefined) chosen = { option, where };
+    else if (!sameCollation(chosen.option, option)) throw collationConflict(chosen.where, where, key.collation as string);
+  });
+  const collation = chosen?.option ?? SIMPLE;
+  return { collation, exactKeys: collation.locale === "simple" ? [] : exact };
+}
+
+function collationConflict(first: string, second: string, collation: string): CrudError {
+  return new CrudError("UNSUPPORTED", `MongoDB runs a query under one collation, but ${first} and ${second} compare text under different ones`, {
+    rule: "SCHEMA_COLLATION_RESOLVE",
+    data: { collation },
+  });
+}
+
+const sameCollation = (a: MongoCollation, b: MongoCollation): boolean => a.locale === b.locale && (a.strength ?? null) === (b.strength ?? null);
+
+/** The core rank of strings (SORTING_TYPES), as `rankExpression` gives it. */
+const STRING_RANK = 2;
+
+const nativeName = (c: MongoCollation): string => (c.strength === undefined ? `mongodb:${c.locale}` : `mongodb:${c.locale}/${c.strength}`);
 
 /** A top-level Field name `$project` takes as it is: not a path, not an operator. */
 const plainName = (name: unknown): name is string => typeof name === "string" && name !== "" && !name.includes(".") && !name.startsWith("$");
@@ -159,7 +224,8 @@ function pushedProjection(request: FindRequest, enabled: boolean): Document[] {
 /** The `find` of a request (D195, D196): pipelines and page checks as `@crud-api/memory`'s `prepareFind`. Pure. */
 export function prepareFind(request: FindRequest, ctx: PrepareCtx, deps: FindDeps): FindPlan {
   const { capabilities } = deps;
-  const { rows, stages: source } = sourceStages(request, ctx.codec ?? DEFAULT_CODEC, deps);
+  const { rows, stages: source, collation: filterCollation, textual } = sourceStages(request, ctx.codec ?? DEFAULT_CODEC, deps);
+  const { collation, exactKeys } = findCollation(request, filterCollation, textual);
   const view = request.view !== undefined;
   const page = request.page;
   const maxLimit = capabilities.pagination.maxLimit;
@@ -212,6 +278,8 @@ export function prepareFind(request: FindRequest, ctx: PrepareCtx, deps: FindDep
   return Object.freeze({
     request,
     source: Object.freeze(source),
+    collation,
+    exactKeys: Object.freeze(exactKeys),
     rows: Object.freeze(rows),
     view,
     now: usesNow(rows),
@@ -291,7 +359,7 @@ async function executeIn(plan: FindPlan, db: Db, session: ClientSession | undefi
   const collection = db.collection(request.collection);
   const options = {
     ...READ_OPTIONS,
-    collation: SIMPLE,
+    collation: plan.collation, // D270: one collation per query, the filter's and the sort's
     allowDiskUse: true,
     ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
     ...(session === undefined ? {} : { session }),
@@ -305,7 +373,7 @@ async function executeIn(plan: FindPlan, db: Db, session: ClientSession | undefi
   if (plan.view && rows.length > 0) {
     // D212. MongoDB runs no `explain` inside a transaction: there it runs outside, which reads nothing either.
     const explainOptions = {
-      collation: SIMPLE,
+      collation: plan.collation,
       ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
       ...(session === undefined || session.inTransaction() ? {} : { session }),
     };
@@ -339,7 +407,14 @@ async function executeIn(plan: FindPlan, db: Db, session: ClientSession | undefi
     return result([], n, next);
   }
   const ranks = request.sort.map((_, i) => (Array.isArray(stats?.[`r${i}`]) ? (stats[`r${i}`] as number[]) : []));
-  const sorting = planSort(request.sort, { n, ranks }, plan.sortInMemoryLimit);
+  // D270: a key that compares exactly cannot sort strings under the query's other collation: never another order.
+  for (const i of plan.exactKeys) {
+    if (!(ranks[i] ?? []).includes(STRING_RANK)) continue;
+    const key = request.sort[i] as SortKey;
+    throw collationConflict(`the Search Query or a sort key (${nativeName(plan.collation)})`, `the sort key ${formatFieldPath(key.path)} (exact)`, "exact");
+  }
+  // D270: a sort under a native collation is MongoDB's alone (`compareResources` cannot honour it): no in-memory fallback.
+  const sorting = planSort(request.sort, { n, ranks }, plan.collation.locale === "simple" ? plan.sortInMemoryLimit : 0);
   for (const warning of warnings) ctx.warn(warning);
   let resources: Resource[];
   if (sorting.kind === "native") {

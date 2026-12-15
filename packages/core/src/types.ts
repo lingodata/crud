@@ -62,6 +62,11 @@ export const ID_KEY: KeySpec = Object.freeze({ kind: "id" });
 export interface SortKey {
   readonly path: SortPath;
   readonly direction: "asc" | "desc";
+  /**
+   * The resolved collation of the key's Field (Schema `SCHEMA_COLLATION_RESOLVE`, UnQuery section 1.3.2), when it is
+   * not `exact`: the strings of this key are ordered as it defines (D270). Absent: `exact`, code point order.
+   */
+  readonly collation?: string;
 }
 
 /**

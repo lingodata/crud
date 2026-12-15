@@ -6,3 +6,4 @@ export { META_SCHEMA_URI, SUPPORTED_DIALECTS, VOCABULARY_URI, vocabularyMetaSche
 export { checkSchemaDefinition } from "./writes.ts";
 export { checkValue } from "./validate.ts";
 export { conformance } from "./conformance.ts";
+export { checkCollations, declaresCollation, resolveCollation } from "./collation.ts";

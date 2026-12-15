@@ -10,8 +10,8 @@ import type { FieldListItem } from "../field-list.ts";
 import { assertValidId, idOf, isSlug } from "../ids.ts";
 import { applyJsonPatch, applyMergePatch } from "../patch.ts";
 import type { OperationRequest } from "../operation.ts";
-import type { CollectionInfo, Ctx, ExecCtx, Prepared, PrepareCtx, PrimitiveRequest, PrimitiveResult, Provider, ProviderCapabilities } from "../provider.ts";
-import { sortKeys } from "../sorting.ts";
+import type { CollationResolver, CollectionInfo, Ctx, ExecCtx, Prepared, PrepareCtx, PrimitiveRequest, PrimitiveResult, Provider, ProviderCapabilities } from "../provider.ts";
+import { collatedKeys, sortKeys } from "../sorting.ts";
 import { canonicalId } from "../subject.ts";
 import type { OperationName, Page, Projection, Representation, Resource, ResourceId, SortKey, SortPath } from "../types.ts";
 import { strictPolicy, type CodeRegistry, type StrictPreference, type Warning, type WarningSink } from "../warnings.ts";
@@ -108,6 +108,8 @@ export interface OpContext {
   owned?: OwnedValues | null;
   /** The plan of an extension list operation, from step 7 (D155); `list` combines it with the Client's. */
   plan?: ListPlan;
+  /** The declared collations of the Collection's Fields, from the one extension that declares them (D270); null: none. */
+  collation?: CollationResolver | null;
   /** `ExecCtx.progress`, set only while the operation runs asynchronously (D167, ASYNC_PROGRESS). */
   progress?: (done: number, total?: number) => void;
 }
@@ -293,7 +295,17 @@ export async function findAll(ctx: OpContext, query: ParsedQuery): Promise<Resou
   const key = ctx.info.key;
   const { offset: canOffset, cursor: canCursor, maxLimit } = ctx.caps.pagination;
   const limit = maxLimit ?? null;
-  const base = { kind: "find" as const, collection: ctx.info.slug, key, filter: query.filter, sort: sortKeys(null, key), projection: null, count: false };
+  const collation = ctx.collation ?? null;
+  const base = {
+    kind: "find" as const,
+    collection: ctx.info.slug,
+    key,
+    filter: query.filter,
+    sort: collatedKeys(sortKeys(null, key), collation),
+    projection: null,
+    count: false,
+    ...(collation === null ? {} : { collation }),
+  };
   const native = query.native !== undefined ? { native: query.native } : {};
   const seen = new Set<ResourceId>();
   const matched: Resource[] = [];

@@ -178,7 +178,10 @@ export function prepareFind(request: FindRequest, catalog: Catalog, codec: Codec
   // Native SQL Views come with D243; until then no View format is declared, so none arrives through the core.
   // D243: a View is prepared by `prepareViewFind` (views.ts) when Views are enabled; here it has no format.
   if (request.view !== undefined) throw new CrudError("UNSUPPORTED", `the view query format ${request.view.format} is not supported`, { rule: "VIEW_QUERY_FORMAT" });
-  const filter = request.filter === null ? null : translateFilter(request.filter, catalog, codec, capabilities.operators, 1, { implementation: deps.name });
+  const filter =
+    request.filter === null
+      ? null
+      : translateFilter(request.filter, catalog, codec, capabilities.operators, 1, { implementation: deps.name, ...(request.collation === undefined ? {} : { collation: request.collation }) });
   const { offset, limit } = pageOf(request, capabilities);
 
   const keys: readonly SortKey[] = request.sort;
@@ -207,7 +210,8 @@ export function prepareFind(request: FindRequest, catalog: Catalog, codec: Codec
   const statistics = count || memory || crossing.length > 0 ? statement(`SELECT ${["count(*)", ...crossings].join(", ")} FROM ${catalog.qualified}${where}`, statsParams) : null;
 
   const pageParams = new Params(first);
-  const order = [...(memory ? [] : keys.flatMap((key, i) => (modes[i] === "native" ? nativeOrderItems(catalog, key.path, key.direction) : []))), ...tieBreakItems(catalog)];
+  // D270: a native key sorts under its declared collation (`SortKey.collation`), the in-memory ones through `compareResources`.
+  const order = [...(memory ? [] : keys.flatMap((key, i) => (modes[i] === "native" ? nativeOrderItems(catalog, key.path, key.direction, key.collation, pageParams) : []))), ...tieBreakItems(catalog)];
   let text = `SELECT ${columns.map(quoteIdentifier).join(", ")} FROM ${catalog.qualified}${where} ORDER BY ${order.join(", ")}`;
   if (!memory) {
     if (offset > 0) text += ` OFFSET ${pageParams.add(String(offset), "int8")}`;

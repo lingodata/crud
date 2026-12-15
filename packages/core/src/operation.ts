@@ -630,6 +630,8 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
     if (extra) ctx.plan = await server.extensions.resolveList({ operation, collection: slug, info, request, params: params.extension, caps }, hookCtx(ctx));
     // 8. Search Query.
     ctx.query = takesQuery ? parseQuery(ctx, format) : null;
+    // D270: the declared collations of the Collection's Fields, for the operations that filter or sort a data Collection.
+    if ((takesQuery || listVerb) && isSlug(slug)) ctx.collation = await server.extensions.collation({ operation, collection: slug }, hookCtx(ctx));
     validated = { ctx, subject, listVerb, collection: slug };
   } catch (error) {
     return failure(error);

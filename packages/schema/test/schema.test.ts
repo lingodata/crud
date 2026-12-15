@@ -14,7 +14,7 @@ describe("the extension (D139)", () => {
     const extension = schema();
     assert.equal(extension.name, "schema");
     assert.equal(extension.spec, "schema");
-    assert.deepEqual(extension.versions, ["0.2.0"]);
+    assert.deepEqual(extension.versions, ["0.3.0"]);
     assert.deepEqual(extension.requires, ["metadata"]);
     assert.deepEqual(extension.before, ["relationships", "metadata"]);
     assert.equal(extension.needsSystemStorage, true);

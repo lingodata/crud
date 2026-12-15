@@ -129,10 +129,20 @@ A table has a column for every Field of every row, and SQL has one `NULL` for "n
 
 Sorting follows Base SORTING_TYPES and SORTING_SAME_TYPE exactly. A typed column holds one model type, so ranks never mix:
 
-- Natively (`ORDER BY`): `text`, `varchar` and `uuid` under `COLLATE "C"` (code point order, whatever the database collation), numbers and decimals (`NaN` first within the type, `-0` tied with `0`, `1.0` with `1.00`), `int8`, `bool`, `timestamptz`, `date`, `timestamp`, `time`, and `_meta.version`, `_meta.hash`, `_meta.status`. `null` (and a Field without a column) first ascending, last descending.
+- Natively (`ORDER BY`): `text`, `varchar` and `uuid` under `COLLATE "C"` (code point order, whatever the database collation) unless the Field declares another collation (see Text collation), numbers and decimals (`NaN` first within the type, `-0` tied with `0`, `1.0` with `1.00`), `int8`, `bool`, `timestamptz`, `date`, `timestamp`, `time`, and `_meta.version`, `_meta.hash`, `_meta.status`. `null` (and a Field without a column) first ascending, last descending.
 - In memory with the core's `compareResources`: `bytea` (PostgreSQL orders bytes, the spec orders the canonical serialization), array elements (`tags[0]`), `jsonb` paths, `_meta` itself and its other members, up to `sortInMemoryLimit` matched Resources (default 10 000; `0` never sorts in memory). Above that limit the `list` fails `UNSUPPORTED` (rule SORTING_TYPES). The bound is a resource limit on volume, like a timeout, not a refusal that depends on stored content (D238); a page past the end returns empty even above it.
 - A path below a typed scalar, or a name after an array column, is missing in every row (SORTING_ARRAY_PATH, with a `SORT_ARRAY_PATH` Warning for paths through arrays).
 - Ties end with the key columns ascending.
+
+## Text collation
+
+The Schema extension's `collation` keyword (Schema 0.3.0, D270, D272) declares how a Field's text compares and sorts; `acceptsCollation` takes the three UnQuery named collations and every `postgres:<name>`.
+
+- `exact` (or no `collation`): `COLLATE "C"`, as above.
+- `case-insensitive` and `case-accent-insensitive`: expressions over the stored text (`@unquery/postgres`'s `textKey`: `casefold(normalize(x, NFC) COLLATE "und-x-icu")`, with nonspacing marks removed for `case-accent-insensitive`, compared under `COLLATE "C"`), in `WHERE` and `ORDER BY`; the table needs nothing, so the same column may be read under several of them.
+- `postgres:<name>`: the column's own `COLLATE "<name>"`, written by `applySchema` (`ADD COLUMN ... COLLATE`, or `ALTER COLUMN ... TYPE ... COLLATE` when the collation changes, which rewrites the column keeping every value). A root `postgres:<name>` reaches every text column that declares none; on a Field that is not text (a number, a `uuid`) it is `UNSUPPORTED`. The name must be a deterministic collation the database knows and finds on its search path, checked before any DDL: otherwise `UNSUPPORTED`, rule SCHEMA_COLLATION_SOURCE, with `data.field` and `data.collation`, nothing changed. `ORDER BY` then uses the column's collation and filters compare under it.
+- A condition's own `@collate` wins over the Field's (UnQuery COLLATION_RESOLVE). A key path sorted in memory (`jsonb` paths, arrays) under a `postgres:` collation fails `UNSUPPORTED`: only PostgreSQL knows that order.
+- `deriveSchema` states `postgres:<name>` on a string column whose collation is not code point order; `C`, `POSIX`, `ucs_basic`, `C.UTF-8` and the database `default` are not stated, since the provider compares under `C` whatever the default (D238).
 
 ## Pagination and counts
 
@@ -223,6 +233,7 @@ Every data table has its own schema, its catalog (Schema extension, section 1.5)
 - `required` maps to `NOT NULL`; a `required` name without a property fails.
 - `convertValue`: `bytea` from padded base64, `timestamptz` from an ISO date-time with offset or epoch milliseconds, `int8` from integer text, `numeric` from text, plain Temporal types from ISO text; each result is checked as any written value.
 - `applySchema` runs only inside a transaction (else `UNSUPPORTED`, SCHEMA_SOURCE_APPLY). It locks the table `ACCESS EXCLUSIVE` and applies the difference: `ADD COLUMN`; `SET`/`DROP NOT NULL`; a type change only as an exact widening (`int2` to `int4` or `float8`, `int4` and `float4` to `float8`, `varchar(n)` to a longer `varchar` or `text`, `numeric(p,s)` to `numeric` or a larger precision with the same scale, a time type to more fraction digits) or on a column holding no value; a removed property drops its column with `DROP COLUMN`, as PostgreSQL's own `ALTER TABLE` does, even when stored Resources hold values in it: the loss follows the Data source's behaviour and is the user's responsibility (S108, author ruling). Any other refusal is `SCHEMA_INCOMPATIBLE`, changing nothing. A key column keeps its exact type. Emptiness and `NOT NULL` are checked under the lock, by a temporary `CHECK` constraint that also sees rows committed after the transaction's snapshot, so no write slips between the check and the change. Columns the API cannot read and `_meta` are left as they are.
+- `collation` (D272): see Text collation; a `postgres:<name>` is part of the column's DDL.
 - `deriveSchema` reads the catalog: nullable columns get `"null"` among their types, `NOT NULL` columns are `required`, `numeric` and `jsonb` are untyped, `int8` is an `integer` with `estype: "bigint"`; every property carries its `dbType`.
 - Deleting the `@schema` Resource of a table is `UNSUPPORTED` (SCHEMA_SOURCE_DELETE). A schema for a missing table creates it only with `implicitCollections`, else `NOT_FOUND` (SCHEMA_COLLECTION_CREATE).
 - DDL used, all transactional in PostgreSQL: `CREATE TABLE`, `ALTER TABLE ... ADD/DROP COLUMN, ALTER COLUMN TYPE, SET/DROP NOT NULL, ADD/DROP CONSTRAINT`, `LOCK TABLE`, `CREATE TYPE`, `DROP TABLE` (`dropEmptyCollection`, only on an empty table of the implicit shape). Never `CREATE INDEX CONCURRENTLY`, `VACUUM` or `CREATE DATABASE`.
@@ -265,18 +276,18 @@ Residual risks: CPU, memory and temporary files inside the timeout (`work_mem`);
 
 ## Conformance
 
-The provider conformance kit (`packages/postgres/test/conformance.test.ts`, `CRUD_POSTGRES_URL` set) runs the 1100 cases of `@crud-api/conformance` 0.12.0, each on a table its factory creates with the column types the case's Resources need (`testing.provision`, D244) and with `absentReadsAsNull` (D248). On PostgreSQL 18.7:
+The provider conformance kit (`packages/postgres/test/conformance.test.ts`, `CRUD_POSTGRES_URL` set) runs the 1137 cases of `@crud-api/conformance` 0.15.0, each on a table its factory creates with the column types the case's Resources need (`testing.provision`, D244) and with `absentReadsAsNull` (D248). On PostgreSQL 18.7:
 
 | Passed | Failed | Skipped |
 | --- | --- | --- |
-| 900 | 0 | 218 |
+| 902 | 0 | 235 |
 
 A case is skipped only for a configuration or content PostgreSQL cannot honour, each with its reason (`SKIP_REASONS` in `test/kit-config.ts`, `PROVISION_REASONS` in `src/testing.ts`); the run fails on any other skip.
 
 | Reason | Cases |
 | --- | --- |
-| `schema`: the in-memory `dbType` vocabulary (D149), with the Schema extension or without `fixedFields`; PostgreSQL's is its own (D242). Cases with `schema.fixedFields` and no Schema extension run: the kit creates each table of `schema.ownSchema` with its columns as declared and the constraints of `schema.constraints` (D261) | 64 |
-| `ownSchema`: the case declares `ownSchema: false` (no Collection with a schema of its own); every PostgreSQL table has its own schema (strict, `dbType` on each column, not deletable; D242, S112) | 47 |
+| `schema`: the in-memory `dbType` vocabulary (D149), with the Schema extension or without `fixedFields`; PostgreSQL's is its own (D242). Cases with `schema.fixedFields` and no Schema extension run: the kit creates each table of `schema.ownSchema` with its columns as declared and the constraints of `schema.constraints` (D261) || 67 |
+| `ownSchema`: the case declares `ownSchema: false` (no Collection with a schema of its own); every PostgreSQL table has its own schema (strict, `dbType` on each column, not deletable; D242, S112) || 61 |
 | `pipeline`: the in-memory test format `application/vnd.crud-api.memory-pipeline+json`; the SQL format has its own tests (D243) | 36 |
 | `mixedTypes`: a Field holds values that need two different column types (D230) | 24 |
 | `nativeTypes`: a tag PostgreSQL has no column type for (`$set`, `$map`, Temporal tags, ...; D230) | 9 |

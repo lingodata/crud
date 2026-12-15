@@ -6,8 +6,8 @@
 
 import { assertOperators, CrudError, mapUnQueryError, tagOf } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
-import { and, checkCondition, evaluate, forEachCondition, formatPath, nor, not, or, UnQueryError, type Condition, type Filter, type Operator, type Path } from "@unquery/core";
-import { encodeOperand, toMongoFilter } from "@unquery/mongodb";
+import { and, checkCondition, COLLATION_OPERATORS, type Condition, evaluate, type Filter, forEachCondition, formatPath, nor, not, type Operator, or, type Path, UnQueryError } from "@unquery/core";
+import { encodeOperand, toMongoQuery, type MongoCollation } from "@unquery/mongodb";
 import { BSON, DBRef, Decimal128, Double, Int32, Long, Timestamp, type Document } from "mongodb";
 import { nativeValue, toBson } from "./values.ts";
 
@@ -16,11 +16,46 @@ export interface TranslateOptions {
   readonly hiddenId?: boolean;
   /** Who refuses an operator outside `operators` (the provider's name). */
   readonly implementation?: string;
+  /**
+   * D270 (Schema SCHEMA_COLLATION_RESOLVE): the declared collation of a Field, for the conditions that name none.
+   * Given to `@unquery/mongodb`, which chooses the one collation option of the query (UnQuery D63).
+   */
+  readonly collation?: (path: readonly (string | number)[]) => string | undefined;
 }
 
 /** The translated filter: the `$match` document. */
 export interface TranslatedFilter {
   readonly match: Document;
+  /**
+   * D270: the one collation option the query runs under: `{ locale: "simple" }` (binary, `exact`) or the native
+   * `mongodb:<locale>[/<strength>]` every text condition resolved to (UnQuery COLLATION_RESOLVE, D63).
+   */
+  readonly collation: MongoCollation;
+  /**
+   * D270: whether a condition compares strings (an operator a collation applies to, with a string in its operand):
+   * then `collation` is the filter's choice, `exact` included, and a sort key under another collation conflicts.
+   */
+  readonly textual: boolean;
+}
+
+// Whether a comparison with `operand` reads a string, as `@unquery/mongodb` decides it (a collation changes nothing otherwise).
+function involvesText(operand: unknown, depth = 0): boolean {
+  if (typeof operand === "string") return true;
+  if (depth > 64 || typeof operand !== "object" || operand === null) return false;
+  const proto: unknown = Object.getPrototypeOf(operand);
+  const values = Array.isArray(operand) ? operand : proto === Object.prototype || proto === null ? Object.values(operand) : [];
+  return values.some((v) => involvesText(v, depth + 1));
+}
+
+/** D270: whether a condition of `filter`, inside `elemMatch` operands too, compares strings under a collation. */
+export function comparesText(filter: Filter): boolean {
+  let found = false;
+  forEachCondition(filter, (c) => {
+    if (found) return;
+    if (c.op === "elemMatch") found = comparesText(c.operand as Filter);
+    else if (COLLATION_OPERATORS.has(c.op) && involvesText(c.operand)) found = true;
+  });
+  return found;
 }
 
 /** The UnQuery rule of the refusals made here (mapped like the translator's own, UNSUPPORTED with `data.unqueryCode`). */
@@ -176,8 +211,9 @@ export function translateFilter(filter: Filter, codec: Codec, operators: Readonl
     let exact = options.hiddenId === true ? foldHiddenId(filter, codec) : filter;
     exact = rewrite(exact, codec);
     forEachCondition(exact, (c) => checkExact(c, codec));
-    const match = BSON.EJSON.deserialize(toMongoFilter(exact, { ecson: codec, nativeValue }), { relaxed: false });
-    return Object.freeze({ match });
+    const query = toMongoQuery(exact, { ecson: codec, nativeValue, ...(options.collation === undefined ? {} : { collation: options.collation }) });
+    const match = BSON.EJSON.deserialize(query.filter, { relaxed: false });
+    return Object.freeze({ match, collation: query.collation, textual: comparesText(exact) });
   } catch (error) {
     if (error instanceof UnQueryError) throw mapUnQueryError(error);
     throw error;

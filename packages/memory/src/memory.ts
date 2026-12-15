@@ -37,7 +37,7 @@ import {
   type Warning,
 } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
-import { createMatcher, evaluatorOperators, formatPath, parseJsonFilter, UnQueryError, valuesEqual, type Filter, type Operator } from "@unquery/core";
+import { collationKey, createMatcher, DEFAULT_COLLATION, evaluatorOperators, formatPath, isNamedCollation, parseJsonFilter, UnQueryError, valuesEqual, type Filter, type Operator } from "@unquery/core";
 import { checkPipelineReadOnly, DEFAULT_CODEC, groupRows, MEMORY_PIPELINE_FORMAT, parsePipeline, type Group } from "./pipeline.ts";
 
 
@@ -75,6 +75,13 @@ export interface MemorySchemaOptions {
    * (`data.id`, rule REPR_NATIVE_STORAGE), as a database constraint; an ID already stored stays CONFLICT (RES_CONFLICT).
    */
   readonly constraints?: Readonly<Record<string, readonly MemoryConstraint[]>>;
+  /**
+   * The default text collation of the Collections of `ownSchema`, as a Data source whose containers carry one (D270;
+   * Schema SCHEMA_COLLATION_SOURCE, SCHEMA_COLLATION_DERIVE): `{ "<slug>": "<collation>" }`, one of the UnQuery named
+   * collations. `deriveSchema` states it at the root of the derived schema, and `applySchema` accepts a root
+   * `collation` only when it equals the Collection's (UNSUPPORTED otherwise, naming no Field: the root names none).
+   */
+  readonly collation?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -576,6 +583,12 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
   for (const slug of Object.keys(constraintOptions)) {
     if (!Object.hasOwn(options.schema?.ownSchema ?? {}, slug)) throw new RangeError(`schema.constraints: ${slug} is not a Collection of schema.ownSchema`);
   }
+  const containerCollation = new Map<string, string>();
+  for (const [slug, name] of Object.entries(options.schema?.collation ?? {})) {
+    if (!Object.hasOwn(options.schema?.ownSchema ?? {}, slug)) throw new RangeError(`schema.collation: ${slug} is not a Collection of schema.ownSchema`);
+    if (!isNamedCollation(name)) throw new RangeError(`schema.collation: ${slug} names ${JSON.stringify(name)}, not a UnQuery named collation`);
+    containerCollation.set(slug, name);
+  }
   for (const [slug, columns] of Object.entries(options.schema?.ownSchema ?? {})) {
     for (const [field, dbType] of Object.entries(columns)) {
       if (!DB_TYPES.has(dbType)) throw new RangeError(`schema.ownSchema: ${slug}.${field} has an unknown dbType ${dbType}`);
@@ -653,7 +666,12 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
       // UnQuery PROVIDER_EXACT_OR_FAIL: operators outside the declaration fail (UNSUPPORTED), never approximated.
       assertOperators(f, capabilities.operators, name);
       // D82: the Server's codec (absent: the default codec of `@ecson/core`) lets the evaluator compare extension types (a Rel) exactly.
-      matcher = mapped(() => createMatcher(f, ctx.codec !== undefined ? { ecson: ctx.codec } : undefined));
+      // D270, COLLATION_RESOLVE: the declared collations of the Fields, for the conditions that name none.
+      matcher = mapped(() => createMatcher(f, { ...(ctx.codec !== undefined ? { ecson: ctx.codec } : {}), ...(request.collation === undefined ? {} : { collation: request.collation }) }));
+    }
+    // D270: a sort under a native collation fails here, before any read (compareResources throws the same).
+    for (const key of request.sort) if (key.collation !== undefined && collationKey(key.collation) === undefined) {
+      throw new CrudError("UNSUPPORTED", `the Field ${key.path.join(".")} cannot be sorted under the collation "${key.collation}": this provider knows the three named collations only`, { rule: "SCHEMA_COLLATION_RESOLVE", data: { collation: key.collation } });
     }
     const page = request.page;
     if (page.limit !== null && !(Number.isSafeInteger(page.limit) && page.limit >= 0)) throw new RangeError("page.limit must be null or a non-negative integer");
@@ -740,6 +758,12 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
       case "applySchema": {
         // D149, SCHEMA_SOURCE_APPLY: the dry run. Every dbType must be one the Data source accepts (SCHEMA_DB_TYPE_CLIENT).
         if (!ownSchema.has(request.collection)) throw new CrudError("UNSUPPORTED", `the Collection ${request.collection} has no schema of its own`, { rule: "SCHEMA_SOURCE_APPLY" });
+        // D270, SCHEMA_COLLATION_SOURCE: the container's collation is fixed; a root collation must be it (exact when none).
+        const wanted = typeof request.schema.collation === "string" ? request.schema.collation : DEFAULT_COLLATION;
+        const actual = containerCollation.get(request.collection) ?? DEFAULT_COLLATION;
+        if (wanted !== actual) {
+          throw new CrudError("UNSUPPORTED", `the Collection ${request.collection} compares text under "${actual}", not "${wanted}"`, { rule: "SCHEMA_COLLATION_SOURCE", data: { collation: wanted } });
+        }
         for (const [field, dbType] of columnsOf(request.schema)) {
           if (!DB_TYPES.has(dbType)) {
             throw new CrudError("SCHEMA_INCOMPATIBLE", `the Data source does not accept the dbType ${dbType} (${field})`, { rule: "SCHEMA_DB_TYPE_CLIENT", data: { field, dbType } });
@@ -901,6 +925,9 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
       return [...state.keys()].sort();
     },
 
+    // D270, SCHEMA_COLLATION_SOURCE: the evaluator honours the three named collations exactly; no native one.
+    acceptsCollation: (name: string) => isNamedCollation(name),
+
     // Decision: always available (explicit creation, later used by Schema); the core calls it for
     // COLLECTION_CREATE_IMPLICIT only when `capabilities.implicitCollections`. Idempotent.
     async createCollection(slug: string, _ctx: Ctx): Promise<CollectionInfo> {
@@ -1006,7 +1033,9 @@ export function createMemoryProvider(options: MemoryOptions = {}): MemoryProvide
         const properties: Record<string, unknown> = { [ID_KEY_FIELD]: { ...DERIVED.text, dbType: "text" } };
         // An own data member, also for a column named `__proto__` (an assignment would set the prototype instead).
         for (const [field, dbType] of columns) Object.defineProperty(properties, field, { value: { ...DERIVED[dbType], dbType }, writable: true, enumerable: true, configurable: true });
-        return { type: "object", properties };
+        // SCHEMA_COLLATION_DERIVE (D270): the container's collation, when not exact.
+        const declared = containerCollation.get(collection);
+        return declared === undefined ? { type: "object", properties } : { type: "object", collation: declared, properties };
       },
     };
     (provider as { schema?: ProviderSchemaHooks }).schema = Object.freeze(hooks);

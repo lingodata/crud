@@ -14,7 +14,7 @@ import { assert, harness } from "../../../test-support/harness.ts";
 const { describe, test } = harness(import.meta.url);
 
 const K = (name: string): string => `dev.lingodata/crud.${name}`;
-const SCHEMA: Extension = { name: "schema", spec: "schema", versions: ["0.2.0"] };
+const SCHEMA: Extension = { name: "schema", spec: "schema", versions: ["0.3.0"] };
 const META = { "io.modelcontextprotocol/protocolVersion": MCP_VERSION, "io.modelcontextprotocol/clientCapabilities": {} };
 
 function baseServer(extensions: readonly Extension[] = []): CrudServer {
@@ -31,7 +31,7 @@ function stubbed(engine: Engine): { server: CrudServer; seen: OperationRequest[]
 }
 
 function meta(overrides: Partial<OperationResult["meta"]> = {}): OperationResult["meta"] {
-  return { representation: "ecson", specs: { base: "0.3.0", schema: "0.2.0" }, correlationId: "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90", warnings: [], ...overrides };
+  return { representation: "ecson", specs: { base: "0.3.0", schema: "0.3.0" }, correlationId: "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90", warnings: [], ...overrides };
 }
 
 const found = (resources: Resource[] | Resource | null, overrides: Partial<OperationResult["meta"]> = {}): OperationResult => ({ ok: true, resources, meta: meta(overrides) });

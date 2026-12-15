@@ -35,7 +35,7 @@ import { executeFind, findAmong, prepareFind, type FindDeps, type FindPlan } fro
 import { exactIdFilter, idFilter, idValue, keyShape, readId, storedId, toResource } from "./keys.ts";
 import { isMongoSystemName, isDataCollectionName, isSystemCollection } from "./names.ts";
 import { capabilitiesOf, collectionInfo, resolveOptions, type MongoProviderOptions, type WriteRequest } from "./options.ts";
-import { createSchemaSource, SCHEMA_COLLECTION, validatorSchema } from "./schema.ts";
+import { acceptsCollation, createSchemaSource, SCHEMA_COLLECTION, validatorSchema } from "./schema.ts";
 import { createTestHarness, type MongoTestHarness } from "./testing.ts";
 import { transactionOf, type TxScope } from "./transaction.ts";
 import { MAX_BSON_SIZE, prepareDocument, READ_OPTIONS } from "./values.ts";
@@ -486,6 +486,9 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
     execute: (prepared: Prepared, ctx: ExecCtx): Promise<PrimitiveResult> => executeOn(prepared, ctx),
 
     schema: schemaSource.hooks, // D199
+    // D270 (SCHEMA_COLLATION_SOURCE): exact and the native `mongodb:<locale>[/<strength>]` collations; no named one
+    // (no MongoDB collation strength is Unicode case folding, UnQuery D63).
+    acceptsCollation,
   };
   // WRITE_ATOMIC_TRANSACTIONAL, only where MongoDB runs transactions (D197).
   if (options.testing === true) {

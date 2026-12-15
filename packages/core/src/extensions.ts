@@ -5,7 +5,7 @@ import type { FieldListItem } from "./field-list.ts";
 import { isSlug } from "./ids.ts";
 import type { ExecutionSupport } from "./negotiation.ts";
 import type { OperationRequest, OperationResult, ResultMeta } from "./operation.ts";
-import type { CollectionInfo, Provider, ProviderCapabilities, RenderedQuery } from "./provider.ts";
+import type { CollationResolver, CollectionInfo, Provider, ProviderCapabilities, RenderedQuery } from "./provider.ts";
 import { OPERATIONS, type OperationName, type Projection, type Representation, type Resource, type ResourceId, type SortPath } from "./types.ts";
 import { CodeRegistry, type Warning } from "./warnings.ts";
 
@@ -204,6 +204,13 @@ export interface Extension {
    */
   ownedValues?(input: OwnedValuesInput, ctx: HookCtx): Promise<OwnedValues | null>;
   /**
+   * The declared collations of the Fields of a data Collection (Schema `SCHEMA_COLLATION_RESOLVE`, D270), asked once
+   * per operation that filters or sorts (`list`, the list operations of extensions, the writes by query) after step 8.
+   * Null: this extension declares none. At most one enabled extension answers; the core gives the resolver to the
+   * provider with the `find` request and resolves the sort keys with it.
+   */
+  collation?(input: CollationInput, ctx: HookCtx): Promise<CollationResolver | null>;
+  /**
    * The execution mode (design 7 "execution mode", 7.3; D167): which operations may run asynchronously, how one is
    * accepted and how its state is read. At most one enabled extension declares it: construction fails otherwise.
    */
@@ -264,6 +271,12 @@ export interface OperationState {
   readonly result?: OperationResult;
   /** `meta.asyncContext` of the request: what a Protocol needs to render the state again. */
   readonly context?: unknown;
+}
+
+/** What `collation` receives (D270). */
+export interface CollationInput {
+  readonly operation: OperationName;
+  readonly collection: string;
 }
 
 /** What `ownedValues` receives (D138). */
@@ -418,6 +431,18 @@ export class ExtensionRegistry {
     const entry = this.#operations.get(input.operation);
     if (entry === undefined) throw new Error(`no extension declares the operation ${input.operation}`);
     return entry.operation.resolve({ ...input, params: paramsOf(entry.extension, input.params) }, ctx);
+  }
+
+  /** The declared collations of a Collection: the answer of the one extension that gives one, else null (D270). */
+  async collation(input: CollationInput, ctx: HookCtx): Promise<CollationResolver | null> {
+    let found: CollationResolver | null = null;
+    for (const extension of this.list) {
+      const resolver = extension.collation === undefined ? null : await extension.collation(input, ctx);
+      if (resolver === null) continue;
+      if (found !== null) throw new Error(`two extensions declare the collations of ${input.collection}`);
+      found = resolver;
+    }
+    return found;
   }
 
   /** The `ownedValues` predicates of every extension, OR-ed; null when none owns anything (D138). */

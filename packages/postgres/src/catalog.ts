@@ -27,6 +27,8 @@ export interface Column {
   readonly notNull: boolean;
   /** False for a generated column or an identity column `GENERATED ALWAYS`: PostgreSQL computes it. */
   readonly writable: boolean;
+  /** D270: the collation of a collatable column (`pg_collation.collname`, as `COLLATE` names it); absent when the type has none. */
+  readonly collation?: string;
   readonly kind: ColumnKind | UnsupportedKind;
 }
 
@@ -78,7 +80,7 @@ const CATALOG_QUERY = `SELECT ${FINGERPRINT},
   (SELECT k.conname FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'p'),
   (SELECT json_agg(a.attname ORDER BY o.i) FROM pg_catalog.pg_constraint k, unnest(k.conkey) WITH ORDINALITY AS o(attnum, i)
      JOIN pg_catalog.pg_attribute a ON a.attnum = o.attnum WHERE k.conrelid = c.oid AND k.contype = 'p' AND a.attrelid = c.oid),
-  (SELECT json_agg(json_build_array(a.attnum, a.attname, a.atttypid::int8, a.atttypmod, a.attnotnull, coalesce(l.collisdeterministic, true),
+  (SELECT json_agg(json_build_array(a.attnum, a.attname, a.atttypid::int8, a.atttypmod, a.attnotnull, coalesce(l.collisdeterministic, true), l.collname,
       a.attgenerated = '' AND a.attidentity <> 'a', format_type(a.atttypid, a.atttypmod)) ORDER BY a.attnum)
      FROM pg_catalog.pg_attribute a LEFT JOIN pg_catalog.pg_collation l ON l.oid = a.attcollation
     WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)
@@ -102,7 +104,7 @@ const CHANGED_SINCE_SNAPSHOT_QUERY = `SELECT EXISTS (SELECT 1 FROM (
   WHERE v.xmax::text <> '0'
     AND pg_catalog.pg_xact_status((s.r + ((v.xmax::text::numeric - s.r % 4294967296 + 6442450944) % 4294967296 - 2147483648))::text::xid8) = 'committed')`;
 
-type ColumnRow = [number, string, number, number, boolean, boolean, boolean, string];
+type ColumnRow = [number, string, number, number, boolean, boolean, string | null, boolean, string];
 
 /** The catalog snapshot of `columns` and `primaryKey`; `fingerprint` as PostgreSQL computed it. */
 export function catalogOf(schema: string, table: string, columns: readonly Column[], primaryKey: readonly string[], primaryKeyName: string | null, fingerprint: string | null, meta?: MetaTypes, system = false): Catalog {
@@ -128,8 +130,8 @@ export async function loadCatalog(on: Queryable, schema: string, table: string, 
   const row = rows[0];
   if (row === undefined) return null;
   const [fingerprint, primaryKeyName, keyJson, columnsJson] = row;
-  const columns = (JSON.parse(columnsJson ?? "[]") as ColumnRow[]).map(([attnum, name, typeOid, typmod, notNull, deterministic, writable, typeName]) =>
-    Object.freeze({ name, attnum, typeOid, typmod, typeName, notNull, writable, kind: kindOf(name, typeOid, typmod, deterministic, meta) }),
+  const columns = (JSON.parse(columnsJson ?? "[]") as ColumnRow[]).map(([attnum, name, typeOid, typmod, notNull, deterministic, collation, writable, typeName]) =>
+    Object.freeze({ name, attnum, typeOid, typmod, typeName, notNull, writable, kind: kindOf(name, typeOid, typmod, deterministic, meta), ...(collation === null ? {} : { collation }) }),
   );
   return catalogOf(schema, table, columns, JSON.parse(keyJson ?? "[]") as string[], primaryKeyName ?? null, fingerprint as string, meta);
 }

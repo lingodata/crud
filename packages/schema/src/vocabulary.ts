@@ -28,8 +28,8 @@ function deepFreeze<T>(value: T): T {
 }
 
 /**
- * SCHEMA_VOCABULARY, SCHEMA_META_SCHEMA, SCHEMA_REF_COLLECTION: the meta-schema of the vocabulary. `refCollection` is a
- * Slug, `dbType` a non-empty string. Like the ESType vocabulary meta-schema it is meant to be combined with the
+ * SCHEMA_VOCABULARY, SCHEMA_META_SCHEMA, SCHEMA_REF_COLLECTION, SCHEMA_COLLATION: the meta-schema of the vocabulary.
+ * `refCollection` is a Slug, `dbType` and `collation` non-empty strings. Like the ESType vocabulary meta-schema it is meant to be combined with the
  * dialect through `$dynamicAnchor: "meta"` (see `CHECK_META_SCHEMA`), and declares the vocabulary with `false` so that a
  * validator that does not know it still processes the schemas that use it (JSON Schema Core 8.1.2).
  */
@@ -43,6 +43,8 @@ export const vocabularyMetaSchema: Readonly<Record<string, unknown>> = deepFreez
   properties: {
     refCollection: { type: "string", pattern: SLUG_PATTERN },
     dbType: { type: "string", minLength: 1 },
+    // SCHEMA_COLLATION (Schema 0.3.0, D270): a UnQuery named collation or a native name, at the root or on a Field.
+    collation: { type: "string", minLength: 1 },
   },
 });
 

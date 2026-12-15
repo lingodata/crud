@@ -505,3 +505,41 @@ describe("constraints (S106, D261: INVALID_INPUT naming the Resource, CONFLICT f
     make({ people: [{ name: "x", check: { name: { "@like": "A%" } } }] })();
   });
 });
+
+describe("text collations (D270, Schema SCHEMA_COLLATION_SOURCE)", () => {
+  test("acceptsCollation: the three named collations, no native name", () => {
+    const p = createMemoryProvider({ collections: { people: {} } });
+    assert.ok(p.acceptsCollation !== undefined);
+    for (const name of ["exact", "case-insensitive", "case-accent-insensitive"]) assert.equal(p.acceptsCollation(name), true, name);
+    for (const name of ["notion", "postgres:C", "mongodb:en/2", "Exact"]) assert.equal(p.acceptsCollation(name), false, name);
+  });
+
+  test("schema.collation: only Collections of ownSchema, only named collations", () => {
+    assert.throws(() => createMemoryProvider({ schema: { ownSchema: { people: { name: "text" } }, collation: { other: "exact" } } }), RangeError);
+    assert.throws(() => createMemoryProvider({ schema: { ownSchema: { people: { name: "text" } }, collation: { people: "notion" } } }), RangeError);
+  });
+
+  test("find: the request's resolver reaches the evaluator, and sort keys carry their collation", async () => {
+    const p = createMemoryProvider({ collections: { people: {} } });
+    p.testing.seed("people", [{ _id: "1", name: "Ana" }, { _id: "2", name: "ana" }, { _id: "3", name: "Bia" }]);
+    const find = (extra: Partial<Extract<PrimitiveRequest, { kind: "find" }>>): PrimitiveRequest => ({
+      kind: "find",
+      collection: "people",
+      key: ID_KEY,
+      filter: null,
+      sort: [],
+      projection: null,
+      page: { kind: "offset", offset: 0, limit: null },
+      count: false,
+      ...extra,
+    });
+    const ids = (r: PrimitiveResult) => (r as Extract<PrimitiveResult, { kind: "find" }>).resources.map((x) => x._id);
+    const filter = { type: "condition", path: ["name"], op: "eq", operand: "ana" } as const;
+    assert.deepEqual(ids(await run(p, find({ filter }))), ["2"]);
+    assert.deepEqual(ids(await run(p, find({ filter, collation: () => "case-insensitive" }))), ["1", "2"]);
+    const sort = (collation?: string) => [{ path: ["name"], direction: "asc" as const, ...(collation === undefined ? {} : { collation }) }, { path: ["_id"], direction: "asc" as const }];
+    assert.deepEqual(ids(await run(p, find({ sort: sort() }))), ["1", "3", "2"]);
+    assert.deepEqual(ids(await run(p, find({ sort: sort("case-insensitive") }))), ["1", "2", "3"]);
+    throws(() => p.prepare(find({ sort: sort("postgres:C") }), sink()), "UNSUPPORTED");
+  });
+});

@@ -24,6 +24,8 @@ import {
   Timestamp as EcsonTimestamp,
 } from "@ecson/bson";
 import { UnknownTag, type Codec } from "@ecson/core";
+import { DEFAULT_COLLATION, UnQueryError } from "@unquery/core";
+import { collationOption, type MongoCollation } from "@unquery/mongodb";
 import type { Db, Document } from "mongodb";
 import { keyShape, readId, toResource } from "./keys.ts";
 import type { PendingSchema, TxScope, TxState } from "./transaction.ts";
@@ -326,6 +328,61 @@ export interface SchemaSourceDeps {
   readonly keyOf: (slug: string) => KeySpec;
 }
 
+/** `mongodb:<locale>[/<strength>]` (UnQuery COLLATION_NATIVE, D63): the native collation name of a collection's default collation. */
+export function nativeCollationName(collation: MongoCollation): string | undefined {
+  if (collation.locale === "simple") return undefined;
+  return collation.strength === undefined ? `mongodb:${collation.locale}` : `mongodb:${collation.locale}/${collation.strength}`;
+}
+
+const sameCollation = (a: MongoCollation | undefined, b: MongoCollation | undefined): boolean =>
+  (a?.locale ?? "simple") === (b?.locale ?? "simple") && (a?.strength ?? null) === (b?.strength ?? null);
+
+/**
+ * D270 (SCHEMA_COLLATION_SOURCE): the native collation a written schema asks for, from its root `collation`, as the
+ * option of `createCollection`; `undefined` for `exact` or none. A Field-level `collation` must equal the root's (or be
+ * `exact` when the root names none): a collection has one default collation and a query runs under one (UnQuery D63).
+ * A UnQuery named collation fails: no MongoDB collation compares as Unicode case folding does.
+ */
+export function schemaCollation(schema: Readonly<Record<string, unknown>>): MongoCollation | undefined {
+  const root = typeof schema.collation === "string" ? schema.collation : DEFAULT_COLLATION;
+  const option = optionOf(root, undefined);
+  const described = isPlainObject(schema.properties) ? schema.properties : {};
+  for (const [field, property] of Object.entries(described)) {
+    if (!isPlainObject(property) || typeof property.collation !== "string") continue;
+    const own = optionOf(property.collation, field);
+    if (!sameCollation(own, option)) {
+      throw new CrudError("UNSUPPORTED", `the Field ${field} asks for the collation "${property.collation}", but a MongoDB collection compares text under one default collation (${root}): a Field-level collation must equal the Collection's`, {
+        rule: "SCHEMA_COLLATION_SOURCE",
+        data: { field, collation: property.collation },
+      });
+    }
+  }
+  return option.locale === "simple" ? undefined : option;
+}
+
+function optionOf(name: string, field: string | undefined): MongoCollation {
+  try {
+    return collationOption(name);
+  } catch (error) {
+    if (!(error instanceof UnQueryError)) throw error;
+    const where = field === undefined ? "the Collection" : `the Field ${field}`;
+    throw new CrudError("UNSUPPORTED", `the Data source cannot compare the text of ${where} under the collation "${name}": MongoDB honours exact and its native mongodb:<locale>[/<strength>] collations only`, {
+      rule: "SCHEMA_COLLATION_SOURCE",
+      data: field === undefined ? { collation: name } : { field, collation: name },
+    });
+  }
+}
+
+/** SCHEMA_COLLATION_SOURCE: whether this provider honours `name` exactly (`Provider.acceptsCollation`). */
+export function acceptsCollation(name: string): boolean {
+  try {
+    collationOption(name);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** A collection's validator, as `listCollections` reports it. */
 type Validators = Map<string, Document>;
 
@@ -369,12 +426,22 @@ export function createSchemaSource(deps: SchemaSourceDeps): SchemaSource {
   const dropStale = (slug: string): Promise<unknown> => db.collection(SCHEMA_COLLECTION).deleteOne({ _id: slug as never }).catch(() => undefined);
 
   /** The validators of the regular collections (of `name` only, when given). */
+  /** The default collations the last `validators` read saw (`listCollections` reports them beside the validator). */
+  const collations = new Map<string, MongoCollation>();
   async function validators(ctx: Ctx, name?: string): Promise<Validators> {
     const filter = name === undefined ? { type: "collection" } : { name, type: "collection" };
     const found: Validators = new Map();
     for (const info of await db.listCollections(filter, { ...READ_OPTIONS, ...signalOf(ctx) }).toArray()) {
-      const validator: unknown = (info as { options?: { validator?: unknown } }).options?.validator;
-      if (isPlainObject(validator)) found.set(info.name, validator);
+      const options = (info as { options?: { validator?: unknown; collation?: unknown } }).options;
+      const validator: unknown = options?.validator;
+      if (isPlainObject(validator)) {
+        found.set(info.name, validator);
+        // D270 (SCHEMA_COLLATION_DERIVE): the collection's default collation, stated by the derived schema.
+        const collation: unknown = options?.collation;
+        if (isPlainObject(collation) && typeof collation.locale === "string") {
+          collations.set(info.name, { locale: collation.locale, ...(typeof collation.strength === "number" ? { strength: collation.strength } : {}) });
+        } else collations.delete(info.name);
+      }
     }
     return found;
   }
@@ -392,7 +459,12 @@ export function createSchemaSource(deps: SchemaSourceDeps): SchemaSource {
     convertValue: (dbType: string, value: unknown) => convertValue(dbType, value, nativeTypes),
     async deriveSchema(slug: string, ctx: Ctx): Promise<Record<string, unknown> | null> {
       const jsonSchema: unknown = (await validators(ctx, slug)).get(slug)?.$jsonSchema;
-      return isSlug(slug) && isPlainObject(jsonSchema) ? derivedSchema(jsonSchema, deps.keyOf(slug)) : null;
+      if (!isSlug(slug) || !isPlainObject(jsonSchema)) return null;
+      const derived = derivedSchema(jsonSchema, deps.keyOf(slug));
+      // SCHEMA_COLLATION_DERIVE (D270): the collection's default collation, when not the binary one.
+      const collation = collations.get(slug);
+      const name = collation === undefined ? undefined : nativeCollationName(collation);
+      return name === undefined ? derived : { type: derived.type, collation: name, properties: derived.properties };
     },
   });
 
@@ -407,6 +479,10 @@ export function createSchemaSource(deps: SchemaSourceDeps): SchemaSource {
       if (!(await ownSchema(slug, ctx))) throw new CrudError("UNSUPPORTED", `the Collection ${slug} has no schema of its own`, { rule: "SCHEMA_SOURCE_APPLY" });
       // Read outside the transaction (`listCollections` cannot run in one): a collection the transaction created does not exist yet.
       const existed = await deps.exists(slug, ctx);
+      // D270 (SCHEMA_COLLATION_SOURCE): the root `collation` is the default collation of the collection `commit`
+      // creates. An existing collection keeps its own (MongoDB cannot change it): every read passes the collation of
+      // its conditions and sort keys as an option anyway, so the comparison follows the schema either way.
+      const wanted = schemaCollation(request.schema);
       // SCHEMA_SOURCE_INCOMPATIBLE: a stored document the new validator would refuse, in the transaction's snapshot.
       const collection = db.collection(slug);
       const options = { session: scope.session, ...signalOf(ctx) };
@@ -430,6 +506,7 @@ export function createSchemaSource(deps: SchemaSourceDeps): SchemaSource {
         });
       }
       const pending: PendingSchema = { existed, jsonSchema };
+      if (wanted !== undefined) pending.collation = wanted;
       const before = scope.state.pendingSchema.get(slug)?.resource;
       if (before !== undefined) pending.resource = before;
       scope.state.pendingSchema.set(slug, pending);
@@ -462,7 +539,7 @@ export function createSchemaSource(deps: SchemaSourceDeps): SchemaSource {
       for (const [slug, pending] of state.pendingSchema) {
         const options = { validator: { $jsonSchema: pending.jsonSchema, $comment: pending.resource }, validationLevel: "strict", validationAction: "error" } as const;
         if (pending.existed) await db.command({ collMod: slug, ...options }, signalOf(ctx));
-        else await db.createCollection(slug, { ...options, ...signalOf(ctx) });
+        else await db.createCollection(slug, { ...options, ...(pending.collation === undefined ? {} : { collation: pending.collation }), ...signalOf(ctx) });
         await dropStale(slug);
       }
     },
