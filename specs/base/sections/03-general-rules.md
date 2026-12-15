@@ -408,6 +408,10 @@ text: >
   (`text/vnd.unquery.sql`) syntaxes.
 ```
 
+:::note[Text collation]
+A condition on a text Field compares under a collation (UnQuery section 1.3.2): the one the condition names (`@collate`, `COLLATE 'name'`, the `~` prefix), else the one the Schema extension declares for the Field (Schema `SCHEMA_COLLATION_RESOLVE`), else `exact`, the same code points. So `?name=ana` matches `ana` only on a Collection without a declared collation, and `Ana` too on one whose schema declares `case-insensitive` for `name`; a Server whose Data source cannot honour the resolved collation fails with `UNSUPPORTED` (UnQuery `COLLATION_UNSUPPORTED_FAIL`) rather than compare loosely.
+:::
+
 ```yaml rule
 code: SEARCH_QUERY_FORMATS
 requirement: MAY

@@ -1,6 +1,6 @@
 name: http
 title: "CRUD API HTTP Protocol"
-version: 0.3.0
+version: 0.3.1
 status: draft
 license: Apache-2.0
 family: lingodata

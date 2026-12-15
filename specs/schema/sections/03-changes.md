@@ -8,7 +8,22 @@ title: Changes
 
 This section is informative. It lists, by rule code, what each version changed from the previous one. Rules added in a version carry `since` with that version.
 
-## 3.1 Version 0.2.0
+## 3.1 Version 0.3.0
+
+Changes from 0.2.0. The `collation` keyword (section 1.4.1), with UnQuery 0.2.0 (text collations). Requires Base `^0.3.0`.
+
+**Added**
+
+- `SCHEMA_COLLATION`: the `collation` keyword at the root of a schema (the Collection's default) and on a Field; a UnQuery named collation or a native name; absent means `exact`.
+- `SCHEMA_COLLATION_RESOLVE`: Field, else Collection, else `exact`; conditions that name none and the Sorting Parameter follow it.
+- `SCHEMA_COLLATION_SOURCE`: a Data source that cannot honour the written collation fails the schema write with `UNSUPPORTED`, naming the Field.
+- `SCHEMA_COLLATION_DERIVE`: a derived schema states the collations the Data source uses, when not `exact`.
+
+**Changed**
+
+- `SCHEMA_VOCABULARY`: `collation` belongs to the vocabulary.
+
+## 3.2 Version 0.2.0
 
 Changes from 0.1.0, the version published on 2026-11-30, made while the reference implementation was built (spec issues S01 to S112 of the CRUD repository). Requires Base `^0.3.0`. Metadata `^0.2.0`.
 

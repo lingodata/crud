@@ -312,6 +312,7 @@ ECSON is a serialization for transport: Resources are not stored as ECSON, so a 
 |---|---|---|
 | `refCollection` | a Collection Slug | with `estype: rel`, the Collection that internal references point to |
 | `dbType` | a string, in the dialect of the Data source (for example `varchar(120)`, `timestamptz`, `select`) | the native type of the Field in the Data source |
+| `collation` | a UnQuery named collation (`exact`, `case-insensitive`, `case-accent-insensitive`) or a native collation name of the Data source (for example `notion`, `postgres:und-x-icu`, `mongodb:pt/2`) | how the text of a Field compares and sorts: at the root of the schema, the default of every Field of the Collection; on a Field, its own (section 1.4.1) |
 
 ```yaml rule
 code: SCHEMA_VOCABULARY
@@ -320,6 +321,8 @@ text: >
   Servers MUST support the keywords of the table above, identified by the
   vocabulary URI `https://lingodata.dev/crud/schema/vocab/0.1`, and the
   `estype` keyword of the [ESType](https://github.com/lingodata/estype) vocabulary `^0.1.0`.
+  The `collation` keyword (section 1.4.1) belongs to this vocabulary since
+  version 0.3.0 of this extension.
 ```
 
 :::caution[Provisional]
@@ -419,6 +422,107 @@ text: >
 
 :::note
 In any Data source, `dbType` is a hint for the Provider and its driver, which may change how values are converted and stored: for example `decimal` in MongoDB, `select`, `multi_select` and `people` in Notion, or `singleSelect` and `multipleRecordLinks` in Airtable.
+:::
+
+### 1.4.1 Collation
+
+A **collation** is the rule that says when two texts are equal and which comes first (UnQuery section 1.3.2). Without this keyword every text compares as UnQuery's `exact`: the same code points, in code point order, on every Data source. The keyword declares another collation for the Fields of a Collection, so that Clients know, before querying, how `?name=ana` will match and how `@sort=name` will order.
+
+```yaml rule
+code: SCHEMA_COLLATION
+requirement: MUST
+since: 0.3.0
+text: >
+  The `collation` keyword MUST be accepted at two places of a `schema`:
+  at its root, as the default collation of every Field of the
+  Collection, and on a Field, as the collation of that Field. Its value
+  MUST be a non-empty string: a UnQuery named collation (`exact`,
+  `case-insensitive`, `case-accent-insensitive`) or a native collation
+  name of the Data source (UnQuery `COLLATION_NATIVE`); any other value
+  MUST fail with the `INVALID_INPUT` error (`SCHEMA_META_SCHEMA`). Absent
+  at both places, the collation is `exact`.
+```
+
+```yaml rule
+code: SCHEMA_COLLATION_RESOLVE
+requirement: MUST
+since: 0.3.0
+text: >
+  The collation of a Field is the one declared on the Field, else the one
+  declared at the root of the schema of its Collection, else `exact`. A
+  condition of a Search Query on that Field that names no collation MUST
+  be evaluated under it (UnQuery `COLLATION_RESOLVE`), and the Sorting
+  Parameter MUST order the strings of that Field as it defines (Base
+  `SORTING_SAME_TYPE`: code point order is the order of `exact`). A
+  condition that names a collation keeps the one it names. A Field below
+  the top level takes the collation of the deepest property on its path
+  that declares one.
+```
+
+```yaml rule
+code: SCHEMA_COLLATION_SOURCE
+requirement: MUST
+since: 0.3.0
+text: >
+  A Data source that cannot compare the text of a Field exactly as the
+  written collation defines, named or native, MUST fail the schema write
+  with the `UNSUPPORTED` error, naming the Field in `data.field` (the
+  root collation names no Field), before changing the schema or the Data
+  source. A written collation the Data source honours MUST be applied to
+  the Field as the Data source allows (a column collation, a collection
+  default, the Provider's own comparison), so that every later Search
+  Query and Sorting Parameter follows it.
+```
+
+```yaml rule
+code: SCHEMA_COLLATION_DERIVE
+requirement: MUST
+since: 0.3.0
+text: >
+  A derived schema (`SCHEMA_DERIVE`) MUST state, with the `collation`
+  keyword, the collation the Data source actually uses for each text
+  Field whose comparison is not `exact`, at the root when it is the
+  default of the whole Collection. A Field without the keyword in a
+  derived schema compares as `exact`.
+```
+
+:::tip[Example: how a Client learns how a Field compares]
+A Client reads the schema before querying, as it reads any other representation (the HATEOAS principle: the knowledge is in the Resource, not in a capability list):
+
+```json
+{
+  "_id": "customers",
+  "validation": "strict",
+  "schema": {
+    "type": "object",
+    "collation": "case-insensitive",
+    "properties": {
+      "_id": { "type": "string" },
+      "name": { "type": "string" },
+      "code": { "type": "string", "collation": "exact" },
+      "city": { "type": "string", "collation": "case-accent-insensitive" }
+    }
+  }
+}
+```
+
+On this Collection, `GET /customers?name=ana` matches `Ana` and `ANA` (the root default), `?code=ab1` matches `ab1` only (the Field overrides the default back to `exact`), and `?city=sao paulo` matches `São Paulo` too. `@sort=name` puts `ana` and `Ana` together, ordered by the code points of their folded form. `?name={"@eq":"ana","@collate":"exact"}` names a collation and matches `ana` only, whatever the schema says. On a Collection without a schema, or with a schema that declares no collation, every Field compares as `exact`: `?name=ana` matches `ana` only.
+:::
+
+:::tip[Example: a native collation of the Data source]
+A Notion data source compares text its own way, ignoring case and trailing spaces, and no UnQuery named collation describes that. Its Provider derives (`SCHEMA_DERIVE`) a schema with `"collation": "notion"` at the root, so a Client reading `@schema` learns that `?name=ana` on that Collection also matches `Ana` and `ana `, while the same request on a PostgreSQL Collection without a declared collation matches `ana` only. Writing `"collation": "case-insensitive"` to the Notion Collection fails with `UNSUPPORTED` naming the Field (`SCHEMA_COLLATION_SOURCE`): Notion cannot compare by Unicode case folding, and the Server does not approximate it. On that Collection, `?name=~ana` (the UnQuery shortcut, which asks for `case-insensitive`) fails as unsupported for the same reason (UnQuery `COLLATION_UNSUPPORTED_FAIL`): the shortcut asks for a specific comparison, not for whatever the Data source does.
+:::
+
+:::note[For providers]
+What each Data source can honour (UnQuery section 1.3.2, "For providers"):
+
+- **MongoDB**: a collection has one default collation, set when it is created, and a query runs under one collation. A Collection-level `collation` of a native `mongodb:<locale>[/<strength>]` name is the default collation of the collection the Provider creates; a Field-level one is accepted only when it equals the Collection's; the named `case-insensitive` and `case-accent-insensitive` fail (no MongoDB collation is Unicode case folding), and so does a Search Query whose text conditions resolve to different collations.
+- **PostgreSQL**: a collation per comparison. The named collations are expressions over the stored text (`casefold`, `normalize`, `regexp_replace`), so they need nothing in the table; a native `postgres:<name>` collation is the column's `COLLATE "<name>"`, applied by the schema write and used by every comparison; a derived schema states `postgres:<name>` for a column whose collation is not the database default.
+- **In-memory Data sources**: the three named collations through the UnQuery evaluator; no native one.
+:::
+
+:::note[Rationale]
+The collation lives in the schema, not in a capability declaration, so the same resource a Client already reads to learn the Fields and types also says how they compare; a Collection with no schema compares as every UnQuery filter does by default (`exact`), so adding the keyword changes nothing for Servers and Clients that never use it. A Data source that cannot give what was written fails instead of comparing loosely, as `SCHEMA_DB_TYPE_CLIENT` does for a type it does not accept.
 :::
 
 ## 1.5 Data sources with their own schema

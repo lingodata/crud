@@ -158,6 +158,10 @@ text: >
 Objects are compared as text: `{"a":1,"b":0}` comes before `{"a":1}` (`,` is before `}`), `{"n":10}` before `{"n":2}`, and `{}` after every object with members.
 :::
 
+:::note[Text collation]
+The code point order of strings is the order of UnQuery's `exact` collation (UnQuery `ORDER_STRINGS`). When the Schema extension declares another collation for a Field (Schema `SCHEMA_COLLATION_RESOLVE`), the strings of that Field are ordered as that collation defines, as range filters on it compare: under `case-insensitive`, `ana`, `Ana` and `ANA` are equal for sorting and `Zé` comes after them (under `exact`, `Z` comes before `a`). Without the extension, or without a declared collation, nothing changes.
+:::
+
 :::note[Rationale]
 A total order makes the same `list` return the same Resources in the same order on every Server, whatever the Data source. Within a type, it is the order of UnQuery, so that sorting agrees with range filters. Between types, it follows the BSON comparison order of MongoDB where the types exist there (null, numbers, strings, objects, arrays, binary data, ObjectId, booleans, dates), so that schemaless Data sources that keep several types in one Field can sort natively; MongoDB orders arrays by their lowest or highest element instead, and picks one element of each array for a path that crosses arrays, so its Providers sort arrays as specified here and `SORTING_ARRAY_PATH`. Data sources with typed columns never have values of different types in one Field. Numbers are compared across their types by value, as MongoDB and SQL numeric columns do, although UnQuery filters never match a value of one numeric type with an operand of another (UnQuery `NO_COERCION`).
 :::
