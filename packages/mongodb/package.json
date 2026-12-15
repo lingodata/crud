@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/mongodb",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "MongoDB provider for the CRUD API: a Data source over a database of a MongoDB server",
   "keywords": [
     "crud",
@@ -44,8 +44,8 @@
   },
   "dependencies": {
     "@crud-api/core": "workspace:^",
-    "@unquery/core": "^0.2.0",
-    "@unquery/mongodb": "^0.3.0"
+    "@unquery/core": "^0.3.0",
+    "@unquery/mongodb": "^0.4.0"
   },
   "devDependencies": {
     "@crud-api/conformance": "workspace:^",

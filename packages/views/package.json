@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/views",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Views extension of the CRUD API reference implementation: named, parameterized queries per Collection, with Mustache templates whose values are encoded for the query format, served as the virtual Collection <slug>/@views",
   "keywords": [
     "crud",
@@ -47,7 +47,7 @@
     "@crud-api/core": "workspace:^",
     "@crud-api/schema": "workspace:^",
     "@estype/core": "^0.2.0",
-    "@unquery/core": "^0.2.0"
+    "@unquery/core": "^0.3.0"
   },
   "peerDependencies": {
     "@ecson/core": "^0.2.0"
