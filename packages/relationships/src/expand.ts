@@ -41,6 +41,8 @@ interface Site {
   readonly path: FieldPath;
   /** Relationships crossed from the outer Resource, this one included. */
   readonly depth: number;
+  /** How many occurrences of the reference this site stands for: its root's weight (D275). */
+  readonly weight: number;
   /** The `data` of each collection object of the reference, in order, once read. */
   data?: unknown[];
 }
@@ -51,8 +53,19 @@ interface Root {
   readonly node: PathNode;
   readonly path: FieldPath;
   readonly depth: number;
+  /**
+   * How many occurrences of the same expanded Resource this object stands for: 1 for an outer Resource; for an expanded
+   * one, the occurrences of its (Collection, ID) on the same node of the Expand tree in its level, which share it (D275).
+   */
+  weight: number;
   /** For an outer Resource with a Projection: the places of the references the Projection keeps (D132). */
   readonly kept?: Map<object, Set<string | number>>;
+}
+
+/** The copy of an expanded Resource shared by its occurrences in a level, and the root that walks it, if any (D275). */
+interface Shared {
+  readonly copy: Record<string, unknown>;
+  readonly root?: Root;
 }
 
 /** Where a reference sits, standing for it while the Projection is applied: not a plain object, so it is a leaf. */
@@ -101,7 +114,7 @@ function collect(root: Root, sites: Site[]): void {
   const visit = (holder: Site["holder"], key: string | number, node: PathNode, path: FieldPath): void => {
     const value = Array.isArray(holder) ? holder[key as number] : Object.hasOwn(holder, key) ? holder[key as string] : undefined;
     if (value instanceof Rel) {
-      if (root.kept === undefined || root.kept.get(holder)?.has(key) === true) sites.push({ holder, key, rel: value, node, path, depth: root.depth + 1 });
+      if (root.kept === undefined || root.kept.get(holder)?.has(key) === true) sites.push({ holder, key, rel: value, node, path, depth: root.depth + 1, weight: root.weight });
     }
     else if (Array.isArray(value)) for (let i = 0; i < value.length; i++) visit(value, i, node, path);
     else if (isPlainObject(value)) for (const [segment, child] of node.children) visit(value, segment, child, [...path, segment]);
@@ -151,14 +164,15 @@ export async function expand(
   const tree = pathTree(paths);
   const out = resources.map((resource) => cloneValue(resource));
   const all: Site[] = [];
-  let roots: Root[] = out.map((object) => ({ object, node: tree, path: [], depth: 0, ...(projection !== null ? { kept: keptBy(object, projection) } : {}) }));
+  let roots: Root[] = out.map((object) => ({ object, node: tree, path: [], depth: 0, weight: 1, ...(projection !== null ? { kept: keptBy(object, projection) } : {}) }));
   let nested = 0; // Resources placed by nested levels so far (D137)
   while (roots.length > 0) {
     const sites: Site[] = [];
     for (const root of roots) collect(root, sites);
     // D137, S58: a nested level that would take the Resources of nested expansion beyond `maxExpanded` is not expanded,
-    // as a level beyond `maxDepth` is not; the first level is bounded by the stored references themselves.
-    const size = sites.reduce((n, site) => n + collectionObjects(site.rel).reduce((m, item) => m + idsOf(item).length, 0), 0);
+    // as a level beyond `maxDepth` is not; the first level is bounded by the stored references themselves. A shared
+    // expanded Resource counts once per occurrence it stands for (its weight), as when each occurrence had its own (D275).
+    const size = sites.reduce((n, site) => n + site.weight * collectionObjects(site.rel).reduce((m, item) => m + idsOf(item).length, 0), 0);
     const capped = sites.length > 0 && (sites[0] as Site).depth > 1 && nested + size > maxExpanded;
     if (!capped && sites.length > 0 && (sites[0] as Site).depth > 1) nested += size;
     const wanted = new Map<string, Set<string>>();
@@ -187,6 +201,10 @@ export async function expand(
       read.set(collection, new Map(ids.map((id, i) => [id, resources?.[i] ?? null])));
     }
     const next: Root[] = [];
+    // D275: one copy per (node of the Expand tree, Collection, ID) in a level, shared by every occurrence. The copies
+    // only feed `Rel` values, which deep-copy and freeze their `data`, so sharing one changes nothing in the Result; it
+    // stops a Resource referenced many times from being copied, and its own references walked, once per occurrence.
+    const copies = new Map<PathNode, Map<string, Map<string, Shared>>>();
     for (const site of level) {
       const field = fieldText(site.path);
       const lookup = (collection: string, id: unknown): Resource | null => {
@@ -195,9 +213,20 @@ export async function expand(
           ctx.warnOnce({ code: "REFERENCE_NOT_FOUND", message: `${field} refers to ${collection} ${String(id)}, which does not exist`, field, id: idMember(id, ctx) });
           return null;
         }
-        // Each occurrence gets its own copy, expanded on its own path; references stored with `data` lose it (D137).
+        // One copy per (node, Collection, ID), expanded once on its path; references stored with `data` lose it (D137).
+        const byCollection = copies.get(site.node) ?? new Map<string, Map<string, Shared>>();
+        copies.set(site.node, byCollection);
+        const byId = byCollection.get(collection) ?? new Map<string, Shared>();
+        byCollection.set(collection, byId);
+        const shared = byId.get(id as string);
+        if (shared !== undefined) {
+          if (shared.root !== undefined) shared.root.weight += site.weight;
+          return shared.copy;
+        }
         const copy = cloneValue(withoutData(found));
-        if (site.node.children.size > 0) next.push({ object: copy, node: site.node, path: site.path, depth: site.depth });
+        const root: Root | undefined = site.node.children.size > 0 ? { object: copy, node: site.node, path: site.path, depth: site.depth, weight: site.weight } : undefined;
+        if (root !== undefined) next.push(root);
+        byId.set(id as string, root === undefined ? { copy } : { copy, root });
         return copy;
       };
       site.data = collectionObjects(site.rel).map((item) =>

@@ -1,8 +1,9 @@
-import { createCrudServer, type Extension, type OperationRequest, type OperationResult, type Resource, type ResultMeta } from "@crud-api/core";
+import { createCrudServer, type Extension, type HookCtx, type OperationRequest, type OperationResult, type Resource, type ResultMeta } from "@crud-api/core";
 import { createMemoryProvider } from "@crud-api/memory";
 import { metadata } from "@crud-api/metadata";
 import { createCodec, Rel } from "@ecson/core";
 import { assert, harness } from "../../../test-support/harness.ts";
+import { expand } from "../src/expand.ts";
 import { parseExpand, relationships, type RelationshipsOptions } from "../src/index.ts";
 
 const { describe, test } = harness(import.meta.url);
@@ -369,5 +370,64 @@ describe("fixes of the review (D137)", () => {
     const { meta } = one(await s.exec({ operation: "get", collection: "posts", id: "p1", params: { expand: "a" } }));
     assert.equal(meta.warnings.length, 4000);
     assert.ok(Date.now() - start < 2000, `took ${Date.now() - start} ms`);
+  });
+});
+
+describe("one copy per repeated reference (D275)", () => {
+  test("repeated IDs expand as when each occurrence had its own copy", async () => {
+    const posts = [{ _id: "p1", a: rel({ collection: "users", ids: ["u1", "u1", "zz", "u2", "u1"] }), b: [rel({ collection: "users", id: "u1" }), { c: rel({ collection: "users", id: "u1" }) }] }];
+    const s = setup({ posts });
+    const { resource, meta } = one(await s.exec({ operation: "get", collection: "posts", id: "p1", params: { expand: "a.company.country,b,b.c.company" } }));
+    const ana = { _id: "u1", name: "Ana", company: { $rel: { collection: "companies", id: "c1", data: { _id: "c1", name: "Acme", country: { $rel: { collection: "countries", id: "br", data: { _id: "br", name: "Brasil" } } } } } } };
+    const bia = { _id: "u2", name: "Bia", company: { $rel: { collection: "companies", id: "c2", data: null } } };
+    const plainAna = { _id: "u1", name: "Ana", company: { $rel: { collection: "companies", id: "c1" } } };
+    const anaWithCompany = { _id: "u1", name: "Ana", company: { $rel: { collection: "companies", id: "c1", data: { _id: "c1", name: "Acme", country: { $rel: { collection: "countries", id: "br" } } } } } };
+    assert.deepEqual(ecson(resource), {
+      _id: "p1",
+      a: { $rel: { collection: "users", ids: ["u1", "u1", "zz", "u2", "u1"], data: [ana, ana, null, bia, ana] } },
+      b: [{ $rel: { collection: "users", id: "u1", data: plainAna } }, { c: { $rel: { collection: "users", id: "u1", data: anaWithCompany } } }],
+    });
+    assert.deepEqual(warnings(meta), [
+      { code: "REFERENCE_NOT_FOUND", field: "a", id: "zz" },
+      { code: "REFERENCE_NOT_FOUND", field: "a.company", id: "c2" },
+    ]);
+    // Expanded data stays deeply frozen and separate per occurrence, as Rel builds it.
+    const data = (resource.a as Rel).value as { data: Record<string, unknown>[] };
+    assert.ok(Object.isFrozen(data.data[0]));
+    assert.notEqual(data.data[0], data.data[1]);
+  });
+  test("maxExpanded counts every occurrence of a shared Resource", async () => {
+    const inner = Array.from({ length: 5 }, (_, i) => `q${i}`);
+    const posts = [
+      { _id: "p0", a: rel({ collection: "posts", ids: Array.from({ length: 10 }, () => "q") }) },
+      { _id: "q", a: rel({ collection: "posts", ids: inner }) },
+      ...inner.map((id) => ({ _id: id })),
+    ];
+    const get = (maxExpanded: number) => setup({ posts }, { maxExpanded }).exec({ operation: "get", collection: "posts", id: "p0", params: { expand: "a.a" } });
+    // 10 occurrences of q, each placing 5 Resources at depth 2: 50 nested Resources.
+    assert.deepEqual(warnings(one(await get(49)).meta), [{ code: "EXPAND_DEPTH_LIMITED", field: "a.a" }]);
+    const { resource, meta } = one(await get(50));
+    assert.deepEqual(warnings(meta), []);
+    const data = (ecson(resource.a) as { $rel: { data: { a: { $rel: { data: unknown[] } } }[] } }).$rel.data;
+    assert.equal(data.length, 10);
+    for (const item of data) assert.deepEqual(item.a.$rel.data, inner.map((_id) => ({ _id })));
+  });
+  test("a Resource referenced thousands of times is copied once", async () => {
+    let reads = 0;
+    const big: Resource = { _id: "big", b: rel({ collection: "users", ids: ["u", "u"] }) };
+    Object.defineProperty(big, "counted", { enumerable: true, get: () => ++reads });
+    const ctx = {
+      codec,
+      warnOnce: () => undefined,
+      read: async (_collection: string, ids: readonly unknown[]) => ids.map((id) => (id === "big" ? big : id === "u" ? { _id: "u" } : null)),
+    } as unknown as HookCtx;
+    const post: Resource = { _id: "p1", a: rel({ collection: "users", ids: Array.from({ length: 3000 }, () => "big") }) };
+    const [result] = await expand([post], parseExpand("a.b"), ctx, 3, null, 10_000);
+    // The getter is read a fixed number of times for the one copy (dropping `data`, then cloning), not once per occurrence.
+    const once = reads;
+    assert.ok(once <= 3, `${once} reads`);
+    const data = ((result?.a as Rel).value as { data: Record<string, unknown>[] }).data;
+    assert.equal(data.length, 3000);
+    assert.deepEqual(ecson(data[2999]), { _id: "big", b: { $rel: { collection: "users", ids: ["u", "u"], data: [{ _id: "u" }, { _id: "u" }] } }, counted: data[0]?.counted });
   });
 });
