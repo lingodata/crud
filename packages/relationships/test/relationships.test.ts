@@ -359,9 +359,22 @@ describe("fixes of the review (D137)", () => {
     const data = (ecson(resource.a) as { $rel: { data: { a: unknown }[] } }).$rel.data;
     assert.equal(data.length, 10);
     assert.deepEqual(data[0]?.a, { $rel: { collection: "posts", ids } });
-    const wide = setup({ posts }, { maxExpanded: 100 });
+    const wide = setup({ posts }, { maxExpanded: 110 }); // 10 at the first level and 100 nested (D325)
     assert.deepEqual(warnings(one(await wide.exec({ operation: "get", collection: "posts", id: "p0", params: { expand: "a.a" } })).meta), []);
     assert.throws(() => relationships({ maxExpanded: -1 }), /maxExpanded/);
+  });
+  test("the first level counts toward maxExpanded, and maxExpandedBytes caps the size of a level (REL_EXPAND_LIMIT, D325)", async () => {
+    const posts = [{ _id: "p1", a: rel({ collection: "users", ids: Array.from({ length: 5 }, () => "u1") }) }];
+    const get = (options: Parameters<typeof relationships>[0]) => setup({ posts }, options).exec({ operation: "get", collection: "posts", id: "p1", params: { expand: "a" } });
+    const capped = one(await get({ maxExpanded: 4 }));
+    assert.deepEqual(warnings(capped.meta), [{ code: "EXPAND_DEPTH_LIMITED", field: "a" }]);
+    assert.equal((ecson(capped.resource.a) as { $rel: { data?: unknown } }).$rel.data, undefined);
+    assert.deepEqual(warnings(one(await get({ maxExpanded: 5 })).meta), []);
+    // u1 is {"_id":"u1","name":"Ana",...}: five occurrences take five times its size.
+    const size = new TextEncoder().encode(codec.stringify(USERS[0] as Resource)).length;
+    assert.deepEqual(warnings(one(await get({ maxExpandedBytes: 5 * size - 1 })).meta), [{ code: "EXPAND_DEPTH_LIMITED", field: "a" }]);
+    assert.deepEqual(warnings(one(await get({ maxExpandedBytes: 5 * size })).meta), []);
+    assert.throws(() => relationships({ maxExpandedBytes: 1.5 }), /maxExpandedBytes/);
   });
   test("thousands of missing references are reported in linear time", async () => {
     const ids = Array.from({ length: 4000 }, (_, i) => `missing${i}`);
@@ -404,9 +417,9 @@ describe("one copy per repeated reference (D275)", () => {
       ...inner.map((id) => ({ _id: id })),
     ];
     const get = (maxExpanded: number) => setup({ posts }, { maxExpanded }).exec({ operation: "get", collection: "posts", id: "p0", params: { expand: "a.a" } });
-    // 10 occurrences of q, each placing 5 Resources at depth 2: 50 nested Resources.
-    assert.deepEqual(warnings(one(await get(49)).meta), [{ code: "EXPAND_DEPTH_LIMITED", field: "a.a" }]);
-    const { resource, meta } = one(await get(50));
+    // 10 occurrences of q at depth 1, each placing 5 Resources at depth 2: 60 Resources, the first level counted (D325).
+    assert.deepEqual(warnings(one(await get(59)).meta), [{ code: "EXPAND_DEPTH_LIMITED", field: "a.a" }]);
+    const { resource, meta } = one(await get(60));
     assert.deepEqual(warnings(meta), []);
     const data = (ecson(resource.a) as { $rel: { data: { a: { $rel: { data: unknown[] } } }[] } }).$rel.data;
     assert.equal(data.length, 10);

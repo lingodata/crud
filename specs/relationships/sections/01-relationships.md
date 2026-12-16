@@ -150,7 +150,9 @@ text: >
   the `-` modifier: an item with one MUST fail the operation with the
   `INVALID_INPUT` error, before anything is read. For each listed Field
   with an internal relationship, the Server MUST include the referenced
-  Resources in the `data` member of the collection object. The Server MUST
+  Resources in the `data` member of the collection object, unless a limit
+  of the Server stops that level (`REL_EXPAND_NESTED`,
+  `REL_EXPAND_LIMIT`). The Server MUST
   read each referenced Resource with the Client's permissions, as a `get`
   of the Client, and MUST fail the whole operation with the `ACCESS_DENIED`
   error when a read is refused, never returning a filled or `null` `data`
@@ -210,11 +212,28 @@ code: REL_EXPAND_NESTED
 requirement: MAY
 text: >
   Servers MAY support nested expansion with field paths through expanded
-  Resources (for example `author.company`), and MAY limit its depth and
-  the number of Resources it places in one Result. A level that would go
-  beyond a limit MUST NOT be expanded, and MUST be reported with the
-  `EXPAND_DEPTH_LIMITED` Warning, with the `field`.
+  Resources (for example `author.company`), and MAY limit its depth. A
+  level that would go beyond the depth limit MUST NOT be expanded, and
+  MUST be reported with the `EXPAND_DEPTH_LIMITED` Warning, with the
+  `field`.
 ```
+
+```yaml rule
+code: REL_EXPAND_LIMIT
+requirement: MAY
+since: 0.3.0
+text: >
+  Servers MAY limit the number and the total size of the Resources that
+  expansion places in one Result, counting every level, the first one
+  included, and every occurrence of a Resource referenced more than once.
+  A level, first or nested, that would go beyond a limit MUST NOT be
+  expanded: its references keep no `data`, and the Server MUST report
+  the `EXPAND_DEPTH_LIMITED` Warning, with the `field`.
+```
+
+:::note[Rationale]
+The stored references alone do not bound the first level: one Resource can hold thousands of references to the same large Resource, and the Result repeats it in each one.
+:::
 
 :::tip[Example]
 `list` on `posts` with the Expand Parameter `author` returns:
@@ -251,4 +270,4 @@ This extension defines the following Warning codes (Base `WARN_EXTENSION_CODES`)
 |---|---|---|
 | `REFERENCE_NOT_FOUND` | An expanded reference points to a Resource that does not exist (`REL_EXPAND_MISSING`) | `field`, `id` |
 | `EXPAND_IGNORED` | An external relationship was listed in the Expand Parameter (`REL_EXPAND_EXTERNAL`) | `field` |
-| `EXPAND_DEPTH_LIMITED` | A nested level was not expanded because of the depth limit or the size limit of the Server (`REL_EXPAND_NESTED`) | `field` |
+| `EXPAND_DEPTH_LIMITED` | A level was not expanded because of the depth limit of nested expansion (`REL_EXPAND_NESTED`) or a limit on what expansion places in one Result (`REL_EXPAND_LIMIT`) | `field` |

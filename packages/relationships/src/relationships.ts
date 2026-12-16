@@ -16,11 +16,17 @@ export interface RelationshipsOptions {
    */
   maxDepth?: number;
   /**
-   * REL_EXPAND_NESTED: how many Resources nested expansion (relationships at depth 2 and beyond) may place in one
-   * Result; a level that would go beyond is not expanded and is reported as EXPAND_DEPTH_LIMITED (D137, S58). An
+   * REL_EXPAND_LIMIT: how many Resources expansion may place in one Result, every level counted, the first one
+   * included; a level that would go beyond is not expanded and is reported as EXPAND_DEPTH_LIMITED (D137, D325). An
    * integer from 0. Default 10000.
    */
   maxExpanded?: number;
+  /**
+   * REL_EXPAND_LIMIT: how many bytes (UTF-8 of the ECSON text) the Resources expansion places in one Result may take,
+   * each occurrence counted; a level that would go beyond is not expanded and is reported as EXPAND_DEPTH_LIMITED
+   * (D325). An integer from 0. Default 16 MiB.
+   */
+  maxExpandedBytes?: number;
 }
 
 /** The specification version this package implements. */
@@ -29,8 +35,11 @@ export const RELATIONSHIPS_VERSION = "0.3.0";
 /** The default depth of nested expansion (D130). */
 export const DEFAULT_MAX_DEPTH = 3;
 
-/** The default number of Resources nested expansion may place in one Result (D137). */
+/** The default number of Resources expansion may place in one Result (D137, D325). */
 export const DEFAULT_MAX_EXPANDED = 10_000;
+
+/** The default size, in bytes, of the Resources expansion may place in one Result (D325): 16 MiB. */
+export const DEFAULT_MAX_EXPANDED_BYTES = 16 * 1024 * 1024;
 
 /**
  * The Relationships extension: pass it to `createCrudServer({ extensions: [relationships()] })`, before `metadata()`
@@ -43,6 +52,8 @@ export function relationships(options: RelationshipsOptions = {}): Extension {
   const maxExpanded = options.maxExpanded ?? DEFAULT_MAX_EXPANDED;
   if (!Number.isSafeInteger(maxDepth) || maxDepth < 1) throw new TypeError("relationships: maxDepth must be an integer from 1");
   if (!Number.isSafeInteger(maxExpanded) || maxExpanded < 0) throw new TypeError("relationships: maxExpanded must be an integer from 0");
+  const maxExpandedBytes = options.maxExpandedBytes ?? DEFAULT_MAX_EXPANDED_BYTES;
+  if (!Number.isSafeInteger(maxExpandedBytes) || maxExpandedBytes < 0) throw new TypeError("relationships: maxExpandedBytes must be an integer from 0");
   return {
     name: "relationships",
     spec: "relationships",
@@ -54,7 +65,7 @@ export function relationships(options: RelationshipsOptions = {}): Extension {
     afterRead: (input, ctx) => {
       // REL_FIELD: references are returned as references; one stored with `data` (seeded or older data) loses it (D137).
       const resources = input.resources.map(withoutData);
-      return input.params.expand === undefined ? resources : expand(resources, parseExpand(input.params.expand), ctx, maxDepth, input.projection, maxExpanded);
+      return input.params.expand === undefined ? resources : expand(resources, parseExpand(input.params.expand), ctx, maxDepth, input.projection, maxExpanded, maxExpandedBytes);
     },
   };
 }

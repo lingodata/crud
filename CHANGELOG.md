@@ -41,3 +41,4 @@
 - 2026-12-16: `crud-api-postgres setup` names `DATABASE_URL` and the `PG*` variables when it cannot connect, instead of an empty message (`@crud-api/postgres` 0.5.1).
 - 2026-12-16: security contract changes (spec versions Base, HTTP, MCP and Schema 0.4.0, Async, Relationships and Views 0.3.0, Metadata 0.2.1): a patch that would make the Resource pass `limits.maxPatchedSize` values (default 1 000 000) fails with `INVALID_PATCH` (`PATCH_SIZE_LIMIT`, D323); no package version changed, not published.
 - 2026-12-16: `@schema` and `<slug>/@views` no longer evaluate `regex` (a backtracking `RegExp` in the Server's process); a Search Query with it fails with `UNSUPPORTED` (D324). Informative notes in Schema and Views 0.4.0 / 0.3.0.
+- 2026-12-16: expansion limits count the first level, and a new byte limit (`maxExpandedBytes`, default 16 MiB) caps the size of what expansion places in one Result (`REL_EXPAND_LIMIT`, Relationships 0.3.0, D325).

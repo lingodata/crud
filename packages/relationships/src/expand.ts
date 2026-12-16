@@ -131,6 +131,21 @@ function idMember(id: unknown, ctx: HookCtx): string {
   return typeof id === "string" ? id : ctx.codec.stringify(id);
 }
 
+/** The UTF-8 length of a string, without encoding it. */
+function utf8Length(text: string): number {
+  let n = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+      n += 4;
+      i++;
+    } else n += 3;
+  }
+  return n;
+}
+
 /** A collection object with its `data` (null or a list for `ids`), as a new plain object. */
 function withData(item: CollectionObject, data: unknown): Record<string, unknown> {
   const copy: Record<string, unknown> = {};
@@ -159,28 +174,36 @@ export async function expand(
   maxDepth: number,
   projection: Projection | null = null,
   maxExpanded = Number.POSITIVE_INFINITY,
+  maxExpandedBytes = Number.POSITIVE_INFINITY,
 ): Promise<Resource[]> {
   if (paths.length === 0) return [...resources];
   const tree = pathTree(paths);
   const out = resources.map((resource) => cloneValue(resource));
   const all: Site[] = [];
   let roots: Root[] = out.map((object) => ({ object, node: tree, path: [], depth: 0, weight: 1, ...(projection !== null ? { kept: keptBy(object, projection) } : {}) }));
-  let nested = 0; // Resources placed by nested levels so far (D137)
+  let placed = 0; // Resources placed by expansion so far, every level (D137, D325)
+  let bytes = 0; // their size, UTF-8 bytes of their ECSON text (D325)
+  const sizes = new Map<Resource, number>();
+  const sizeOf = (resource: Resource): number => {
+    let size = sizes.get(resource);
+    if (size === undefined) sizes.set(resource, (size = utf8Length(ctx.codec.stringify(withoutData(resource)))));
+    return size;
+  };
   while (roots.length > 0) {
     const sites: Site[] = [];
     for (const root of roots) collect(root, sites);
-    // D137, S58: a nested level that would take the Resources of nested expansion beyond `maxExpanded` is not expanded,
-    // as a level beyond `maxDepth` is not; the first level is bounded by the stored references themselves. A shared
-    // expanded Resource counts once per occurrence it stands for (its weight), as when each occurrence had its own (D275).
-    const size = sites.reduce((n, site) => n + site.weight * collectionObjects(site.rel).reduce((m, item) => m + idsOf(item).length, 0), 0);
-    const capped = sites.length > 0 && (sites[0] as Site).depth > 1 && nested + size > maxExpanded;
-    if (!capped && sites.length > 0 && (sites[0] as Site).depth > 1) nested += size;
+    // D137, D325 (REL_EXPAND_LIMIT): a level, the first one included, that would take the Resources placed by expansion
+    // beyond `maxExpanded` is not expanded, as a level beyond `maxDepth` is not. A shared expanded Resource counts once
+    // per occurrence it stands for (its weight), as when each occurrence had its own (D275).
+    const size = sites.reduce((n, site) => site.depth > maxDepth ? n : n + site.weight * collectionObjects(site.rel).reduce((m, item) => m + idsOf(item).length, 0), 0);
+    let capped: string | undefined = placed + size > maxExpanded ? `expansion stops at ${maxExpanded} Resources` : undefined;
+    if (capped === undefined) placed += size;
     const wanted = new Map<string, Set<string>>();
-    const level: Site[] = [];
+    let level: Site[] = [];
     for (const site of sites) {
       const field = fieldText(site.path);
-      if (site.depth > maxDepth || capped) {
-        const why = capped ? `nested expansion stops at ${maxExpanded} Resources` : `nested expansion stops at depth ${maxDepth}`;
+      if (site.depth > maxDepth || capped !== undefined) {
+        const why = capped ?? `nested expansion stops at depth ${maxDepth}`;
         ctx.warnOnce({ code: "EXPAND_DEPTH_LIMITED", message: `${field} was not expanded: ${why}`, field });
         continue;
       }
@@ -200,6 +223,26 @@ export async function expand(
       const resources = ids.length === 0 ? [] : await ctx.read(collection, ids);
       read.set(collection, new Map(ids.map((id, i) => [id, resources?.[i] ?? null])));
     }
+    // D325 (REL_EXPAND_LIMIT): the same for the size of what the level places, each occurrence counted (the Result
+    // repeats a Resource referenced many times). Measured after the reads, before any copy; a level past the limit is
+    // not expanded, its references keep no `data`.
+    let levelBytes = 0;
+    if (Number.isFinite(maxExpandedBytes)) for (const site of level) {
+      for (const item of collectionObjects(site.rel)) {
+        for (const id of idsOf(item)) {
+          const found = typeof id === "string" ? read.get(item.collection)?.get(id) : undefined;
+          if (found !== undefined && found !== null) levelBytes += site.weight * sizeOf(found);
+        }
+      }
+    }
+    if (bytes + levelBytes > maxExpandedBytes) {
+      capped = `expansion stops at ${maxExpandedBytes} bytes`;
+      for (const site of level) {
+        const field = fieldText(site.path);
+        ctx.warnOnce({ code: "EXPAND_DEPTH_LIMITED", message: `${field} was not expanded: ${capped}`, field });
+      }
+      level = [];
+    } else bytes += levelBytes;
     const next: Root[] = [];
     // D275: one copy per (node of the Expand tree, Collection, ID) in a level, shared by every occurrence. The copies
     // only feed `Rel` values, which deep-copy and freeze their `data`, so sharing one changes nothing in the Result; it
