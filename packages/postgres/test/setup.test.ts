@@ -196,3 +196,9 @@ integration(`D320: the CLI prints the SQL of a dry run, adds, then adds nothing$
     await cleanup(pool());
   }
 });
+
+test("D320: the CLI names the connection variables when no server answers", async () => {
+  const refused = await cli(["setup"], { DATABASE_URL: "", PGHOST: "127.0.0.1", PGPORT: "1" });
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /cannot connect to PostgreSQL \(ECONNREFUSED\); set DATABASE_URL or the PG\* variables/);
+});

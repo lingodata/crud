@@ -63,11 +63,19 @@ async function main(argv) {
     for (const conflict of result.conflicts) console.error(`  conflict: ${conflict.target} is ${conflict.found}, expected ${conflict.expected}; left unchanged`);
     return result.conflicts.length === 0 ? 0 : 1;
   } catch (error) {
-    console.error(`crud-api-postgres: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`crud-api-postgres: ${describe(error)}`);
     return 1;
   } finally {
     await pool.end();
   }
+}
+
+/** An error's message; a connection that failed (one error, or an AggregateError per address) names its code and the variables. */
+function describe(error) {
+  if (!(error instanceof Error)) return String(error);
+  const code = error.code ?? error.errors?.[0]?.code;
+  if (typeof code === "string" && /^E[A-Z]+$/.test(code)) return `cannot connect to PostgreSQL (${code}); set DATABASE_URL or the PG* variables of libpq`;
+  return error.message === "" ? String(error) : error.message;
 }
 
 process.exitCode = await main(process.argv.slice(2));
