@@ -12,6 +12,10 @@ This section is informative. It lists, by rule code, what each version changed f
 
 Changes from 0.3.1. Requires Base `^0.4.0`; the Async and Relationships ranges move to `^0.3.0`, Schema to `^0.4.0` and Views to `^0.3.0` (Metadata stays `^0.2.0`).
 
+**Added**
+
+- `MCP_TOOLS_USER_TEXT`: by default the tool list leaves out what Clients wrote in Views and schemas (the View's description, annotations of `params` and of registered schemas); a Server may include it when configured to.
+
 **Changed**
 
 - `MCP_SPEC_RANGES`: the new ranges.

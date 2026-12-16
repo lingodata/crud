@@ -199,3 +199,28 @@ The `schema` of a View is a hint that the Server does not validate (Views `VIEW_
 { "name": "crud.list", "arguments": { "collection": "orders/@views", "fields": "_id,description" } }
 ```
 :::
+
+## 2.4 Text written by Clients
+
+Some tools are built from Resources that Clients write: the tools of Views (section 2.3) and the Collection tools of Collections with a registered schema (section 6).
+
+```yaml rule
+code: MCP_TOOLS_USER_TEXT
+requirement: SHOULD
+since: 0.4.0
+text: >
+  By default, Servers SHOULD keep the text that Clients wrote out of the
+  tool list: the description of a tool of a View (`MCP_VIEW_TOOLS`)
+  SHOULD NOT include the View's `description`, and an `inputSchema`
+  built from a schema that Clients wrote (the `params` of a View, a
+  registered schema under `MCP_SCHEMA_INPUT`) SHOULD keep only the
+  keywords that identify, apply or constrain, leaving out annotations
+  such as `title`, `description`, `examples`, `default` and `$comment`
+  and keywords of other vocabularies. Such a tool MUST still declare
+  the same arguments. A Server MAY include that text when configured
+  to.
+```
+
+:::note[Rationale]
+The tool list goes into the context of the models that use the Server, which may read text there as instructions. Anyone who can write a View or a schema would otherwise reach every such model. A deployment where everyone who writes Views and schemas is trusted can turn the text back on, since it helps a model choose and call the tools.
+:::

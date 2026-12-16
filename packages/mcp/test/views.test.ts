@@ -296,7 +296,7 @@ describe("a tool per View (MCP_VIEW_TOOLS)", () => {
     const tool = byName(tools)["orders.by-year"] as Tool;
     assert.equal(tool.title, "View by-year of orders");
     assert.match(tool.description, /by-year/);
-    assert.match(tool.description, /Orders of a year/);
+    assert.doesNotMatch(tool.description, /Orders of a year/); // MCP_TOOLS_USER_TEXT: the View's description is left out by default
     assert.deepEqual(args(tool), ["status", "year", ...LIST_ARGUMENTS].sort());
     assert.deepEqual(tool.inputSchema.properties.year, { type: "integer" });
     assert.deepEqual(tool.inputSchema.required, ["year"]);
@@ -314,10 +314,29 @@ describe("a tool per View (MCP_VIEW_TOOLS)", () => {
     await create(r, SINCE, "events");
     const first = byName(await r.mcp.listTools())["events.since"] as Tool;
     const since = first.inputSchema.properties.since as Record<string, unknown>;
-    assert.equal(since.estype, "date");
+    assert.ok(!("estype" in since)); // MCP_TOOLS_USER_TEXT: keywords of other vocabularies are left out by default
     assert.ok(Array.isArray(since.oneOf));
     (since.oneOf as unknown[]).length = 0;
     assert.equal(((byName(await r.mcp.listTools())["events.since"] as Tool).inputSchema.properties.since?.oneOf as unknown[]).length, 2);
+  });
+
+  test("userText include puts the View's description and the annotations of its params into the tool (MCP_TOOLS_USER_TEXT, D327)", async () => {
+    const annotated = { ...BY_YEAR, _id: "annotated", params: { type: "object", properties: { year: { type: "integer", description: "The year.", examples: [2026], $comment: "c" } }, required: ["year"] } };
+    for (const userText of ["omit", "include"] as const) {
+      const r = rig({ mcp: { viewTools: ["orders"], userText } });
+      await create(r, [annotated]);
+      const tool = byName(await r.mcp.listTools())["orders.annotated"] as Tool;
+      if (userText === "omit") {
+        assert.doesNotMatch(tool.description, /Orders of a year/);
+        assert.deepEqual(tool.inputSchema.properties.year, { type: "integer" });
+      } else {
+        assert.match(tool.description, /Orders of a year/);
+        assert.deepEqual(tool.inputSchema.properties.year, { type: "integer", description: "The year.", examples: [2026], $comment: "c" });
+      }
+      // Either way the tool takes the same arguments.
+      assert.deepEqual(tool.inputSchema.required, ["year"]);
+      assert.equal((await r.call("orders.annotated", { year: 2026 })).isError, false);
+    }
   });
 
   test("tools of several Collections follow viewTools, then the order of the Views; also without collectionTools", async () => {

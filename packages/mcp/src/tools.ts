@@ -11,6 +11,7 @@ import { isObject, TASKS_EXTENSION_ID } from "./meta.ts";
 import { createResources, listPages, listSchemaPages, URI_PREFIX } from "./resources.ts";
 import type { McpResource, ReadResourceResult, ResourceTemplate } from "./resources.ts";
 import { createTasks } from "./tasks.ts";
+import { withoutUserText } from "./user-text.ts";
 import type { GetTaskResult } from "./tasks.ts";
 
 /** MCP revision this adapter targets (MCP_VERSION). */
@@ -42,6 +43,15 @@ export interface McpToolsOptions {
    * A throw is the `INTERNAL` tool error of a call, or `-32603` for `tasks/*`.
    */
   principal?: (context: McpPrincipalContext) => unknown;
+  /**
+   * MCP_TOOLS_USER_TEXT (D327): whether `tools/list` carries the text Clients wrote into Views and schemas: the
+   * description of a View in the description of its tool, and the annotations (`title`, `description`, `examples`,
+   * `default`, `$comment`, keywords of other vocabularies) of the `params` of a View and of a Collection's compiled
+   * schema. `"omit"` (the default) keeps only the keywords that identify, apply or constrain, since the tool list reaches
+   * every model that uses the Server; `"include"` declares them as written, for deployments where whoever writes Views
+   * and schemas is trusted.
+   */
+  userText?: "omit" | "include";
 }
 
 /** The part of JSON Schema 2020-12 the tools use. */
@@ -167,6 +177,8 @@ interface Features {
   schema: boolean;
   /** The Server's Custom Parameters: arguments of every tool (MCP_ARGS_CUSTOM), so no View parameter may take their names (S77). */
   custom: ReadonlySet<string>;
+  /** MCP_TOOLS_USER_TEXT (D327): the text Clients wrote in Views and schemas goes into the tool list. */
+  userText: boolean;
 }
 
 const DERIVE: JsonSchema = { type: "boolean", description: "Derive the schema from the data source instead of sending one (the Collection must be @schema)." };
@@ -354,6 +366,13 @@ function checkCollectionTools(collections: readonly string[], suffixes: readonly
   return unique;
 }
 
+/** `userText` is `"omit"` (the default) or `"include"` (MCP_TOOLS_USER_TEXT, D327); true when the text is included. */
+function checkUserText(userText: unknown): boolean {
+  if (userText === undefined || userText === "omit") return false;
+  if (userText === "include") return true;
+  throw new TypeError('userText must be "omit" or "include"');
+}
+
 /** `serverInfo` must be an MCP `Implementation`: `name` and `version` strings (D105). */
 function checkServerInfo(info: unknown): Implementation | undefined {
   if (info === undefined) return undefined;
@@ -417,16 +436,16 @@ function viewToolOf(collection: string, name: string, view: Resource, entry: unk
       if (!isObject(params.properties)) return null;
       for (const [parameter, schema] of Object.entries(params.properties)) {
         if (RESERVED_ARGUMENTS.has(parameter) || features.custom.has(parameter) || !isObject(schema)) return null;
-        properties[parameter] = schema as JsonSchema;
+        properties[parameter] = (features.userText ? schema : withoutUserText(schema)) as JsonSchema;
       }
     }
     if (Array.isArray(params.required)) required = params.required.filter((parameter): parameter is string => typeof parameter === "string" && Object.hasOwn(properties, parameter));
     // The `#/$defs/...` references of the parameters were relative to `params`; at the root of the tool's schema they resolve alike.
-    if (isObject(params.$defs)) defs = params.$defs as Record<string, JsonSchema>;
+    if (isObject(params.$defs)) defs = (features.userText ? params.$defs : (withoutUserText({ $defs: params.$defs }) as { $defs: unknown }).$defs) as Record<string, JsonSchema>;
   }
   const names = Object.keys(properties);
   properties = { ...properties, ...listProperties(features.expand) };
-  const description = `Lists the Resources of the ${collection} Collection through the View ${name}.${typeof view.description === "string" && view.description !== "" ? ` ${view.description}` : ""}`;
+  const description = `Lists the Resources of the ${collection} Collection through the View ${name}.${features.userText && typeof view.description === "string" && view.description !== "" ? ` ${view.description}` : ""}`;
   const tool: Tool = {
     name: toolName,
     title: `View ${name} of ${collection}`,
@@ -503,7 +522,7 @@ async function resolveViewTool(server: CrudServer, collections: readonly string[
  * gives no schema (and so does a schema that cannot be copied): `tools/list` must not fail because of the schemas, and
  * the tools stay generic.
  */
-async function compiledSchemas(server: CrudServer, names: readonly string[]): Promise<Map<string, JsonSchema>> {
+async function compiledSchemas(server: CrudServer, names: readonly string[], userText: boolean): Promise<Map<string, JsonSchema>> {
   const found = new Map<string, JsonSchema>();
   try {
     for (const page of await listSchemaPages(server, { compiled: true })) {
@@ -513,7 +532,7 @@ async function compiledSchemas(server: CrudServer, names: readonly string[]): Pr
         if (!Object.hasOwn(compiled, name) || !isObject(compiled[name])) continue;
         try {
           // A schema that cannot be copied is skipped, so its tools stay generic instead of failing `tools/list`.
-          found.set(name, structuredClone(compiled[name]) as JsonSchema);
+          found.set(name, (userText ? structuredClone(compiled[name]) : withoutUserText(structuredClone(compiled[name]))) as JsonSchema);
         } catch {
           continue;
         }
@@ -538,7 +557,7 @@ async function compiledSchemas(server: CrudServer, names: readonly string[]): Pr
 export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}): McpTools {
   const specs = server.description.specs;
   const schema = Object.hasOwn(specs, "schema");
-  const features: Features = { expand: Object.hasOwn(specs, "relationships"), ifMatch: Object.hasOwn(specs, "metadata"), schema, custom: new Set(server.description.customParams) };
+  const features: Features = { expand: Object.hasOwn(specs, "relationships"), ifMatch: Object.hasOwn(specs, "metadata"), schema, custom: new Set(server.description.customParams), userText: checkUserText(options.userText) };
   const views = Object.hasOwn(specs, "views");
   const all = blueprints(features, views);
   const suffixes = all.map((blueprint) => blueprint.suffix);
@@ -598,7 +617,7 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
           tools.push(build(blueprint, `crud.views.${blueprint.suffix}`, "the Views of a Collection", null, viewsFeatures, { collectionArgument: VIEWS_COLLECTION, title: `${blueprint.title} of Views` }));
         }
       }
-      const compiled = schema && collections.length > 0 ? await compiledSchemas(server, collections) : new Map<string, JsonSchema>();
+      const compiled = schema && collections.length > 0 ? await compiledSchemas(server, collections, features.userText) : new Map<string, JsonSchema>();
       // MCP_SCHEMA_DERIVE: a Collection tool never declares `derive`, which only `@schema` takes (a Collection tool is never
       // `@schema`, not a Slug); `callTool` still refuses a `derive` sent to it with INVALID_INPUT.
       const collectionFeatures: Features = { ...features, schema: false };
