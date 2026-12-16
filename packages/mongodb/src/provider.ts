@@ -36,6 +36,7 @@ import { exactIdFilter, idFilter, idValue, keyShape, readId, storedId, toResourc
 import { isMongoSystemName, isDataCollectionName, isSystemCollection } from "./names.ts";
 import { capabilitiesOf, collectionInfo, resolveOptions, type MongoProviderOptions, type WriteRequest } from "./options.ts";
 import { acceptsCollation, createSchemaSource, SCHEMA_COLLECTION, validatorSchema } from "./schema.ts";
+import { ensureOperationsIndex, OPERATIONS_COLLECTION } from "./setup.ts";
 import { createTestHarness, type MongoTestHarness } from "./testing.ts";
 import { transactionOf, type TxScope } from "./transaction.ts";
 import { MAX_BSON_SIZE, prepareDocument, READ_OPTIONS } from "./values.ts";
@@ -150,6 +151,13 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
   /** The Server's codec, from the context of the last executed primitive (design 6.4); `testing` reads values with it. */
   let serverCodec: Codec | undefined;
   const findDeps: FindDeps = { name: settings.name, capabilities, sortInMemoryLimit: settings.sortInMemoryLimit, viewStages: settings.viewStages };
+
+  /** D322: the `expiresAt` index on `@operations`, ensured once per instance before its first insert there. */
+  let operationsIndex: Promise<void> | undefined;
+  const ensureIndex = (): Promise<void> =>
+    (operationsIndex ??= ensureOperationsIndex(db).then((retry) => {
+      if (retry) operationsIndex = undefined; // a failure that may pass: tried again by the next insert
+    }));
 
   const fail = (request: WriteRequest, resource: Resource): void => {
     const error = failWrites?.(request, cloneValue(resource));
@@ -353,6 +361,7 @@ export async function createMongoProvider(options: MongoProviderOptions): Promis
         return { kind: "findByIds", resources };
       }
       case "insert": {
+        if (request.collection === OPERATIONS_COLLECTION) await ensureIndex();
         const prepared = p.rows as readonly Row[];
         const given = prepared.flatMap((row) => (row.id === undefined ? [] : [row]));
         // Generated IDs never take an ID a Resource of the same request brings, nor one generated before.
