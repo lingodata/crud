@@ -928,7 +928,7 @@ export async function checkViewsRole(pool: Pool, database: string, allowSuperuse
   if (row.db !== database) throw new RangeError(`views.pool connects to the database ${row.db}, the provider's pool to ${database}`);
   if ((row.rolsuper || row.rolbypassrls) && !allowSuperuser) {
     throw new RangeError(
-      `views: the role ${row.who} is ${row.rolsuper ? "a superuser" : "allowed to bypass row-level security"}, so a View could read every table: give views.pool a role with SELECT on what Views may read, or set views: false (views.allowSuperuser for tests only)`,
+      `views: the role ${row.who} is ${row.rolsuper ? "a superuser" : "allowed to bypass row-level security"}, so a View could read every table: give views.pool a role with SELECT on what Views may read (crud-api-postgres setup <table>... --views-role <role> creates one; see the README), or set views: false (views.allowSuperuser for tests only)`,
     );
   }
 }

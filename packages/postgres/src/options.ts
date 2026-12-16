@@ -76,6 +76,8 @@ export interface PostgresProviderOptions {
   readonly setup?: boolean;
   /** Tables the provider creates get a `_meta` column (D235); default true. */
   readonly metaColumn?: boolean;
+  /** Add the `_meta` column to an existing table without it on first use (D320); default false. */
+  readonly autoSetup?: boolean;
   /** Native SQL Views (D243), on by default; `false` for none. */
   readonly views?: PostgresViewsOptions | false;
   /** The testing harness (`provider.testing`), for the conformance kit only; default false. */
@@ -95,6 +97,8 @@ export interface Settings {
   /** D235: create the `_meta` types at creation; give the tables the provider creates a `_meta` column. */
   readonly setup: boolean;
   readonly metaColumn: boolean;
+  /** D320: add the `_meta` column to a table without it on first use. */
+  readonly autoSetup: boolean;
   /** D240: `transaction(fn)` offered and declared. */
   readonly transactions: boolean;
   readonly sortInMemoryLimit: number;
@@ -151,6 +155,7 @@ export function resolveOptions(options: PostgresProviderOptions): Settings {
     transactions: options.transactions ?? true,
     setup: options.setup ?? true,
     metaColumn: options.metaColumn ?? true,
+    autoSetup: options.autoSetup ?? false,
     sortInMemoryLimit: nonNegativeInteger(options.sortInMemoryLimit, "sortInMemoryLimit") ?? DEFAULT_SORT_IN_MEMORY_LIMIT,
     operators: Object.freeze(operators),
     failWrites: options.failWrites,

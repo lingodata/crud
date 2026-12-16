@@ -1,6 +1,9 @@
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { ID_KEY } from "@crud-api/core";
 import { assert, harness } from "../../../test-support/harness.ts";
-import { setupCommand, setupPostgresCollections } from "../src/index.ts";
+import { createPostgresProvider, setupCommand, setupPostgresCollections } from "../src/index.ts";
 import { cleanup, freshSchema, pool, skipReason } from "./support.ts";
 
 const { test, timedTest } = harness(import.meta.url);
@@ -140,6 +143,56 @@ integration(`D321: a superuser views role and a write grant are reported, never 
     await assert.rejects(setupPostgresCollections(pool(), { schema, features: ["views"] }), /viewsRole/);
   } finally {
     await dropRole(sql, schema, role);
+    await cleanup(pool());
+  }
+});
+
+integration(`D320: autoSetup adds _meta on collection(); off, the table is left alone${suffix}`, 60_000, async () => {
+  try {
+    const { schema, sql } = await tables();
+    const off = await createPostgresProvider({ pool: pool(), schema, views: false });
+    await off.collection("books", { warn: () => {} } as never);
+    assert.equal(await metaColumnType(sql, schema, "books"), undefined);
+    const on = await createPostgresProvider({ pool: pool(), schema, views: false, autoSetup: true });
+    assert.notEqual(await on.collection("books", { warn: () => {} } as never), null);
+    assert.equal(await metaColumnType(sql, schema, "books"), `${schema}.crud_meta`);
+    // The column is the Metadata member: a write carrying `_meta` prepares.
+    on.prepare({ kind: "insert", collection: "books", key: ID_KEY, resources: [{ _id: "a", _meta: { version: 1 } }] }, { warn: () => {} });
+  } finally {
+    await cleanup(pool());
+  }
+});
+
+/** Runs the CLI with node against the test server. */
+function cli(args: string[], env: Record<string, string> = {}): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile("node", ["--conditions=@crud-api/source", CLI, ...args], { env: { ...process.env, DATABASE_URL: process.env.CRUD_POSTGRES_URL ?? "", ...env } }, (error, stdout, stderr) => {
+      resolve({ code: error === null ? 0 : ((error as { code?: number }).code ?? null), stdout, stderr });
+    });
+  });
+}
+
+const CLI = fileURLToPath(new URL("../bin/crud-api-postgres.mjs", import.meta.url));
+
+integration(`D320: the CLI prints the SQL of a dry run, adds, then adds nothing${suffix}`, 60_000, async () => {
+  try {
+    const { schema, sql } = await tables();
+    const dry = await cli(["setup", "books", "--schema", schema, "--dry-run"]);
+    assert.equal(dry.code, 0, dry.stderr);
+    assert.match(dry.stdout, new RegExp(`ALTER TABLE "${schema}"."books" ADD COLUMN "_meta" "${schema}"."crud_meta";`));
+    assert.equal(await metaColumnType(sql, schema, "books"), undefined);
+    const added = await cli(["setup", "books", "--schema", schema]);
+    assert.equal(added.code, 0, added.stderr);
+    assert.match(added.stdout, /got 3 item\(s\)/);
+    const again = await cli(["setup", "books", "--schema", schema, "--metadata"]);
+    assert.match(again.stdout, /nothing was added/);
+    await sql(`ALTER TABLE $schema.authors ADD COLUMN _meta jsonb`);
+    const conflict = await cli(["setup", "authors", "--schema", schema]);
+    assert.equal(conflict.code, 1);
+    assert.match(conflict.stderr, /conflict: .*authors.*_meta is jsonb/);
+    assert.equal((await cli(["setup", "--schema"])).code, 2);
+    assert.equal((await cli(["setup", "--nope"])).code, 2);
+  } finally {
     await cleanup(pool());
   }
 });

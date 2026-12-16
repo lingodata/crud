@@ -31,9 +31,9 @@ import { notFound, transactionError } from "./errors.ts";
 import { emptyFindResult, executeFind, executeFindByIds, findByIdsStatement, prepareFind, readsSeveralTimes, selectedColumns, type FindPlan } from "./find.ts";
 import { assertKey, keyCondition, lookup } from "./keys.ts";
 import { capabilitiesOf, resolveOptions, type PostgresProviderOptions, type WriteRequest } from "./options.ts";
-import { inTransaction, Params, run, type Access, type Scope, type Statement } from "./sql.ts";
+import { inTransaction, Params, qualified, run, type Access, type Scope, type Statement } from "./sql.ts";
 import { inspectMeta } from "./meta.ts";
-import { setupPostgresCollections } from "./setup.ts";
+import { setupCommand, setupPostgresCollections } from "./setup.ts";
 import { checkTableName } from "./names.ts";
 import { acceptsCollation } from "./collation.ts";
 import { executeSchemaPlan, planSchema, schemaHooks, type SchemaPlan } from "./schema.ts";
@@ -279,7 +279,17 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
         checkTableName(slug); // D241: 63 bytes, as its table name
         return systemInfo(slug);
       }
-      return collectionOf(deps, slug);
+      const info = await collectionOf(deps, slug);
+      // D320: `autoSetup` gives a table without `_meta` the column on first use (once the types exist), then reloads it.
+      if (info !== null && settings.autoSetup && meta !== undefined && deps.catalogs.get(slug)?.hasMeta === false) {
+        try {
+          const result = await setupPostgresCollections(pool, { schema: settings.schema, tables: [slug], features: ["metadata"] });
+          if (result.added.length > 0) return collectionOf(deps, slug);
+        } catch (error) {
+          throw new Error(`autoSetup could not add the _meta column to ${qualified(settings.schema, slug)}: ${error instanceof Error ? error.message : String(error)}; run "${setupCommand(settings.schema, [slug], ["metadata"])}" with a role that owns the table`, { cause: error });
+        }
+      }
+      return info;
     },
 
     async listCollections(ctx: Ctx): Promise<string[]> {
