@@ -46,8 +46,8 @@ The client is owned by the caller: connect it, choose its pool and timeouts, and
 | `count` | `true` | Matched Count on `find`. |
 | `offset` | `true` | Offset pages. |
 | `cursor` | `true` | Cursor pages. |
-| `maxLimit` | none | Largest page served; a page above it, or unbounded with it, is a `RangeError` (the provider never truncates). |
-| `defaultLimit` | none | Page size suggested when the Client sends none. |
+| `maxLimit` | none | Largest page served (the Server's `limits.maxLimit`, default 1000, caps every page anyway, D334); a page above it, or unbounded with it, is a `RangeError` (the provider never truncates). |
+| `defaultLimit` | none | Page size suggested when the Client sends none (without it the Server's default applies, 100, D334). |
 | `clientIds` | `true` | Client IDs accepted. |
 | `generator` | `"core"` | Who generates new IDs: `core`, or `provider` (`ObjectId` hex strings, `_id` keys only). |
 | `idKinds` | `["uuid-hex", "uuid-base64url", "slug", "string"]` | Client ID kinds, as `@crud-api/memory`. |

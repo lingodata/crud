@@ -62,7 +62,7 @@ CREATE TABLE "nb-async-16-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" 
 -- async_017: a Server that does not deliver callbacks ignores the Callback field; the state is retrievable at Location
 CREATE TABLE "nb-async-17-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "n" float8, "_meta" crud_meta);
 
--- base.http (293 cases) -------------------------------------------------------------------------------------------
+-- base.http (292 cases) -------------------------------------------------------------------------------------------
 
 -- base_001: GET /:collection/:id is get
 CREATE TABLE "nb-base-1-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
@@ -475,475 +475,472 @@ CREATE TABLE "nb-base-136-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" 
 -- base_137: the last page has no next link
 CREATE TABLE "nb-base-137-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_138: a page without a limit is the whole result: no Link
+-- base_138: links on QUERY keep the query string
 CREATE TABLE "nb-base-138-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_139: links on QUERY keep the query string
+-- base_139: patchById: Content-Location when the body carries the Resource
 CREATE TABLE "nb-base-139-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_140: patchById: Content-Location when the body carries the Resource
+-- base_140: patchById with return=minimal: Location
 CREATE TABLE "nb-base-140-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_141: patchById with return=minimal: Location
+-- base_141: replaceById: Content-Location
 CREATE TABLE "nb-base-141-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_142: replaceById: Content-Location
+-- base_142: create of one Resource: Location and Content-Location
 CREATE TABLE "nb-base-142-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_143: create of one Resource: Location and Content-Location
+-- base_143: create with a generated ID: the URL of the new Resource
 CREATE TABLE "nb-base-143-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_144: create with a generated ID: the URL of the new Resource
+-- base_144: deleteById: no Location, the URL names no Resource
 CREATE TABLE "nb-base-144-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_145: deleteById: no Location, the URL names no Resource
+-- base_145: deleteById with return=representation: no Content-Location
 CREATE TABLE "nb-base-145-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_146: deleteById with return=representation: no Content-Location
+-- base_146: writes by query send no location
 CREATE TABLE "nb-base-146-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_147: writes by query send no location
+-- base_147: a failed write sends no location
 CREATE TABLE "nb-base-147-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_148: a failed write sends no location
+-- base_148: a read sends no location
 CREATE TABLE "nb-base-148-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_149: a read sends no location
+-- base_149: a Correlation ID is generated when the request sends none
 CREATE TABLE "nb-base-149-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_150: a Correlation ID is generated when the request sends none
+-- base_150: the Correlation ID of the request is sent back
 CREATE TABLE "nb-base-150-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_151: the Correlation ID of the request is sent back
+-- base_151: the Correlation ID is sent back on an engine failure
 CREATE TABLE "nb-base-151-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_152: the Correlation ID is sent back on an engine failure
+-- base_152: the Correlation ID is sent back on an early protocol failure
 CREATE TABLE "nb-base-152-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_153: the Correlation ID is sent back on an early protocol failure
+-- base_153: a Correlation-ID that is not uuid-hex is ignored
 CREATE TABLE "nb-base-153-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_154: a Correlation-ID that is not uuid-hex is ignored
+-- base_154: two Correlation-ID field lines are not one uuid-hex: ignored
 CREATE TABLE "nb-base-154-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_155: two Correlation-ID field lines are not one uuid-hex: ignored
+-- base_155: traceparent without Correlation-ID: the trace-id is the Correlation ID
 CREATE TABLE "nb-base-155-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_156: traceparent without Correlation-ID: the trace-id is the Correlation ID
+-- base_156: Correlation-ID prevails over a different traceparent
 CREATE TABLE "nb-base-156-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_157: Correlation-ID prevails over a different traceparent
+-- base_157: an invalid traceparent is ignored
 CREATE TABLE "nb-base-157-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_158: an invalid traceparent is ignored
+-- base_158: a traceparent with an all-zero trace-id is ignored
 CREATE TABLE "nb-base-158-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_159: a traceparent with an all-zero trace-id is ignored
+-- base_159: traceparent gives the Correlation ID of an early protocol failure
 CREATE TABLE "nb-base-159-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_160: traceparent gives the Correlation ID of an early protocol failure
+-- base_160: several Warnings in the Warning field
 CREATE TABLE "nb-base-160-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_161: several Warnings in the Warning field
+-- base_161: no Warnings, no Warning field
 CREATE TABLE "nb-base-161-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_162: no Warnings, no Warning field
+-- base_162: Warnings are sent on a failed operation too
 CREATE TABLE "nb-base-162-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_163: Warnings are sent on a failed operation too
+-- base_163: STRICT_WARNINGS sends the failing Warnings in the body, not in the Warning field
 CREATE TABLE "nb-base-163-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_164: STRICT_WARNINGS sends the failing Warnings in the body, not in the Warning field
+-- base_164: an ignored Expect-Match is named by its header field
 CREATE TABLE "nb-base-164-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_165: an ignored Expect-Match is named by its header field
+-- base_165: FIELD_IGNORED carries the field
 CREATE TABLE "nb-base-165-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_166: FIELD_IGNORED carries the field
+-- base_166: Expect-Match that matches: the write runs
 CREATE TABLE "nb-base-166-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_167: Expect-Match that matches: the write runs
+-- base_167: Expect-Match that does not match: 412 EXPECT_MISMATCH, nothing written
 CREATE TABLE "nb-base-167-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_168: Expect-Match that does not match: 412 EXPECT_MISMATCH, nothing written
+-- base_168: Expect-Match on a delete by query
 CREATE TABLE "nb-base-168-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_169: Expect-Match on a delete by query
+-- base_169: Expect-Match 0 on a write that matches nothing
 CREATE TABLE "nb-base-169-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_170: Expect-Match 0 on a write that matches nothing
+-- base_170: Expect-Match that is not a decimal integer: 400
 CREATE TABLE "nb-base-170-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_171: Expect-Match that is not a decimal integer: 400
+-- base_171: Expect-Match with a leading zero: 400
 CREATE TABLE "nb-base-171-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_172: Expect-Match with a leading zero: 400
+-- base_172: Expect-Match beyond the safe integers: 400
 CREATE TABLE "nb-base-172-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_173: Expect-Match beyond the safe integers: 400
+-- base_173: Expect-Match with a fraction: 400
 CREATE TABLE "nb-base-173-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_174: Expect-Match with a fraction: 400
+-- base_174: Expect-Match negative: 400
 CREATE TABLE "nb-base-174-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_175: Expect-Match negative: 400
+-- base_175: If-Match: * on PUT of an existing Resource replaces it
 CREATE TABLE "nb-base-175-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_176: If-Match: * on PUT of an existing Resource replaces it
+-- base_176: If-Match: * on PUT of a missing Resource: 412 UPSERT_DENIED, nothing created
 CREATE TABLE "nb-base-176-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_177: If-Match: * on PUT of a missing Resource: 412 UPSERT_DENIED, nothing created
+-- base_177: If-Match: * applies only to PUT /:collection/:id
 CREATE TABLE "nb-base-177-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_178: If-Match: * applies only to PUT /:collection/:id
-CREATE TABLE "nb-base-178-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
+-- base_178: Without Metadata: _meta in a POST body is dropped with FIELD_IGNORED, no ETag
+CREATE TABLE "nb-base-178-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
--- base_179: Without Metadata: _meta in a POST body is dropped with FIELD_IGNORED, no ETag
+-- base_179: Without Metadata: If-Match with an entity tag on PUT: 412 PRECONDITION_FAILED, nothing written, no ETag
 CREATE TABLE "nb-base-179-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
--- base_180: Without Metadata: If-Match with an entity tag on PUT: 412 PRECONDITION_FAILED, nothing written, no ETag
+-- base_180: Without Metadata: If-Match with an entity tag on DELETE by query: 412, nothing deleted
 CREATE TABLE "nb-base-180-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
--- base_181: Without Metadata: If-Match with an entity tag on DELETE by query: 412, nothing deleted
+-- base_181: Without Metadata: If-Match on GET is not a precondition of this rule: 200
 CREATE TABLE "nb-base-181-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
 
--- base_182: Without Metadata: If-Match on GET is not a precondition of this rule: 200
-CREATE TABLE "nb-base-182-orders" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "total" float8, "_meta" crud_meta);
+-- base_182: table 4.1.1: no Accept gives ECSON
+CREATE TABLE "nb-base-182-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_183: table 4.1.1: no Accept gives ECSON
+-- base_183: table 4.1.1: */* (curl, fetch) gives ECSON
 CREATE TABLE "nb-base-183-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_184: table 4.1.1: */* (curl, fetch) gives ECSON
+-- base_184: table 4.1.1: the axios default gives ECSON
 CREATE TABLE "nb-base-184-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_185: table 4.1.1: the axios default gives ECSON
+-- base_185: table 4.1.1: application/json gives plain JSON
 CREATE TABLE "nb-base-185-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_186: table 4.1.1: application/json gives plain JSON
+-- base_186: table 4.1.1: application/json, */*;q=0.8 gives plain JSON
 CREATE TABLE "nb-base-186-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_187: table 4.1.1: application/json, */*;q=0.8 gives plain JSON
+-- base_187: table 4.1.1: ECSON refused with q=0 gives plain JSON
 CREATE TABLE "nb-base-187-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_188: table 4.1.1: ECSON refused with q=0 gives plain JSON
+-- base_188: table 4.1.1: application/vnd.ecson+json gives ECSON
 CREATE TABLE "nb-base-188-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_189: table 4.1.1: application/vnd.ecson+json gives ECSON
+-- base_189: application/* alone gives ECSON
 CREATE TABLE "nb-base-189-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_190: application/* alone gives ECSON
+-- base_190: an empty Accept declares nothing: ECSON
 CREATE TABLE "nb-base-190-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_191: an empty Accept declares nothing: ECSON
+-- base_191: ECSON with a higher weight than plain JSON gives ECSON
 CREATE TABLE "nb-base-191-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_192: ECSON with a higher weight than plain JSON gives ECSON
+-- base_192: plain JSON with a higher weight than ECSON gives plain JSON
 CREATE TABLE "nb-base-192-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_193: plain JSON with a higher weight than ECSON gives plain JSON
+-- base_193: a parameter other than q does not restrict the range
 CREATE TABLE "nb-base-193-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_194: a parameter other than q does not restrict the range
+-- base_194: an invalid q gives its range weight 0
 CREATE TABLE "nb-base-194-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_195: an invalid q gives its range weight 0
+-- base_195: a malformed Accept matches nothing: 406, never 500
 CREATE TABLE "nb-base-195-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_196: a malformed Accept matches nothing: 406, never 500
+-- base_196: a list response follows the same choice
 CREATE TABLE "nb-base-196-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_197: a list response follows the same choice
+-- base_197: a write response follows the same choice
 CREATE TABLE "nb-base-197-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_198: a write response follows the same choice
+-- base_198: no Representation accepted: 406 NEGOTIATION
 CREATE TABLE "nb-base-198-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_199: no Representation accepted: 406 NEGOTIATION
+-- base_199: both Representations refused with q=0: 406
 CREATE TABLE "nb-base-199-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_200: both Representations refused with q=0: 406
+-- base_200: a write with no acceptable Representation writes nothing
 CREATE TABLE "nb-base-200-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_201: a write with no acceptable Representation writes nothing
+-- base_201: no body, no Vary
 CREATE TABLE "nb-base-201-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_202: no body, no Vary
+-- base_202: a Resource body labeled application/json
 CREATE TABLE "nb-base-202-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_203: a Resource body labeled application/json
+-- base_203: a Resource body labeled with parameters
 CREATE TABLE "nb-base-203-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_204: a Resource body labeled with parameters
+-- base_204: a Resource body labeled application/vnd.ecson+json
 CREATE TABLE "nb-base-204-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_205: a Resource body labeled application/vnd.ecson+json
+-- base_205: a Resource body without Content-Type: 415 with Accept
 CREATE TABLE "nb-base-205-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_206: a Resource body without Content-Type: 415 with Accept
+-- base_206: a Resource body labeled text/plain: 415
 CREATE TABLE "nb-base-206-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_207: a Resource body labeled text/plain: 415
+-- base_207: a Resource body labeled as a patch: 415
 CREATE TABLE "nb-base-207-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_208: a Resource body labeled as a patch: 415
+-- base_208: a create without a body: 400
 CREATE TABLE "nb-base-208-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_209: a create without a body: 400
+-- base_209: a patch labeled application/json-patch+json
 CREATE TABLE "nb-base-209-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_210: a patch labeled application/json-patch+json
+-- base_210: a patch labeled application/merge-patch+json, case-insensitive
 CREATE TABLE "nb-base-210-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_211: a patch labeled application/merge-patch+json, case-insensitive
+-- base_211: a patch labeled application/json: 415 with the patch types, the ECSON ones included, in Accept and Accept-Patch
 CREATE TABLE "nb-base-211-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_212: a patch labeled application/json: 415 with the patch types, the ECSON ones included, in Accept and Accept-Patch
+-- base_212: a patch without a body: 400
 CREATE TABLE "nb-base-212-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_213: a patch without a body: 400
+-- base_213: a DELETE body is not read
 CREATE TABLE "nb-base-213-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_214: a DELETE body is not read
+-- base_214: Accept-Query on /:collection lists the Search Query formats
 CREATE TABLE "nb-base-214-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_215: Accept-Query on /:collection lists the Search Query formats
+-- base_215: Accept-Query on a write on /:collection
 CREATE TABLE "nb-base-215-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_216: Accept-Query on a write on /:collection
+-- base_216: Accept-Query on a failed operation on /:collection
 CREATE TABLE "nb-base-216-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_217: Accept-Query on a failed operation on /:collection
+-- base_217: no Accept-Query on /:collection/:id
 CREATE TABLE "nb-base-217-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
 
--- base_218: no Accept-Query on /:collection/:id
-CREATE TABLE "nb-base-218-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "n" float8, "_meta" crud_meta);
+-- base_218: @q with an UnQuery filter in JSON syntax
+CREATE TABLE "nb-base-218-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_219: @q with an UnQuery filter in JSON syntax
+-- base_219: @q with an UnQuery filter in SQL syntax
 CREATE TABLE "nb-base-219-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_220: @q with an UnQuery filter in SQL syntax
+-- base_220: @q and conditions are combined with and
 CREATE TABLE "nb-base-220-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_221: @q and conditions are combined with and
+-- base_221: @q twice is combined with and
 CREATE TABLE "nb-base-221-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_222: @q twice is combined with and
+-- base_222: @q with a malformed filter: 400
 CREATE TABLE "nb-base-222-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_223: @q with a malformed filter: 400
+-- base_223: @fields projects the Resources
 CREATE TABLE "nb-base-223-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_224: @fields projects the Resources
+-- base_224: @fields with an exclusion
 CREATE TABLE "nb-base-224-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_225: @fields with an exclusion
+-- base_225: @fields with an index: 400
 CREATE TABLE "nb-base-225-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_226: @fields with an index: 400
+-- base_226: @sort orders the Resources
 CREATE TABLE "nb-base-226-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_227: @sort orders the Resources
+-- base_227: @sort by two Fields
 CREATE TABLE "nb-base-227-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_228: @sort by two Fields
+-- base_228: @page and @limit
 CREATE TABLE "nb-base-228-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_229: @page and @limit
+-- base_229: @page from 1: @page=0 fails
 CREATE TABLE "nb-base-229-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_230: @page from 1: @page=0 fails
+-- base_230: @limit from 1: @limit=0 fails
 CREATE TABLE "nb-base-230-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_231: @limit from 1: @limit=0 fails
+-- base_231: @offset from 0
 CREATE TABLE "nb-base-231-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_232: @offset from 0
+-- base_232: @offset skips Resources
 CREATE TABLE "nb-base-232-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_233: @offset skips Resources
+-- base_233: @limit on a write by query is ignored with PARAM_IGNORED
 CREATE TABLE "nb-base-233-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_234: @limit on a write by query is ignored with PARAM_IGNORED
+-- base_234: integers are written in decimal
 CREATE TABLE "nb-base-234-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_235: integers are written in decimal
+-- base_235: an integer that is not a number: 400
 CREATE TABLE "nb-base-235-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_236: an integer that is not a number: 400
+-- base_236: a negative integer: 400
 CREATE TABLE "nb-base-236-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_237: a negative integer: 400
+-- base_237: an integer with a leading zero: 400
 CREATE TABLE "nb-base-237-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_238: an integer with a leading zero: 400
+-- base_238: a decimal fraction: 400
 CREATE TABLE "nb-base-238-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_239: a decimal fraction: 400
+-- base_239: an integer with a sign: 400
 CREATE TABLE "nb-base-239-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_240: an integer with a sign: 400
+-- base_240: an integer beyond the safe range: 400
 CREATE TABLE "nb-base-240-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_241: an integer beyond the safe range: 400
+-- base_241: an empty integer: 400
 CREATE TABLE "nb-base-241-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_242: an empty integer: 400
+-- base_242: a control parameter given twice: 400
 CREATE TABLE "nb-base-242-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_243: a control parameter given twice: 400
+-- base_243: an invalid value on a write fails before writing
 CREATE TABLE "nb-base-243-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_244: an invalid value on a write fails before writing
+-- base_244: a Custom Parameter of another Server is unknown here
 CREATE TABLE "nb-base-244-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_245: a Custom Parameter of another Server is unknown here
+-- base_245: an unknown @ key is ignored and reported as PARAM_IGNORED
 CREATE TABLE "nb-base-245-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_246: an unknown @ key is ignored and reported as PARAM_IGNORED
+-- base_246: an unknown @ key repeated is reported once
 CREATE TABLE "nb-base-246-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_247: an unknown @ key repeated is reported once
+-- base_247: unknown @ keys are reported in query string order
 CREATE TABLE "nb-base-247-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_248: unknown @ keys are reported in query string order
+-- base_248: an unknown @ key under the strict preference fails the operation
 CREATE TABLE "nb-base-248-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_249: an unknown @ key under the strict preference fails the operation
+-- base_249: an unknown @ key on a strict write writes nothing
 CREATE TABLE "nb-base-249-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_250: an unknown @ key on a strict write writes nothing
+-- base_250: an unknown @ key allowed under the strict preference stays a Warning
 CREATE TABLE "nb-base-250-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_251: an unknown @ key allowed under the strict preference stays a Warning
+-- base_251: a condition on a single Resource is ignored with CONDITION_IGNORED
 CREATE TABLE "nb-base-251-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_252: a condition on a single Resource is ignored with CONDITION_IGNORED
+-- base_252: a condition that does not match the Resource does not filter it
 CREATE TABLE "nb-base-252-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_253: a condition that does not match the Resource does not filter it
+-- base_253: a condition named like a Parameter keeps its key
 CREATE TABLE "nb-base-253-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_254: a condition named like a Parameter keeps its key
+-- base_254: conditions on a single-Resource write are ignored too
 CREATE TABLE "nb-base-254-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_255: conditions on a single-Resource write are ignored too
+-- base_255: conditions on create are ignored with CONDITION_IGNORED
 CREATE TABLE "nb-base-255-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_256: conditions on create are ignored with CONDITION_IGNORED
+-- base_256: @q on a single Resource is an ignored Parameter, never parsed
 CREATE TABLE "nb-base-256-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_257: @q on a single Resource is an ignored Parameter, never parsed
+-- base_257: a condition on a single Resource under the strict preference fails
 CREATE TABLE "nb-base-257-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_258: a condition on a single Resource under the strict preference fails
+-- base_258: the strict failure of a condition comes before NOT_FOUND
 CREATE TABLE "nb-base-258-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_259: the strict failure of a condition comes before NOT_FOUND
+-- base_259: CONDITION_IGNORED allowed under the strict preference
 CREATE TABLE "nb-base-259-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
 
--- base_260: CONDITION_IGNORED allowed under the strict preference
-CREATE TABLE "nb-base-260-orders" ("_id" text COLLATE "C" PRIMARY KEY, "status" text, "total" float8, "_meta" crud_meta);
+-- base_260: @sort takes a path with an index
+CREATE TABLE "nb-base-260-orders" ("_id" text COLLATE "C" PRIMARY KEY, "lines" jsonb, "_meta" crud_meta);
 
--- base_261: @sort takes a path with an index
+-- base_261: @sort with a percent-encoded index
 CREATE TABLE "nb-base-261-orders" ("_id" text COLLATE "C" PRIMARY KEY, "lines" jsonb, "_meta" crud_meta);
 
--- base_262: @sort with a percent-encoded index
+-- base_262: @sort by a path through an array: missing values and the Warning SORT_ARRAY_PATH with field
 CREATE TABLE "nb-base-262-orders" ("_id" text COLLATE "C" PRIMARY KEY, "lines" jsonb, "_meta" crud_meta);
 
--- base_263: @sort by a path through an array: missing values and the Warning SORT_ARRAY_PATH with field
+-- base_263: @fields with an index is 400 INVALID_INPUT
 CREATE TABLE "nb-base-263-orders" ("_id" text COLLATE "C" PRIMARY KEY, "lines" jsonb, "_meta" crud_meta);
 
--- base_264: @fields with an index is 400 INVALID_INPUT
-CREATE TABLE "nb-base-264-orders" ("_id" text COLLATE "C" PRIMARY KEY, "lines" jsonb, "_meta" crud_meta);
+-- base_264: Without Relationships @expand is an unknown control: PARAM_IGNORED @expand, nothing expanded
+CREATE TABLE "nb-base-264-users" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "_meta" crud_meta);
+CREATE TABLE "nb-base-264-posts" ("_id" text COLLATE "C" PRIMARY KEY, "title" text, "author" text, "_meta" crud_meta);
 
--- base_265: Without Relationships @expand is an unknown control: PARAM_IGNORED @expand, nothing expanded
+-- base_265: Without Relationships @expand given twice is one Warning, not an error
 CREATE TABLE "nb-base-265-users" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "_meta" crud_meta);
 CREATE TABLE "nb-base-265-posts" ("_id" text COLLATE "C" PRIMARY KEY, "title" text, "author" text, "_meta" crud_meta);
 
--- base_266: Without Relationships @expand given twice is one Warning, not an error
-CREATE TABLE "nb-base-266-users" ("_id" text COLLATE "C" PRIMARY KEY, "name" text, "_meta" crud_meta);
-CREATE TABLE "nb-base-266-posts" ("_id" text COLLATE "C" PRIMARY KEY, "title" text, "author" text, "_meta" crud_meta);
+-- base_266: a JSON5 body labeled application/json is read
+CREATE TABLE "nb-base-266-items" ("_id" text COLLATE "C" PRIMARY KEY, "total" float8, "tags" text[], "_meta" crud_meta);
 
--- base_267: a JSON5 body labeled application/json is read
-CREATE TABLE "nb-base-267-items" ("_id" text COLLATE "C" PRIMARY KEY, "total" float8, "tags" text[], "_meta" crud_meta);
+-- base_267: a JSON5 body labeled application/vnd.ecson+json is read with its typed values
+CREATE TABLE "nb-base-267-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "_meta" crud_meta);
 
--- base_268: a JSON5 body labeled application/vnd.ecson+json is read with its typed values
-CREATE TABLE "nb-base-268-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "_meta" crud_meta);
+-- base_268: a JSON5 patch
+CREATE TABLE "nb-base-268-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "_meta" crud_meta);
 
--- base_269: a JSON5 patch
+-- base_269: a JSON5 Search Query is not JSON5: QUERY reads UnQuery
 CREATE TABLE "nb-base-269-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "_meta" crud_meta);
 
--- base_270: a JSON5 Search Query is not JSON5: QUERY reads UnQuery
-CREATE TABLE "nb-base-270-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "_meta" crud_meta);
+-- base_270: a body that is neither JSON nor JSON5: 400
+CREATE TABLE "nb-base-270-items" ("_id" text COLLATE "C" PRIMARY KEY, "_meta" crud_meta);
 
--- base_271: a body that is neither JSON nor JSON5: 400
-CREATE TABLE "nb-base-271-items" ("_id" text COLLATE "C" PRIMARY KEY, "_meta" crud_meta);
+-- base_271: ECSON responses are valid JSON
+CREATE TABLE "nb-base-271-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "_meta" crud_meta);
 
--- base_272: ECSON responses are valid JSON
+-- base_272: plain JSON responses carry values in their plain JSON form
 CREATE TABLE "nb-base-272-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "_meta" crud_meta);
 
--- base_273: plain JSON responses carry values in their plain JSON form
-CREATE TABLE "nb-base-273-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "_meta" crud_meta);
+-- base_273: plain JSON responses of a write
+CREATE TABLE "nb-base-273-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "note" text, "_meta" crud_meta);
 
--- base_274: plain JSON responses of a write
-CREATE TABLE "nb-base-274-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "note" text, "_meta" crud_meta);
+-- base_274: an application/json body is plain JSON: a $date object stays an object
+CREATE TABLE "nb-base-274-items" ("_id" text COLLATE "C" PRIMARY KEY, "_meta" crud_meta);
 
--- base_275: an application/json body is plain JSON: a $date object stays an object
-CREATE TABLE "nb-base-275-items" ("_id" text COLLATE "C" PRIMARY KEY, "_meta" crud_meta);
+-- base_275: an application/vnd.ecson+json body decodes typed values
+CREATE TABLE "nb-base-275-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "big" int8, "_meta" crud_meta);
 
--- base_276: an application/vnd.ecson+json body decodes typed values
-CREATE TABLE "nb-base-276-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "big" int8, "_meta" crud_meta);
+-- base_276: a malformed typed value in an ECSON body: 400
+CREATE TABLE "nb-base-276-items" ("_id" text COLLATE "C" PRIMARY KEY, "_meta" crud_meta);
 
--- base_277: a malformed typed value in an ECSON body: 400
+-- base_277: the same value in an application/json body is not decoded: a Field named $date
 CREATE TABLE "nb-base-277-items" ("_id" text COLLATE "C" PRIMARY KEY, "_meta" crud_meta);
 
--- base_278: the same value in an application/json body is not decoded: a Field named $date
-CREATE TABLE "nb-base-278-items" ("_id" text COLLATE "C" PRIMARY KEY, "_meta" crud_meta);
+-- base_278: a patch is plain JSON: a $date object in a Merge Patch stays an object
+CREATE TABLE "nb-base-278-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "_meta" crud_meta);
 
--- base_279: a patch is plain JSON: a $date object in a Merge Patch stays an object
-CREATE TABLE "nb-base-279-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "_meta" crud_meta);
+-- base_279: an application/json Resource nested deeper than DEPTH_LIMIT: 400 before the engine, nothing written
+CREATE TABLE "nb-base-279-items" ("_id" text COLLATE "C" PRIMARY KEY, "n" float8, "_meta" crud_meta);
 
--- base_280: an application/json Resource nested deeper than DEPTH_LIMIT: 400 before the engine, nothing written
+-- base_280: an ECSON Resource the parser reads but a list could not carry: 400 from the engine, nothing written
 CREATE TABLE "nb-base-280-items" ("_id" text COLLATE "C" PRIMARY KEY, "n" float8, "_meta" crud_meta);
 
--- base_281: an ECSON Resource the parser reads but a list could not carry: 400 from the engine, nothing written
+-- base_281: a Merge Patch nested deeper than DEPTH_LIMIT: 400 before the engine, nothing written
 CREATE TABLE "nb-base-281-items" ("_id" text COLLATE "C" PRIMARY KEY, "n" float8, "_meta" crud_meta);
 
--- base_282: a Merge Patch nested deeper than DEPTH_LIMIT: 400 before the engine, nothing written
+-- base_282: a JSON Patch nested deeper than DEPTH_LIMIT: 400 before the engine, nothing written
 CREATE TABLE "nb-base-282-items" ("_id" text COLLATE "C" PRIMARY KEY, "n" float8, "_meta" crud_meta);
 
--- base_283: a JSON Patch nested deeper than DEPTH_LIMIT: 400 before the engine, nothing written
-CREATE TABLE "nb-base-283-items" ("_id" text COLLATE "C" PRIMARY KEY, "n" float8, "_meta" crud_meta);
+-- base_283: an ECSON Merge Patch writes typed values: a $date is a date, a $bigint a bigint
+CREATE TABLE "nb-base-283-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "seen" timestamptz(3), "_meta" crud_meta);
 
--- base_284: an ECSON Merge Patch writes typed values: a $date is a date, a $bigint a bigint
+-- base_284: an ECSON Merge Patch on PATCH /:collection writes the date on every matched Resource
 CREATE TABLE "nb-base-284-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "seen" timestamptz(3), "_meta" crud_meta);
 
--- base_285: an ECSON Merge Patch on PATCH /:collection writes the date on every matched Resource
+-- base_285: an ECSON JSON Patch: test, replace and add read their value members as ECSON
 CREATE TABLE "nb-base-285-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "seen" timestamptz(3), "_meta" crud_meta);
 
--- base_286: an ECSON JSON Patch: test, replace and add read their value members as ECSON
-CREATE TABLE "nb-base-286-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "seen" timestamptz(3), "_meta" crud_meta);
+-- base_286: an ECSON JSON Patch test against another date fails: 422, nothing written
+CREATE TABLE "nb-base-286-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "_meta" crud_meta);
 
--- base_287: an ECSON JSON Patch test against another date fails: 422, nothing written
+-- base_287: the plain JSON Patch type is not decoded: a $date object never equals the date, 422
 CREATE TABLE "nb-base-287-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "_meta" crud_meta);
 
--- base_288: the plain JSON Patch type is not decoded: a $date object never equals the date, 422
+-- base_288: clone with an ECSON Merge Patch: the copy has the date
 CREATE TABLE "nb-base-288-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "_meta" crud_meta);
 
--- base_289: clone with an ECSON Merge Patch: the copy has the date
+-- base_289: an escaped name in an ECSON Merge Patch is unescaped: a Field named $x, refused, 422
 CREATE TABLE "nb-base-289-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "_meta" crud_meta);
 
--- base_290: an escaped name in an ECSON Merge Patch is unescaped: a Field named $x, refused, 422
-CREATE TABLE "nb-base-290-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "_meta" crud_meta);
+-- base_290: an escaped name inside a typed value of an ECSON Merge Patch: the $$k of a $rel snapshot is the key $k, kept
+CREATE TABLE "nb-base-290-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "owner" jsonb, "_meta" crud_meta);
 
--- base_291: an escaped name inside a typed value of an ECSON Merge Patch: the $$k of a $rel snapshot is the key $k, kept
-CREATE TABLE "nb-base-291-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "owner" jsonb, "_meta" crud_meta);
+-- base_291: a JSON5 body with an ECSON patch type is read as JSON5, then decoded
+CREATE TABLE "nb-base-291-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "seen" timestamptz(3), "_meta" crud_meta);
 
--- base_292: a JSON5 body with an ECSON patch type is read as JSON5, then decoded
-CREATE TABLE "nb-base-292-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "seen" timestamptz(3), "_meta" crud_meta);
-
--- base_293: a malformed typed value in an ECSON patch: 400 INVALID_PATCH with its ecsonCode, nothing written
-CREATE TABLE "nb-base-293-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "_meta" crud_meta);
+-- base_292: a malformed typed value in an ECSON patch: 400 INVALID_PATCH with its ecsonCode, nothing written
+CREATE TABLE "nb-base-292-items" ("_id" text COLLATE "C" PRIMARY KEY, "at" timestamptz(3), "pattern" jsonb, "big" int8, "_meta" crud_meta);
 
 -- metadata.http (34 cases) ---------------------------------------------------------------------------------------
 

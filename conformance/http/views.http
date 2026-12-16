@@ -822,7 +822,7 @@ GET {{baseUrl}}/{{c.orders}}/by-year?year=2026
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
-    "headers": {"link":{"describedby":"http://crud.test/orders/@views/by-year"}},
+    "headers": {"link":{"first":"http://crud.test/orders/by-year?year=2026&@offset=0","last":"http://crud.test/orders/by-year?year=2026&@offset=0","describedby":"http://crud.test/orders/@views/by-year"}},
     "body": [{"_id":"o3","month":"feb","total":5,"status":"open","year":2026},{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026},{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}],
     "first": true,
     "last": true
@@ -895,7 +895,7 @@ content-type: application/vnd.unquery+json
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
-    "headers": {"link":{"describedby":"http://crud.test/orders/@views/by-year"}},
+    "headers": {"link":{"first":"http://crud.test/orders/by-year?year=2026&@offset=0","last":"http://crud.test/orders/by-year?year=2026&@offset=0","describedby":"http://crud.test/orders/@views/by-year"}},
     "body": [{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026},{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026}],
     "first": true,
     "last": true

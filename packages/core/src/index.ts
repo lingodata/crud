@@ -26,7 +26,7 @@ export { assertOperators, mapUnQueryError, parseSearchQuery, UNQUERY_JSON, UNQUE
 export type { SearchQueryInput, SearchQueryOptions } from "./query.ts";
 export { negotiateExecution, negotiateQueryFormat, negotiateRepresentation, negotiateSpecs, formatSpecList, parseSpecList } from "./negotiation.ts";
 export type { Accepted, AsyncDeclaration, ExecutionSupport } from "./negotiation.ts";
-export { isPaginationRequested, normalizePagination } from "./pagination.ts";
+export { DEFAULT_LIMIT, DEFAULT_MAX_LIMIT, isPaginationRequested, normalizePagination } from "./pagination.ts";
 export type { PaginationCaps, PaginationInput } from "./pagination.ts";
 export { assertValidId, createUuidV7, formatCompositeId, idKindOf, idOf, isIdString, isSlug, isUuidBase64url, isUuidHex, matchesKind, parseCompositeId, setKey, stripKey, uuidBase64urlToHex, uuidHexToBase64url } from "./ids.ts";
 export type { IdOptions } from "./ids.ts";

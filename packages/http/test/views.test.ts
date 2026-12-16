@@ -411,10 +411,11 @@ describe("the describedby link of a View (HTTP_VIEW_DESCRIBEDBY)", () => {
   test("a View with a schema links to /:collection/@views/:view, absolute; one without has no link", async () => {
     const r = rig();
     const response = await send(r, "GET", "/orders/by-year?year=2026");
-    assert.equal(response.headers.get("link"), `<${ORIGIN}/orders/@views/by-year>; rel="describedby"`);
-    assert.equal((await send(r, "GET", "/orders/paid")).headers.get("link"), null);
+    // The default page size (D334) adds first and last before describedby.
+    assert.equal(parseLinks(response.headers.get("link")).describedby, `${ORIGIN}/orders/@views/by-year`);
+    assert.equal(parseLinks((await send(r, "GET", "/orders/paid")).headers.get("link")).describedby, undefined);
     const based = rig({ http: { basePath: "/v1" } });
-    assert.equal((await send(based, "GET", "/v1/orders/by-year?year=2026")).headers.get("link"), `<${ORIGIN}/v1/orders/@views/by-year>; rel="describedby"`);
+    assert.equal(parseLinks((await send(based, "GET", "/v1/orders/by-year?year=2026")).headers.get("link")).describedby, `${ORIGIN}/v1/orders/@views/by-year`);
   });
 
   test("pagination links come first and keep the View parameters", async () => {

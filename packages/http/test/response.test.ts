@@ -344,7 +344,7 @@ describe("toResponse: pagination links (HTTP_PAGINATION_LINKS)", () => {
   });
 
   test("no Link when the page has no limit", async () => {
-    const { send } = setup({}, {}, {}, items(3));
+    const { send } = setup({}, { limits: { maxLimit: null, defaultLimit: null } }, {}, items(3));
     assert.equal((await send("GET", "/orders")).headers.get("link"), null);
   });
 

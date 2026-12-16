@@ -25,8 +25,8 @@ export interface ServerState {
   readonly specs: Readonly<Record<string, readonly string[]>>;
   readonly representations: readonly Representation[];
   readonly limits: {
-    readonly maxLimit?: number;
-    readonly defaultLimit?: number;
+    readonly maxLimit?: number | null;
+    readonly defaultLimit?: number | null;
     readonly maxPatchedSize?: number;
     readonly maxMatched?: number;
     readonly query?: Limits;

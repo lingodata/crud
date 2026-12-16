@@ -12,6 +12,13 @@ export interface PaginationInput {
 }
 
 /**
+ * PAGINATION_LIMIT_MAX (D334): the Server's default cap of `limit` (`limits.maxLimit`) and default `limit` when the
+ * Client sends none (`limits.defaultLimit`); `null` in `limits` sets none, leaving the provider's own.
+ */
+export const DEFAULT_MAX_LIMIT = 1000;
+export const DEFAULT_LIMIT = 100;
+
+/**
  * What the Server can do: the merged capabilities of the Server and the provider. The caller computes
  * `maxLimit` as the smaller of both when both are defined.
  */

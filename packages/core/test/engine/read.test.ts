@@ -148,7 +148,8 @@ describe("list", () => {
     assert.equal(okList(await exec({ operation: "list", collection: "items" })).meta.limit, 2);
     const cursor = setup({ seed, memory: { offset: false } });
     assert.equal(okList(await cursor.exec({ operation: "list", collection: "items", params: { limit: 2 } })).meta.limit, 2);
-    const unbounded = setup({ seed });
+    assert.equal(okList(await setup({ seed }).exec({ operation: "list", collection: "items" })).meta.limit, 100); // DEFAULT_LIMIT (D334)
+    const unbounded = setup({ seed, server: { limits: { maxLimit: null, defaultLimit: null } } });
     assert.equal(okList(await unbounded.exec({ operation: "list", collection: "items" })).meta.limit, null);
     assert.equal(ok(await unbounded.exec({ operation: "get", collection: "items", id: "r1" })).meta.limit, undefined);
   });

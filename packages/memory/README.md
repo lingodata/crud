@@ -40,8 +40,8 @@ Every capability can be toggled, so tests can reach each branch of the core:
 - `count`: Matched Count on `find`, default true.
 - `offset`: offset pages, default true.
 - `cursor`: cursor pages, default true.
-- `maxLimit`: the largest page served, default none. A page above it (or without a limit) is a programming error of the caller (`RangeError`); the provider never truncates silently.
-- `defaultLimit`: the page size suggested when the Client sends none, default none.
+- `maxLimit`: the largest page served, default none (the Server's `limits.maxLimit`, default 1000, caps every page anyway, D334). A page above it (or without a limit) is a programming error of the caller (`RangeError`); the provider never truncates silently.
+- `defaultLimit`: the page size suggested when the Client sends none, default none (the Server's default, 100, applies then, D334).
 - `clientIds`: Client IDs accepted, default true.
 - `generator`: who generates new IDs, `core` (default; every inserted Resource must have an ID) or `provider` (sequential numeric strings `"1"`, `"2"`, ... per Collection).
 - `idKinds`: Client ID kinds, default `["uuid-hex", "uuid-base64url", "slug", "string"]`, where `string` is any valid Resource ID (Base `ID_STRING`, such as `São Paulo`); `["uuid-hex"]` gives a Collection that takes only UUIDs, where any other valid ID fails with `NEGOTIATION` (`RES_NO_IDS`).

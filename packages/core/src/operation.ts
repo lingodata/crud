@@ -6,7 +6,7 @@ import type { OperationState } from "./extensions.ts";
 import { parseFieldList } from "./field-list.ts";
 import { assertValidId, isSlug, idOf, setKey, stripKey } from "./ids.ts";
 import { negotiateExecution, negotiateQueryFormat, negotiateRepresentation, negotiateSpecs, type Accepted, type AsyncDeclaration, type ExecutionSupport } from "./negotiation.ts";
-import { normalizePagination } from "./pagination.ts";
+import { DEFAULT_LIMIT, DEFAULT_MAX_LIMIT, normalizePagination } from "./pagination.ts";
 import { isPlainObject, validateJsonPatch, validateMergePatch } from "./patch.ts";
 import { applyProjection, normalizeProjection } from "./projection.ts";
 import type { Provider } from "./provider.ts";
@@ -225,9 +225,12 @@ function parseParams(
     sort = sortKeys(items, ctx.key); // SORTING_DEFAULT
     sortItems = items ?? [];
     const p = ctx.caps.pagination;
-    const maxes = [server.limits.maxLimit, p.maxLimit].filter((n): n is number => n !== undefined);
+    // PAGINATION_LIMIT_MAX (D334): finite Server defaults unless `limits` sets `null`; the provider's cap still applies.
+    const serverMax = server.limits.maxLimit === undefined ? DEFAULT_MAX_LIMIT : server.limits.maxLimit;
+    const maxes = [serverMax, p.maxLimit].filter((n): n is number => n !== undefined && n !== null);
     const maxLimit = maxes.length > 0 ? Math.min(...maxes) : undefined;
-    const defaultLimit = server.limits.defaultLimit ?? p.defaultLimit;
+    // The Server's `defaultLimit` first, then the provider's, then DEFAULT_LIMIT unless the Server set `null`.
+    const defaultLimit = server.limits.defaultLimit === undefined ? (p.defaultLimit ?? DEFAULT_LIMIT) : (server.limits.defaultLimit ?? p.defaultLimit);
     page = normalizePagination(
       { page: input.page, offset: input.offset, cursor: input.cursor, limit: input.limit },
       { offset: p.offset, cursor: p.cursor, ...(maxLimit !== undefined ? { maxLimit } : {}), ...(defaultLimit !== undefined ? { defaultLimit } : {}) },

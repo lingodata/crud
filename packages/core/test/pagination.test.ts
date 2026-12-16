@@ -2,7 +2,9 @@ import { assert, harness } from "../../../test-support/harness.ts";
 
 const { describe, test } = harness(import.meta.url);
 import { CrudError } from "../src/errors.ts";
-import { isPaginationRequested, normalizePagination, type PaginationCaps, type PaginationInput } from "../src/pagination.ts";
+import { createMemoryProvider, type MemoryOptions } from "../../memory/src/index.ts";
+import { DEFAULT_LIMIT, DEFAULT_MAX_LIMIT, isPaginationRequested, normalizePagination, type PaginationCaps, type PaginationInput } from "../src/pagination.ts";
+import { createCrudServer, type CrudServerOptions } from "../src/server.ts";
 import type { Warning } from "../src/warnings.ts";
 
 const both: PaginationCaps = { offset: true, cursor: true };
@@ -197,5 +199,43 @@ describe("PAGINATION_LIMIT_MAX", () => {
     assert.equal(isPaginationRequested({}), false);
     assert.equal(isPaginationRequested({ limit: 1 }), true);
     assert.equal(isPaginationRequested({ cursor: "c" }), true);
+  });
+});
+
+describe("Server defaults (PAGINATION_LIMIT_MAX, D334)", () => {
+  const items = Array.from({ length: 1500 }, (_, i) => ({ _id: `r${String(i).padStart(4, "0")}`, n: i }));
+  const serve = (limits?: CrudServerOptions["limits"], memory?: MemoryOptions) => {
+    const provider = createMemoryProvider(memory);
+    provider.testing.seed("items", items);
+    return createCrudServer({ provider, ...(limits === undefined ? {} : { limits }) });
+  };
+  const list = async (server: ReturnType<typeof serve>, params?: Record<string, unknown>) => {
+    const result = await server.execute({ operation: "list", collection: "items", ...(params === undefined ? {} : { params }) });
+    assert.ok(result.ok, result.ok ? "" : result.error.message);
+    return { count: (result.resources as unknown[]).length, warnings: result.meta.warnings.map((w) => w.code), matched: result.meta.matchedCount };
+  };
+
+  test("without options: a list without limit returns 100, a limit above 1000 is reduced, page uses the default", async () => {
+    assert.equal(DEFAULT_LIMIT, 100);
+    assert.equal(DEFAULT_MAX_LIMIT, 1000);
+    const server = serve();
+    assert.deepEqual(await list(server), { count: 100, warnings: [], matched: 1500 });
+    assert.deepEqual(await list(server, { limit: 5000 }), { count: 1000, warnings: ["LIMIT_REDUCED"], matched: 1500 });
+    assert.deepEqual(await list(server, { limit: 1000 }), { count: 1000, warnings: [], matched: 1500 });
+    assert.deepEqual(await list(server, { page: 15 }), { count: 100, warnings: [], matched: 1500 });
+  });
+
+  test("the provider's own default comes before DEFAULT_LIMIT, and its cap still bounds the Server's", async () => {
+    assert.equal((await list(serve(undefined, { defaultLimit: 7 }))).count, 7);
+    assert.equal((await list(serve(undefined, { maxLimit: 50 }))).count, 50);
+    assert.equal((await list(serve({ defaultLimit: 9 }, { defaultLimit: 7 }))).count, 9);
+  });
+
+  test("null sets none: the provider's limits alone, else every match", async () => {
+    const open = serve({ maxLimit: null, defaultLimit: null });
+    assert.deepEqual(await list(open), { count: 1500, warnings: [], matched: 1500 });
+    assert.deepEqual(await list(open, { limit: 1200 }), { count: 1200, warnings: [], matched: 1500 });
+    assert.equal((await list(serve({ defaultLimit: null }, { defaultLimit: 7 }))).count, 7);
+    assert.equal((await list(serve({ maxLimit: 2000, defaultLimit: null }))).count, 1500);
   });
 });
