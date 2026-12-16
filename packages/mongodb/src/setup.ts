@@ -5,7 +5,6 @@
 // expires (ASYNC_RETENTION, S97). `setupMongoDatabase` (and the CLI `crud-api-mongodb setup`) also reports, without
 // changing it, a validator edited by hand so that it no longer is the one of the `@schema` Resource it keeps.
 
-import { isDeepStrictEqual } from "node:util";
 import { ID_KEY, isPlainObject } from "@crud-api/core";
 import { createCodec } from "@ecson/core";
 import type { Collection, Db, Document } from "mongodb";
@@ -92,6 +91,17 @@ export async function ensureOperationsIndex(db: Db): Promise<boolean> {
 /** Reads the `@schema` Resource of a `$comment` as the provider does (`$` names unescaped, D204). */
 const CODEC = createCodec();
 
+/** Structural equality of plain JSON-like values, member order ignored (the runtime-neutral `isDeepStrictEqual`). */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((item, i) => sameJson(item, b[i]));
+  if (isPlainObject(a)) {
+    if (!isPlainObject(b) || Array.isArray(b)) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameJson(a[key], b[key]));
+  }
+  return Object.is(a, b);
+}
+
 /** The validators that keep a `@schema` Resource (`$comment` with the collection's `_id` and a `schema`) and whose `$jsonSchema` is not the one of that schema. */
 async function divergedValidators(db: Db): Promise<MongoSetupConflict[]> {
   const conflicts: MongoSetupConflict[] = [];
@@ -110,7 +120,7 @@ async function divergedValidators(db: Db): Promise<MongoSetupConflict[]> {
     } catch {
       expected = undefined; // a schema no validator expresses: reported below
     }
-    if (expected !== undefined && isDeepStrictEqual(validator.$jsonSchema, expected)) continue;
+    if (expected !== undefined && sameJson(validator.$jsonSchema, expected)) continue;
     conflicts.push({
       target: `${info.name}.validator`,
       found: JSON.stringify(validator.$jsonSchema),
