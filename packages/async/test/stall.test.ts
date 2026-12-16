@@ -43,7 +43,7 @@ describe("stalled operations (ASYNC_STALLED)", () => {
     const settled: OperationState[] = [];
     const accepted = await s.accept({ operation: "deleteById", collection: "items", id: "r1", meta: { correlationId: "c-9", onSettled: settledBy(settled) } });
     const seen: OperationState[] = [];
-    s.server.operations?.watch(accepted.id, (state) => void seen.push(state));
+    await s.server.operations?.watch(accepted.id, (state) => void seen.push(state));
     s.advance(DAY - 1);
     assert.equal((await s.state(accepted.id)).status, "pending");
     s.advance(1);

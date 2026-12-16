@@ -218,12 +218,13 @@ describe("watch (D172)", () => {
     const accepted = await s.accept(DELETE_ALL);
     const seen: OperationState[] = [];
     const stopped: OperationState[] = [];
-    s.server.operations?.watch(accepted.id, (state) => void seen.push(state));
-    const stop = s.server.operations?.watch(accepted.id, (state) => void stopped.push(state));
-    s.server.operations?.watch(accepted.id, () => {
+    await s.server.operations?.watch(accepted.id, (state) => void seen.push(state));
+    const stop = await s.server.operations?.watch(accepted.id, (state) => void stopped.push(state));
+    await s.server.operations?.watch(accepted.id, () => {
       throw new Error("a throwing listener harms nobody");
     });
-    stop?.();
+    assert.ok(stop !== undefined && stop.ok);
+    stop.unwatch();
     await s.runner.settle();
     assert.deepEqual(
       seen.map((state) => [state.status, state.progress]),
@@ -260,7 +261,7 @@ describe("watch (D172)", () => {
         },
       },
     });
-    s.server.operations?.watch(accepted.id, (state) => void seen.push(state.status));
+    await s.server.operations?.watch(accepted.id, (state) => void seen.push(state.status));
     const settling = s.runner.settle();
     for (let i = 0; i < 10_000 && atSettled === undefined; i++) await Promise.resolve();
     assert.deepEqual(atSettled, ["succeeded"]);
@@ -269,14 +270,26 @@ describe("watch (D172)", () => {
     assert.deepEqual(seen, ["succeeded"]);
   });
 
-  test("watching an unknown ID is allowed and never fires", async () => {
-    const s = setup();
+  test("watching fails as the lookup fails: an unknown ID, or a state of another owner, is NOT_FOUND and registers nothing (D336)", async () => {
+    const s = setup({ options: { owner: (principal) => (typeof principal === "string" ? principal : undefined) } });
     const seen: OperationState[] = [];
-    const stop = s.server.operations?.watch("0190a5f2-9a00-7c00-8000-00000000abcd", (state) => void seen.push(state));
-    await s.accept({ operation: "list", collection: "items" });
+    const unknown = await s.server.operations?.watch("0190a5f2-9a00-7c00-8000-00000000abcd", (state) => void seen.push(state));
+    assert.ok(unknown !== undefined && !unknown.ok);
+    assert.equal(unknown.error.code, "NOT_FOUND");
+    assert.equal(unknown.error.target, "operation");
+    const accepted = await s.accept({ operation: "list", collection: "items", meta: { principal: "ana" } });
+    const foreign = await s.server.operations?.watch(accepted.id, (state) => void seen.push(state), { principal: "bia" });
+    assert.ok(foreign !== undefined && !foreign.ok);
+    assert.equal(foreign.error.code, "NOT_FOUND");
+    const mine = await s.server.operations?.watch(accepted.id, (state) => void seen.push(state), { principal: "ana" });
+    assert.ok(mine !== undefined && mine.ok);
     await s.runner.settle();
-    assert.deepEqual(seen, []);
-    stop?.();
-    stop?.(); // idempotent
+    assert.deepEqual(
+      seen.map((state) => state.status),
+      ["succeeded"],
+      "only the owner's listener fires",
+    );
+    mine.unwatch();
+    mine.unwatch(); // idempotent
   });
 });

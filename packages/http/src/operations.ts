@@ -241,9 +241,17 @@ function eventStream(server: CrudServer, request: Request, state: OperationState
       request.signal.addEventListener("abort", finish, { once: true });
       handle(state);
       if (state.status !== "pending") return;
-      unwatch = operations.watch(state.id, handle);
-      // The state may have changed between the lookup and `watch`.
-      void reread(false).catch(finish);
+      // D336: `watch` checks the lookup again, as `get` did; a refusal now (the state just expired) ends the stream.
+      void operations
+        .watch(state.id, handle, lookup)
+        .then((watching) => {
+          if (!watching.ok) return void (queue = queue.then(finish));
+          if (closed) return watching.unwatch();
+          unwatch = watching.unwatch;
+          // The state may have changed between the lookup and `watch`.
+          return reread(false);
+        })
+        .catch(finish);
     },
     cancel() {
       release();

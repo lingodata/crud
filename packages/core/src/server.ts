@@ -81,8 +81,12 @@ export interface Operations {
    * foreign or expired Operation ID; INTERNAL for any other thrown value, whose original goes to `onError`).
    */
   get(id: string, meta?: OperationLookupMeta): Promise<{ ok: true; state: OperationState } | { ok: false; error: CrudError }>;
-  /** Listens to every change of the state of an operation (progress, completion); returns the unsubscribe function. */
-  watch(id: string, listener: (state: OperationState) => void): () => void;
+  /**
+   * Listens to every change of the state of an operation (progress, completion), after the same checks as `get` with
+   * the same `meta` (D336): `authorize` and the owner, so a Client watches only a state it may read. Never rejects: a
+   * failure is `{ ok: false }` as for `get`; on success `unwatch` is the unsubscribe function.
+   */
+  watch(id: string, listener: (state: OperationState) => void, meta?: OperationLookupMeta): Promise<{ ok: true; unwatch: () => void } | { ok: false; error: CrudError }>;
   /**
    * What the Server supports for an operation on a Collection (ASYNC_SERVER_MATRIX), for a Protocol that must decide
    * before running it (D175: MCP answers -32021 for an async-only operation). The hook is asked only about a Base
@@ -211,20 +215,30 @@ export function createCrudServer(options: CrudServerOptions): CrudServer {
 
 /** `CrudServer.operations` over the execution hook (D167). */
 function operationsOf(state: ServerState, hook: ExecutionHook): Operations {
+  const get = async (id: string, meta?: OperationLookupMeta): Promise<{ ok: true; state: OperationState } | { ok: false; error: CrudError }> => {
+    try {
+      const request = { operation: "get" as const, collection: OPERATIONS_COLLECTION, id, ...(meta !== undefined ? { meta } : {}) };
+      if (state.authorize !== undefined && !(await state.authorize(request))) {
+        throw new CrudError("ACCESS_DENIED", "the Client is not allowed to read the state of this operation");
+      }
+      return { ok: true as const, state: await hook.get(id, meta ?? {}) };
+    } catch (error) {
+      // As the pipeline: a known CrudError as is, anything else INTERNAL with its original to `onError` (design 6.9).
+      return { ok: false as const, error: toCrudError(state, error) };
+    }
+  };
   return Object.freeze({
-    async get(id: string, meta?: OperationLookupMeta) {
+    get,
+    // D336 (amends D167): a watch is a lookup, checked as `get` before the hook registers the listener.
+    async watch(id: string, listener: (state: OperationState) => void, meta?: OperationLookupMeta) {
+      const found = await get(id, meta);
+      if (!found.ok) return found;
       try {
-        const request = { operation: "get" as const, collection: OPERATIONS_COLLECTION, id, ...(meta !== undefined ? { meta } : {}) };
-        if (state.authorize !== undefined && !(await state.authorize(request))) {
-          throw new CrudError("ACCESS_DENIED", "the Client is not allowed to read the state of this operation");
-        }
-        return { ok: true as const, state: await hook.get(id, meta ?? {}) };
+        return { ok: true as const, unwatch: hook.watch(id, listener) };
       } catch (error) {
-        // As the pipeline: a known CrudError as is, anything else INTERNAL with its original to `onError` (design 6.9).
         return { ok: false as const, error: toCrudError(state, error) };
       }
     },
-    watch: (id: string, listener: (state: OperationState) => void) => hook.watch(id, listener),
     support(operation: string, collection: string): ExecutionSupport {
       const known = typeof operation === "string" && (OPERATIONS.includes(operation as OperationName) || state.extensions.isListOperation(operation as OperationName));
       if (!known || typeof collection !== "string") return "sync";

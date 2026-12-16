@@ -93,7 +93,7 @@ describe("the task (D170)", () => {
         },
       },
     });
-    s.server.operations?.watch(accepted.id, (state) => void order.push(`watch:${state.status}`));
+    await s.server.operations?.watch(accepted.id, (state) => void order.push(`watch:${state.status}`));
     await s.runner.settle();
     assert.deepEqual(order, ["watch:succeeded", "settled:succeeded"]);
     assert.equal(seenInside?.status, "succeeded");
@@ -112,7 +112,7 @@ describe("the task (D170)", () => {
       },
     });
     const rejected = await s.accept({ operation: "list", collection: "items", meta: { onSettled: () => Promise.reject(new Error("callback failed")) } });
-    s.server.operations?.watch(thrown.id, (state) => void seen.push(state.status));
+    await s.server.operations?.watch(thrown.id, (state) => void seen.push(state.status));
     await s.runner.settle();
     assert.equal((await s.state(thrown.id)).status, "succeeded");
     assert.equal((await s.state(rejected.id)).status, "succeeded");

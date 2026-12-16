@@ -235,7 +235,7 @@ describe("retention (ASYNC_RETENTION)", () => {
     const settled: OperationState[] = [];
     const accepted = await s.accept({ operation: "deleteById", collection: "items", id: "r1", meta: { onSettled: (state) => void settled.push(state) } });
     const seen: OperationState[] = [];
-    s.server.operations?.watch(accepted.id, (state) => void seen.push(state));
+    await s.server.operations?.watch(accepted.id, (state) => void seen.push(state));
     s.advance(5000);
     const second = await s.accept({ operation: "list", collection: "items" }); // its sweep leaves the running state
     assert.equal(s.docs().length, 2);
@@ -265,7 +265,7 @@ describe("retention (ASYNC_RETENTION)", () => {
     const accepted = await s.accept({ operation: "deleteByQuery", collection: "items", query: { filter: { type: "condition", path: ["n"], op: "gte", operand: 1 } }, meta: { onSettled: (state) => void settled.push(state) } });
     const seen: OperationState[] = [];
     const stored: unknown[] = [];
-    s.server.operations?.watch(accepted.id, (state) => {
+    await s.server.operations?.watch(accepted.id, (state) => {
       seen.push(state);
       stored.push(s.docs()[0]?.expiresAt);
       if (seen.length === 1) s.advance(600); // the run goes on past the accept's `expiresAt`

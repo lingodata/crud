@@ -426,6 +426,9 @@ describe("watch(): the SSE stream (HTTP_ASYNC_SSE, D174)", () => {
     const [doc] = s.provider.testing.snapshot(OPERATIONS_COLLECTION) ?? [];
     s.provider.testing.seed(OPERATIONS_COLLECTION, [{ ...doc, progress: { done: 0, total: 3 } }]);
     const watching = collect(s.client.watch(id));
+    // The stream registers its watcher after the lookup checks of `watch` (D336): let it before the run writes progress.
+    for (let i = 0; i < 10 && watching.events.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 1));
+    for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 1));
     await s.runner.settle();
     await watching.done;
     const { events } = watching;

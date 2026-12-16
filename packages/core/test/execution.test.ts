@@ -538,13 +538,32 @@ describe("CrudServer.operations (D167)", () => {
     assert.deepEqual(s.errors, [boom]);
   });
 
-  test("watch delegates to the hook", () => {
+  test("watch: the checks of `get` with the same meta, then the hook registers the listener (D336)", async () => {
     const a = fakeAsync();
-    const s = setup({ server: { extensions: [a.extension] } });
+    const asked: OperationRequest[] = [];
+    let allow = true;
+    const s = setup({ seed: SEED, server: { extensions: [a.extension], authorize: (request) => (asked.push(request), allow) } });
+    await s.exec({ operation: "list", collection: "items", meta: { async: "require" } });
+    asked.length = 0;
+    const meta = { principal: "ana", correlationId: "c-9" };
     const seen: OperationState[] = [];
-    const stop = s.server.operations?.watch("op-1", (state) => seen.push(state));
+    const watching = await s.server.operations?.watch("op-1", (state) => seen.push(state), meta);
+    assert.ok(watching !== undefined && watching.ok);
+    assert.deepEqual(asked, [{ operation: "get", collection: "@operations", id: "op-1", meta }]);
+    assert.deepEqual(a.lookups, [{ id: "op-1", meta }]);
     assert.equal(a.listeners.get("op-1")?.length, 1);
-    stop?.();
+    watching.unwatch();
     assert.equal(a.listeners.get("op-1")?.length, 0);
+    // A refusal of `authorize`, or a lookup the hook refuses (unknown, foreign or expired), registers nothing.
+    allow = false;
+    const denied = await s.server.operations?.watch("op-1", (state) => seen.push(state), meta);
+    assert.ok(denied !== undefined && !denied.ok);
+    assert.equal(denied.error.code, "ACCESS_DENIED");
+    allow = true;
+    const missing = await s.server.operations?.watch("op-404", (state) => seen.push(state));
+    assert.ok(missing !== undefined && !missing.ok);
+    assert.equal(missing.error.code, "NOT_FOUND");
+    assert.equal(a.listeners.get("op-1")?.length, 0);
+    assert.equal(a.listeners.has("op-404"), false);
   });
 });
