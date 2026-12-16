@@ -4,7 +4,7 @@
  */
 export const conformance = Object.freeze({
   spec: "crud-base",
-  version: "0.3.0",
+  version: "0.4.0",
   kit: "@crud-api/conformance",
   vectorFormat: 1,
 });

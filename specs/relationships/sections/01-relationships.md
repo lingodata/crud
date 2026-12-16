@@ -9,7 +9,7 @@ reviewed: 2026-11-30
 
 The **Relationships** extension defines how Resources reference other Resources and external resources. It is optional: Servers that do not implement it are not required to follow any rule in this document.
 
-This extension requires the Base Specification `^0.2.0` and the References type set of [ECSON](https://github.com/lingodata/ecson) (ECSON section 4.2), which defines the `$rel` typed value.
+This extension requires the Base Specification `^0.4.0` and the References type set of [ECSON](https://github.com/lingodata/ecson) (ECSON section 4.2), which defines the `$rel` typed value.
 
 :::tip[Example]
 ```json

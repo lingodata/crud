@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.3.0",
+  "specVersion": "0.4.0",
   "title": "Field lists (Base 3.3.1) and Field names (3.1.2)",
   "cases": [
     {"name":"spec example: name, omitted quoted Total.value, nested address.city","rule":["FIELD_LIST_TEXT","FIELD_LIST_PATHS","FIELDS_NAMES"],"op":"parseFieldList","input":"name,-\"Total.value\",address.city","expect":[{"path":["name"],"modifier":false},{"path":["Total.value"],"modifier":true},{"path":["address","city"],"modifier":false}]},

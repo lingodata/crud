@@ -18,7 +18,7 @@ export interface CrudServerOptions {
   /** System storage (design 6.10); by default the data provider when it declares `systemCollections`. */
   system?: Provider;
   extensions?: readonly Extension[];
-  /** Specifications implemented (META_CRUD_SPECS); default `{ base: ["0.3.0"] }`, plus each extension's. */
+  /** Specifications implemented (META_CRUD_SPECS); default `{ base: ["0.4.0"] }`, plus each extension's. */
   specs?: Readonly<Record<string, readonly string[]>>;
   /** Output Resource Representations; default `["ecson", "json"]`. */
   representations?: readonly Representation[];
@@ -109,7 +109,7 @@ export interface CrudServer {
   registerProtocol(protocol: ProtocolRegistration): void;
 }
 
-export const BASE_SPEC: Readonly<Record<string, readonly string[]>> = Object.freeze({ base: Object.freeze(["0.3.0"]) });
+export const BASE_SPEC: Readonly<Record<string, readonly string[]>> = Object.freeze({ base: Object.freeze(["0.4.0"]) });
 
 /**
  * Builds a server. Throws an `Error` (the server does not start) when the configuration is invalid: an extension

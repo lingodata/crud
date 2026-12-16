@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "@crud-api/relationships",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "Relationships engine: integrity (sections 1.2 and 1.4)",
   "cases": [
     {"name":"REL_VALIDATE: off by default, a reference to a missing Resource is written","rule":"REL_VALIDATE","op":"execute","input":{"operation":"create","collection":"posts","resources":{"type":"object","value":{"_id":"p1","author":{"type":"unknown","tag":"$rel","value":{"collection":"users","id":"nobody"}}}}},"options":{"server":{"extensions":["relationships"]},"provider":{"nativeTypesIncluding":["$rel"]}},"fixtures":{"posts":[],"users":[{"type":"object","value":{"_id":"u1","name":"Ana","company":{"type":"unknown","tag":"$rel","value":{"collection":"companies","id":"c1"}}}},{"type":"object","value":{"_id":"u2","name":"Bia","company":{"type":"unknown","tag":"$rel","value":{"collection":"companies","id":"c2"}}}}],"companies":[{"type":"object","value":{"_id":"c1","name":"Acme","country":{"type":"unknown","tag":"$rel","value":{"collection":"countries","id":"br"}}}}],"countries":[{"type":"object","value":{"_id":"br","name":"Brasil"}}]},"expect":{"result":[{"type":"object","value":{"_id":"p1","author":{"type":"unknown","tag":"$rel","value":{"collection":"users","id":"nobody"}}}}],"meta":{"modifiedCount":1},"state":{"posts":[{"type":"object","value":{"_id":"p1","author":{"type":"unknown","tag":"$rel","value":{"collection":"users","id":"nobody"}}}}]}}},

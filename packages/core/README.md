@@ -50,7 +50,7 @@ Only then does anything get written. When the operation runs asynchronously (bel
 - `provider`: the data provider.
 - `system`: the system storage of extensions such as Schema, Views and Async; by default the data provider when it declares `systemCollections`, otherwise none.
 - `extensions`: extension objects (`name`, `spec`, `versions`, `requires`, `before`, `needsSystemStorage`, `reservedFields`, `reservedCollections`, `errorCodes`, `warningCodes`, `parameters`, `operations` and the hooks below).
-- `specs`: specifications and versions declared (default `{ base: ["0.3.0"] }`, plus each extension's).
+- `specs`: specifications and versions declared (default `{ base: ["0.4.0"] }`, plus each extension's).
 - `representations`: Output representations (default `["ecson", "json"]`).
 - `limits`: `maxLimit`, `defaultLimit` and UnQuery `query` limits.
 - `clock`, `random`: injected time and random source (defaults `Date.now` and `crypto.getRandomValues`), used for UUIDv7 Resource IDs and Correlation IDs.
@@ -98,4 +98,4 @@ A provider implements `Provider` (`capabilities`, `collection`, `listCollections
 
 ## Conformance
 
-`conformance` declares the CRUD Base specification `0.3.0` with its ten operations and no extension.
+`conformance` declares the CRUD Base specification `0.4.0` with its ten operations and no extension.

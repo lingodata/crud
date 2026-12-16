@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "@crud-api/views",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "Views engine: templates, their encoding per query format and the replacement of tags in object queries (section 1.3)",
   "cases": [
     {"name":"VIEW_TEMPLATE: a section is included when its parameter is set","rule":"VIEW_TEMPLATE","op":"execute","input":{"operation":"listByView","collection":"orders","view":"v","viewParams":{"year":2026,"status":"paid"}},"options":{"server":{"extensions":["schema","views","metadata"]},"provider":{"nativeTypesIncluding":["$date","$rel"]},"clock":"2026-12-04T12:00:00.000Z"},"fixtures":{"orders":[{"type":"object","value":{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026}},{"type":"object","value":{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026}},{"type":"object","value":{"_id":"o3","month":"feb","total":5,"status":"open","year":2026}},{"type":"object","value":{"_id":"o4","month":"feb","total":15,"status":"paid","year":2025}},{"type":"object","value":{"_id":"o5","month":"mar","total":30,"status":"open","year":2026}}],"orders/@views":[{"type":"object","value":{"_id":"v","queryFormat":"text/vnd.unquery.sql","query":"year = {{year}}{{#status}} AND status = {{status}}{{/status}}","sort":"total","params":{"type":"object","value":{"type":"object","properties":{"type":"object","value":{"year":{"type":"object","value":{"type":"integer"}},"status":{"type":"object","value":{"type":"string"}}}},"required":["year"]}}}}]},"expect":{"result":[{"type":"object","value":{"_id":"o1","month":"jan","total":10,"status":"paid","year":2026}},{"type":"object","value":{"_id":"o2","month":"jan","total":20,"status":"paid","year":2026}}],"meta":{},"ordered":true}},

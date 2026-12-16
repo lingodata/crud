@@ -24,7 +24,7 @@ export interface RelationshipsOptions {
 }
 
 /** The specification version this package implements. */
-export const RELATIONSHIPS_VERSION = "0.2.0";
+export const RELATIONSHIPS_VERSION = "0.3.0";
 
 /** The default depth of nested expansion (D130). */
 export const DEFAULT_MAX_DEPTH = 3;

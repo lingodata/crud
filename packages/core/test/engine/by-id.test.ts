@@ -105,7 +105,7 @@ describe("patchById", () => {
   });
   test("design 7: beforeWrite receives the previous state", async () => {
     let previous: Resource | null = null;
-    const ext: Extension = { name: "x", spec: "x", versions: ["0.2.0"], beforeWrite: (input) => ((previous = input.previous), { ...input.next, touched: true }) };
+    const ext: Extension = { name: "x", spec: "x", versions: ["0.3.0"], beforeWrite: (input) => ((previous = input.previous), { ...input.next, touched: true }) };
     const { exec } = setup({ seed: seed(), server: { extensions: [ext] } });
     const r = okList(await exec({ operation: "patchById", collection: "items", id: "b", patch: { type: "merge-patch", doc: { n: 3 } } }));
     assert.deepEqual(previous, { _id: "b", n: 2 });

@@ -168,7 +168,7 @@ copies the schema of `customers` to `suppliers`, as Schema `SCHEMA_CLONE_ID` req
 ## 2.5 Managing Views
 
 :::caution[Requires the Views extension]
-This section applies only to Servers that support the [Views extension](/views/views/) (`views ^0.2.0`).
+This section applies only to Servers that support the [Views extension](/views/views/) (`views ^0.3.0`).
 :::
 
 The `@views` Collection of each Collection (Views `VIEW_COLLECTION`) uses the endpoints of section 2 under `/:collection/@views`, with the View name as the Resource ID.

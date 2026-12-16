@@ -14,7 +14,7 @@ describe("the extension (D139)", () => {
     const extension = schema();
     assert.equal(extension.name, "schema");
     assert.equal(extension.spec, "schema");
-    assert.deepEqual(extension.versions, ["0.3.0"]);
+    assert.deepEqual(extension.versions, ["0.4.0"]);
     assert.deepEqual(extension.requires, ["metadata"]);
     assert.deepEqual(extension.before, ["relationships", "metadata"]);
     assert.equal(extension.needsSystemStorage, true);
@@ -173,7 +173,7 @@ describe("reads (D144)", () => {
     const fake: Extension = {
       name: "views",
       spec: "views",
-      versions: ["0.2.0"],
+      versions: ["0.3.0"],
       operations: [{ name: "listByView", resolve: async () => ({ filter: null, sort: [], projection: null }) }],
     };
     const server = createCrudServer({ provider, extensions: [schema(), fake, metadata()] });

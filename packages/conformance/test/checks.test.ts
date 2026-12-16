@@ -12,7 +12,7 @@ import { defineVectorFiles, runVectorFiles } from "../src/kit.ts";
 
 const { describe, test } = harness(import.meta.url);
 
-const fileOf = (...cases: VectorCase[]): BundledVectorFile => ({ file: "base/native.json", format: 1, spec: "crud-base", specVersion: "0.3.0", title: "native tests", cases });
+const fileOf = (...cases: VectorCase[]): BundledVectorFile => ({ file: "base/native.json", format: 1, spec: "crud-base", specVersion: "0.4.0", title: "native tests", cases });
 
 const at = { type: "date", value: "2025-12-01T10:00:00.000Z" };
 

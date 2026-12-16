@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "@crud-api/http",
-  "specVersion": "0.3.0",
+  "specVersion": "0.4.0",
   "title": "Header codecs: Accept weights, Prefer, Warning, CRUD-Require (HTTP section 4)",
   "cases": [
     {"name":"Accept: no field accepts both with weight 1","rule":"HTTP_ACCEPT_WEIGHT","op":"parseAccept","input":null,"expect":{"ecson":1,"json":1}},
@@ -58,18 +58,18 @@
     {"name":"Warning: Structured Field keys that are not Warning member names (a dot, a leading *) are left out","rule":["HTTP_WARNING_DATA","WARN_MEMBER_NAMES"],"op":"encodeWarnings","input":[{"code":"acme.DOC","message":"m","doc.url":"a","*x":"b","x-1":"c"}],"expect":{"items":[{"code":"acme.DOC","params":{"message":"m","x-1":"c"}}]},"note":"D114"},
     {"name":"Warning: quotes and backslashes in a message","rule":"HTTP_WARNING_DATA","op":"encodeWarnings","input":[{"code":"PARAM_IGNORED","message":"say \"hi\" \\ bye","parameter":"@x"}],"expect":{"items":[{"code":"PARAM_IGNORED","params":{"message":"say \"hi\" \\ bye","parameter":"@x"}}]}},
     {"name":"Warning: no Warning, an empty list","rule":"HTTP_WARNING_DATA","op":"encodeWarnings","input":[],"expect":{"items":[]}},
-    {"name":"CRUD-Require: the example of HTTP section 4.2","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=\"^0.3.0\", async=\"~0.2.0\"","expect":{"base":"^0.3.0","async":"~0.2.0"}},
-    {"name":"CRUD-Require: one specification","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=\">=0.3.0 <0.4.0\"","expect":{"base":">=0.3.0 <0.4.0"}},
+    {"name":"CRUD-Require: the example of HTTP section 4.2","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=\"^0.4.0\", async=\"~0.3.0\"","expect":{"base":"^0.4.0","async":"~0.3.0"}},
+    {"name":"CRUD-Require: one specification","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=\">=0.4.0 <0.5.0\"","expect":{"base":">=0.4.0 <0.5.0"}},
     {"name":"CRUD-Require: an empty field is an empty Dictionary","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"","expect":{}},
-    {"name":"CRUD-Require: parameters are ignored","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=\"^0.3.0\";x=1, async=\"~0.2.0\"","expect":{"base":"^0.3.0","async":"~0.2.0"},"note":"D93"},
-    {"name":"CRUD-Require: a repeated key keeps its last value","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=\"^0.2.0\", base=\"^0.3.0\"","expect":{"base":"^0.3.0"},"note":"RFC 9651 section 4.2.2"},
+    {"name":"CRUD-Require: parameters are ignored","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=\"^0.4.0\";x=1, async=\"~0.3.0\"","expect":{"base":"^0.4.0","async":"~0.3.0"},"note":"D93"},
+    {"name":"CRUD-Require: a repeated key keeps its last value","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=\"^0.3.0\", base=\"^0.4.0\"","expect":{"base":"^0.4.0"},"note":"RFC 9651 section 4.2.2"},
     {"name":"CRUD-Require: a Token value is malformed","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=latest","error":{"code":"INVALID_INPUT","rule":"HTTP_CRUD_REQUIRE"}},
     {"name":"CRUD-Require: an Integer value is malformed","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=1","error":{"code":"INVALID_INPUT","rule":"HTTP_CRUD_REQUIRE"}},
     {"name":"CRUD-Require: a key without value (Boolean true) is malformed","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base","error":{"code":"INVALID_INPUT","rule":"HTTP_CRUD_REQUIRE"}},
-    {"name":"CRUD-Require: an inner list is malformed","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=(\"^0.3.0\")","error":{"code":"INVALID_INPUT","rule":"HTTP_CRUD_REQUIRE"}},
-    {"name":"CRUD-Require: an unterminated String is malformed","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=\"^0.3.0","error":{"code":"INVALID_INPUT","rule":"HTTP_CRUD_REQUIRE"}},
-    {"name":"CRUD-Require: an uppercase key is malformed","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"Base=\"^0.3.0\"","error":{"code":"INVALID_INPUT","rule":"HTTP_CRUD_REQUIRE"}},
-    {"name":"CRUD-Require: not a Dictionary is malformed","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base@^0.3.0","error":{"code":"INVALID_INPUT","rule":"HTTP_CRUD_REQUIRE"}},
-    {"name":"CRUD-Require: a trailing comma is malformed","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=\"^0.3.0\",","error":{"code":"INVALID_INPUT","rule":"HTTP_CRUD_REQUIRE"}}
+    {"name":"CRUD-Require: an inner list is malformed","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=(\"^0.4.0\")","error":{"code":"INVALID_INPUT","rule":"HTTP_CRUD_REQUIRE"}},
+    {"name":"CRUD-Require: an unterminated String is malformed","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=\"^0.4.0","error":{"code":"INVALID_INPUT","rule":"HTTP_CRUD_REQUIRE"}},
+    {"name":"CRUD-Require: an uppercase key is malformed","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"Base=\"^0.4.0\"","error":{"code":"INVALID_INPUT","rule":"HTTP_CRUD_REQUIRE"}},
+    {"name":"CRUD-Require: not a Dictionary is malformed","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base@^0.4.0","error":{"code":"INVALID_INPUT","rule":"HTTP_CRUD_REQUIRE"}},
+    {"name":"CRUD-Require: a trailing comma is malformed","rule":"HTTP_CRUD_REQUIRE","op":"decodeSpecs","input":"base=\"^0.4.0\",","error":{"code":"INVALID_INPUT","rule":"HTTP_CRUD_REQUIRE"}}
   ]
 }

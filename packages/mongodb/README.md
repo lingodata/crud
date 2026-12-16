@@ -261,7 +261,7 @@ Without a topology, `up` and `url` mean `standalone`.
 
 ## Conformance declaration
 
-`conformance` declares the CRUD Base specification `0.3.0` with the ten Base operations (`get`, `list`, `create`, `clone`, `patchById`, `patchByQuery`, `replaceById`, `replaceByQuery`, `deleteById`, `deleteByQuery`) and no extension: extensions are packages of their own, which run over any provider.
+`conformance` declares the CRUD Base specification `0.4.0` with the ten Base operations (`get`, `list`, `create`, `clone`, `patchById`, `patchByQuery`, `replaceById`, `replaceByQuery`, `deleteById`, `deleteByQuery`) and no extension: extensions are packages of their own, which run over any provider.
 
 ```ts
 import { conformance } from "@crud-api/mongodb";

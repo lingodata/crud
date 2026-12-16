@@ -10,7 +10,7 @@ reviewed: 2026-11-30
 ## 2.1 Normative references
 
 - [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) and [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174): requirement level key words (BCP 14)
-- [CRUD API Base Specification](/base/overview/) `^0.3.0`, [Schema extension](/schema/schema/) `^0.2.0` and [Resource Metadata extension](/metadata/metadata/) `^0.2.0`
+- [CRUD API Base Specification](/base/overview/) `^0.4.0`, [Schema extension](/schema/schema/) `^0.4.0` and [Resource Metadata extension](/metadata/metadata/) `^0.2.0`
 - [Mustache specification](https://github.com/mustache/spec): templates (interpolation, sections, inverted sections, partials)
 - [JSON Schema 2020-12](https://json-schema.org/draft/2020-12/json-schema-core), through the Schema extension
 - [UnQuery](https://github.com/lingodata/unquery) and [ECSON](https://github.com/lingodata/ecson)

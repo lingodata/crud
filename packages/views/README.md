@@ -1,6 +1,6 @@
 # @crud-api/views
 
-The [Views extension](https://lingodata.3gr.am/crud/views/) (`views 0.2.0`) of the CRUD API reference implementation: named, parameterized queries per Collection (saved queries), kept as the Resources of the reserved Collection `<slug>/@views` and managed with the Base operations, executed with the operation `listByView`. A View's query is an UnQuery filter or a native query of the Data source, written as a [Mustache](https://github.com/mustache/spec) template whose values are encoded for the query format (or bound by the Data source), never pasted as text.
+The [Views extension](https://lingodata.3gr.am/crud/views/) (`views 0.3.0`) of the CRUD API reference implementation: named, parameterized queries per Collection (saved queries), kept as the Resources of the reserved Collection `<slug>/@views` and managed with the Base operations, executed with the operation `listByView`. A View's query is an UnQuery filter or a native query of the Data source, written as a [Mustache](https://github.com/mustache/spec) template whose values are encoded for the query format (or bound by the Data source), never pasted as text.
 
 ESM only, requires Node 24 or later (also runs on Bun and Deno). Apache-2.0.
 
@@ -69,7 +69,7 @@ The Views extension requires Schema and, through it, Metadata (Views section 1),
   - Other members, a key that is not a Slug or a value that is not a list of objects are a `TypeError`.
 - `parseTemplate(text)`, `renderText(template, data, encode, partials?)`, `renderSegments(template, data, partials?)`, `TemplateError`, `Template`: the Mustache renderer (D158), for other Protocols or providers that render View templates themselves.
 - `encodeJson(value, codec)`, `encodeSqlLiteral(value, before?)` (a list only after `IN` or `NOT IN`, S84), `exactTag(text)`: the encoders of the query formats (D159).
-- `VIEWS_VERSION`: `"0.2.0"`; `conformance`: see below.
+- `VIEWS_VERSION`: `"0.3.0"`; `conformance`: see below.
 
 It declares the reserved Collections `*/@views` (served by a virtual provider of its own), the operation `listByView` and the internal Parameter `compiledViews` (`get`, `list` on `<slug>/@views`; only `true`, set by the Protocols to get the `params` and `schema` of the returned Views compiled by ESType as the annotation `compiledViews`). It uses the hook points of `@crud-api/core` 0.6.0 (D155): extension list operations, native view queries (`find.view`), `nativeCombination` and `ExtensionEnv.extension`; and `checkSchemaDefinition` and `checkValue` of `@crud-api/schema` 0.2.0 (D157).
 
@@ -118,4 +118,4 @@ await server.execute({ operation: "listByView", collection: "orders", view: "by-
 import { conformance } from "@crud-api/views";
 ```
 
-`conformance` declares the Views extension specification `0.2.0` (vector spec id `@crud-api/views`) over the CRUD Base specification `0.3.0`. The engine vectors (`conformance/vectors/views/`: 217 cases in `engine-collection.json`, `engine-definition.json`, `engine-templates.json` and `engine-execution.json`) run in the provider conformance kit of `@crud-api/conformance`, which enables `views()` per case; cases of native or aggregated Views ask for the `pipeline` requirement and are skipped by providers without it (D165). The HTTP (48) and MCP (48) vectors of the Views mappings live with the other Protocol vectors. Every rule of `specs/views` is covered (`conformance/COVERAGE.md`).
+`conformance` declares the Views extension specification `0.3.0` (vector spec id `@crud-api/views`) over the CRUD Base specification `0.4.0`. The engine vectors (`conformance/vectors/views/`: 217 cases in `engine-collection.json`, `engine-definition.json`, `engine-templates.json` and `engine-execution.json`) run in the provider conformance kit of `@crud-api/conformance`, which enables `views()` per case; cases of native or aggregated Views ask for the `pipeline` requirement and are skipped by providers without it (D165). The HTTP (48) and MCP (48) vectors of the Views mappings live with the other Protocol vectors. Every rule of `specs/views` is covered (`conformance/COVERAGE.md`).

@@ -8,7 +8,7 @@ reviewed: 2026-11-30
 # 5. Asynchronous operations
 
 :::caution[Requires the Asynchronous operations extension]
-This section maps the **[Asynchronous operations extension](/async/async/)** (`async ^0.2.0`) to MCP, using the MCP Tasks extension ([`io.modelcontextprotocol/tasks`](https://github.com/modelcontextprotocol/ext-tasks), revision `2026-07-28`). It applies only to Servers that support both.
+This section maps the **[Asynchronous operations extension](/async/async/)** (`async ^0.3.0`) to MCP, using the MCP Tasks extension ([`io.modelcontextprotocol/tasks`](https://github.com/modelcontextprotocol/ext-tasks), revision `2026-07-28`). It applies only to Servers that support both.
 :::
 
 In MCP, an asynchronous CRUD operation is an MCP task: the CRUD term "operation" corresponds to the MCP term "task".

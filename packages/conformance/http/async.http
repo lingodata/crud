@@ -52,7 +52,7 @@ Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 202,
-    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1","format":"uuidv7"}]},"content-type":"application/json","crud-specs":{"base":"0.3.0","async":"0.2.0"},"preference-applied":"respond-async","correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90"},
+    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1","format":"uuidv7"}]},"content-type":"application/json","crud-specs":{"base":"0.4.0","async":"0.3.0"},"preference-applied":"respond-async","correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90"},
     "body": {"status":"pending","expiresAt":{"type":"match","kind":"instant","bind":"instant:2026-12-06T12:00:00.000Z"}},
     "state": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]},
     "first": true,
@@ -92,7 +92,7 @@ Content-Type: application/json
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 202,
-    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1","format":"uuidv7"}]},"content-type":"application/json","crud-specs":{"base":"0.3.0","async":"0.2.0"},"preference-applied":null},
+    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1","format":"uuidv7"}]},"content-type":"application/json","crud-specs":{"base":"0.4.0","async":"0.3.0"},"preference-applied":null},
     "body": {"status":"pending","expiresAt":{"type":"match","kind":"instant","bind":"instant:2026-12-06T12:00:00.000Z"}},
     "state": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]},
     "first": true,
@@ -160,7 +160,7 @@ Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 204,
-    "headers": {"modified-count":"2","crud-specs":{"base":"0.3.0","async":"0.2.0"},"correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90","operation-id":null},
+    "headers": {"modified-count":"2","crud-specs":{"base":"0.4.0","async":"0.3.0"},"correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90","operation-id":null},
     "noBody": true,
     "state": {"orders":[{"_id":"o3","status":"new","n":3}]},
     "first": true,
@@ -265,7 +265,7 @@ Content-Type: application/json
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 202,
-    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1","format":"uuidv7"}]},"content-type":"application/json","crud-specs":{"base":"0.3.0","async":"0.2.0"},"preference-applied":"respond-async"},
+    "headers": {"operation-id":{"type":"match","kind":"bind","name":"op1","format":"uuidv7"},"location":{"type":"match","kind":"template","parts":["http://crud.test/@operations/",{"bind":"op1","format":"uuidv7"}]},"content-type":"application/json","crud-specs":{"base":"0.4.0","async":"0.3.0"},"preference-applied":"respond-async"},
     "body": {"status":"pending","expiresAt":{"type":"match","kind":"instant","bind":"instant:2026-12-06T12:00:00.000Z"}},
     "state": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]},
     "first": true,
@@ -300,7 +300,7 @@ Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 204,
-    "headers": {"modified-count":"2","crud-specs":{"base":"0.3.0"},"preference-applied":null,"operation-id":null},
+    "headers": {"modified-count":"2","crud-specs":{"base":"0.4.0"},"preference-applied":null,"operation-id":null},
     "noBody": true,
     "state": {"orders":[{"_id":"o3","status":"new","n":3}]},
     "first": true,
@@ -370,7 +370,7 @@ Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
-    "headers": {"content-type":"application/json","crud-specs":{"base":"0.3.0","async":"0.2.0"},"correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90","expires":null},
+    "headers": {"content-type":"application/json","crud-specs":{"base":"0.4.0","async":"0.3.0"},"correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90","expires":null},
     "body": [{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}],
     "first": true
   });
@@ -406,7 +406,7 @@ GET {{baseUrl}}/@operations/{{op1}}
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
-    "headers": {"content-type":"application/json","crud-specs":{"base":"0.3.0","async":"0.2.0"},"correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90","expires":{"type":"match","kind":"http-date","bind":"instant:2026-12-06T12:00:00.000Z"}},
+    "headers": {"content-type":"application/json","crud-specs":{"base":"0.4.0","async":"0.3.0"},"correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90","expires":{"type":"match","kind":"http-date","bind":"instant:2026-12-06T12:00:00.000Z"}},
     "body": [{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}],
     "state": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]},
     "last": true
@@ -632,7 +632,7 @@ Correlation-ID: 0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
-    "headers": {"content-type":"application/problem+json","correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90","crud-specs":{"base":"0.3.0","async":"0.2.0"}},
+    "headers": {"content-type":"application/problem+json","correlation-id":"0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90","crud-specs":{"base":"0.4.0","async":"0.3.0"}},
     "body": {"status":404,"code":"NOT_FOUND","target":"operation"},
     "code": "NOT_FOUND",
     "state": {"orders":[{"_id":"o1","status":"old","n":1},{"_id":"o2","status":"old","n":2},{"_id":"o3","status":"new","n":3}]},

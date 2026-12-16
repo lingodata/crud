@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "@crud-api/http",
-  "specVersion": "0.3.0",
+  "specVersion": "0.4.0",
   "title": "End-to-end HTTP: JSON, JSON5 and plain JSON Resource Representations, and ECSON patches (Base REPR_JSON, REPR_PLAIN_JSON; HTTP section 4.1, HTTP_PATCH_ECSON)",
   "cases": [
     {"name":"a JSON5 body labeled application/json is read","rule":["REPR_JSON","HTTP_JSON5_INPUT"],"op":"http","input":{"method":"POST","target":"/items","headers":{"content-type":"application/json"},"bodyText":"{_id: 'd', total: 1, /* a comment */ tags: ['x',],}"},"fixtures":{"items":[]},"expect":{"status":201,"headers":{"content-type":"application/vnd.ecson+json"},"body":[{"_id":"d","total":1,"tags":["x"]}],"state":{"items":[{"type":"object","value":{"_id":"d","total":1,"tags":["x"]}}]}},"note":"The response body is valid JSON even when the request was JSON5 (every body is parsed with JSON.parse)."},

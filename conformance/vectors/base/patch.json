@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.3.0",
+  "specVersion": "0.4.0",
   "title": "Patches (Base 4.4): JSON Patch, JSON Merge Patch, the Resource ID",
   "cases": [
     {"name":"RFC 6902 A.1: adding an object member","rule":"SUB_JSON_PATCH","op":"jsonPatch","input":{"doc":{"type":"object","value":{"foo":"bar"}},"patch":[{"op":"add","path":"/baz","value":"qux"}]},"expect":{"type":"object","value":{"baz":"qux","foo":"bar"}}},

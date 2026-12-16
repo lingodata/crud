@@ -57,7 +57,7 @@ describe("the extension (D130)", () => {
   test("declares the specification, its Warning codes and the expand Parameter on get and list", () => {
     const extension = relationships();
     assert.equal(extension.name, "relationships");
-    assert.deepEqual(extension.versions, ["0.2.0"]);
+    assert.deepEqual(extension.versions, ["0.3.0"]);
     assert.deepEqual(extension.warningCodes, ["REFERENCE_NOT_FOUND", "EXPAND_IGNORED", "EXPAND_DEPTH_LIMITED"]);
     assert.deepEqual(extension.parameters?.map((p) => [p.name, p.operations]), [["expand", ["get", "list"]]]);
   });

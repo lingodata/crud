@@ -114,7 +114,7 @@ describe("tools/call", () => {
     const meta = result._meta as Record<string, unknown>;
     assert.equal(meta.traceparent, TRACEPARENT);
     assert.deepEqual(meta[SERVER_INFO_KEY], info);
-    assert.deepEqual(meta[K("specs")], { base: "0.3.0" });
+    assert.deepEqual(meta[K("specs")], { base: "0.4.0" });
     assert.equal(meta[K("matchedCount")], 2);
   });
 

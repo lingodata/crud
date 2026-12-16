@@ -473,7 +473,7 @@ GET {{baseUrl}}/{{c.orders}}/a/b
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
-    "headers": {"content-type":"application/problem+json","crud-specs":{"base":"0.3.0"}},
+    "headers": {"content-type":"application/problem+json","crud-specs":{"base":"0.4.0"}},
     "body": {"type":"about:blank","status":404,"code":"NOT_FOUND","target":"resource"},
     "code": "NOT_FOUND",
     "first": true,
@@ -4086,7 +4086,7 @@ GET {{baseUrl}}/{{c.orders}}/a
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
-    "headers": {"crud-specs":{"base":"0.3.0"}},
+    "headers": {"crud-specs":{"base":"0.4.0"}},
     "body": {"_id":"a","status":"paid","total":10},
     "first": true,
     "last": true
@@ -4116,7 +4116,7 @@ GET {{baseUrl}}/{{c.orders}}/zz
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 404,
-    "headers": {"crud-specs":{"base":"0.3.0"}},
+    "headers": {"crud-specs":{"base":"0.4.0"}},
     "body": {"type":"about:blank","status":404,"code":"NOT_FOUND","target":"resource"},
     "code": "NOT_FOUND",
     "first": true,
@@ -4147,7 +4147,7 @@ PUT {{baseUrl}}/{{c.orders}}/a/clone
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 405,
-    "headers": {"crud-specs":{"base":"0.3.0"}},
+    "headers": {"crud-specs":{"base":"0.4.0"}},
     "body": {"type":"about:blank","status":405,"code":"UNSUPPORTED"},
     "code": "UNSUPPORTED",
     "first": true,
@@ -4178,7 +4178,7 @@ GET {{baseUrl}}/{{c.orders}}/a
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
-    "headers": {"crud-specs":"base=\"0.3.0\""},
+    "headers": {"crud-specs":"base=\"0.4.0\""},
     "body": {"_id":"a","status":"paid","total":10},
     "first": true,
     "last": true
@@ -4209,7 +4209,7 @@ crud-require: base="^1.0.0"
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 400,
-    "headers": {"crud-specs":{"base":"0.3.0"}},
+    "headers": {"crud-specs":{"base":"0.4.0"}},
     "body": {"type":"about:blank","status":400,"code":"NEGOTIATION","unsatisfied":"base"},
     "code": "NEGOTIATION",
     "first": true,
@@ -4236,7 +4236,7 @@ crud-require: base="^1.0.0"
   });
 }}
 GET {{baseUrl}}/{{c.orders}}/a
-crud-require: base="^0.3.0", views="^0.2.0"
+crud-require: base="^0.4.0", views="^0.3.0"
 
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
@@ -4268,12 +4268,12 @@ crud-require: base="^0.3.0", views="^0.2.0"
   });
 }}
 GET {{baseUrl}}/{{c.orders}}/a
-crud-require: base="^0.3.0";x=?1
+crud-require: base="^0.4.0";x=?1
 
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
-    "headers": {"crud-specs":{"base":"0.3.0"}},
+    "headers": {"crud-specs":{"base":"0.4.0"}},
     "body": {"_id":"a","status":"paid","total":10},
     "first": true,
     "last": true
@@ -4299,7 +4299,7 @@ crud-require: base="^0.3.0";x=?1
   });
 }}
 GET {{baseUrl}}/{{c.orders}}/a
-crud-require: "^0.3.0"
+crud-require: "^0.4.0"
 
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
@@ -4331,12 +4331,12 @@ crud-require: "^0.3.0"
   });
 }}
 GET {{baseUrl}}/{{c.orders}}/a
-crud-require: base=^0.3.0
+crud-require: base=^0.4.0
 
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 400,
-    "headers": {"crud-specs":{"base":"0.3.0"}},
+    "headers": {"crud-specs":{"base":"0.4.0"}},
     "body": {"type":"about:blank","status":400,"code":"INVALID_INPUT"},
     "code": "INVALID_INPUT",
     "first": true,
@@ -4381,7 +4381,7 @@ crud-require: base="^1.0.0"
 # Case: a Client requiring the Base range of this specification is served
 # Rules: HTTP_SPEC_RANGES, HTTP_CRUD_REQUIRE
 # Vector: http/headers-metadata.json, case 32
-# Note: HTTP_SPEC_RANGES: this Protocol supports Base ^0.3.0; a Server behind the adapter answers in that range.
+# Note: HTTP_SPEC_RANGES: this Protocol supports Base ^0.4.0; a Server behind the adapter answers in that range.
 # @name base_129_a_client_requiring_the_base_range_of_this_specif
 {{
   await crud.begin({ exports, $global, httpRegion }, {
@@ -4397,12 +4397,12 @@ crud-require: base="^1.0.0"
   });
 }}
 GET {{baseUrl}}/{{c.orders}}/a
-crud-require: base="^0.3.0"
+crud-require: base="^0.4.0"
 
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
-    "headers": {"crud-specs":{"base":"0.3.0"}},
+    "headers": {"crud-specs":{"base":"0.4.0"}},
     "body": {"_id":"a","status":"paid","total":10},
     "first": true,
     "last": true
@@ -4428,7 +4428,7 @@ crud-require: base="^0.3.0"
   });
 }}
 GET {{baseUrl}}/{{c.orders}}/a
-crud-require: base="^0.2.0"
+crud-require: base="^0.3.0"
 
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
@@ -7908,7 +7908,7 @@ GET {{baseUrl}}/{{c.orders}}?@limit=two
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 400,
-    "headers": {"content-type":"application/problem+json","crud-specs":{"base":"0.3.0"}},
+    "headers": {"content-type":"application/problem+json","crud-specs":{"base":"0.4.0"}},
     "body": {"type":"about:blank","status":400,"code":"INVALID_INPUT"},
     "code": "INVALID_INPUT",
     "first": true,
@@ -8830,7 +8830,7 @@ GET {{baseUrl}}/{{c.posts}}/p1?@expand=author
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
-    "headers": {"crud-specs":{"base":"0.3.0"}},
+    "headers": {"crud-specs":{"base":"0.4.0"}},
     "warnings": [{"code":"PARAM_IGNORED","parameter":"@expand"}],
     "body": {"_id":"p1","title":"Hello","author":"u1"},
     "first": true,

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.3.0",
+  "specVersion": "0.4.0",
   "title": "Engine: clone (Base 4.3.2)",
   "cases": [
     {"name":"clone: copies the source with a new generated Resource ID","rule":["SUB_CLONE","RES_CLONE","ID_UUID","RES_RESOURCES_WRITTEN"],"op":"execute","input":{"operation":"clone","collection":"items","id":"a"},"fixtures":{"items":[{"type":"object","value":{"_id":"a","name":"Ana","n":1}}]},"expect":{"result":[{"type":"object","value":{"_id":{"type":"match","kind":"uuidv7"},"name":"Ana","n":1}}],"meta":{"modifiedCount":1},"state":{"items":[{"type":"object","value":{"_id":"a","name":"Ana","n":1}},{"type":"object","value":{"_id":{"type":"match","kind":"uuidv7"},"name":"Ana","n":1}}]}}},

@@ -149,7 +149,7 @@ Discovering which Collections a Server exposes is defined by the Schema extensio
 ## 2.3 Views
 
 :::caution[Requires the Views extension]
-The rules below apply only to Servers that support the [Views extension](/views/views/) (`views ^0.2.0`).
+The rules below apply only to Servers that support the [Views extension](/views/views/) (`views ^0.3.0`).
 :::
 
 ```yaml rule

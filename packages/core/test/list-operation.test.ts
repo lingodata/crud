@@ -41,7 +41,7 @@ function views(fixed: ListPlan, extra: Partial<Extension> = {}): { extension: Ex
   const extension: Extension = {
     name: "views",
     spec: "views",
-    versions: ["0.2.0"],
+    versions: ["0.3.0"],
     reservedCollections: ["*/@views"],
     parameters: [{ name: "vp", operations: ["listByView"] }],
     operations: [
@@ -115,7 +115,7 @@ describe("listByView combination over the memory provider (D155)", () => {
     }
     failed(await e.exec(byView({ params: { sort: "customer" } })), "UNSUPPORTED", "VIEW_COMBO_UNSUPPORTED");
     assert.deepEqual(ids(okList(await e.exec(byView({ query: sql("status = 'paid' AND customer.name = 'x' OR name = 'Ana'"), params: { sort: "name" } }))).resources), ["o4"]);
-    const reading = setup({ seed: { orders: ORDERS }, server: { extensions: [include, { name: "spy", spec: "spy", versions: ["0.2.0"], afterRead: async (input: AfterReadInput) => { reads.push(input.operation); return input.resources; } } as Extension] } });
+    const reading = setup({ seed: { orders: ORDERS }, server: { extensions: [include, { name: "spy", spec: "spy", versions: ["0.3.0"], afterRead: async (input: AfterReadInput) => { reads.push(input.operation); return input.resources; } } as Extension] } });
     failed(await reading.exec(byView({ query: sql("total >= 100") })), "UNSUPPORTED", "VIEW_COMBO_UNSUPPORTED");
     assert.deepEqual(reads, []);
   });
@@ -200,7 +200,7 @@ describe("listByView pipeline (D155)", () => {
     const other: Extension = {
       name: "other",
       spec: "other",
-      versions: ["0.2.0"],
+      versions: ["0.3.0"],
       parameters: [{ name: "expand", operations: ["get", "list"] }],
       afterRead: (input) => (reads.push(input), input.resources),
     };
@@ -230,7 +230,7 @@ describe("listByView pipeline (D155)", () => {
   });
 
   test("ExtensionEnv.extension returns the enabled instance with that name", () => {
-    const other: Extension = { name: "other", spec: "other", versions: ["0.2.0"] };
+    const other: Extension = { name: "other", spec: "other", versions: ["0.3.0"] };
     const { extension, seen } = views(plan());
     setup({ seed: { orders: ORDERS }, server: { extensions: [extension, other] } });
     assert.equal(seen.env?.extension("other"), other);
@@ -241,7 +241,7 @@ describe("listByView pipeline (D155)", () => {
   test("construction fails on a Base operation name and on one name declared twice", () => {
     const base = views(plan()).extension;
     assert.throws(() => setup({ server: { extensions: [{ ...base, operations: [{ name: "list", resolve: async () => plan() }] }] } }), /Base operation list/);
-    const twice: Extension = { name: "twice", spec: "twice", versions: ["0.2.0"], operations: base.operations };
+    const twice: Extension = { name: "twice", spec: "twice", versions: ["0.3.0"], operations: base.operations };
     assert.throws(() => setup({ server: { extensions: [base, twice] } }), /both declare the operation listByView/);
     // OperationName has one extra member: another name (reachable only through a cast) fails here, not as INTERNAL at run.
     const other = { ...base, operations: [{ name: "search", resolve: async () => plan() }] } as unknown as Extension;

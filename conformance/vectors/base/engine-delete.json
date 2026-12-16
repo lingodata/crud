@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.3.0",
+  "specVersion": "0.4.0",
   "title": "Engine: deleteById and deleteByQuery (Base 4.6)",
   "cases": [
     {"name":"deleteById: without a return preference no Resource is returned","rule":["RES_EMPTY","SUB_ID","META_MODIFIED_COUNT"],"op":"execute","input":{"operation":"deleteById","collection":"items","id":"b"},"fixtures":{"items":[{"type":"object","value":{"_id":"a","n":1,"tag":"odd"}},{"type":"object","value":{"_id":"b","n":2,"tag":"even"}},{"type":"object","value":{"_id":"c","n":3,"tag":"odd"}}]},"expect":{"result":null,"meta":{"modifiedCount":1,"returnApplied":"minimal"},"state":{"items":[{"type":"object","value":{"_id":"a","n":1,"tag":"odd"}},{"type":"object","value":{"_id":"c","n":3,"tag":"odd"}}]}}},

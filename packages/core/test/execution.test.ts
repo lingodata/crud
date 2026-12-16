@@ -98,7 +98,7 @@ function fakeAsync(options: { support?: (operation: OperationName, collection: s
   const extension: Extension = {
     name: options.name ?? "async",
     spec: options.name ?? "async",
-    versions: ["0.2.0"],
+    versions: ["0.3.0"],
     execution: hook,
     attach: (e) => {
       env.value = e;
@@ -134,7 +134,7 @@ describe("the accepted result (D167)", () => {
     assert.ok(result.ok && result.accepted !== undefined);
     assert.equal(result.accepted.id, "op-1");
     assert.equal(result.accepted.status, "pending");
-    assert.deepEqual(r.meta, { representation: "ecson", specs: { base: "0.3.0", async: "0.2.0" }, correlationId: "c-1", warnings: r.meta.warnings });
+    assert.deepEqual(r.meta, { representation: "ecson", specs: { base: "0.4.0", async: "0.3.0" }, correlationId: "c-1", warnings: r.meta.warnings });
     assert.deepEqual(codes(r.meta.warnings), ["PARAM_IGNORED:bogus"]);
     assert.equal(a.accepted.length, 1);
     assert.equal(a.accepted[0]?.input.operation, "list");
@@ -165,7 +165,7 @@ describe("the accepted result (D167)", () => {
     given.warnings.length = 0;
     given.specs.base = "x";
     assert.deepEqual(codes(r.meta.warnings), ["PARAM_IGNORED:bogus"], "what the hook changes never reaches the Client");
-    assert.equal(r.meta.specs.base, "0.3.0");
+    assert.equal(r.meta.specs.base, "0.4.0");
   });
 
   test("a sync-only operation with `require` is NEGOTIATION, before anything else", async () => {
@@ -319,7 +319,7 @@ describe("`run` resolves exactly the synchronous result (D167)", () => {
     const { result } = await a.run();
     // `run` resolves the same result as the twin, with the specs of the async Server.
     const expectedPlain = plain(expected) as { meta: { specs: Record<string, string> } };
-    expectedPlain.meta.specs = { ...expectedPlain.meta.specs, async: "0.2.0" };
+    expectedPlain.meta.specs = { ...expectedPlain.meta.specs, async: "0.3.0" };
     assert.deepEqual(plain(result), expectedPlain);
     assert.deepEqual(asyncServer.snapshot(), sync.snapshot());
     return { expected, result, accepted, asyncServer };
@@ -508,7 +508,7 @@ describe("CrudServer.operations (D167)", () => {
         return operation === "deleteByQuery" ? "async" : operation === "get" ? "sync" : "both";
       },
     });
-    const listOperation: Extension = { name: "lister", spec: "lister", versions: ["0.2.0"], operations: [{ name: "listByView", resolve: async () => ({ filter: null, sort: [], projection: null }) }] };
+    const listOperation: Extension = { name: "lister", spec: "lister", versions: ["0.3.0"], operations: [{ name: "listByView", resolve: async () => ({ filter: null, sort: [], projection: null }) }] };
     const s = setup({ server: { extensions: [listOperation, a.extension] } });
     const operations = s.server.operations;
     assert.ok(operations !== null);

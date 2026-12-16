@@ -100,7 +100,7 @@ Members absent from `options.provider` are not required: the provider runs the c
 
 ## Conformance
 
-`conformance` declares the kit: the CRUD Base specification `0.3.0` and the vector file format `1` (the family's common format with the CRUD additions).
+`conformance` declares the kit: the CRUD Base specification `0.4.0` and the vector file format `1` (the family's common format with the CRUD additions).
 
 ```ts
 import { conformance } from "@crud-api/conformance";

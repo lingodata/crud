@@ -115,10 +115,10 @@ describe("capabilities (D175 item 1)", () => {
   test("the Tasks extension is advertised beside dev.lingodata/crud only with the Async extension", async () => {
     assert.equal(TASKS_EXTENSION_ID, TASKS);
     const s = setup();
-    assert.deepEqual(s.mcp.capabilities(), { tools: {}, extensions: { [MCP_EXTENSION_ID]: { specs: { base: "0.3.0", async: "0.2.0" } }, [TASKS]: {} } });
+    assert.deepEqual(s.mcp.capabilities(), { tools: {}, extensions: { [MCP_EXTENSION_ID]: { specs: { base: "0.4.0", async: "0.3.0" } }, [TASKS]: {} } });
     const discovered = resultOf(await s.send("server/discover", { _meta: meta(false) }));
     assert.deepEqual(discovered.capabilities, s.mcp.capabilities());
-    assert.deepEqual(setup(false).mcp.capabilities(), { tools: {}, extensions: { [MCP_EXTENSION_ID]: { specs: { base: "0.3.0" } } } });
+    assert.deepEqual(setup(false).mcp.capabilities(), { tools: {}, extensions: { [MCP_EXTENSION_ID]: { specs: { base: "0.4.0" } } } });
   });
 });
 
@@ -131,7 +131,7 @@ describe("tools/call: CreateTaskResult (MCP_ASYNC_TASKS, MCP_ASYNC_CREATE_TASK, 
     assert.deepEqual(fields, { resultType: "task", taskId: task.taskId, status: "working", createdAt: iso(NOW), lastUpdatedAt: iso(NOW), ttlMs: DAY, pollIntervalMs: 1000 });
     // MCP_META_KEYS: the result _meta of the accepted operation (its versions; the Server's own traceparent, S40).
     const { traceparent, ...crud } = _meta as Record<string, unknown>;
-    assert.deepEqual(crud, { [K("specs")]: { base: "0.3.0", async: "0.2.0" } });
+    assert.deepEqual(crud, { [K("specs")]: { base: "0.4.0", async: "0.3.0" } });
     assert.match(String(traceparent), /^00-0[0-9a-f]{31}-[0-9a-f]{16}-00$/);
     assert.equal(s.provider.testing.snapshot("orders")?.length, 3, "nothing ran yet");
     const [doc] = s.docs();
@@ -218,7 +218,7 @@ describe("tasks/get (MCP_ASYNC_RESULT, MCP_ASYNC_PROGRESS, MCP_ASYNC_EXPIRES)", 
     assert.equal(result.isError, true);
     assert.equal(result.structuredContent.code, "INTERNAL");
     assert.deepEqual(result._meta, {
-      [K("specs")]: { base: "0.3.0", async: "0.2.0" },
+      [K("specs")]: { base: "0.4.0", async: "0.3.0" },
       [K("warnings")]: [{ code: "PARAM_IGNORED", message: "the argument verbose is neither an argument of crud.delete nor a Custom Parameter and was ignored", parameter: "verbose" }],
       traceparent: TRACEPARENT,
     });
@@ -319,7 +319,7 @@ describe("negotiation (MCP_ASYNC_TASKS, MCP_ASYNC_NEGOTIATION, S90)", () => {
       const problem = toolError(await s.call("crud.delete", DELETE_OLD, meta(false, { [K("async")]: "require", traceparent: TRACEPARENT })), "NEGOTIATION");
       assert.match(String(problem.detail), /MCP Tasks/);
       const result = resultOf(await s.call("crud.delete", DELETE_OLD, meta(false, { [K("async")]: "require", traceparent: TRACEPARENT })));
-      assert.deepEqual(result._meta, { [K("specs")]: { base: "0.3.0", async: "0.2.0" }, [K("modifiedCount")]: 0, traceparent: TRACEPARENT });
+      assert.deepEqual(result._meta, { [K("specs")]: { base: "0.4.0", async: "0.3.0" }, [K("modifiedCount")]: 0, traceparent: TRACEPARENT });
       assert.equal(s.provider.testing.snapshot("orders")?.length, 3, "nothing ran");
       assert.deepEqual(authorized, [], "the engine stopped before authorization");
       assert.deepEqual(s.docs(), []);

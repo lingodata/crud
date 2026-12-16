@@ -9,7 +9,7 @@ const suffix = skipReason === undefined ? "" : ` (${skipReason})`;
 
 test("postgres declares the CRUD Base spec for the PostgreSQL provider", () => {
   assert.equal(conformance.spec, "crud-base");
-  assert.equal(conformance.version, "0.3.0");
+  assert.equal(conformance.version, "0.4.0");
   assert.equal(conformance.provider, "@crud-api/postgres");
   assert.deepEqual(conformance.extensions, []);
   assert.ok(Object.isFrozen(conformance));

@@ -8,7 +8,7 @@ import { counterRandom, failed, NOW, ok, okList, setup } from "./helpers.ts";
 
 const { describe, test } = harness(import.meta.url);
 
-const ext = (name: string, more: Partial<Extension> = {}): Extension => ({ name, spec: name, versions: ["0.2.0"], ...more });
+const ext = (name: string, more: Partial<Extension> = {}): Extension => ({ name, spec: name, versions: ["0.3.0"], ...more });
 
 describe("design 7: extensions at construction", () => {
   test("extension names are unique", () => {
@@ -27,14 +27,14 @@ describe("design 7: extensions at construction", () => {
     createCrudServer({ provider, extensions: [ext("x", { errorCodes: ["X_FAILED"], warningCodes: ["X_NOTICE"] })] });
   });
   test("META_CRUD_SPECS: the description lists the Base and each extension spec, and the extension names", () => {
-    const { server } = setup({ server: { extensions: [ext("metadata", { versions: ["0.2.0", "0.3.0"] })] } });
-    assert.deepEqual(server.description.specs, { base: ["0.3.0"], metadata: ["0.2.0", "0.3.0"] });
+    const { server } = setup({ server: { extensions: [ext("metadata", { versions: ["0.3.0", "0.4.0"] })] } });
+    assert.deepEqual(server.description.specs, { base: ["0.4.0"], metadata: ["0.3.0", "0.4.0"] });
     assert.deepEqual(server.description.extensions, ["metadata"]);
     assert.ok(Object.isFrozen(server.description));
   });
   test("META_CRUD_SPECS: `specs` replaces the default Base declaration", () => {
-    const { server } = setup({ server: { specs: { base: ["0.2.0", "0.3.0"] } } });
-    assert.deepEqual(server.description.specs, { base: ["0.2.0", "0.3.0"] });
+    const { server } = setup({ server: { specs: { base: ["0.3.0", "0.4.0"] } } });
+    assert.deepEqual(server.description.specs, { base: ["0.3.0", "0.4.0"] });
   });
   test("an invalid supported version is a configuration error", () => {
     assert.throws(() => createCrudServer({ provider: createMemoryProvider(), specs: { base: ["0.2"] } }));

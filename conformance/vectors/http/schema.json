@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "@crud-api/http",
-  "specVersion": "0.3.0",
+  "specVersion": "0.4.0",
   "title": "End-to-end HTTP: schemas with the Schema extension (HTTP section 7)",
   "cases": [
     {"name":"GET /@schema is list: a schema Resource for every Collection, SCHEMA_NULL for the ones without a schema","rule":"HTTP_SCHEMA_ENDPOINTS","op":"http","input":{"method":"GET","target":"/@schema"},"fixtures":{"customers":[{"type":"object","value":{"_id":"c1","name":"Ana","age":30}}],"orders":[{"type":"object","value":{"_id":"o1","total":5}}],"@schema":[{"type":"object","value":{"_id":"customers","validation":"lenient","schema":{"type":"object","value":{"type":"object","properties":{"type":"object","value":{"_id":{"type":"object","value":{"type":"string"}},"name":{"type":"object","value":{"type":"string"}},"age":{"type":"object","value":{"type":"integer"}}}},"required":["_id","name"]}},"_meta":{"type":"object","value":{"version":3}}}}]},"options":{"server":{"extensions":["schema","metadata"]},"provider":{"nativeTypesIncluding":["$date","$rel"]},"clock":"2026-12-04T12:00:00.000Z"},"expect":{"status":200,"headers":{"content-type":"application/vnd.ecson+json"},"body":[{"_id":"customers","validation":"lenient","schema":{"type":"object","properties":{"_id":{"type":"string"},"name":{"type":"string"},"age":{"type":"integer"}},"required":["_id","name"]},"_meta":{"version":3}},{"_id":"orders","schema":null}]}},

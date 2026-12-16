@@ -62,7 +62,7 @@ describe("keySpecOf", () => {
 
 test("conformance declares the kit for the CRUD Base vectors", () => {
   assert.equal(conformance.spec, "crud-base");
-  assert.equal(conformance.version, "0.3.0");
+  assert.equal(conformance.version, "0.4.0");
   assert.equal(conformance.kit, "@crud-api/conformance");
   assert.equal(conformance.vectorFormat, 1);
   assert.ok(Object.isFrozen(conformance));

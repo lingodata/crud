@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.3.0",
+  "specVersion": "0.4.0",
   "title": "Engine: writes on several Resources (Base 4.7)",
   "cases": [
     {"name":"4.7 table, transactional: a create that fails on one Resource writes none","rule":["WRITE_ATOMIC_TRANSACTIONAL","WRITE_MODIFIED_COUNT"],"op":"execute","input":{"operation":"create","collection":"items","resources":[{"type":"object","value":{"_id":"a","n":1}},{"type":"object","value":{"_id":"b","n":2}},{"type":"object","value":{"_id":"c","n":3}}]},"fixtures":{"items":[]},"options":{"provider":{"transactions":true,"failWrites":[{"id":"b","code":"CONFLICT","rule":"RES_CONFLICT"}]}},"error":{"rule":"RES_CONFLICT","code":"CONFLICT","state":{"items":[]},"meta":{"modifiedCount":0}},"note":"options.provider.failWrites makes the Data source fail the write of b"},

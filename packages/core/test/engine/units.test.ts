@@ -108,8 +108,8 @@ describe("write policy (design 6.8)", () => {
 describe("extension registry", () => {
   test("claimant: exact names and */ patterns over Slugs", () => {
     const registry = new ExtensionRegistry([
-      { name: "schema", spec: "schema", versions: ["0.2.0"], reservedCollections: ["@schema"] },
-      { name: "views", spec: "views", versions: ["0.2.0"], reservedCollections: ["*/@views"] },
+      { name: "schema", spec: "schema", versions: ["0.3.0"], reservedCollections: ["@schema"] },
+      { name: "views", spec: "views", versions: ["0.3.0"], reservedCollections: ["*/@views"] },
     ]);
     assert.equal(registry.claimant("@schema")?.name, "schema");
     assert.equal(registry.claimant("orders/@views")?.name, "views");
@@ -118,8 +118,8 @@ describe("extension registry", () => {
   });
   test("hooks run in order", async () => {
     const registry = new ExtensionRegistry([
-      { name: "a", spec: "a", versions: ["0.2.0"], beforeWrite: ({ next }) => ({ ...next, a: 1 }), afterRead: ({ resources }) => resources.map((r) => ({ ...r, ra: 1 })) },
-      { name: "b", spec: "b", versions: ["0.2.0"], beforeWrite: async ({ next }) => ({ ...next, b: next.a }) },
+      { name: "a", spec: "a", versions: ["0.3.0"], beforeWrite: ({ next }) => ({ ...next, a: 1 }), afterRead: ({ resources }) => resources.map((r) => ({ ...r, ra: 1 })) },
+      { name: "b", spec: "b", versions: ["0.3.0"], beforeWrite: async ({ next }) => ({ ...next, b: next.a }) },
     ]);
     const ctx = { warn: () => {}, warnOnce: () => {}, stored: (r: never) => r, clock: () => 0, principal: undefined, codec: createCodec(), read: async () => null, annotate: () => {}, local: new Map(), input: "ecson" as const };
     assert.deepEqual(await registry.beforeWrite({ operation: "create", collection: "x", previous: null, next: {} }, ctx), { a: 1, b: 1 });

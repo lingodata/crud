@@ -8,7 +8,7 @@ import { resolveView } from "./execute.ts";
 import { checkResourceId, normalizeView, ownsViewValues, readOnlyCheck, refuseConfigWrite, writeView, type ViewCheck } from "./writes.ts";
 
 /** The version of the Views specification this package implements. */
-export const VIEWS_VERSION = "0.2.0";
+export const VIEWS_VERSION = "0.3.0";
 
 /** Options of `views()` (D156). */
 export interface ViewsOptions {

@@ -101,7 +101,7 @@ describe("create", () => {
     const ext: Extension = {
       name: "stamp",
       spec: "stamp",
-      versions: ["0.2.0"],
+      versions: ["0.3.0"],
       warningCodes: ["STAMPED"],
       beforeWrite: ({ operation, previous, next }, ctx) => {
         seen.push([operation, previous]);

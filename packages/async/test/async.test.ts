@@ -12,20 +12,20 @@ const DELETE_ALL = { operation: "deleteByQuery", collection: "items", query: { f
 
 describe("asyncOperations (D168)", () => {
   test("exports and the extension's declaration", () => {
-    assert.equal(ASYNC_VERSION, "0.2.0");
+    assert.equal(ASYNC_VERSION, "0.3.0");
     assert.equal(OPERATIONS_COLLECTION, "@operations");
-    assert.deepEqual({ ...conformance }, { spec: "@crud-api/async", version: "0.2.0", base: "0.3.0", extension: "async" });
+    assert.deepEqual({ ...conformance }, { spec: "@crud-api/async", version: "0.3.0", base: "0.4.0", extension: "async" });
     const extension = asyncOperations();
     assert.equal(extension.name, "async");
     assert.equal(extension.spec, "async");
-    assert.deepEqual([...extension.versions], ["0.2.0"]);
+    assert.deepEqual([...extension.versions], ["0.3.0"]);
     assert.equal(extension.needsSystemStorage, true);
     assert.equal(extension.reservedCollections, undefined, "`@operations` is never a CRUD Collection (design 6.10)");
     assert.equal(extension.errorCodes, undefined);
     assert.ok(extension.execution !== undefined);
     const s = setup();
     assert.deepEqual(s.server.description.extensions, ["async"]);
-    assert.deepEqual([...(s.server.description.specs.async ?? [])], ["0.2.0"]);
+    assert.deepEqual([...(s.server.description.specs.async ?? [])], ["0.3.0"]);
   });
 
   test("options are validated at construction (TypeError)", () => {

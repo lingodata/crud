@@ -7,7 +7,7 @@ import { citedRules, loadVectorFiles, skipReason, validate, type VectorFile } fr
 const { describe, test } = harness(import.meta.url);
 
 const base = (cases: unknown[], extra: object = {}): VectorFile =>
-  ({ format: 1, spec: "crud-base", specVersion: "0.3.0", title: "t", cases, ...extra }) as VectorFile;
+  ({ format: 1, spec: "crud-base", specVersion: "0.4.0", title: "t", cases, ...extra }) as VectorFile;
 const ok = { name: "a", rule: "R", op: "parseFieldList", input: "x", expect: [] };
 const failing = { name: "e", rule: "R", op: "parseFieldList", input: "", error: { rule: "R", code: "INVALID_INPUT" } };
 

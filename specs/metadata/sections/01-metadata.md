@@ -9,7 +9,7 @@ reviewed: 2026-11-30
 
 The **Metadata** extension defines Resource-level metadata: version, content hash, events, status and provenance. It is optional: Servers that do not implement it are not required to follow any rule in this document.
 
-This extension requires the Base Specification `^0.2.0` and [ECSON](https://github.com/lingodata/ecson), including its canonical mode and its References type set.
+This extension requires the Base Specification `^0.4.0` and [ECSON](https://github.com/lingodata/ecson), including its canonical mode and its References type set.
 
 :::tip[Example]
 ```json

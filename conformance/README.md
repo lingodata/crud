@@ -8,14 +8,14 @@ This repository follows the family's **common vector format, version 1**, owned 
 
 `spec` of a vector file is one of these ids, and `specVersion` is the version of that specification the vectors follow:
 
-- `crud-base`: Base Specification (`specs/base`), version `0.3.0`.
-- `@crud-api/async`: Asynchronous Operations Extension (`specs/async`), version `0.2.0`.
+- `crud-base`: Base Specification (`specs/base`), version `0.4.0`.
+- `@crud-api/async`: Asynchronous Operations Extension (`specs/async`), version `0.3.0`.
 - `@crud-api/metadata`: Resource Metadata Extension (`specs/metadata`), version `0.2.0`.
-- `@crud-api/relationships`: Relationships Extension (`specs/relationships`), version `0.2.0`.
-- `@crud-api/schema`: Schema Extension (`specs/schema`), version `0.3.0`.
-- `@crud-api/views`: Views Extension (`specs/views`), version `0.2.0`.
-- `@crud-api/http`: HTTP Protocol (`specs/http`), version `0.3.0`.
-- `@crud-api/mcp`: MCP Protocol (`specs/mcp`), version `0.3.0`.
+- `@crud-api/relationships`: Relationships Extension (`specs/relationships`), version `0.3.0`.
+- `@crud-api/schema`: Schema Extension (`specs/schema`), version `0.4.0`.
+- `@crud-api/views`: Views Extension (`specs/views`), version `0.3.0`.
+- `@crud-api/http`: HTTP Protocol (`specs/http`), version `0.4.0`.
+- `@crud-api/mcp`: MCP Protocol (`specs/mcp`), version `0.4.0`.
 
 `typeSets` is not used.
 
@@ -131,8 +131,8 @@ The output of an operation is compared in one of two ways: **described** (a host
 | `sortResources` | `{ resources: [<description>, ...], sort: <field list> \| null, key? }` | Described: the list of Resources sorted by the keys of `sortKeys` (stable: equal keys stay in the given order). A path that crosses an array without an index sorts as missing (SORTING_ARRAY_PATH); the `SORT_ARRAY_PATH` Warning is checked by `execute` cases. |
 | `negotiateRepresentation` | `{ accept: [{ value, q }, ...] \| null, supported? }`: `value` is `ecson`, `json` or `*`; `supported` defaults to `["ecson", "json"]`. | `"ecson"` or `"json"`. Error: `NEGOTIATION`, rule `META_RES_PREFERENCE`, `data.supported`. |
 | `negotiateQueryFormat` | `{ declared: <media type> \| null, supported? }`: `supported` defaults to the UnQuery JSON and SQL media types. | The chosen media type. Error: `NEGOTIATION`, rule `META_RES_PREFERENCE`, `data.supported`. |
-| `negotiateSpecs` | `{ supported: { "<spec>": ["<version>", ...] }, require: <text> \| null }`: `require` is the text a Client sends (`base@^0.3.0, async@~0.2.0`). | JSON: the selected versions `{ "<spec>": "<version>" }`. Errors: `NEGOTIATION`, rule `META_CRUD_RANGE_MATCH`, `data.supported` (the supported versions of every spec) and `data.unsatisfied` (the spec); `INVALID_INPUT`, rule `META_CRUD_REQUIRE` (malformed `require`); `INTERNAL`, rule `META_CRUD_SPECS` (a supported version that is not Semantic Versioning). |
-| `formatSpecList` | `{ specs: { "<spec>": "<version>" \| ["<version>", ...] } }` | The text a Server declares: `base@0.3.0, async@0.2.0` (one item per version). |
+| `negotiateSpecs` | `{ supported: { "<spec>": ["<version>", ...] }, require: <text> \| null }`: `require` is the text a Client sends (`base@^0.4.0, async@~0.3.0`). | JSON: the selected versions `{ "<spec>": "<version>" }`. Errors: `NEGOTIATION`, rule `META_CRUD_RANGE_MATCH`, `data.supported` (the supported versions of every spec) and `data.unsatisfied` (the spec); `INVALID_INPUT`, rule `META_CRUD_REQUIRE` (malformed `require`); `INTERNAL`, rule `META_CRUD_SPECS` (a supported version that is not Semantic Versioning). |
+| `formatSpecList` | `{ specs: { "<spec>": "<version>" \| ["<version>", ...] } }` | The text a Server declares: `base@0.4.0, async@0.3.0` (one item per version). |
 | `strictPolicy` | `{ warnings: [{ code, ... }, ...], strict: false \| true \| { allow: [codes] } }` | JSON: `{ fail, failing }`: whether the operation fails with `STRICT_WARNINGS`, and the codes of the Warnings that make it fail, in order. |
 | `checkCode` | `{ kind: "error" \| "warning", code, registered?: { "<owner>": [codes] } }`: `registered` are the codes extensions and Protocols register before the check. | `true` when the Server knows the code (a Base code, a registered code, a namespaced custom code), else `false`. Error: registering a Base code, a code of another owner or a malformed code is a configuration failure: `INTERNAL`, rule `ERROR_EXTENSION_CODES` or `WARN_EXTENSION_CODES`. |
 | `problemDetails` | `{ code, message, target?, data?, status? }` | JSON: the Problem Details object. `title` and `detail` are never compared (the operation checks `detail` is the message); every other member must be exactly the listed ones: `type`, `code`, `target`, `status` (only when given) and the members of `data`. |

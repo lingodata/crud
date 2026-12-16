@@ -9,7 +9,7 @@ reviewed: 2026-11-30
 
 The **Asynchronous operations** extension lets Client and Server agree that an operation runs in the background: the Server accepts it, returns an Operation ID, and the Client retrieves the outcome later, by polling or through a callback. It is optional: Servers that do not implement it are not required to follow any rule in this document. By default, every operation is synchronous.
 
-This extension requires the Base Specification `^0.3.0`.
+This extension requires the Base Specification `^0.4.0`.
 
 ## 1.1 Negotiation
 

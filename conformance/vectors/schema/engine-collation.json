@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "@crud-api/schema",
-  "specVersion": "0.3.0",
+  "specVersion": "0.4.0",
   "title": "Schema engine: text collations (section 1.4.1, D270)",
   "cases": [
     {"name":"SCHEMA_COLLATION: a collation that is not a non-empty string at the root fails the schema write (SCHEMA_META_SCHEMA), nothing stored","rule":["SCHEMA_COLLATION","SCHEMA_META_SCHEMA"],"op":"execute","input":{"operation":"create","collection":"@schema","resources":{"type":"object","value":{"_id":"people","schema":{"type":"object","value":{"type":"object","collation":1,"properties":{"type":"object","value":{"_id":{"type":"object","value":{"type":"string"}}}}}}}}},"options":{"server":{"extensions":["schema","metadata"]},"provider":{"nativeTypesIncluding":["$date","$rel"],"ownSchema":false},"clock":"2026-12-15T12:00:00.000Z"},"fixtures":{"people":[],"@schema":[]},"error":{"rule":"SCHEMA_META_SCHEMA","code":"INVALID_INPUT","state":{"@schema":[]}}},

@@ -11,7 +11,7 @@ reviewed: 2026-11-30
 
 - [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) and [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174): requirement level key words (BCP 14)
 - [JSON Schema 2020-12: Core](https://json-schema.org/draft/2020-12/json-schema-core) (sections 6.5, extending JSON Schema; 8.1.2, `$vocabulary`; 12, output formatting) and [Validation](https://json-schema.org/draft/2020-12/json-schema-validation)
-- [CRUD API Base Specification](/base/overview/) `^0.3.0` and [Resource Metadata Extension](/metadata/metadata/) `^0.2.0`
+- [CRUD API Base Specification](/base/overview/) `^0.4.0` and [Resource Metadata Extension](/metadata/metadata/) `^0.2.0`
 - [ECSON](https://github.com/lingodata/ecson) `^0.2.0`, including its References type set
 - [ESType](https://github.com/lingodata/estype) `^0.1.0`: the `estype` keyword and schema compilation
 

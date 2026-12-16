@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "@crud-api/relationships",
-  "specVersion": "0.2.0",
+  "specVersion": "0.3.0",
   "title": "Relationships engine: storage, targets and cardinality (sections 1.1 to 1.3)",
   "cases": [
     {"name":"REL_FIELD: a collection object with id is stored and returned as a reference","rule":["REL_FIELD","REL_INTERNAL","REL_CARDINALITY"],"op":"execute","input":{"operation":"create","collection":"posts","resources":{"type":"object","value":{"_id":"p1","title":"Hello","author":{"type":"unknown","tag":"$rel","value":{"collection":"users","id":"u1"}}}}},"options":{"server":{"extensions":["relationships"]},"provider":{"nativeTypesIncluding":["$rel"]}},"fixtures":{"posts":[]},"expect":{"result":[{"type":"object","value":{"_id":"p1","title":"Hello","author":{"type":"unknown","tag":"$rel","value":{"collection":"users","id":"u1"}}}}],"meta":{"modifiedCount":1},"state":{"posts":[{"type":"object","value":{"_id":"p1","title":"Hello","author":{"type":"unknown","tag":"$rel","value":{"collection":"users","id":"u1"}}}}]}}},

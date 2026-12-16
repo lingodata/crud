@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.3.0",
+  "specVersion": "0.4.0",
   "title": "Engine: a Data source with a fixed set of Fields (Base 3, FIELDS_MISSING_AS_NULL, REPR_NATIVE_STORAGE; S105, S106)",
   "cases": [
     {"name":"FIELDS_MISSING_AS_NULL: a create without a column's Field reads back with it as null","rule":["FIELDS_MISSING_AS_NULL","RES_RESOURCES_WRITTEN"],"op":"execute","input":{"operation":"create","collection":"people","resources":{"type":"object","value":{"_id":"c","name":"Cy"}}},"fixtures":{"people":[{"type":"object","value":{"_id":"a","name":"Ana","age":30,"tag":"x"}}]},"options":{"provider":{"schema":{"ownSchema":{"people":{"name":"text","age":"integer","tag":"text"}},"fixedFields":true}}},"expect":{"result":[{"type":"object","value":{"_id":"c","name":"Cy","age":null,"tag":null}}],"meta":{"modifiedCount":1,"returnApplied":"representation"},"state":{"people":[{"type":"object","value":{"_id":"a","name":"Ana","age":30,"tag":"x"}},{"type":"object","value":{"_id":"c","name":"Cy","age":null,"tag":null}}]}}},

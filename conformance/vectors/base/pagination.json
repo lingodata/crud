@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.3.0",
+  "specVersion": "0.4.0",
   "title": "Pagination Parameters (Base 4.2.4)",
   "cases": [
     {"name":"page and limit give an offset","rule":"PAGINATION_PAGE","op":"normalizePagination","input":{"params":{"page":3,"limit":10},"caps":{"offset":true,"cursor":true,"maxLimit":100,"defaultLimit":20}},"expect":{"page":{"kind":"offset","offset":20,"limit":10}}},

@@ -11,7 +11,7 @@ import { codes, failed, NOW, ok, okList, setup, sql } from "./engine/helpers.ts"
 
 const { describe, test } = harness(import.meta.url);
 
-const ext = (name: string, extra: Partial<Extension> = {}): Extension => ({ name, spec: name, versions: ["0.2.0"], ...extra });
+const ext = (name: string, extra: Partial<Extension> = {}): Extension => ({ name, spec: name, versions: ["0.3.0"], ...extra });
 
 describe("reserved providers (D138)", () => {
   /** A second memory provider serving `@x`, counting its transactions, and an extension recording its hook calls. */

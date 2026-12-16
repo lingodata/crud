@@ -542,7 +542,7 @@ GET {{baseUrl}}/{{c.posts}}/p1
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
-    "headers": {"crud-specs":{"base":"0.3.0","relationships":"0.2.0"}},
+    "headers": {"crud-specs":{"base":"0.4.0","relationships":"0.3.0"}},
     "body": {"_id":"p1","title":"Hello","author":{"$rel":{"collection":"users","id":"u1"}}},
     "first": true,
     "last": true
@@ -572,7 +572,7 @@ HEAD {{baseUrl}}/{{c.posts}}/p1?@expand=author
 {{
   await crud.verify({ request, response, exports, $global, httpRegion }, {
     "status": 200,
-    "headers": {"crud-specs":{"base":"0.3.0","relationships":"0.2.0"}},
+    "headers": {"crud-specs":{"base":"0.4.0","relationships":"0.3.0"}},
     "noBody": true,
     "first": true,
     "last": true

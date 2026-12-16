@@ -8,7 +8,7 @@ reviewed: 2026-11-30
 # 6. Schemas
 
 :::caution[Requires the Schema extension]
-This section applies only to Servers that support the [Schema extension](/schema/schema/) (`schema ^0.3.0`).
+This section applies only to Servers that support the [Schema extension](/schema/schema/) (`schema ^0.4.0`).
 :::
 
 ## 6.1 Tools

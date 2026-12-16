@@ -46,7 +46,7 @@ function setup(options: Setup = {}): { call: (name: string, args?: Record<string
   return { call: (name, args, meta) => tools.callTool(name, args, meta), seen: () => last, server };
 }
 
-const extension = (spec: string): Extension => ({ name: spec, spec, versions: ["0.2.0"] });
+const extension = (spec: string): Extension => ({ name: spec, spec, versions: ["0.3.0"] });
 
 /** The text item, parsed: it must hold the same value as `structuredContent`. */
 function textOf(result: CallToolResult): unknown {
@@ -118,7 +118,7 @@ describe("results (MCP_RESULT_STRUCTURED)", () => {
     const result = await call("crud.get", { collection: "orders", id: "r1" });
     assert.deepEqual(ok(result), { _id: "r1", n: 1, status: "paid", at: { $date: AT } });
     assert.match(result.content[0]?.text as string, /"\$date"/);
-    assert.deepEqual(result._meta?.[K("specs")], { base: "0.3.0" });
+    assert.deepEqual(result._meta?.[K("specs")], { base: "0.4.0" });
   });
 
   test("crud.list: an array of Resources, without envelope, with the Matched Count", async () => {
@@ -485,8 +485,8 @@ describe("unknown arguments and Custom Parameters (MCP_ARGS_CUSTOM)", () => {
 describe("request _meta (MCP_META_KEYS, MCP_META_TRACEPARENT)", () => {
   test("require, prefer, handling and allowedWarnings reach the operation", async () => {
     const { call, seen } = setup();
-    ok(await call("crud.create", { collection: "orders", resources: { n: 1 } }, { [K("require")]: { base: "^0.3.0" }, [K("prefer")]: "minimal", [K("handling")]: "strict", [K("allowedWarnings")]: ["ID_IGNORED"] }));
-    assert.deepEqual(seen()?.meta, { require: { base: "^0.3.0" }, returnPreference: "minimal", strict: { strict: true, allow: ["ID_IGNORED"] } });
+    ok(await call("crud.create", { collection: "orders", resources: { n: 1 } }, { [K("require")]: { base: "^0.4.0" }, [K("prefer")]: "minimal", [K("handling")]: "strict", [K("allowedWarnings")]: ["ID_IGNORED"] }));
+    assert.deepEqual(seen()?.meta, { require: { base: "^0.4.0" }, returnPreference: "minimal", strict: { strict: true, allow: ["ID_IGNORED"] } });
     ok(await call("crud.get", { collection: "orders", id: "r1" }, { [K("handling")]: "lenient", [K("prefer")]: "representation" }));
     assert.deepEqual(seen()?.meta, { returnPreference: "representation", strict: { strict: false } });
   });
@@ -501,7 +501,7 @@ describe("request _meta (MCP_META_KEYS, MCP_META_TRACEPARENT)", () => {
   test("values of the wrong type fail with INVALID_INPUT", async () => {
     const { call } = setup();
     const bad: Record<string, unknown>[] = [
-      { [K("require")]: "base ^0.3.0" },
+      { [K("require")]: "base ^0.4.0" },
       { [K("require")]: { base: 2 } },
       { [K("require")]: [] },
       { [K("prefer")]: "full" },
@@ -560,7 +560,7 @@ describe("tool execution errors (MCP_ERROR_TOOL_RESULT, MCP_ERROR_META)", () => 
     assert.equal(typeof problem.detail, "string");
     assert.equal(problem.target, "resource");
     assert.ok(!("status" in problem));
-    assert.deepEqual(result._meta?.[K("specs")], { base: "0.3.0" });
+    assert.deepEqual(result._meta?.[K("specs")], { base: "0.4.0" });
   });
 
   test("a failed write on several Resources carries the Modified Count and the other Metadata", async () => {
@@ -570,13 +570,13 @@ describe("tool execution errors (MCP_ERROR_TOOL_RESULT, MCP_ERROR_META)", () => 
     const execute = async (): Promise<OperationResult> => ({
       ok: false,
       error: new CrudError("INTERNAL", "disk full"),
-      meta: { representation: "ecson", specs: { base: "0.3.0" }, correlationId: CORRELATION, warnings: [warning], matchedCount: 3, modifiedCount: 2, nextCursor: null },
+      meta: { representation: "ecson", specs: { base: "0.4.0" }, correlationId: CORRELATION, warnings: [warning], matchedCount: 3, modifiedCount: 2, nextCursor: null },
     });
     const tools = createMcpTools({ ...server, execute });
     const result = await tools.callTool("crud.patch", { collection: "orders", query: { status: "paid" }, patch: { n: 0 }, patchFormat: "merge-patch" });
     failed(result, "INTERNAL");
     const { traceparent, ...meta } = result._meta ?? {};
-    assert.deepEqual(meta, { [K("specs")]: { base: "0.3.0" }, [K("matchedCount")]: 3, [K("modifiedCount")]: 2, [K("warnings")]: [warning] });
+    assert.deepEqual(meta, { [K("specs")]: { base: "0.4.0" }, [K("matchedCount")]: 3, [K("modifiedCount")]: 2, [K("warnings")]: [warning] });
     assert.match(String(traceparent), new RegExp(`^00-${CORRELATION.replace(/-/g, "")}-[0-9a-f]{16}-00$`)); // S40
   });
 
@@ -587,14 +587,14 @@ describe("tool execution errors (MCP_ERROR_TOOL_RESULT, MCP_ERROR_META)", () => 
     const warnings = write._meta?.[K("warnings")] as { code: string; message: string; parameter: string }[];
     assert.equal(typeof warnings[0]?.message, "string");
     assert.deepEqual(write._meta, {
-      [K("specs")]: { base: "0.3.0" },
+      [K("specs")]: { base: "0.4.0" },
       [K("modifiedCount")]: 0,
       [K("warnings")]: [{ code: "PARAM_IGNORED", message: warnings[0]?.message, parameter: "colour" }],
       traceparent: TRACEPARENT,
     });
     const read = await call("crud.list", { collection: "orders", limit: "1" });
     failed(read, "INVALID_INPUT");
-    assert.deepEqual(read._meta, { [K("specs")]: { base: "0.3.0" } });
+    assert.deepEqual(read._meta, { [K("specs")]: { base: "0.4.0" } });
   });
 
   test("the Problem never carries the internal rule", async () => {
@@ -626,7 +626,7 @@ describe("thrown values never escape callTool (MCP_ERROR_PROTOCOL, D104)", () =>
     const problem = failed(result, "INTERNAL");
     assert.ok(!JSON.stringify(result).includes("secret"));
     assert.equal(problem.detail, "the Server failed to answer the request");
-    assert.deepEqual(result._meta, { [K("specs")]: { base: "0.3.0" }, [K("modifiedCount")]: 0, traceparent: TRACEPARENT });
+    assert.deepEqual(result._meta, { [K("specs")]: { base: "0.4.0" }, [K("modifiedCount")]: 0, traceparent: TRACEPARENT });
   });
 
   test("a codec that cannot encode the result gives INTERNAL with the Metadata of the operation that ran", async () => {
@@ -892,6 +892,6 @@ describe("Relationships: expand (MCP_TOOLS, MCP_ARGS_FORMATS, MCP_COLLECTION_TOO
     const tools = createMcpTools(server, { collectionTools: ["posts"] });
     const declaring = (await tools.listTools()).filter((tool) => "expand" in (tool.inputSchema.properties as Record<string, unknown>)).map((tool) => tool.name);
     assert.deepEqual(declaring, ["crud.get", "crud.list", "posts.get", "posts.list"]);
-    assert.equal((tools.capabilities().extensions["dev.lingodata/crud"] as { specs: Record<string, string> }).specs.relationships, "0.2.0");
+    assert.equal((tools.capabilities().extensions["dev.lingodata/crud"] as { specs: Record<string, string> }).specs.relationships, "0.3.0");
   });
 });

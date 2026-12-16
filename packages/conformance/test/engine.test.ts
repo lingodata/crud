@@ -8,7 +8,7 @@ import { Rel, UnknownTag } from "@ecson/core";
 
 const { describe, test } = harness(import.meta.url);
 
-const file: VectorFile = { format: 1, spec: "crud-base", specVersion: "0.3.0", title: "engine tests", cases: [] };
+const file: VectorFile = { format: 1, spec: "crud-base", specVersion: "0.4.0", title: "engine tests", cases: [] };
 
 const item = (id: string, extra: Record<string, unknown> = {}) => ({ type: "object", value: { _id: id, ...extra } });
 const relOf = (id: string) => ({ type: "unknown", tag: "$rel", value: { collection: "users", id } });
@@ -305,7 +305,7 @@ describe("prepareEngineCase", () => {
   });
 
   test("extensions reach the server; internal errors are collected", async () => {
-    const extension = { name: "sample", spec: "sample", versions: ["0.2.0"] };
+    const extension = { name: "sample", spec: "sample", versions: ["0.3.0"] };
     const prepared = await prepareEngineCase(caseOf({}), file, createMemoryProvider(), { extensions: [extension] });
     assert.deepEqual(prepared.server.description.extensions, ["sample"]);
     assert.deepEqual(prepared.internalErrors, []);

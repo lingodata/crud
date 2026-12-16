@@ -144,7 +144,7 @@ describe("ETag and Last-Modified (HTTP_META_ETAG, META_PROTOCOL_MIRROR)", () => 
     const result = (reserved: unknown): OperationResult => ({
       ok: true,
       resources: { _id: "a" },
-      meta: { specs: { base: "0.3.0" }, correlationId: CORRELATION, warnings: [], representation: "ecson", reserved: { _meta: reserved } },
+      meta: { specs: { base: "0.4.0" }, correlationId: CORRELATION, warnings: [], representation: "ecson", reserved: { _meta: reserved } },
     });
     const sent = (reserved: unknown): [string | null, string | null] => {
       const response = toResponse(server, mapping, result(reserved));

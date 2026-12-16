@@ -54,7 +54,7 @@ describe("stalled operations (ASYNC_STALLED)", () => {
     assert.equal(state.expiresAt, NOW + 2 * DAY, "kept for the retention from the stall");
     const { error, meta } = failed(state.result, "INTERNAL", "ASYNC_STALLED");
     assert.equal(error.message, `the operation had no update for ${DAY} ms and was ended by the Server`);
-    assert.deepEqual(meta, { representation: "ecson", specs: { base: "0.3.0", async: "0.2.0" }, correlationId: "c-9", warnings: [] });
+    assert.deepEqual(meta, { representation: "ecson", specs: { base: "0.4.0", async: "0.3.0" }, correlationId: "c-9", warnings: [] });
     assert.equal(s.docs()[0]?.status, "failed", "the lookup stored the failure");
     assert.ok(!Object.hasOwn(s.docs()[0] as Resource, "meta"), "a final document keeps no pending Metadata");
     await s.runner.settle();
@@ -209,6 +209,6 @@ describe("stalled operations (ASYNC_STALLED)", () => {
     const state = await s.state(id);
     assert.equal(state.status, "failed");
     assert.equal(state.completedAt, NOW);
-    assert.deepEqual(failed(state.result, "INTERNAL", "ASYNC_STALLED").meta, { representation: "ecson", specs: { base: "0.3.0", async: "0.2.0" }, correlationId: id, warnings: [] });
+    assert.deepEqual(failed(state.result, "INTERNAL", "ASYNC_STALLED").meta, { representation: "ecson", specs: { base: "0.4.0", async: "0.3.0" }, correlationId: id, warnings: [] });
   });
 });

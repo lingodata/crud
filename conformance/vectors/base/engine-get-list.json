@@ -1,10 +1,10 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.3.0",
+  "specVersion": "0.4.0",
   "title": "Engine: get and list (Base 4.1, 4.2)",
   "cases": [
-    {"name":"get: returns the Resource of the Resource ID","rule":["SUB_ID","RES_RESOURCES_FOUND"],"op":"execute","input":{"operation":"get","collection":"items","id":"b"},"fixtures":{"items":[{"type":"object","value":{"_id":"a","n":1,"tag":"odd"}},{"type":"object","value":{"_id":"b","n":2,"tag":"even"}},{"type":"object","value":{"_id":"c","n":3,"tag":"odd"}}]},"expect":{"result":{"type":"object","value":{"_id":"b","n":2,"tag":"even"}},"meta":{"representation":"ecson","specs":{"base":"0.3.0"}}}},
+    {"name":"get: returns the Resource of the Resource ID","rule":["SUB_ID","RES_RESOURCES_FOUND"],"op":"execute","input":{"operation":"get","collection":"items","id":"b"},"fixtures":{"items":[{"type":"object","value":{"_id":"a","n":1,"tag":"odd"}},{"type":"object","value":{"_id":"b","n":2,"tag":"even"}},{"type":"object","value":{"_id":"c","n":3,"tag":"odd"}}]},"expect":{"result":{"type":"object","value":{"_id":"b","n":2,"tag":"even"}},"meta":{"representation":"ecson","specs":{"base":"0.4.0"}}}},
     {"name":"get: a uuid-hex Resource ID","rule":["SUB_ID","ID_UUID","RES_RESOURCES_FOUND"],"op":"execute","input":{"operation":"get","collection":"items","id":"0192f0c4-7a1e-7b3d-9c2a-1f2e3d4c5b6a"},"fixtures":{"items":[{"type":"object","value":{"_id":"0192f0c4-7a1e-7b3d-9c2a-1f2e3d4c5b6a","n":1}}]},"expect":{"result":{"type":"object","value":{"_id":"0192f0c4-7a1e-7b3d-9c2a-1f2e3d4c5b6a","n":1}}}},
     {"name":"get: a Resource ID that matches no Resource is NOT_FOUND","rule":"RES_MATCHING_REQUIRED","op":"execute","input":{"operation":"get","collection":"items","id":"zz"},"fixtures":{"items":[{"type":"object","value":{"_id":"a","n":1,"tag":"odd"}},{"type":"object","value":{"_id":"b","n":2,"tag":"even"}},{"type":"object","value":{"_id":"c","n":3,"tag":"odd"}}]},"error":{"rule":"RES_MATCHING_REQUIRED","code":"NOT_FOUND","target":"resource"}},
     {"name":"get: the Subject needs a Resource ID","rule":"SUB_ID","op":"execute","input":{"operation":"get","collection":"items"},"fixtures":{"items":[{"type":"object","value":{"_id":"a","n":1,"tag":"odd"}},{"type":"object","value":{"_id":"b","n":2,"tag":"even"}},{"type":"object","value":{"_id":"c","n":3,"tag":"odd"}}]},"error":{"rule":"SUB_ID","code":"INVALID_INPUT"}},

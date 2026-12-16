@@ -6,7 +6,7 @@ import { sequenceOps } from "./ops/sequence.ts";
 
 const { describe, test } = harness(import.meta.url);
 
-const file: VectorFile = { format: 1, spec: "@crud-api/mcp", specVersion: "0.3.0", title: "t", cases: [] };
+const file: VectorFile = { format: 1, spec: "@crud-api/mcp", specVersion: "0.4.0", title: "t", cases: [] };
 const fixtures = { orders: [{ type: "object", value: { _id: "a", n: 1, at: { type: "date", value: "2026-11-06T12:00:00.000Z" } } }] };
 /** Runs a case whose `expect` is `{ response }`, unless `extra` gives its own `expect`. */
 const run = (input: unknown, response: unknown, extra: Partial<VectorCase> = {}): Promise<void> =>
@@ -26,7 +26,7 @@ async function mismatch(promise: Promise<void>, pattern: RegExp): Promise<void> 
 
 describe("mcp op", () => {
   test("a matching case passes", async () => {
-    await run(getA, okResult(described, { _meta: { "dev.lingodata/crud.specs": { base: "0.3.0" } } }));
+    await run(getA, okResult(described, { _meta: { "dev.lingodata/crud.specs": { base: "0.4.0" } } }));
   });
 
   test("structuredContent of a success is compared as a described host value after ECSON decoding", async () => {
@@ -71,7 +71,7 @@ describe("mcp op", () => {
 
   test("_meta keys are a subset with presence", async () => {
     await mismatch(run(getA, okResult(described, { _meta: { "dev.lingodata/crud.matchedCount": any } })), /_meta.dev.lingodata\/crud.matchedCount: .*no member/);
-    await mismatch(run(getA, okResult(described, { _meta: { "dev.lingodata/crud.specs": { base: "0.2.0" } } })), /_meta.dev.lingodata\/crud.specs/);
+    await mismatch(run(getA, okResult(described, { _meta: { "dev.lingodata/crud.specs": { base: "0.3.0" } } })), /_meta.dev.lingodata\/crud.specs/);
   });
 
   test("a _meta key expected null must be absent", async () => {

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.3.0",
+  "specVersion": "0.4.0",
   "title": "Engine: Fields and Resource IDs (Base 3.1.2, 3.1.3)",
   "cases": [
     {"name":"FIELDS_NO_PREFIXES: a Field name starting with $ is refused","rule":"FIELDS_NO_PREFIXES","op":"execute","input":{"operation":"create","collection":"items","resources":{"type":"object","value":{"_id":"a","$where":1}}},"fixtures":{"items":[]},"error":{"rule":"FIELDS_NO_PREFIXES","code":"INVALID_INPUT","state":{"items":[]},"meta":{"modifiedCount":0}}},

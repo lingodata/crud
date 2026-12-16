@@ -1,7 +1,7 @@
 {
   "format": 1,
   "spec": "crud-base",
-  "specVersion": "0.3.0",
+  "specVersion": "0.4.0",
   "title": "Engine: native storage of values (Base 3.1.4, REPR_NATIVE_STORAGE, REPR_DOWNGRADE)",
   "cases": [
     {"name":"REPR_NATIVE_STORAGE: a $date value is stored in its native type","rule":"REPR_NATIVE_STORAGE","op":"inspectNative","input":{"collection":"items","resource":{"type":"object","value":{"_id":"a","v":{"type":"date","value":"2025-12-01T10:00:00.000Z"}}},"path":["v"]},"fixtures":{"items":[]},"options":{"provider":{"nativeTypes":["$date"]}},"expect":{"ecsonTag":"$date"}},
