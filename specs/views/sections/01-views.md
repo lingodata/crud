@@ -217,6 +217,10 @@ text: >
   `INVALID_INPUT` error when they are invalid.
 ```
 
+:::note
+A Server that refuses schemas whose recursion branches (Schema `SCHEMA_RECURSION_BRANCHING`) refuses them in `params` and `schema` as well, with the `INVALID_INPUT` error of this rule, since it validates the parameter values against `params`.
+:::
+
 ## 1.3 Templates
 
 A View is executed with the values of its parameters, which the Server inserts into `query` before running it. Templates follow [Mustache](https://github.com/mustache/spec), as specified by the Mustache specification, with one difference: values are encoded for the query format instead of being escaped as HTML.

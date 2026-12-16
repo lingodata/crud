@@ -32,6 +32,8 @@ describe("beforeWrite on <slug>/@views: one failure per check, in the order of D
     ["required names an undeclared parameter", { _id: "v", params: { type: "object", properties: { a: {} }, required: ["b"] } }, "INVALID_INPUT", "VIEW_PARAMS", { field: "params" }],
     ["schema against the meta-schema", { _id: "v", schema: { type: "object", minProperties: -1 } }, "INVALID_INPUT", "VIEW_DEFINITION_VALIDATE", { field: "schema" }],
     ["schema ESType it cannot compile", { _id: "v", schema: { type: "string", estype: "nope" } }, "INVALID_INPUT", "VIEW_DEFINITION_VALIDATE", { field: "schema" }],
+    ["params whose recursion branches (SCHEMA_RECURSION_BRANCHING, D326)", { _id: "v", params: { type: "object", properties: { n: { $ref: "#/$defs/node" } }, $defs: { node: { type: "object", properties: { child: { allOf: [{ $ref: "#/$defs/node" }, { $ref: "#/$defs/node" }] } } } } } }, "INVALID_INPUT", "VIEW_DEFINITION_VALIDATE", { field: "params", reason: "branching" }],
+    ["schema whose recursion branches (SCHEMA_RECURSION_BRANCHING, D326)", { _id: "v", schema: { type: "object", properties: { n: { $ref: "#/$defs/node" } }, $defs: { node: { type: "object", properties: { child: { allOf: [{ $ref: "#/$defs/node" }, { $ref: "#/$defs/node" }] } } } } } }, "INVALID_INPUT", "VIEW_DEFINITION_VALIDATE", { field: "schema", reason: "branching" }],
   ];
   for (const [name, resource, code, rule, data] of cases) {
     test(name, async () => {

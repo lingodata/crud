@@ -218,6 +218,25 @@ text: >
 ```
 
 ```yaml rule
+code: SCHEMA_RECURSION_BRANCHING
+requirement: MAY
+since: 0.4.0
+text: >
+  A Server MAY refuse a `schema` in which one place of a Resource can be
+  checked against the same subschema along two different paths of
+  applicators and references that repeat with depth, such as an `allOf`
+  with two `$ref` to the schema itself. A written `schema` it refuses
+  MUST fail with the `INVALID_INPUT` error, and nothing is written. A
+  stored `schema` it refuses MUST NOT be skipped: writes that it would
+  validate (`SCHEMA_VALIDATE_WRITES`) MUST fail, with the `INTERNAL`
+  error.
+```
+
+:::note[Rationale]
+In such a schema the number of checks doubles at each level of the Resource, so a small Resource nested a few dozen levels deep keeps a validator busy for seconds or more. A schema that recurses along a single path, such as a tree or any JSON value, is not affected.
+:::
+
+```yaml rule
 code: SCHEMA_DIALECT
 requirement: MUST
 text: >

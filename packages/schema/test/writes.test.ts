@@ -203,6 +203,25 @@ describe("written schemas (SCHEMA_DIALECT, SCHEMA_META_SCHEMA, SCHEMA_REF_COLLEC
     const schema = withId({ n: { type: "string", dbType: "text" } });
     assert.deepEqual(one(await create(s, { _id: "orders", schema })).resource.schema, schema); // SCHEMA_DERIVE_EXPLICIT: no inference here
   });
+
+  test("a schema whose recursion branches is INVALID_INPUT with the reason and the place, and nothing is written (SCHEMA_RECURSION_BRANCHING, D326)", async () => {
+    const s = setup();
+    const node = { type: "object", properties: { child: { allOf: [{ $ref: "#/$defs/node" }, { $ref: "#/$defs/node" }] } } };
+    const branching = withId({ child: { $ref: "#/$defs/node" } }, { $defs: { node } });
+    const error = failed(await create(s, { _id: "orders", schema: branching }), "INVALID_INPUT", "SCHEMA_RECURSION_BRANCHING");
+    assert.equal(error.data.reason, "branching");
+    assert.equal(typeof error.data.location, "string");
+    failed(await create(s, { _id: "orders", schema: withId({ child: { $ref: "#/$defs/node" } }, { $defs: { node: { type: "object", properties: { child: { anyOf: [{ $ref: "#/$defs/node" }, { $ref: "#/$defs/again" }] } } }, again: { $ref: "#/$defs/node" } } }) }), "INVALID_INPUT", "SCHEMA_RECURSION_BRANCHING");
+    assert.equal(s.stored("orders"), undefined);
+  });
+
+  test("a schema that recurses along a single path is accepted: a tree, any JSON value (SCHEMA_RECURSION_BRANCHING)", async () => {
+    const s = setup();
+    const tree = withId({ children: { type: "array", items: { $ref: "#/$defs/node" } } }, { $defs: { node: { type: "object", properties: { children: { type: "array", items: { $ref: "#/$defs/node" } } } } } });
+    one(await create(s, { _id: "orders", schema: tree }));
+    const json = { anyOf: [{ type: ["null", "boolean", "number", "string"] }, { type: "array", items: { $ref: "#/$defs/json" } }, { type: "object", additionalProperties: { $ref: "#/$defs/json" } }] };
+    one(await create(s, { _id: "users", schema: withId({ value: { $ref: "#/$defs/json" } }, { $defs: { json } }) }));
+  });
 });
 
 describe("JSON Schema keywords round-trip (D141)", () => {

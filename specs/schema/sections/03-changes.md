@@ -12,6 +12,10 @@ This section is informative. It lists, by rule code, what each version changed f
 
 Changes from 0.3.0. Requires Base `^0.4.0`.
 
+**Added**
+
+- `SCHEMA_RECURSION_BRANCHING`: a Server may refuse a schema whose recursion branches, where the checks double at each level of a Resource.
+
 **Clarified, no change in behavior**
 
 - Note under `SCHEMA_LIST_ALL`: a Server that filters `@schema` in its own process may support fewer UnQuery operators there, and should leave out `regex` when its engine backtracks.

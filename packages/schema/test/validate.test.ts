@@ -106,6 +106,17 @@ describe("strict schemas (SCHEMA_VALIDATE_WRITES, SCHEMA_STRICT, SCHEMA_VIOLATIO
     assert.match(error.message, /cannot be compiled/);
     assert.deepEqual(provider.testing.snapshot("orders") ?? [], []);
   });
+
+  test("a registered schema whose recursion branches (seeded) fails the write with INTERNAL and writes nothing (SCHEMA_RECURSION_BRANCHING, D326)", async () => {
+    const provider = createMemoryProvider({ collections: { orders: {} } });
+    const node = { type: "object", properties: { child: { allOf: [{ $ref: "#/$defs/node" }, { $ref: "#/$defs/node" }] } } };
+    const bad = { ...objectSchema({ child: { $ref: "#/$defs/node" } }), $defs: { node } };
+    provider.testing.seed("@schema", [{ _id: "orders", validation: "strict", schema: bad, _meta: { version: 1 } }]);
+    const server = createCrudServer({ provider, extensions: [schema(), metadata()], clock: () => NOW });
+    const error = failed(await server.execute({ operation: "create", collection: "orders", resources: { _id: "o1" } }), "INTERNAL", "SCHEMA_VALIDATE_WRITES");
+    assert.match(String((error.cause as Error)?.message), /SCHEMA_RECURSION_BRANCHING/);
+    assert.deepEqual(provider.testing.snapshot("orders") ?? [], []);
+  });
 });
 
 describe("lenient schemas (SCHEMA_LENIENT, SCHEMA_VIOLATION_DETAILS)", () => {

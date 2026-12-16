@@ -8,6 +8,7 @@ import { SCHEMA_COLLECTION, type SchemaEnv } from "./collection.ts";
 import { createCollectingConverter, type CollectingConverter } from "./convert.ts";
 import { ownedValues, patternTest, type PatternTest } from "./owned.ts";
 import { registeredSchema } from "./reads.ts";
+import { branchingRecursion } from "./recursion.ts";
 import type { OutputUnit, SchemaValidator } from "./validator.ts";
 
 /** The key of `HookCtx.local` that caches what validating against a registered schema needs, by Collection (D138). */
@@ -39,6 +40,9 @@ function hasMember(value: unknown, name: string): boolean {
 function prepare(schema: Schema, validator: SchemaValidator, codec: Codec, validation: "strict" | "lenient"): Registered {
   const matches = patternTest(validator.regExp);
   const compiled = compile(schema);
+  // D326: a schema stored before the write-time check, seeded, or a View's `params` (checked again at each execution).
+  const problem = branchingRecursion(schema) ?? branchingRecursion(compiled);
+  if (problem !== null) throw new Error(`the schema's recursion branches at ${problem.location || "the root"} (SCHEMA_RECURSION_BRANCHING)`);
   return {
     validation,
     schema,
@@ -240,7 +244,14 @@ function check(target: Registered, body: Record<string, unknown>, options: Check
  * runs the same steps on the registered schema, which it prepares once per operation.
  */
 export function checkValue(schema: unknown, value: Resource, options: { validator: SchemaValidator; codec: Codec; input: Representation; convertDbType?: (dbType: string, value: unknown) => unknown }): { units: OutputUnit[]; value: Resource } {
-  const { units, converted } = check(prepare(schema as Schema, options.validator, options.codec, "strict"), value, options);
+  let prepared: Registered;
+  try {
+    prepared = prepare(schema as Schema, options.validator, options.codec, "strict");
+  } catch (error) {
+    // D326, as D147 amended for a registered schema: a stored schema the Server cannot use is its fault, not the value's.
+    throw new CrudError("INTERNAL", "the schema of the value cannot be used to check it", { cause: error });
+  }
+  const { units, converted } = check(prepared, value, options);
   return { units, value: units.length === 0 ? (converted as Resource) : value };
 }
 

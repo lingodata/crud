@@ -3,6 +3,7 @@
 import { CrudError, isPlainObject, isSlug, jsonTree, type BeforeWriteInput, type HookCtx, type OperationName, type OwnedValues, type PreconditionInput, type Resource } from "@crud-api/core";
 import { children, compile, EstypeError } from "@estype/core";
 import { checkCollations } from "./collation.ts";
+import { branchingRecursion } from "./recursion.ts";
 import { SCHEMA_COLLECTION, type SchemaEnv } from "./collection.ts";
 import type { SchemaValidator } from "./validator.ts";
 import { SUPPORTED_DIALECTS } from "./vocabulary.ts";
@@ -79,6 +80,15 @@ function definition(schema: unknown, validator: SchemaValidator, rule: string, b
     const reason = error instanceof Error ? error.constructor.name || error.name : typeof error;
     const detail = error instanceof Error ? error.message : String(error);
     throw new CrudError("INVALID_INPUT", `the schema cannot be compiled by the validator: ${detail}`, { rule, data: { reason } });
+  }
+  // D326: a schema whose recursion branches would make every validation exponential in the depth of the value; the
+  // schema as written (the converter walks it) and its ESType compilation (the validator runs it) are both checked.
+  const problem = branchingRecursion(schema) ?? branchingRecursion(compiled);
+  if (problem !== null) {
+    throw new CrudError("INVALID_INPUT", `the schema's recursion branches at ${problem.location || "the root"}: checking a value against it would take time exponential in its depth`, {
+      rule: rule === "SCHEMA_META_SCHEMA" ? "SCHEMA_RECURSION_BRANCHING" : rule,
+      data: { reason: problem.reason, location: problem.location },
+    });
   }
 }
 

@@ -150,6 +150,11 @@ describe("over the memory pipeline format: the writing member out", () => {
     failed(await byView(s, "copy"), "UNSUPPORTED", "VIEW_QUERY_READ_ONLY");
   });
 
+  test("a View stored before the check with params whose recursion branches fails with INTERNAL when it runs (D326)", async () => {
+    const s = setup({ seed: { "orders/@views": [{ _id: "deep", query: {}, params: { type: "object", properties: { n: { $ref: "#/$defs/node" } }, $defs: { node: { type: "object", properties: { child: { allOf: [{ $ref: "#/$defs/node" }, { $ref: "#/$defs/node" }] } } } } } }] } });
+    failed(await byView(s, "deep"), "INTERNAL");
+  });
+
   test("a configuration View with out stops the Server", () => {
     assert.throws(() => setup({ options: { views: { orders: [{ _id: "copy", queryFormat: P, query: '{"out": "archive"}' }] } } }), /copy.*VIEW_QUERY_READ_ONLY/);
   });

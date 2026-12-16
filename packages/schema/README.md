@@ -104,6 +104,10 @@ const extensions = [schema({ validator: ajvValidator({ regExp: (pattern, flags) 
 
 The engine receives the flag `u`; a pattern it refuses makes the schema fail when it is written. The extension matches `patternProperties` (owned values, conversion) with the `regExp` of the validator, each pattern compiled once per operation; a custom validator without `regExp` gets ECMAScript's.
 
+### Recursive schemas
+
+A schema whose recursion branches, such as `"allOf": [{ "$ref": "#/$defs/node" }, { "$ref": "#/$defs/node" }]` inside the node it refers to, makes each level of a Resource double the validator's work: with Ajv, a Resource 26 levels deep takes seconds. The extension refuses such a schema when it is written, with `INVALID_INPUT`, rule SCHEMA_RECURSION_BRANCHING, and `data: { reason, location }` (`reason` is `branching`, `epsilon-cycle` for references that loop without descending, or `too-complex` for a schema too large to check), and a stored one fails the writes it would validate with `INTERNAL` (D326). Recursion along one path, such as a tree or any JSON value, is accepted. The same check applies to the `params` and `schema` of a View.
+
 ## Behaviour
 
 Decisions D138 to D154 of `docs/decisions.md` record each reading, and S59 to S71 of `docs/spec-issues.md` the gaps of the specification; in short:
