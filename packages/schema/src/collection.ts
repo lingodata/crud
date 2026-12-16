@@ -23,7 +23,7 @@ import {
   type ResourceId,
 } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
-import { createMatcher, evaluatorOperators, UnQueryError } from "@unquery/core";
+import { createMatcher, evaluatorOperators, UnQueryError, type Operator } from "@unquery/core";
 
 /** SCHEMA_COLLECTION: the reserved Collection of schemas. */
 export const SCHEMA_COLLECTION = "@schema";
@@ -77,12 +77,18 @@ function expectKind<K extends PrimitiveResult["kind"]>(result: PrimitiveResult, 
   return result as Extract<PrimitiveResult, { kind: K }>;
 }
 
+/**
+ * The evaluator's operators without `regex` (D324): a JavaScript `RegExp` backtracks and would run a Client's
+ * pattern in the Server's process, so a Search Query with `regex` here fails with `UNSUPPORTED` (OPS_UNSUPPORTED_FAIL).
+ */
+const OPERATORS: ReadonlySet<Operator> = Object.freeze(new Set([...evaluatorOperators].filter((op) => op !== "regex")));
+
 /** Creates the virtual provider of `@schema` (D140). */
 export function schemaProvider(env: SchemaEnv): Provider {
   const { provider, system } = env;
   const systemCaps = system.capabilities();
   const capabilities: ProviderCapabilities = Object.freeze({
-    operators: evaluatorOperators,
+    operators: OPERATORS,
     queryFormats: Object.freeze([]),
     pagination: Object.freeze({ offset: true, cursor: false }),
     sort: Object.freeze({ fields: true, nullsLowest: true }),

@@ -57,6 +57,10 @@ text: >
 To discover the Collections of an API, a Client lists `@schema` with a projection of `_id` only (Base `PROJECTION_FIELD_LIST`).
 :::
 
+:::note
+A Server often filters `@schema` itself, in its own process, so it may support fewer UnQuery operators there than on the Collections of its Data source; a Search Query with an operator it does not support fails as UnQuery `OPS_UNSUPPORTED_FAIL` says. A Server that evaluates `regex` with a backtracking engine should leave it out: a short pattern such as `^(a+)+$` can take exponential time on a short text.
+:::
+
 ## 1.2 Schema Resources
 
 :::tip[Example]

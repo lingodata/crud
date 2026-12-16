@@ -53,7 +53,7 @@ Every capability can be toggled, so tests can reach each branch of the core:
 - `sortNullsLowest`: null and missing sorted lowest, default true.
 - `projection`: projection pushed down to `find` and `findByIds`, default false (full copies; the core applies the projection either way).
 - `lateWarnings`: `TYPE_DOWNGRADED` reported by `execute` after writing instead of `prepare`, default false.
-- `operators`: UnQuery operators declared, default every operator of the evaluator (`evaluatorOperators`).
+- `operators`: UnQuery operators declared, default every operator of the evaluator (`evaluatorOperators`). `regex` runs ECMAScript's `RegExp`, which backtracks: a pattern such as `^(a+)+$` can block the process, so leave it out when Clients are not trusted (this provider is meant for tests).
 - `queryFormats` and `nativeQuery`: native Search Query formats declared, with the function that translates their text into an UnQuery filter (inside `prepare`), default none.
 - `collections`: Collections that exist from the start, empty, each with an optional `key`, `atomic` and `idKinds`.
 - `pipeline`: the native pipeline format below (`true`, or `{ filter?, sort? }` to choose `nativeCombination`), default off.

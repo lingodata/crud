@@ -62,6 +62,10 @@ text: >
   The Server MUST support `get` and `list` on `@views`.
 ```
 
+:::note
+As for `@schema` (Schema section 1.1), a Server that filters `@views` in its own process may support fewer UnQuery operators there, and should leave out `regex` when it evaluates it with a backtracking engine; a Search Query with an operator it does not support fails as UnQuery `OPS_UNSUPPORTED_FAIL` says.
+:::
+
 ```yaml rule
 code: VIEW_WRITE_UNSUPPORTED
 requirement: MUST

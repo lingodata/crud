@@ -105,6 +105,14 @@ describe("list on @schema (SCHEMA_COLLECTION, SCHEMA_LIST_ALL, SCHEMA_NULL, D140
     assert.deepEqual(strict.resources.map((r) => r._id), ["users"]);
   });
 
+  test("refuses regex, which would backtrack in the Server's process; other operators still filter (D324)", async () => {
+    const s = await registered();
+    const error = failed(await s.exec({ operation: "list", collection: "@schema", query: { text: '{"_id":{"@regex":"^(a+)+$"}}' } }), "UNSUPPORTED");
+    assert.equal((error.data as { unqueryCode?: string } | undefined)?.unqueryCode, "OPS_UNSUPPORTED_FAIL");
+    const like = many(await s.exec({ operation: "list", collection: "@schema", query: { text: '{"_id":{"@like":"u%"}}' } }));
+    assert.deepEqual(like.resources.map((r) => r._id), ["users"]);
+  });
+
   test("sorts, paginates by offset and projects", async () => {
     const s = await registered();
     const page = many(await s.exec({ operation: "list", collection: "@schema", params: { sort: "-_id", limit: 2 } }));

@@ -12,6 +12,10 @@ This section is informative. It lists, by rule code, what each version changed f
 
 Changes from 0.3.0. Requires Base `^0.4.0`.
 
+**Clarified, no change in behavior**
+
+- Note under `SCHEMA_LIST_ALL`: a Server that filters `@schema` in its own process may support fewer UnQuery operators there, and should leave out `regex` when its engine backtracks.
+
 ## 3.2 Version 0.3.0
 
 Changes from 0.2.0. The `collation` keyword (section 1.4.1), with UnQuery 0.2.0 (text collations). Requires Base `^0.3.0`.

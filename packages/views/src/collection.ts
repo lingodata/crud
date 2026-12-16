@@ -27,7 +27,7 @@ import {
 } from "@crud-api/core";
 import type { SchemaValidator } from "@crud-api/schema";
 import type { Codec } from "@ecson/core";
-import { createMatcher, evaluatorOperators, UnQueryError } from "@unquery/core";
+import { createMatcher, evaluatorOperators, UnQueryError, type Operator } from "@unquery/core";
 
 /** The suffix of the reserved Collection of the Views of a Collection (VIEW_COLLECTION). */
 const SUFFIX = "/@views";
@@ -167,12 +167,18 @@ async function resourceNamed(io: Io, provider: Provider, slug: string, names: re
   return info.key.kind === "id" ? (ids.find((id) => result.resources.some((r) => r._id === id)) ?? ids[0]) : ids[0];
 }
 
+/**
+ * The evaluator's operators without `regex` (D324): a JavaScript `RegExp` backtracks and would run a Client's
+ * pattern in the Server's process, so a Search Query with `regex` here fails with `UNSUPPORTED` (OPS_UNSUPPORTED_FAIL).
+ */
+const OPERATORS: ReadonlySet<Operator> = Object.freeze(new Set([...evaluatorOperators].filter((op) => op !== "regex")));
+
 /** Creates the virtual provider of every `<slug>/@views` (D160). */
 export function viewsProvider(env: ViewsEnv): Provider {
   const { provider, system } = env;
   const systemCaps = system.capabilities();
   const capabilities: ProviderCapabilities = Object.freeze({
-    operators: evaluatorOperators,
+    operators: OPERATORS,
     queryFormats: Object.freeze([]),
     pagination: Object.freeze({ offset: true, cursor: false }),
     sort: Object.freeze({ fields: true, nullsLowest: true }),
