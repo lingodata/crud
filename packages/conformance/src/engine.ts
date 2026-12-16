@@ -188,7 +188,7 @@ interface FactoryContext {
 }
 
 /** The options of `{ "extension": "async", "options": {...} }` (D176), as JSON. */
-const ASYNC_OPTION_NAMES: ReadonlySet<string> = new Set(["operations", "only", "retention", "pollInterval", "operationIds", "owner"]);
+const ASYNC_OPTION_NAMES: ReadonlySet<string> = new Set(["operations", "only", "retention", "pollInterval", "operationIds", "owner", "maxRunning", "maxRunningPerOwner"]);
 
 /**
  * D176: `async` with the case's manual runner. `operationIds` (UUIDs handed out in order; running out is a bug of the

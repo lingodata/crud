@@ -667,6 +667,14 @@ export async function executeOperation(server: ServerState, defaults: MetaDefaul
   try {
     // D186: the hook gets the accepted Metadata, so a failure it writes itself (ASYNC_STALLED) carries it exactly.
     const accepted = await hook.accept({ request, operation, collection: validated.collection, meta: copyAccepted(), run });
+    if ("declined" in accepted) {
+      // ASYNC_RUNNING_LIMIT: past the limit, an operation that supports both modes is answered as by a sync-only
+      // Server (ASYNC_SERVER_MATRIX: a preference runs synchronously, a requirement fails with NEGOTIATION); an
+      // async-only one fails with the hook's error. Nothing was created.
+      if (support !== "both") return failure(accepted.declined);
+      if (request.meta?.async === "prefer") return await run(() => {});
+      return failure(new CrudError("NEGOTIATION", "the Server is running too many asynchronous operations; this operation can only run synchronously now", { rule: "ASYNC_RUNNING_LIMIT", data: { supported: ["sync"] } }));
+    }
     return { ok: true, resources: null, accepted, meta: acceptedMeta };
   } catch (error) {
     // ASYNC_SERVER_MATRIX: "a preference MUST NOT make an operation fail". When the Server supports both modes and the

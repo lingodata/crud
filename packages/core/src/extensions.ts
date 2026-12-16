@@ -2,6 +2,7 @@
 import type { Codec } from "@ecson/core";
 import type { Filter } from "@unquery/core";
 import type { FieldListItem } from "./field-list.ts";
+import type { CrudError } from "./errors.ts";
 import { isSlug } from "./ids.ts";
 import type { ExecutionSupport } from "./negotiation.ts";
 import type { OperationRequest, OperationResult, ResultMeta } from "./operation.ts";
@@ -231,7 +232,9 @@ export interface ExecutionHook {
    * gives, failures included; it never rejects. `progress` receives what the provider reports (ASYNC_PROGRESS).
    * `meta` is a copy of the Metadata of the accepted result: the negotiated specifications and representation, the
    * Correlation ID and the Warnings found before the accept, which a failure the hook writes itself (ASYNC_STALLED)
-   * carries as the run's result would (D186).
+   * carries as the run's result would (D186). It resolves `{ declined }` instead, creating nothing, when the operation
+   * is past the Server's limit of operations running at the same time (ASYNC_RUNNING_LIMIT): the core then responds as
+   * a sync-only Server for an operation that supports both modes, and fails with `declined` for an async-only one.
    */
   accept(input: {
     readonly request: OperationRequest;
@@ -239,11 +242,19 @@ export interface ExecutionHook {
     readonly collection: string;
     readonly meta: ResultMeta;
     run(progress: (done: number, total?: number) => void): Promise<OperationResult>;
-  }): Promise<OperationState>;
+  }): Promise<OperationState | AcceptDeclined>;
   /** The state of an operation; throws CrudError NOT_FOUND target `operation` when unknown, foreign or expired (ASYNC_RETENTION). */
   get(id: string, meta: OperationLookupMeta): Promise<OperationState>;
   /** In-process listener for every change of the state (progress, completion); returns the unsubscribe function (SSE, D172). */
   watch(id: string, listener: (state: OperationState) => void): () => void;
+}
+
+/**
+ * What `accept` resolves when the operation is past the limit of operations running at the same time
+ * (ASYNC_RUNNING_LIMIT): nothing was created, and `declined` is the error of an operation that runs only asynchronously.
+ */
+export interface AcceptDeclined {
+  readonly declined: CrudError;
 }
 
 /** Who looks an operation up (D167): the Client's identity and the Correlation ID of the lookup. */

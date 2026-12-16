@@ -3,7 +3,7 @@
 import { createCrudServer, type OperationName, type OperationState } from "@crud-api/core";
 import { createMemoryProvider } from "@crud-api/memory";
 import { assert, harness } from "../../../test-support/harness.ts";
-import { ASYNC_VERSION, asyncOperations, conformance, OPERATIONS_COLLECTION, type AsyncOptions } from "../src/index.ts";
+import { ASYNC_VERSION, asyncOperations, conformance, DEFAULT_MAX_RUNNING, DEFAULT_MAX_RUNNING_PER_OWNER, OPERATIONS_COLLECTION, type AsyncOptions } from "../src/index.ts";
 import { failed, ok, setup } from "./helpers.ts";
 
 const { describe, test } = harness(import.meta.url);
@@ -55,9 +55,15 @@ describe("asyncOperations (D168)", () => {
       { runner: { run: "now" } },
       { generateId: "id" },
       { owner: "ana" },
+      { maxRunning: -1 },
+      { maxRunning: 1.5 },
+      { maxRunning: "10" },
+      { maxRunning: Number.POSITIVE_INFINITY },
+      { maxRunningPerOwner: -1 },
+      { maxRunningPerOwner: "10" },
     ];
     for (const options of bad) assert.throws(() => asyncOperations(options as AsyncOptions), TypeError, JSON.stringify(options));
-    asyncOperations({ operations: [], only: false, retention: 1, stallTimeout: 1, pollInterval: 1, owner: () => undefined, generateId: () => "x" });
+    asyncOperations({ operations: [], only: false, retention: 1, stallTimeout: 1, pollInterval: 1, owner: () => undefined, generateId: () => "x", maxRunning: 0, maxRunningPerOwner: 0 });
     asyncOperations({ retention: 315_360_000_000, stallTimeout: 315_360_000_000, pollInterval: 315_360_000_000 }); // ten years, the largest (D168)
     asyncOperations(undefined);
   });
@@ -125,6 +131,58 @@ describe("negotiation (ASYNC_SERVER_MATRIX)", () => {
       failed(await s.exec({ operation: "deleteByQuery", collection: OPERATIONS_COLLECTION, meta }), "NOT_FOUND", "COLLECTION_SLUG");
     }
     assert.equal(s.docs().length, 1);
+  });
+});
+
+describe("running limit (ASYNC_RUNNING_LIMIT, D332)", () => {
+  const LIST = { operation: "list", collection: "items" } as const;
+
+  test("finite defaults: 1000 in total, 100 for each Client", async () => {
+    assert.equal(DEFAULT_MAX_RUNNING, 1000);
+    assert.equal(DEFAULT_MAX_RUNNING_PER_OWNER, 100);
+    const s = setup();
+    for (let i = 0; i < 100; i++) await s.accept({ ...LIST, meta: { principal: "ana" } });
+    const r = failed(await s.exec({ ...LIST, meta: { async: "require", principal: "ana" } }), "NEGOTIATION", "ASYNC_RUNNING_LIMIT");
+    assert.deepEqual(r.error.data, { supported: ["sync"] });
+    await s.accept({ ...LIST, meta: { principal: "bob" } });
+    await s.accept(LIST); // no principal: counted only in total
+    assert.equal(s.docs().length, 102);
+  });
+
+  test("concurrent accepts never pass the limit together; a preference past it runs synchronously without reporting an error", async () => {
+    const errors: unknown[] = [];
+    const s = setup({ options: { maxRunning: 2 }, server: { onError: (error) => errors.push(error) } });
+    const results = await Promise.all([0, 1, 2, 3].map(() => s.exec({ ...LIST, meta: { async: "prefer" } })));
+    assert.equal(results.filter((r) => r.ok && r.accepted !== undefined).length, 2);
+    assert.equal(results.filter((r) => r.ok && r.accepted === undefined && Array.isArray(r.resources)).length, 2);
+    assert.equal(s.docs().length, 2);
+    assert.equal(s.runner.size, 2);
+    assert.deepEqual(errors, []);
+  });
+
+  test("a place is given back when the task ends, and when the accept fails before handing the task over", async () => {
+    let calls = 0;
+    const s = setup({ options: { maxRunning: 1, generateId: () => (calls++ === 0 ? "not-a-uuid" : "0190a5f2-9a00-7c00-8000-00000000abcd") } });
+    failed(await s.exec({ ...LIST, meta: { async: "require" } }), "INTERNAL");
+    await s.accept(LIST);
+    failed(await s.exec({ ...LIST, meta: { async: "require" } }), "NEGOTIATION", "ASYNC_RUNNING_LIMIT");
+    await s.runner.settle();
+    const t = setup({ options: { maxRunning: 1 } });
+    await t.accept({ operation: "get", collection: "items", id: "missing" });
+    await t.runner.settle(); // a failed operation also ends its task
+    await t.accept(LIST);
+  });
+
+  test("an async-only operation past the limit fails with UNSUPPORTED and the limit that was reached", async () => {
+    const s = setup({ options: { only: true, maxRunning: 5, maxRunningPerOwner: 1, owner: (principal) => (typeof principal === "string" ? principal : undefined) } });
+    await s.accept({ ...LIST, meta: { principal: "ana" } });
+    for (const async of ["prefer", "require"] as const) {
+      const r = failed(await s.exec({ ...LIST, meta: { async, principal: "ana" } }), "UNSUPPORTED", "ASYNC_RUNNING_LIMIT");
+      assert.deepEqual(r.error.data, { maxRunningPerOwner: 1 });
+    }
+    const zero = setup({ options: { only: true, maxRunning: 0 } });
+    assert.deepEqual(failed(await zero.exec({ ...LIST, meta: { async: "require" } }), "UNSUPPORTED", "ASYNC_RUNNING_LIMIT").error.data, { maxRunning: 0 });
+    assert.equal(zero.docs().length, 0);
   });
 });
 

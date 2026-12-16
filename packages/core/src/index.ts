@@ -46,6 +46,7 @@ export type { CrudServer, CrudServerOptions, Operations, ProtocolRegistration, S
 export type { OperationRequest, OperationResult, ResultMeta } from "./operation.ts";
 export { ExtensionRegistry, KNOWN_RESERVED_FIELDS } from "./extensions.ts";
 export type {
+  AcceptDeclined,
   AfterReadInput,
   BeforeWriteInput,
   CollationInput,

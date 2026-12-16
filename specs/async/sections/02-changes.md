@@ -15,6 +15,7 @@ Changes from 0.2.0. Requires Base `^0.4.0`.
 **Added**
 
 - `ASYNC_CALLBACK_LIMIT`: a Server may limit the callbacks it is delivering at the same time, in total and per Client; a callback past the limit is not sent, and the state stays retrievable.
+- `ASYNC_RUNNING_LIMIT`: a Server may limit the operations it is running asynchronously at the same time, in total and per Client; past the limit, an operation that supports both modes is answered as by a sync-only Server, and an async-only one fails with `UNSUPPORTED`.
 
 ## 2.2 Version 0.2.0
 

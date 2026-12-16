@@ -455,7 +455,7 @@ describe("retries (HTTP_ASYNC_CALLBACK_RETRIES, D173)", () => {
   });
 
   test("the URLs disabled by 410 are capped at 1000, the oldest dropped first (D173, amended)", async () => {
-    const s = setup();
+    const s = setup({ async: { maxRunning: 2000 } }); // the 1001 operations are all accepted before one runs (D332)
     const url = (n: number): string => `${HOOK}?n=${n}`;
     for (let n = 0; n <= 1000; n++) {
       s.answer(new Response(null, { status: 410 }));

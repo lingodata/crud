@@ -48,8 +48,9 @@ The extension needs a system storage (design 6.10: by default the data provider,
   - `runner` (default `inProcessRunner()`): what runs accepted operations (below).
   - `generateId` (default the Server's UUIDv7 generator, over its injected clock and random source): new Operation IDs, which must be UUIDv7 in `uuid-hex` (ASYNC_OPERATION_ID); another value makes the accept fail with `INTERNAL`.
   - `owner(principal)` (default none): the owner of a state, from the Client's identity (`meta.principal`); see "Owner" below.
+  - `maxRunning` (default `DEFAULT_MAX_RUNNING`, 1000) and `maxRunningPerOwner` (default `DEFAULT_MAX_RUNNING_PER_OWNER`, 100): the most operations this process runs asynchronously at the same time, in total and for each Client, counted from the accept until the task ends (ASYNC_RUNNING_LIMIT). A Client is its `owner` or, without `owner`, a string `meta.principal`; a request without one counts only in the total. Past a limit no operation is created: when the operation supports both modes, a preference runs synchronously and a requirement fails with `NEGOTIATION` (`data.supported: ["sync"]`); with `only`, it fails with `UNSUPPORTED` and `data.maxRunning` or `data.maxRunningPerOwner`. Zero accepts none. The count is per process: a task a custom runner never runs keeps its place.
 - `inProcessRunner()`, `manualRunner()`, `AsyncRunner`: the runners (D170).
-- `OPERATIONS_COLLECTION`: `"@operations"`; `ASYNC_VERSION`: `"0.3.0"`; `AsyncOptions`; `conformance`: see below.
+- `OPERATIONS_COLLECTION`: `"@operations"`; `ASYNC_VERSION`: `"0.3.0"`; `DEFAULT_MAX_RUNNING`, `DEFAULT_MAX_RUNNING_PER_OWNER`; `AsyncOptions`; `conformance`: see below.
 
 It plugs into the core through the execution hook of `@crud-api/core` 0.7.0 (D167): the core applies the negotiation matrix, validates the request as for a synchronous call, and hands the execution to the extension as a closure; `server.operations` (`get`, `watch`, `support`) exposes the states to the Protocols.
 

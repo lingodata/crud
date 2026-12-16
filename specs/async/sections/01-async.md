@@ -58,6 +58,20 @@ text: >
 The absence of a declaration is the inference: no declaration means synchronous only, so no Participant has to guess the abilities of the other.
 :::
 
+```yaml rule
+code: ASYNC_RUNNING_LIMIT
+requirement: MAY
+since: 0.3.0
+text: >
+  Servers MAY limit the operations they are running asynchronously at the
+  same time, in total and for each Client, since each one holds resources
+  of the Server until it completes. For an operation past the limit, a
+  Server that supports both modes MUST respond as a Server that supports
+  only synchronous processing (`ASYNC_SERVER_MATRIX`), and a Server that
+  supports only asynchronous processing MUST fail with the `UNSUPPORTED`
+  error. In both cases no operation is created.
+```
+
 ## 1.2 Accepting an operation
 
 ```yaml rule

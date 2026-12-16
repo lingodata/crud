@@ -50,11 +50,26 @@ export interface AsyncOptions {
    * lookup whose principal gives the same owner (D169). Undefined: no owner, any Client that knows the ID finds it.
    */
   readonly owner?: (principal: unknown) => string | undefined;
+  /**
+   * The most operations this process runs asynchronously at the same time, from the accept to the end of the task
+   * (ASYNC_RUNNING_LIMIT); default 1000. Past it the operation runs synchronously when it supports both modes and the
+   * Client only prefers async; a requirement fails with NEGOTIATION, and an async-only operation with UNSUPPORTED.
+   * Zero accepts none.
+   */
+  readonly maxRunning?: number;
+  /**
+   * The same limit for each Client (ASYNC_RUNNING_LIMIT); default 100. A Client is its owner (`owner`) or, without
+   * `owner`, a string `meta.principal`; a request without one counts only against `maxRunning`.
+   */
+  readonly maxRunningPerOwner?: number;
 }
 
 const DEFAULT_RETENTION = 86_400_000;
 const DEFAULT_STALL_TIMEOUT = 86_400_000;
 const DEFAULT_POLL_INTERVAL = 1000;
+/** ASYNC_RUNNING_LIMIT (D332): the operations running at the same time, in total and per Client. */
+export const DEFAULT_MAX_RUNNING = 1000;
+export const DEFAULT_MAX_RUNNING_PER_OWNER = 100;
 /** Every operation the execution hook can be asked about: the Base ones and `listByView` (D155). */
 const KNOWN_OPERATIONS: readonly OperationName[] = Object.freeze([...OPERATIONS, "listByView"]);
 
@@ -65,6 +80,7 @@ const KNOWN_OPERATIONS: readonly OperationName[] = Object.freeze([...OPERATIONS,
 const MAX_DURATION = 315_360_000_000;
 
 const isDuration = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= MAX_DURATION;
+const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
 interface Config {
   readonly operations: ReadonlySet<OperationName>;
@@ -75,6 +91,8 @@ interface Config {
   readonly runner: AsyncRunner;
   readonly generateId: (() => string) | undefined;
   readonly owner: ((principal: unknown) => string | undefined) | undefined;
+  readonly maxRunning: number;
+  readonly maxRunningPerOwner: number;
 }
 
 /** D168: options are checked at construction; a bad one is a `TypeError`. */
@@ -90,6 +108,8 @@ function configure(options: AsyncOptions | undefined): Config {
     runner,
     generateId,
     owner,
+    maxRunning = DEFAULT_MAX_RUNNING,
+    maxRunningPerOwner = DEFAULT_MAX_RUNNING_PER_OWNER,
   } = options;
   if (!Array.isArray(operations) || !operations.every((operation) => KNOWN_OPERATIONS.includes(operation))) {
     throw new TypeError(`asyncOperations: operations must be a list of ${KNOWN_OPERATIONS.join(", ")}`);
@@ -103,7 +123,9 @@ function configure(options: AsyncOptions | undefined): Config {
   }
   if (generateId !== undefined && typeof generateId !== "function") throw new TypeError("asyncOperations: generateId must be a function");
   if (owner !== undefined && typeof owner !== "function") throw new TypeError("asyncOperations: owner must be a function");
-  return { operations: new Set(operations), only, retention, stallTimeout, pollInterval, runner: runner ?? inProcessRunner(), generateId, owner };
+  if (!isCount(maxRunning)) throw new TypeError("asyncOperations: maxRunning must be a non-negative integer");
+  if (!isCount(maxRunningPerOwner)) throw new TypeError("asyncOperations: maxRunningPerOwner must be a non-negative integer");
+  return { operations: new Set(operations), only, retention, stallTimeout, pollInterval, runner: runner ?? inProcessRunner(), generateId, owner, maxRunning, maxRunningPerOwner };
 }
 
 /**
@@ -173,6 +195,9 @@ export function asyncOperations(options?: AsyncOptions): Extension {
   const watchers = new Map<string, Set<(state: OperationState) => void>>();
   /** The writers of the operations running in this process, by Operation ID, so a lookup ends a stalled one. */
   const running = new Map<string, StateWriter>();
+  /** ASYNC_RUNNING_LIMIT: the operations accepted here whose task has not ended, in total and by Client. */
+  let inFlight = 0;
+  const inFlightOf = new Map<string, number>();
 
   const env = (): Attached => {
     if (attached === undefined) throw new Error("the async extension is not attached to a Server; pass it to createCrudServer");
@@ -192,6 +217,16 @@ export function asyncOperations(options?: AsyncOptions): Extension {
     const owner = config.owner?.(principal);
     return typeof owner === "string" ? owner : undefined;
   };
+  /** The Client counted against `maxRunningPerOwner`: its owner, or a string principal when there is no `owner`. */
+  const clientOf = (principal: unknown): string | undefined =>
+    config.owner !== undefined ? ownerOf(principal) : typeof principal === "string" ? principal : undefined;
+  const release = (client: string | undefined): void => {
+    inFlight--;
+    if (client === undefined) return;
+    const count = (inFlightOf.get(client) ?? 1) - 1;
+    if (count > 0) inFlightOf.set(client, count);
+    else inFlightOf.delete(client);
+  };
 
   const hook: ExecutionHook = {
     // ASYNC_SERVER_MATRIX: the listed operations support "both" (or "async" with `only`), the others "sync".
@@ -202,66 +237,82 @@ export function asyncOperations(options?: AsyncOptions): Extension {
 
     async accept(input) {
       const attached = env();
-      const { store, clock, newUuid, lifetimes } = attached;
-      const now = clock();
-      await store.sweep(now, lifetimes); // D169: expired states go first; never fails the accept
-      const id = config.generateId === undefined ? newUuid() : config.generateId();
-      // ASYNC_OPERATION_ID; the core turns the throw into INTERNAL (D19).
-      if (!isOperationId(id)) throw new Error("generateId did not return a UUIDv7 in uuid-hex");
       const meta = input.request.meta;
-      const owner = config.owner === undefined ? undefined : ownerOf(meta?.principal);
-      const doc: OperationDocument = {
-        _id: id,
-        status: "pending",
-        operation: input.operation,
-        collection: input.collection,
-        createdAt: now,
-        updatedAt: now,
-        // ASYNC_RETENTION: reported until it passes, then moved forward while the operation runs (`pendingExpiresAt`).
-        expiresAt: now + config.retention,
-        pollInterval: config.pollInterval,
-        ...(owner !== undefined ? { owner } : {}),
-        ...(meta?.asyncContext !== undefined ? { context: meta.asyncContext } : {}),
-        meta: store.encodeMeta(input.meta), // ASYNC_STALLED: the accepted Metadata, Warnings included (D186)
-      };
-      // ASYNC_POLL_PENDING: the state is stored before the accept resolves, so it is retrievable at once.
-      await store.insert(doc);
-      // D170 (amended by the final review, D7): run the closure, store the final state, notify the watchers and drop
-      // them, then `onSettled` (its failure ignored), so a slow callback delivery never delays an SSE `done`.
-      // ASYNC_STALLED: the run races the stall limit; an operation that stalled before its task started never runs,
-      // and one that stalls while running ends as failed, its later outcome discarded. Either way `onSettled` gets the
-      // failure, so the callback is sent.
-      const task = async (): Promise<void> => {
-        const writer = new StateWriter(store, doc, lifetimes, (pending) => stalledDocument(attached, pending), notify);
-        running.set(id, writer);
-        try {
-          let final: OperationState | undefined;
-          if (writer.isStalled(clock())) {
-            final = await writer.fail();
-          } else {
-            writer.arm();
-            const outcome = await Promise.race([input.run((done, total) => writer.progress(done, total)).then((result) => ({ result })), writer.ended.then(() => undefined)]);
-            final = outcome === undefined ? await writer.fail() : await writer.complete(outcome.result);
-          }
-          running.delete(id);
-          // Not stored: the final write failed; the state stays pending until it stalls (ASYNC_STALLED).
-          if (final === undefined) return;
-          notify(final);
-          watchers.delete(id);
+      // ASYNC_RUNNING_LIMIT: the slot is taken before the first await, so concurrent accepts never pass the limit
+      // together; it is given back when the task ends, or here when the operation is not handed to the runner.
+      const client = clientOf(meta?.principal);
+      if (inFlight >= config.maxRunning || (client !== undefined && (inFlightOf.get(client) ?? 0) >= config.maxRunningPerOwner)) {
+        const data = inFlight >= config.maxRunning ? { maxRunning: config.maxRunning } : { maxRunningPerOwner: config.maxRunningPerOwner };
+        return { declined: new CrudError("UNSUPPORTED", "the Server is running too many asynchronous operations", { rule: "ASYNC_RUNNING_LIMIT", data }) };
+      }
+      inFlight++;
+      if (client !== undefined) inFlightOf.set(client, (inFlightOf.get(client) ?? 0) + 1);
+      let handed = false;
+      try {
+        const { store, clock, newUuid, lifetimes } = attached;
+        const now = clock();
+        await store.sweep(now, lifetimes); // D169: expired states go first; never fails the accept
+        const id = config.generateId === undefined ? newUuid() : config.generateId();
+        // ASYNC_OPERATION_ID; the core turns the throw into INTERNAL (D19).
+        if (!isOperationId(id)) throw new Error("generateId did not return a UUIDv7 in uuid-hex");
+        const owner = config.owner === undefined ? undefined : ownerOf(meta?.principal);
+        const doc: OperationDocument = {
+          _id: id,
+          status: "pending",
+          operation: input.operation,
+          collection: input.collection,
+          createdAt: now,
+          updatedAt: now,
+          // ASYNC_RETENTION: reported until it passes, then moved forward while the operation runs (`pendingExpiresAt`).
+          expiresAt: now + config.retention,
+          pollInterval: config.pollInterval,
+          ...(owner !== undefined ? { owner } : {}),
+          ...(meta?.asyncContext !== undefined ? { context: meta.asyncContext } : {}),
+          meta: store.encodeMeta(input.meta), // ASYNC_STALLED: the accepted Metadata, Warnings included (D186)
+        };
+        // ASYNC_POLL_PENDING: the state is stored before the accept resolves, so it is retrievable at once.
+        await store.insert(doc);
+        // D170 (amended by the final review, D7): run the closure, store the final state, notify the watchers and drop
+        // them, then `onSettled` (its failure ignored), so a slow callback delivery never delays an SSE `done`.
+        // ASYNC_STALLED: the run races the stall limit; an operation that stalled before its task started never runs,
+        // and one that stalls while running ends as failed, its later outcome discarded. Either way `onSettled` gets the
+        // failure, so the callback is sent.
+        const task = async (): Promise<void> => {
+          const writer = new StateWriter(store, doc, lifetimes, (pending) => stalledDocument(attached, pending), notify);
+          running.set(id, writer);
           try {
-            await meta?.onSettled?.(final);
-          } catch {
-            // ignored (D170): a callback failure never changes the stored state
+            let final: OperationState | undefined;
+            if (writer.isStalled(clock())) {
+              final = await writer.fail();
+            } else {
+              writer.arm();
+              const outcome = await Promise.race([input.run((done, total) => writer.progress(done, total)).then((result) => ({ result })), writer.ended.then(() => undefined)]);
+              final = outcome === undefined ? await writer.fail() : await writer.complete(outcome.result);
+            }
+            running.delete(id);
+            // Not stored: the final write failed; the state stays pending until it stalls (ASYNC_STALLED).
+            if (final === undefined) return;
+            notify(final);
+            watchers.delete(id);
+            try {
+              await meta?.onSettled?.(final);
+            } catch {
+              // ignored (D170): a callback failure never changes the stored state
+            }
+          } finally {
+            writer.disarm();
+            if (running.get(id) === writer) running.delete(id);
+            watchers.delete(id);
+            release(client);
           }
-        } finally {
-          writer.disarm();
-          if (running.get(id) === writer) running.delete(id);
-          watchers.delete(id);
-        }
-      };
-      const waitUntil = meta?.waitUntil;
-      config.runner.run(task, typeof waitUntil === "function" ? { waitUntil } : {});
-      return store.toState(doc, pendingExpiresAt(doc, now, lifetimes));
+        };
+        const waitUntil = meta?.waitUntil;
+        config.runner.run(task, typeof waitUntil === "function" ? { waitUntil } : {});
+        handed = true;
+        return store.toState(doc, pendingExpiresAt(doc, now, lifetimes));
+      } finally {
+        if (!handed) release(client);
+      }
     },
 
     async get(id: string, meta: OperationLookupMeta): Promise<OperationState> {
