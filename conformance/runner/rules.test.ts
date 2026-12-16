@@ -10,11 +10,11 @@ const { describe, test } = harness(import.meta.url);
 describe("loadRules", () => {
   test("finds every rule of the specifications", () => {
     const rules = loadRules(repoRoot);
-    assert.equal(rules.length, 350);
-    assert.equal(new Set(rules.map((r) => r.code)).size, 350);
+    assert.equal(rules.length, 351);
+    assert.equal(new Set(rules.map((r) => r.code)).size, 351);
     const perSpec: Record<string, number> = {};
     for (const rule of rules) perSpec[rule.spec] = (perSpec[rule.spec] ?? 0) + 1;
-    assert.deepEqual(perSpec, { async: 16, base: 121, http: 76, mcp: 37, metadata: 14, relationships: 13, schema: 47, views: 26 });
+    assert.deepEqual(perSpec, { async: 16, base: 122, http: 76, mcp: 37, metadata: 14, relationships: 13, schema: 47, views: 26 });
   });
 
   test("reads spec, file and requirement", () => {

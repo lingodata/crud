@@ -22,8 +22,11 @@ export interface CrudServerOptions {
   specs?: Readonly<Record<string, readonly string[]>>;
   /** Output Resource Representations; default `["ecson", "json"]`. */
   representations?: readonly Representation[];
-  /** Server limits: page sizes (PAGINATION_LIMIT_MAX) and UnQuery resource limits for Search Queries. */
-  limits?: { maxLimit?: number; defaultLimit?: number; query?: Limits };
+  /**
+   * Server limits: page sizes (PAGINATION_LIMIT_MAX), the values a patched Resource may hold (PATCH_SIZE_LIMIT,
+   * `maxPatchedSize`, default 1 000 000) and UnQuery resource limits for Search Queries.
+   */
+  limits?: { maxLimit?: number; defaultLimit?: number; maxPatchedSize?: number; query?: Limits };
   /** Unix time in milliseconds; default `Date.now`. */
   clock?: () => number;
   /** Fills the given bytes with random values; default `crypto.getRandomValues`. */

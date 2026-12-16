@@ -52,7 +52,7 @@ Only then does anything get written. When the operation runs asynchronously (bel
 - `extensions`: extension objects (`name`, `spec`, `versions`, `requires`, `before`, `needsSystemStorage`, `reservedFields`, `reservedCollections`, `errorCodes`, `warningCodes`, `parameters`, `operations` and the hooks below).
 - `specs`: specifications and versions declared (default `{ base: ["0.4.0"] }`, plus each extension's).
 - `representations`: Output representations (default `["ecson", "json"]`).
-- `limits`: `maxLimit`, `defaultLimit` and UnQuery `query` limits.
+- `limits`: `maxLimit`, `defaultLimit`, `maxPatchedSize` and UnQuery `query` limits. `maxPatchedSize` (default `DEFAULT_MAX_PATCHED_SIZE`, 1 000 000) is the number of values (`valueSize`: each value, and each value inside an object or array) a patched Resource may hold after any JSON Patch operation, or after a Merge Patch; a patch that passes it fails with `INVALID_PATCH` (PATCH_SIZE_LIMIT, D323), so a run of `copy` operations cannot double the Resource until memory runs out.
 - `clock`, `random`: injected time and random source (defaults `Date.now` and `crypto.getRandomValues`), used for UUIDv7 Resource IDs and Correlation IDs.
 - `generateId`: replaces the UUIDv7 generator for new Resource IDs.
 - `authorize`: returns false to refuse an operation.

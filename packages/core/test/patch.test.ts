@@ -3,7 +3,7 @@ import { assert, harness } from "../../../test-support/harness.ts";
 const { describe, test } = harness(import.meta.url);
 import { Buffer } from "node:buffer";
 import { OpaqueTemporal, UnknownTag } from "@ecson/core";
-import { applyJsonPatch, applyMergePatch, assertKeyUnchanged, cloneValue, decodePatch, validateJsonPatch, validateMergePatch } from "../src/patch.ts";
+import { applyJsonPatch, applyMergePatch, assertKeyUnchanged, cloneValue, decodePatch, DEFAULT_MAX_PATCHED_SIZE, validateJsonPatch, validateMergePatch, valueSize } from "../src/patch.ts";
 import { createCodec } from "@ecson/core";
 import { CrudError } from "../src/errors.ts";
 import type { Resource } from "../src/types.ts";
@@ -406,5 +406,35 @@ describe("cloneValue", () => {
     const copy = cloneValue(source);
     assert.ok(Object.hasOwn(copy, "__proto__"));
     assert.equal(Object.getPrototypeOf(copy), Object.prototype);
+  });
+});
+
+describe("PATCH_SIZE_LIMIT (D323)", () => {
+  const tooLarge = invalid("PATCH_SIZE_LIMIT");
+  test("valueSize counts every value and stops past the cap", () => {
+    assert.equal(valueSize({ a: [1, 2, { b: null }], c: "x" }), 7);
+    assert.equal(valueSize(new Date(0)), 1);
+    assert.ok(valueSize(Array.from({ length: 1000 }, () => 0), 10) <= 11);
+  });
+  test("copies that double the Resource stop at the default limit, quickly", () => {
+    const ops: unknown[] = [{ op: "add", path: "/a", value: [0, 0, 0, 0] }];
+    for (let i = 0; i < 40; i++) ops.push({ op: "copy", from: "/a", path: "/a/-" });
+    const started = Date.now();
+    assert.throws(() => applyJsonPatch(J("{}"), ops), tooLarge);
+    assert.ok(Date.now() - started < 2000, "the patch stops before building a Resource of 2^40 values");
+    assert.equal(DEFAULT_MAX_PATCHED_SIZE, 1_000_000);
+  });
+  test("the count follows add on an existing member, remove, replace and move", () => {
+    const doc = J('{"a":[1,2,3],"b":1}'); // 6 values
+    assert.deepEqual(applyJsonPatch(doc, [{ op: "add", path: "/a", value: [1, 2, 3, 4] }], 7), { a: [1, 2, 3, 4], b: 1 });
+    assert.throws(() => applyJsonPatch(doc, [{ op: "add", path: "/a", value: [1, 2, 3, 4, 5] }], 7), tooLarge);
+    assert.deepEqual(applyJsonPatch(doc, [{ op: "replace", path: "/b", value: [0] }], 7), { a: [1, 2, 3], b: [0] });
+    assert.deepEqual(applyJsonPatch(doc, [{ op: "move", from: "/a", path: "/c" }, { op: "copy", from: "/b", path: "/d" }], 7), { b: 1, c: [1, 2, 3], d: 1 });
+    assert.throws(() => applyJsonPatch(doc, [{ op: "replace", path: "", value: { x: [1, 2, 3, 4, 5, 6, 7] } }], 7), tooLarge);
+    assert.deepEqual(doc, { a: [1, 2, 3], b: 1 }); // never touched
+  });
+  test("a Merge Patch result above the limit fails", () => {
+    assert.throws(() => applyMergePatch(J('{"a":1}'), { b: [1, 2, 3] }, 4), tooLarge);
+    assert.deepEqual(applyMergePatch(J('{"a":1}'), { b: [1, 2] }, 5), { a: 1, b: [1, 2] });
   });
 });

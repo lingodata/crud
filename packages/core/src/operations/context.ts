@@ -8,7 +8,7 @@ import { CrudError } from "../errors.ts";
 import type { ExtensionRegistry, HookCtx, ListPlan, OwnedValues } from "../extensions.ts";
 import type { FieldListItem } from "../field-list.ts";
 import { assertValidId, idOf, isSlug } from "../ids.ts";
-import { applyJsonPatch, applyMergePatch } from "../patch.ts";
+import { applyJsonPatch, applyMergePatch, DEFAULT_MAX_PATCHED_SIZE } from "../patch.ts";
 import type { OperationRequest } from "../operation.ts";
 import type { CollationResolver, CollectionInfo, Ctx, ExecCtx, Prepared, PrepareCtx, PrimitiveRequest, PrimitiveResult, Provider, ProviderCapabilities } from "../provider.ts";
 import { collatedKeys, sortKeys } from "../sorting.ts";
@@ -24,7 +24,7 @@ export interface ServerState {
   readonly codes: CodeRegistry;
   readonly specs: Readonly<Record<string, readonly string[]>>;
   readonly representations: readonly Representation[];
-  readonly limits: { readonly maxLimit?: number; readonly defaultLimit?: number; readonly query?: Limits };
+  readonly limits: { readonly maxLimit?: number; readonly defaultLimit?: number; readonly maxPatchedSize?: number; readonly query?: Limits };
   readonly customParams: ReadonlySet<string>;
   /** UUIDv7 in `uuid-hex` from the injected clock and random source (ID_UUID, META_CORRELATION_ID). */
   readonly newUuid: () => string;
@@ -522,7 +522,11 @@ export async function undoImplicitCollection(ctx: OpContext): Promise<void> {
 /** The patch of an operation (SUB_JSON_PATCH, SUB_MERGE_PATCH). */
 export type PatchInput = NonNullable<OperationRequest["patch"]>;
 
-/** Applies a patch in memory to a copy of the Resource; failures are INVALID_PATCH. */
-export function applyPatch(resource: Resource, patch: PatchInput): Resource {
-  return patch.type === "json-patch" ? applyJsonPatch(resource, patch.ops) : applyMergePatch(resource, patch.doc);
+/**
+ * Applies a patch in memory to a copy of the Resource; failures are INVALID_PATCH. The result holds at most
+ * `limits.maxPatchedSize` values (PATCH_SIZE_LIMIT, D323).
+ */
+export function applyPatch(ctx: OpContext, resource: Resource, patch: PatchInput): Resource {
+  const max = ctx.server.limits.maxPatchedSize ?? DEFAULT_MAX_PATCHED_SIZE;
+  return patch.type === "json-patch" ? applyJsonPatch(resource, patch.ops, max) : applyMergePatch(resource, patch.doc, max);
 }

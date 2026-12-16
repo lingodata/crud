@@ -129,8 +129,45 @@ function validate(ops: unknown): Operation[] {
   });
 }
 
+/** PATCH_SIZE_LIMIT: the default number of values a patched Resource may hold (`limits.maxPatchedSize`, D323). */
+export const DEFAULT_MAX_PATCHED_SIZE = 1_000_000;
+
+/**
+ * The number of values in `value`: 1 for the value itself plus, for plain objects and arrays, the values inside.
+ * Counting stops as soon as the count passes `cap`, so its cost is bounded by the cap, not by the value.
+ */
+export function valueSize(value: unknown, cap = Number.POSITIVE_INFINITY): number {
+  let count = 0;
+  const stack: unknown[] = [value];
+  while (stack.length > 0 && count <= cap) {
+    const current = stack.pop();
+    count++;
+    if (Array.isArray(current)) {
+      for (const item of current) stack.push(item);
+    } else if (isPlainObject(current)) {
+      for (const key of Object.keys(current)) stack.push(current[key]);
+    }
+  }
+  return count;
+}
+
 interface Root {
   doc: unknown;
+  /** Values in `doc`, kept up to date by every operation (PATCH_SIZE_LIMIT). */
+  size: number;
+  max: number;
+}
+
+function tooLarge(max: number): never {
+  return fail(`the patch would make the Resource hold more than ${max} values`, "PATCH_SIZE_LIMIT");
+}
+
+/** Accounts for `value` entering the document; fails before it is copied when the limit would be passed. */
+function grow(root: Root, value: unknown): void {
+  const room = root.max - root.size;
+  const size = valueSize(value, Math.max(room, 0));
+  if (size > room) tooLarge(root.max);
+  root.size += size;
 }
 
 function parentOf(root: Root, tokens: readonly string[], pointer: string): { container: unknown; key: string } {
@@ -141,18 +178,29 @@ function setRoot(root: Root, value: unknown): void {
   // A Resource stays an object (conservative reading of SUB_JSON_PATCH: a whole-document result must be one).
   if (!isPlainObject(value)) fail("the patch would turn the Resource into a value that is not an object");
   root.doc = value;
+  root.size = valueSize(value);
 }
 
-function add(root: Root, pointer: string, value: unknown): void {
+/**
+ * Adds `value` at `pointer`. `counted` is false for a value that is not in the document yet: it is counted
+ * against the limit (PATCH_SIZE_LIMIT) once the target is known, after the member it replaces is discounted,
+ * and copied only then. A moved value is already counted.
+ */
+function add(root: Root, pointer: string, value: unknown, counted = false): void {
   const tokens = parsePointer(pointer, "path");
-  if (tokens.length === 0) return setRoot(root, value);
+  if (tokens.length === 0) {
+    if (!counted && valueSize(value, root.max) > root.max) tooLarge(root.max);
+    return setRoot(root, counted ? value : cloneValue(value));
+  }
   const { container, key } = parentOf(root, tokens, pointer);
   if (Array.isArray(container)) {
-    if (key === "-") container.push(value);
-    else if (INDEX.test(key) && Number(key) <= container.length) container.splice(Number(key), 0, value);
-    else fail(`index "${key}" of "${pointer}" is out of range`);
+    if (key !== "-" && !(INDEX.test(key) && Number(key) <= container.length)) fail(`index "${key}" of "${pointer}" is out of range`);
+    const item = counted ? value : (grow(root, value), cloneValue(value));
+    if (key === "-") container.push(item);
+    else container.splice(Number(key), 0, item);
   } else if (isPlainObject(container)) {
-    define(container, key, value);
+    if (Object.hasOwn(container, key)) root.size -= valueSize(container[key]); // add on a member replaces it
+    define(container, key, counted ? value : (grow(root, value), cloneValue(value)));
   } else {
     fail(`path "${pointer}" goes inside a value that is neither an object nor an array`);
   }
@@ -164,11 +212,14 @@ function remove(root: Root, pointer: string): unknown {
   const { container, key } = parentOf(root, tokens, pointer);
   if (Array.isArray(container)) {
     if (!INDEX.test(key) || Number(key) >= container.length) return fail(`path "${pointer}" does not exist`);
-    return container.splice(Number(key), 1)[0];
+    const old = container.splice(Number(key), 1)[0];
+    root.size -= valueSize(old);
+    return old;
   }
   if (isPlainObject(container) && Object.hasOwn(container, key)) {
     const old = container[key];
     delete container[key];
+    root.size -= valueSize(old);
     return old;
   }
   return fail(`path "${pointer}" does not exist`);
@@ -177,26 +228,28 @@ function remove(root: Root, pointer: string): unknown {
 function applyOp(root: Root, operation: Operation): void {
   switch (operation.op) {
     case "add":
-      return add(root, operation.path, cloneValue(operation.value));
+      return add(root, operation.path, operation.value);
     case "remove":
       remove(root, operation.path);
       return;
     case "replace": {
       // RFC 6902 4.3: the target must exist; replace is remove then add.
       resolve(root.doc, parsePointer(operation.path, "path"), operation.path);
-      if (operation.path === "") return setRoot(root, cloneValue(operation.value));
+      if (operation.path === "") return add(root, "", operation.value);
       remove(root, operation.path);
-      return add(root, operation.path, cloneValue(operation.value));
+      return add(root, operation.path, operation.value);
     }
     case "move": {
       resolve(root.doc, parsePointer(operation.from, "from"), operation.from);
       if (operation.from === operation.path) return;
       const value = remove(root, operation.from);
-      return add(root, operation.path, value);
+      root.size += valueSize(value); // a move keeps the size: remove subtracted it
+      return add(root, operation.path, value, true);
     }
     case "copy": {
       const value = resolve(root.doc, parsePointer(operation.from, "from"), operation.from);
-      return add(root, operation.path, cloneValue(value));
+      // A copy can double the Resource: it is counted, up to the limit, before it is made.
+      return add(root, operation.path, value);
     }
     case "test": {
       const actual = resolve(root.doc, parsePointer(operation.path, "path"), operation.path);
@@ -209,11 +262,14 @@ function applyOp(root: Root, operation: Operation): void {
 
 /**
  * SUB_JSON_PATCH: applies an RFC 6902 document to a copy of `doc`; atomic, `doc` is never touched
- * (RFC 6902 section 5). Failure: `INVALID_PATCH`.
+ * (RFC 6902 section 5). Failure: `INVALID_PATCH`. PATCH_SIZE_LIMIT (D323): the document may hold at most
+ * `maxSize` values (`valueSize`) after any operation; the count follows the operations as they run, so a run of
+ * `copy` operations that doubles the Resource each time stops at the limit, before the copy is made.
  */
-export function applyJsonPatch(doc: Resource, ops: unknown): Resource {
+export function applyJsonPatch(doc: Resource, ops: unknown, maxSize = DEFAULT_MAX_PATCHED_SIZE): Resource {
   const operations = validate(ops);
-  const root: Root = { doc: cloneValue(doc) };
+  const copy = cloneValue(doc);
+  const root: Root = { doc: copy, size: valueSize(copy), max: maxSize };
   for (const operation of operations) applyOp(root, operation);
   return root.doc as Resource;
 }
@@ -280,10 +336,12 @@ function mergeInto(target: Obj, patch: Obj): void {
  * (arrays, Date, ...) replaces. A top level patch that is not an object fails: a Resource stays an
  * object (RFC 7396 would let such a patch replace the whole document).
  */
-export function applyMergePatch(doc: Resource, patch: unknown): Resource {
+export function applyMergePatch(doc: Resource, patch: unknown, maxSize = DEFAULT_MAX_PATCHED_SIZE): Resource {
   if (!isPlainObject(patch)) return fail("a JSON Merge Patch for a Resource must be an object", "SUB_MERGE_PATCH");
   const result: Obj = isPlainObject(doc) ? (cloneValue(doc) as Obj) : {};
   mergeInto(result, patch);
+  // PATCH_SIZE_LIMIT (D323): a Merge Patch cannot grow the Resource beyond the stored one plus the patch: checked once.
+  if (valueSize(result, maxSize) > maxSize) tooLarge(maxSize);
   return result;
 }
 

@@ -39,7 +39,7 @@ export type { SortOptions } from "./sorting.ts";
 export { assertWritableDepth, DEPTH_LIMIT, exceedsDepth, RESOURCE_MAX_DEPTH } from "./depth.ts";
 export { downgrade, tagOf } from "./downgrade.ts";
 export type { Downgraded } from "./downgrade.ts";
-export { applyJsonPatch, applyMergePatch, assertKeyUnchanged, cloneValue, decodePatch, isPlainObject, validateJsonPatch, validateMergePatch } from "./patch.ts";
+export { applyJsonPatch, applyMergePatch, DEFAULT_MAX_PATCHED_SIZE, valueSize, assertKeyUnchanged, cloneValue, decodePatch, isPlainObject, validateJsonPatch, validateMergePatch } from "./patch.ts";
 export { createCrudServer, BASE_SPEC } from "./server.ts";
 export type { CrudServer, CrudServerOptions, Operations, ProtocolRegistration, ServerDescription } from "./server.ts";
 export type { OperationRequest, OperationResult, ResultMeta } from "./operation.ts";

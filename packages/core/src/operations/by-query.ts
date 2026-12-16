@@ -67,7 +67,7 @@ async function byQuery(ctx: OpContext, change: Change): Promise<Resource[]> {
       for (const [i, current] of matched.entries()) {
         let resource: Resource;
         if (change.kind === "patch") {
-          resource = applyPatch(current, change.patch);
+          resource = applyPatch(ctx, current, change.patch);
           assertKeyUnchanged(current, resource, key); // PATCH_NO_ID
           checkFieldNames(resource, "INVALID_PATCH", [], ctx.owned); // owned values skipped (D138)
           assertNoStrayId(resource, key, "INVALID_PATCH"); // FIELDS_RESERVED

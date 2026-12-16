@@ -146,7 +146,7 @@ export async function clone(ctx: OpContext, sourceId: ResourceId, patch: PatchIn
     const source = await readOne(ctx, sourceId);
     if (source === null) throw notFound(sourceId);
     const copy = cloneValue(source);
-    let next = patch === undefined ? copy : applyPatch(copy, patch);
+    let next = patch === undefined ? copy : applyPatch(ctx, copy, patch);
     checkFieldNames(next, "INVALID_PATCH", [], ctx.owned); // D54; owned values skipped (D138)
     // FIELDS_RESERVED_UNSUPPORTED: only what the patch changed; the source's stored value is copied unchanged
     next = dropReservedChanges(source, next, ctx.server.extensions.handledFields, warnOf(ctx));

@@ -57,7 +57,7 @@ export async function patchById(ctx: OpContext, id: ResourceId, patch: PatchInpu
     const current = await readOne(ctx, id);
     await precondition(ctx, current); // D116: before NOT_FOUND (Metadata META_DOC_CONDITIONAL)
     if (current === null) throw notFound(id);
-    let next = applyPatch(current, patch);
+    let next = applyPatch(ctx, current, patch);
     assertKeyUnchanged(current, next, key);
     checkFieldNames(next, "INVALID_PATCH", [], ctx.owned); // owned values skipped (D138)
     assertNoStrayId(next, key, "INVALID_PATCH"); // FIELDS_RESERVED: a patch cannot give `_id` a meaning either

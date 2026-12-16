@@ -12,6 +12,10 @@ This section is informative. It lists, by rule code, what each version changed f
 
 Changes from 0.3.1. Limits a Server sets on what one request can make it do (security review of 2026-12-15).
 
+**Added**
+
+- `PATCH_SIZE_LIMIT`: a Server may limit the size of the Resource a patch produces, counted after each JSON Patch operation; a patch that passes it fails with `INVALID_PATCH`.
+
 ## 6.2 Version 0.3.1
 
 Changes from 0.3.0. No rule changed.

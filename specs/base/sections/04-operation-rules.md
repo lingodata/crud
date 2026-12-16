@@ -374,6 +374,10 @@ text: >
 ```
 
 ```yaml rule-ref
+code: PATCH_SIZE_LIMIT
+```
+
+```yaml rule-ref
 code: RES_MATCHING_REQUIRED
 ```
 
@@ -452,6 +456,18 @@ text: >
   Server MUST fail with the `INVALID_PATCH` error.
 ```
 
+```yaml rule
+code: PATCH_SIZE_LIMIT
+requirement: MAY
+since: 0.4.0
+text: >
+  Servers MAY limit the size of the Resource a patch produces, in either
+  format, counted after each operation of a JSON Patch, since a few
+  `copy` operations can double the Resource each time. A patch that would
+  pass the limit cannot be applied, and the Server MUST fail with the
+  `INVALID_PATCH` error before writing anything.
+```
+
 ```yaml rule-ref
 code: RES_RESOURCES_WRITTEN
 ```
@@ -488,6 +504,10 @@ code: PATCH_NO_ID
 
 ```yaml rule-ref
 code: PATCH_RESULT
+```
+
+```yaml rule-ref
+code: PATCH_SIZE_LIMIT
 ```
 
 ```yaml rule
