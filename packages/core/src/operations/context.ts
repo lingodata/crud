@@ -24,7 +24,13 @@ export interface ServerState {
   readonly codes: CodeRegistry;
   readonly specs: Readonly<Record<string, readonly string[]>>;
   readonly representations: readonly Representation[];
-  readonly limits: { readonly maxLimit?: number; readonly defaultLimit?: number; readonly maxPatchedSize?: number; readonly query?: Limits };
+  readonly limits: {
+    readonly maxLimit?: number;
+    readonly defaultLimit?: number;
+    readonly maxPatchedSize?: number;
+    readonly maxMatched?: number;
+    readonly query?: Limits;
+  };
   readonly customParams: ReadonlySet<string>;
   /** UUIDv7 in `uuid-hex` from the injected clock and random source (ID_UUID, META_CORRELATION_ID). */
   readonly newUuid: () => string;
@@ -285,6 +291,9 @@ export function notFound(id: ResourceId): CrudError {
   return new CrudError("NOT_FOUND", `Resource ${id} not found`, { rule: "RES_MATCHING_REQUIRED", target: "resource" });
 }
 
+/** WRITE_QUERY_LIMIT: the default number of Resources a ByQuery operation may match (`limits.maxMatched`, D329). */
+export const DEFAULT_MAX_MATCHED = 10_000;
+
 /**
  * Design 6.7, ByQuery operations: one logical `find` over every page (offset or cursor, whichever the provider
  * supports), sorted by the Resource ID so that pages are stable (SORTING_DEFAULT), with the provider's maximum
@@ -309,6 +318,9 @@ export async function findAll(ctx: OpContext, query: ParsedQuery): Promise<Resou
   const native = query.native !== undefined ? { native: query.native } : {};
   const seen = new Set<ResourceId>();
   const matched: Resource[] = [];
+  // WRITE_QUERY_LIMIT (D329): paging stops as soon as the matched set passes `limits.maxMatched`, so the set held in
+  // memory never grows past it; the exact count is not known then, and reading on to learn it is the cost avoided.
+  const max = ctx.server.limits.maxMatched ?? DEFAULT_MAX_MATCHED;
   const collect = (resources: readonly Resource[]): number => {
     let added = 0;
     for (const resource of resources) {
@@ -318,6 +330,12 @@ export async function findAll(ctx: OpContext, query: ParsedQuery): Promise<Resou
       if (canonical !== undefined) seen.add(canonical);
       matched.push(resource);
       added++;
+      if (matched.length > max) {
+        throw new CrudError("UNSUPPORTED", `the Search Query matched more than ${max} Resources, the most this Server writes in one operation`, {
+          rule: "WRITE_QUERY_LIMIT",
+          data: { maxMatched: max },
+        });
+      }
     }
     return added;
   };

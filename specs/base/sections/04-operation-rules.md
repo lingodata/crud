@@ -491,6 +491,10 @@ text: >
 ```
 
 ```yaml rule-ref
+code: WRITE_QUERY_LIMIT
+```
+
+```yaml rule-ref
 code: SUB_JSON_PATCH
 ```
 
@@ -607,6 +611,10 @@ code: SUB_SEARCH_QUERY_WRITE
 ```
 
 ```yaml rule-ref
+code: WRITE_QUERY_LIMIT
+```
+
+```yaml rule-ref
 code: SUB_RESOURCE_REPLACE
 ```
 
@@ -676,6 +684,10 @@ code: RES_MATCHING_REQUIRED
 
 ```yaml rule-ref
 code: SUB_SEARCH_QUERY_WRITE
+```
+
+```yaml rule-ref
+code: WRITE_QUERY_LIMIT
 ```
 
 ```yaml rule-ref
@@ -751,6 +763,18 @@ text: >
   Server writes the Resources it can, returns them in the Result, and
   reports each Resource it could not write as a `WRITE_FAILED` Warning,
   with the error code and, when known, the Resource ID.
+```
+
+```yaml rule
+code: WRITE_QUERY_LIMIT
+requirement: MAY
+since: 0.4.0
+text: >
+  Servers MAY limit the number of Resources a ByQuery operation writes,
+  since the matched set is known before writing anything. When the Search
+  Query matches more Resources than the limit, the Server MUST fail with
+  the `UNSUPPORTED` error before writing anything, and MUST NOT report it
+  as a `WRITE_FAILED` Warning (`WRITE_PARTIAL`).
 ```
 
 | Data source | Strict preference | Behavior |

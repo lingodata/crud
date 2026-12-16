@@ -15,6 +15,7 @@ Changes from 0.3.1. Limits a Server sets on what one request can make it do (sec
 **Added**
 
 - `PATCH_SIZE_LIMIT`: a Server may limit the size of the Resource a patch produces, counted after each JSON Patch operation; a patch that passes it fails with `INVALID_PATCH`.
+- `WRITE_QUERY_LIMIT`: a Server may limit the number of Resources a ByQuery operation writes; a Search Query that matches more fails with `UNSUPPORTED` before anything is written.
 
 ## 6.2 Version 0.3.1
 

@@ -24,9 +24,10 @@ export interface CrudServerOptions {
   representations?: readonly Representation[];
   /**
    * Server limits: page sizes (PAGINATION_LIMIT_MAX), the values a patched Resource may hold (PATCH_SIZE_LIMIT,
-   * `maxPatchedSize`, default 1 000 000) and UnQuery resource limits for Search Queries.
+   * `maxPatchedSize`, default 1 000 000), the Resources a ByQuery operation may match (WRITE_QUERY_LIMIT,
+   * `maxMatched`, default 10 000) and UnQuery resource limits for Search Queries.
    */
-  limits?: { maxLimit?: number; defaultLimit?: number; maxPatchedSize?: number; query?: Limits };
+  limits?: { maxLimit?: number; defaultLimit?: number; maxPatchedSize?: number; maxMatched?: number; query?: Limits };
   /** Unix time in milliseconds; default `Date.now`. */
   clock?: () => number;
   /** Fills the given bytes with random values; default `crypto.getRandomValues`. */
