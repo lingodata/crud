@@ -98,7 +98,7 @@ jobs:
     steps:
       - name: Skip without the integration
         if: env.NOTION_TOKEN == '' || env.NOTION_TEST_DATABASE_ID == ''
-        run: echo "::notice::NOTION_TOKEN or NOTION_TEST_DATABASE_ID is not set: the live Notion tests did not run"
+        run: 'echo "::notice::NOTION_TOKEN or NOTION_TEST_DATABASE_ID is not set: the live Notion tests did not run"'
 
       - uses: actions/checkout@v4
         if: env.NOTION_TOKEN != '' && env.NOTION_TEST_DATABASE_ID != ''
