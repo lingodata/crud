@@ -16,6 +16,7 @@ Changes from 0.2.1. Requires Base `^0.4.0` and Schema `^0.4.0`.
 
 - Note under `VIEW_READ`: as for `@schema`, a Server that filters `@views` in its own process may support fewer UnQuery operators there, and should leave out `regex` when its engine backtracks.
 - Note under `VIEW_DEFINITION_VALIDATE`: a Server that refuses schemas whose recursion branches (Schema `SCHEMA_RECURSION_BRANCHING`) refuses them in `params` and `schema` too.
+- Note under `VIEW_QUERY_FORMAT`: a native format runs with the Server's access to the Data source, so a Server should support one only when configured to, with that access limited.
 
 ## 3.2 Version 0.2.1
 

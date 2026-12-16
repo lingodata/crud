@@ -293,7 +293,10 @@ integration(`creation: a superuser or BYPASSRLS views role is refused unless all
   try {
     const on = pool();
     const name = await freshSchema(on);
-    await assert.rejects(createPostgresProvider({ pool: on, schema: name }), (error: unknown) => error instanceof RangeError && /superuser/.test(error.message));
+    await assert.rejects(createPostgresProvider({ pool: on, schema: name, views: {} }), (error: unknown) => error instanceof RangeError && /superuser/.test(error.message));
+    // D328: without the option, no native Views and no role check (the superuser pool is accepted).
+    const absent = await createPostgresProvider({ pool: on, schema: name });
+    assert.equal(absent.capabilities().viewFormats, undefined);
     const allowed = await createPostgresProvider({ pool: on, schema: name, views: { allowSuperuser: true } });
     assert.deepEqual(allowed.capabilities().viewFormats, [SQL_VIEW_FORMAT]);
     assert.deepEqual(allowed.capabilities().nativeCombination, { filter: true, sort: true });

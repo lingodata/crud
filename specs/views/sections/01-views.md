@@ -156,6 +156,10 @@ text: >
   formats they advertise (HTTP `HTTP_ACCEPT_QUERY`).
 ```
 
+:::note
+A query in a native format runs with the Server's access to the Data source, so whoever can write a View reads what that access reads. A Server should support native formats only when configured to, with access limited to what Views may expose.
+:::
+
 ```yaml rule
 code: VIEW_QUERY_READ_ONLY
 requirement: MUST NOT

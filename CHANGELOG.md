@@ -44,3 +44,4 @@
 - 2026-12-16: expansion limits count the first level, and a new byte limit (`maxExpandedBytes`, default 16 MiB) caps the size of what expansion places in one Result (`REL_EXPAND_LIMIT`, Relationships 0.3.0, D325).
 - 2026-12-16: schemas whose recursion branches (the validator's work doubles with each level of a Resource) are refused when written, with `INVALID_INPUT`, and fail the writes they would validate when stored (`SCHEMA_RECURSION_BRANCHING`, Schema 0.4.0; Views 0.3.0 note; D326).
 - 2026-12-16: the MCP tool list leaves out text Clients wrote in Views and schemas by default (a View's description, annotations of `params` and of compiled schemas); `createMcpTools({ userText: "include" })` brings it back (`MCP_TOOLS_USER_TEXT`, MCP 0.4.0, D327).
+- 2026-12-16: `@crud-api/postgres` native SQL Views are off by default; `views: { pool }` turns them on with a restricted role (D328). Views 0.3.0 note under `VIEW_QUERY_FORMAT`.

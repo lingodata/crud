@@ -78,7 +78,10 @@ export interface PostgresProviderOptions {
   readonly metaColumn?: boolean;
   /** Add the `_meta` column to an existing table without it on first use (D320); default false. */
   readonly autoSetup?: boolean;
-  /** Native SQL Views (D243), on by default; `false` for none. */
+  /**
+   * Native SQL Views (D243): off by default (D328), since whoever writes a View runs its SQL with the role of `views.pool`;
+   * an object turns them on (`{}` with the provider's pool), `false` or absent leaves them off.
+   */
   readonly views?: PostgresViewsOptions | false;
   /** The testing harness (`provider.testing`), for the conformance kit only; default false. */
   readonly testing?: boolean;
@@ -142,7 +145,8 @@ export function resolveOptions(options: PostgresProviderOptions): Settings {
   }
   const nativeTypes = new Set(options.nativeTypes ?? POSTGRES_NATIVE_TAGS);
   for (const tag of nativeTypes) if (!POSTGRES_NATIVE_TAGS.has(tag)) throw new RangeError(`nativeTypes: ${tag} has no native PostgreSQL form (D230)`);
-  const views = options.views === false ? null : viewSettings(options.views ?? {});
+  // D328: off unless configured, so writing a View never runs SQL the host did not choose to allow.
+  const views = options.views === undefined || options.views === false ? null : viewSettings(options.views);
   const operators = new Set(options.operators ?? supportedOperators);
   for (const op of operators) if (!supportedOperators.has(op)) throw new RangeError(`operators: ${String(op)} is not translated by @unquery/postgres`);
   return Object.freeze({

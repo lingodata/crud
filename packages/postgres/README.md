@@ -33,7 +33,7 @@ await pool.end(); // the provider never ends the pools
 await viewsPool.end();
 ```
 
-The pools are owned by the caller: create them, choose their size and timeouts, and end them. `createPostgresProvider` is asynchronous: it checks that the database encoding is UTF-8 and that the schema exists, creates or checks the `_meta` types (`setup`), loads the SQL parser and checks the views role (unless `views: false`). Views are on by default and run on the provider's pool unless `views.pool` is given; creation fails when that pool's role is a superuser or bypasses row-level security, so with a superuser pool pass `views: { pool }` with another role, or `views: false`.
+The pools are owned by the caller: create them, choose their size and timeouts, and end them. `createPostgresProvider` is asynchronous: it checks that the database encoding is UTF-8 and that the schema exists, creates or checks the `_meta` types (`setup`), and, when native Views are on, loads the SQL parser and checks the views role. Native SQL Views are off by default (D328): whoever can write a View runs its SQL with the role of the views pool, so turn them on only with `views: { pool }`, a role that may read only what Views may expose. `views: {}` runs them on the provider's pool; creation fails when that pool's role is a superuser or bypasses row-level security.
 
 Each table of the schema is a Collection; the provider never creates a column for data. Create the tables with DDL or through the Schema extension (Own schema below). Implicit creation is off by default (`implicitCollections`).
 
@@ -63,7 +63,7 @@ Each table of the schema is a Collection; the provider never creates a column fo
 | `setup` | `true` | Create the composite types `crud_meta_event` and `crud_meta` in the schema when missing (`_meta` below). |
 | `metaColumn` | `true` | Tables the provider creates get a `_meta crud_meta` column. |
 | `autoSetup` | `false` | `collection()` adds the `_meta` column to a table that lacks it, as `crud-api-postgres setup <table> --metadata` would ([Setting up an existing schema](#setting-up-an-existing-schema)). |
-| `views` | `{}` (on) | Native SQL Views; `false` turns them off. Members below. |
+| `views` | off | Native SQL Views (D328): an object turns them on, `false` or absent leaves them off. Members below. |
 | `views.pool` | `pool` | The `pg.Pool` Views run on; it must reach the same database (`RangeError`). |
 | `views.timeoutMs` | `5000` (`DEFAULT_VIEW_TIMEOUT_MS`) | `statement_timeout` of a View's statements. |
 | `views.functions` | `[]` | More `pg_catalog` functions a View may call, beyond `VIEW_FUNCTIONS`; refused functions (`random`, `pg_sleep`, ...) stay refused (`RangeError`). |
@@ -73,7 +73,7 @@ Each table of the schema is a Collection; the provider never creates a column fo
 
 ## Capabilities
 
-`transaction` is present (unless `transactions: false`), so writes on several Resources are atomic, an implicit creation is undone when its `create` fails, and own-schema changes run inside transactions. `conditionalWrite` is `false` (a `replace` with `ifVersion` is `UNSUPPORTED`; the core compares versions inside the transaction, which `REPEATABLE READ` makes exact), `queryFormats` is empty, `lateWarnings` is `false` (every Warning is reported in `prepare`), `ids.generator` is `"core"`, `viewFormats` is `["application/sql"]` and `nativeCombination` is `{ filter: true, sort: true }` (both absent with `views: false`). The provider also has the schema hooks of the Schema extension (`ownSchema`, `acceptsDbType`, `inferDbType`, `convertValue`, `deriveSchema`).
+`transaction` is present (unless `transactions: false`), so writes on several Resources are atomic, an implicit creation is undone when its `create` fails, and own-schema changes run inside transactions. `conditionalWrite` is `false` (a `replace` with `ifVersion` is `UNSUPPORTED`; the core compares versions inside the transaction, which `REPEATABLE READ` makes exact), `queryFormats` is empty, `lateWarnings` is `false` (every Warning is reported in `prepare`), `ids.generator` is `"core"`, `viewFormats` is `["application/sql"]` and `nativeCombination` is `{ filter: true, sort: true }` (both absent while Views are off, the default). The provider also has the schema hooks of the Schema extension (`ownSchema`, `acceptsDbType`, `inferDbType`, `convertValue`, `deriveSchema`).
 
 ## Values
 
@@ -284,7 +284,7 @@ Every data table has its own schema, its catalog (Schema extension, section 1.5)
 
 ### Role setup
 
-Access control is PostgreSQL's (author ruling, D243): a View reads what its role may read. Give Views a login role of their own, with `SELECT` only on what the host wants exposed, and pass a pool connected as that role in `views.pool`. `crud-api-postgres setup orders customers --schema shop --views-role crud_views` creates and grants it (D321); the SQL it runs:
+Access control is PostgreSQL's (author ruling, D243): a View reads what its role may read. Give Views a login role of their own, with `SELECT` only on what the host wants exposed, and pass a pool connected as that role in `views.pool`. Native SQL Views are off until `views` is set (D328), so creating the role turns nothing on. `crud-api-postgres setup orders customers --schema shop --views-role crud_views` creates and grants it (D321); the SQL it runs:
 
 ```sql
 CREATE ROLE crud_views LOGIN PASSWORD '...' NOSUPERUSER NOBYPASSRLS;
