@@ -6,7 +6,7 @@
 
 import type { ClientBase, Pool, PoolClient } from "pg";
 import { describeMeta, META_EVENT_TYPE, META_FIELD, META_TYPE, metaTypeStatements } from "./meta.ts";
-import { qualified, quoteIdentifier, run } from "./sql.ts";
+import { qualified, quoteIdentifier, run, type Rows } from "./sql.ts";
 
 /** The features a schema may need setting up for: the `_meta` types and column (D235), the read-only role of Views (D243). */
 export type PostgresFeature = "metadata" | "views";
@@ -73,7 +73,7 @@ export function setupCommand(schema: string, tables: readonly string[], features
   return words.join(" ");
 }
 
-async function rows(on: Pick<ClientBase, "query">, text: string, values: unknown[]): Promise<(string | null)[][]> {
+async function rows(on: Pick<ClientBase, "query">, text: string, values: readonly string[]): Promise<Rows["rows"]> {
   return (await run(on, { text, values })).rows;
 }
 
@@ -89,8 +89,8 @@ async function plan(client: PoolClient, schema: string, options: PostgresSetupOp
     `SELECT c.relname, c.oid::int8, c.relowner::int8, (SELECT a.atttypid::int8 FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attname = $3 AND NOT a.attisdropped),
             (SELECT format_type(a.atttypid, a.atttypmod) FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attname = $3 AND NOT a.attisdropped)
        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = $1 AND c.relname = ANY($2) AND c.relkind IN ('r', 'p')`,
-    [schema, tables, META_FIELD],
+      WHERE n.nspname = $1 AND c.relname IN (SELECT jsonb_array_elements_text($2::jsonb)) AND c.relkind IN ('r', 'p')`,
+    [schema, JSON.stringify(tables), META_FIELD],
   );
   const byName = new Map(found.map((row) => [row[0] as string, { oid: Number(row[1]), metaType: row[3] === null ? undefined : Number(row[3]), metaTypeName: row[4] }]));
   const absent = tables.filter((table) => !byName.has(table));
