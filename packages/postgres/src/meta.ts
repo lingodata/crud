@@ -15,7 +15,7 @@
 import { isPlainObject, tagOf } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
 import type { FieldMapping } from "@unquery/postgres";
-import type { ClientBase, Pool } from "pg";
+import type { ClientBase } from "pg";
 import { checkText, encodeJson, unsupported } from "./json.ts";
 import { arrayLiteral, encodeValue } from "./values.ts";
 import { qualified, quoteIdentifier, run } from "./sql.ts";
@@ -48,7 +48,7 @@ const TIMESTAMPTZ = 1184;
 const JSONB = 3802;
 
 /** The DDL of the two types (D235); text members collate as `"C"` (code point order, D238). */
-function createStatements(schema: string): { event: string; meta: string } {
+export function metaTypeStatements(schema: string): { event: string; meta: string } {
   const event = qualified(schema, META_EVENT_TYPE);
   return {
     event: `CREATE TYPE ${event} AS (name text COLLATE "C", "timestamp" timestamptz(3), author text COLLATE "C", reason text COLLATE "C", comments text COLLATE "C")`,
@@ -86,53 +86,37 @@ function sameAttributes(attributes: readonly Attribute[], expected: readonly [st
   });
 }
 
+/** What `schema` holds of the D235 types: which exist, and the checked types or why they cannot be used. */
+export interface MetaState {
+  readonly event: boolean;
+  readonly meta: boolean;
+  readonly types?: MetaTypes;
+  readonly problem?: string;
+}
+
+/** D235, D320: the types of `schema` as found, a wrong shape described in `problem` (the setup reports it, never changes it). */
+export async function describeMeta(on: Pick<ClientBase, "query">, schema: string): Promise<MetaState> {
+  const found = await findTypes(on, schema);
+  const event = found.get(META_EVENT_TYPE);
+  const meta = found.get(META_TYPE);
+  const exists = { event: event !== undefined, meta: meta !== undefined };
+  if (meta === undefined) return exists;
+  if (event === undefined) return { ...exists, problem: `${META_TYPE} exists without ${META_EVENT_TYPE}` };
+  const eventShape: [string, number, number][] = [["name", TEXT, -1], ["timestamp", TIMESTAMPTZ, 3], ["author", TEXT, -1], ["reason", TEXT, -1], ["comments", TEXT, -1]];
+  const metaShape: [string, number, number][] = [["version", FLOAT8, -1], ["hash", TEXT, -1], ["status", TEXT, -1], ["events", event.arrayOid, -1], ["ancestor", JSONB, -1], ["origin", JSONB, -1]];
+  if (!sameAttributes(event.attributes, eventShape) || !sameAttributes(meta.attributes, metaShape)) return { ...exists, problem: "the types have another shape" };
+  return { ...exists, types: Object.freeze({ oid: meta.oid, cast: qualified(schema, META_TYPE) }) };
+}
+
 /**
  * D235: the checked types of `schema`, or `undefined` when they do not exist. Types of the same names with another
  * shape fail (RangeError): `_meta` would not read back as written.
  */
 export async function inspectMeta(on: Pick<ClientBase, "query">, schema: string): Promise<MetaTypes | undefined> {
-  const found = await findTypes(on, schema);
-  const event = found.get(META_EVENT_TYPE);
-  const meta = found.get(META_TYPE);
-  if (meta === undefined) return undefined;
-  const shape = `${qualified(schema, META_EVENT_TYPE)} and ${qualified(schema, META_TYPE)} must be the types D235 describes (see the README)`;
-  if (event === undefined) throw new RangeError(`${META_TYPE} exists without ${META_EVENT_TYPE}: ${shape}`);
-  const eventShape: [string, number, number][] = [["name", TEXT, -1], ["timestamp", TIMESTAMPTZ, 3], ["author", TEXT, -1], ["reason", TEXT, -1], ["comments", TEXT, -1]];
-  const metaShape: [string, number, number][] = [["version", FLOAT8, -1], ["hash", TEXT, -1], ["status", TEXT, -1], ["events", event.arrayOid, -1], ["ancestor", JSONB, -1], ["origin", JSONB, -1]];
-  if (!sameAttributes(event.attributes, eventShape) || !sameAttributes(meta.attributes, metaShape)) throw new RangeError(`the types have another shape: ${shape}`);
-  return Object.freeze({ oid: meta.oid, cast: qualified(schema, META_TYPE) });
+  const state = await describeMeta(on, schema);
+  if (state.problem !== undefined) throw new RangeError(`${state.problem}: ${qualified(schema, META_EVENT_TYPE)} and ${qualified(schema, META_TYPE)} must be the types D235 describes (see the README)`);
+  return state.types;
 }
-
-/**
- * D235: creates the types of `schema` that do not exist, idempotent and safe under concurrency: one transaction holding
- * an advisory lock on the schema, each `CREATE TYPE` guarded by a catalog check made after the lock (READ COMMITTED: a
- * creation committed by a concurrent setup is seen).
- */
-export async function setupMeta(pool: Pool, schema: string): Promise<void> {
-  const client = await pool.connect();
-  let broken: Error | undefined;
-  try {
-    await client.query("BEGIN");
-    await run(client, { text: "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", values: ["@crud-api/postgres types", schema] });
-    const found = await findTypes(client, schema);
-    const ddl = createStatements(schema);
-    if (!found.has(META_EVENT_TYPE)) await client.query(ddl.event);
-    if (!found.has(META_TYPE)) await client.query(ddl.meta);
-    await client.query("COMMIT");
-  } catch (error) {
-    try {
-      await client.query("ROLLBACK");
-    } catch (rollback) {
-      broken = rollback instanceof Error ? rollback : new Error(String(rollback));
-    }
-    throw error;
-  } finally {
-    client.release(broken);
-  }
-}
-
-/** The `ALTER TABLE` that gives a table the `_meta` column (README, D235). */
-export const addMetaColumn = (table: string, schema: string): string => `ALTER TABLE ${table} ADD COLUMN ${quoteIdentifier(META_FIELD)} ${qualified(schema, META_TYPE)}`;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Writes

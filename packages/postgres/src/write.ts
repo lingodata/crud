@@ -15,7 +15,8 @@ import { OMITTED_STORES_NULL } from "./nulls.ts";
 import { MAX_PARAMETERS, Params, quoteIdentifier, run, type Statement } from "./sql.ts";
 import { isSupported } from "./types.ts";
 import { checkIdentifier, encodeValue, unsupported } from "./values.ts";
-import { addMetaColumn, encodeMeta, META_FIELD } from "./meta.ts";
+import { encodeMeta, META_FIELD } from "./meta.ts";
+import { setupCommand } from "./setup.ts";
 
 /** One column of a row: a bound parameter text with its cast, or a keyword. */
 export type Cell = { readonly text: string; readonly cast: string } | "NULL" | "DEFAULT";
@@ -53,8 +54,8 @@ export function encodeRow(resource: Resource, catalog: Catalog, key: KeySpec, na
     const column = catalog.byName.get(name);
     if (column === undefined) {
       checkIdentifier(name, [name]);
-      // D235: the Metadata member needs the `_meta` column the provider gives the tables it creates.
-      if (name === META_FIELD) throw unsupported([name], `the table ${catalog.qualified} has no _meta column (D235); add it with: ${addMetaColumn(catalog.qualified, catalog.schema)} (see the README)`);
+      // D235, D320: the Metadata member needs the `_meta` column the provider gives the tables it creates; the setup adds it.
+      if (name === META_FIELD) throw unsupported([name], `the table ${catalog.qualified} has no _meta column (D235): run "${setupCommand(catalog.schema, [catalog.table], ["metadata"])}" (or the autoSetup option; see the README)`);
       throw unsupported([name], `the table ${catalog.qualified} has no column for this Field (D232)`);
     }
     if (!column.writable) throw unsupported([name], `the column is computed by PostgreSQL and cannot be written`);

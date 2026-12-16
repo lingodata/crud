@@ -32,7 +32,8 @@ import { emptyFindResult, executeFind, executeFindByIds, findByIdsStatement, pre
 import { assertKey, keyCondition, lookup } from "./keys.ts";
 import { capabilitiesOf, resolveOptions, type PostgresProviderOptions, type WriteRequest } from "./options.ts";
 import { inTransaction, Params, run, type Access, type Scope, type Statement } from "./sql.ts";
-import { inspectMeta, setupMeta } from "./meta.ts";
+import { inspectMeta } from "./meta.ts";
+import { setupPostgresCollections } from "./setup.ts";
 import { checkTableName } from "./names.ts";
 import { acceptsCollation } from "./collation.ts";
 import { executeSchemaPlan, planSchema, schemaHooks, type SchemaPlan } from "./schema.ts";
@@ -105,8 +106,8 @@ export async function createPostgresProvider(options: PostgresProviderOptions): 
     await checkViewsRole(viewsPool, String(rows[0]?.[2]), settings.views.allowSuperuser);
   }
   const { nativeTypes, failWrites } = settings;
-  // D235: the `_meta` composite types, created idempotently unless `setup: false`, then checked (shape and OID).
-  if (settings.setup) await setupMeta(pool, settings.schema);
+  // D235, D320: the `_meta` composite types, created idempotently unless `setup: false`, then checked (shape and OID).
+  if (settings.setup) await setupPostgresCollections(pool, { schema: settings.schema, features: ["metadata"] });
   const meta = await inspectMeta(pool, settings.schema);
   /** The Server's codec, from the context of the last executed primitive (design 6.4), for the testing harness. */
   let serverCodec: Codec = DEFAULT_CODEC;

@@ -146,13 +146,13 @@ integration(`_meta: the Metadata example round-trips (events in order, Dates, re
   }
 });
 
-integration(`_meta: a table without the column refuses it with the ALTER TABLE hint; after it, it works${suffix}`, 30_000, async () => {
+integration(`_meta: a table without the column refuses it quoting the setup command (D320); after it, it works${suffix}`, 30_000, async () => {
   try {
     const { provider, sql, schema } = await setup({}, `CREATE TABLE $schema.orders (_id text PRIMARY KEY, total float8)`);
     await provider.collection("orders", {});
     assert.throws(
       () => provider.prepare({ kind: "insert", collection: "orders", key: ID_KEY, resources: [{ _id: "a", _meta: { version: 1 } }] }, ctx()),
-      unsupported("_meta", new RegExp(`ALTER TABLE "${schema}"."orders" ADD COLUMN "_meta" "${schema}"."crud_meta"`)),
+      unsupported("_meta", new RegExp(`run "crud-api-postgres setup orders --schema ${schema} --metadata"`)),
     );
     await sql(`ALTER TABLE $schema.orders ADD COLUMN "_meta" $schema.crud_meta`);
     await provider.collection("orders", {});
