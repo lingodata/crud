@@ -129,9 +129,9 @@ Numbered in crud's sequence. Decisions that depend on a probe say which.
   - The README says plainly: filters and sorts run in Notion exactly as asked or fail; nothing is evaluated or sorted in memory.
 - **D288 `_meta` (ruling 3).** Columns: `Created time` (created_time), `Created by` (created_by), `Last edited time` (last_edited_time), `Last edited by` (last_edited_by), `_meta.version` (number), `_meta.hash` (rich_text), `_meta.events` (rich_text, the canonical ECSON JSON of the events other than `created` and `updated` plus their `reason` and `comments`, split into text objects of 2000 characters), and for optional features `_meta.status` (rich_text), `_meta.ancestor` and `_meta.origin` (rich_text, canonical ECSON JSON of the `$rel`). The native columns are found by type, whatever their name. `created` is `{ timestamp: created_time, author: created_by }` and `updated` `{ timestamp: last_edited_time, author: last_edited_by }`, at minute precision; the author is the Notion user or integration ID (README). With Metadata enabled, an operation on a Collection missing any required column fails before any request with `UNSUPPORTED` (REPR_NATIVE_STORAGE) naming every missing column, its type and the setup command (D296), unless `autoSetup` is on; an optional member without its column fails the same way. `_meta.*` properties are excluded from Fields, the own schema and `deriveSchema`. Text edited in Notion that no longer parses fails the read naming the Resource.
 - **D289 System Collections.** `@schema`, `@operations` and `<slug>/@views` are databases of those names under `parent` (P10 checks the names), created on first write, with a rich_text `key` property for the control member that names the document and the document's canonical ECSON JSON in code blocks of the page body (system documents are long JSON: NOTION2). Reads cost one extra request per document; system Collections are small. Left out of `listCollections`.
-- **D290 Own schema.** Every data source has its own schema (`ownSchema: true`); `dbType` vocabulary: the supported property types of D282. `applySchema` is one `PATCH /v1/data_sources/{id}` (add, rename, remove; removal drops the values, S108); a type change and removing the title are `SCHEMA_INCOMPATIBLE` (without a lock the provider cannot prove a property empty). The `@schema` write follows the `PATCH`, not atomically: the race is documented, as MongoDB's S100. Implementation (2026-12-15): `applySchema` is `UNSUPPORTED` in 0.1.0 (Task 11 pending); `ownSchema: true` is declared, the kit skips `ownSchema: false` cases.
+- **D290 Own schema.** Every data source has its own schema (`ownSchema: true`); `dbType` vocabulary: the supported property types of D282. `applySchema` is one `PATCH /v1/data_sources/{id}` (add, rename, remove; removal drops the values, S108); a type change and removing the title are `SCHEMA_INCOMPATIBLE` (without a lock the provider cannot prove a property empty). The `@schema` write follows the `PATCH`, not atomically: the race is documented, as MongoDB's S100. Implementation (2026-12-15): `applySchema` is `UNSUPPORTED` in 0.1.0 (Task 11 pending); `ownSchema: true` is declared, the kit skips `ownSchema: false` cases. Superseded on 2026-12-16 by D305: no transactions, so a schema write is accepted only when the data source already is what it describes, and properties change in Notion.
 - **D291 Views.** `viewFormats` stays empty: the API has no Notion query language worth a native View format, and the provider never saves a Notion view (ruling 2).
-- **D292 Relationships not offered in v1.** A relation property holds page IDs of one data source only, and a rich_text form needs a design of its own; revisit later.
+- **D292 Relationships not offered in v1.** A relation property holds page IDs of one data source only, and a rich_text form needs a design of its own; revisit later. Superseded on 2026-12-16 by D306: a relation property maps to a `$rel` Field (one reference, or `null`, when Notion limits it to one page).
 - **D293 Testing and CI (ruling 4).** See "Testing" below.
 - **D294 Kit provisioning for Notion (D244; open question 1).** `createProvider(config, testCase)` creates one database per Collection of the case inside the run page, with an `ID` `unique_id`, one property per top-level Field typed from `caseResources(testCase)`, and the `_meta.*` properties when the case uses Metadata; content Notion cannot hold returns `null` with a reason from `PROVISION_REASONS` plus Notion's: `clientIds`, `nullText`, `longText`, `nestedValue`, `nonStringArray`, `untypedNumber`, `requiredCheckbox`. Cases run sequentially through one rate limiter. Until open question 1 is ruled, cases with fixture IDs skip with the reason `clientIds`.
 - **D296 Setup of existing databases (ruling 3).** `src/setup.ts` exports `missingColumns(catalog, features)` (pure: `{ name, type }[]`) and `setupNotionCollection(client, databaseOrDataSourceId, { features })`, idempotent: one `PATCH /v1/data_sources/{id}` adding exactly the missing columns, returning what it added; a column with the right name and a wrong type is a conflict it reports and never changes. Features: `id` (`ID`, unique_id) and `metadata` (D288's required columns; `metadataStatus`, `metadataProvenance` for the optional ones). `bin/crud-api-notion.mjs`: `crud-api-notion setup <database-url-or-id> [--id] [--metadata] [--dry-run]`, token from `NOTION_TOKEN`, prints each column added (or that nothing was missing). Errors naming missing columns quote the exact command. `autoSetup: true` runs the same function on the first operation that needs it, under the integration's "update content" capability. Databases the provider creates get the columns of the features enabled.
@@ -140,6 +140,9 @@ Numbered in crud's sequence. Decisions that depend on a probe say which.
 - **D298 A title property named `_id` (2026-12-15).** The databases the provider creates have their title column named `_id`, so Notion shows pages by their ID; the title property is never a Field and is left empty on writes, and a property named `_id` (or `_meta`, or a `_meta.<member>` of the wrong type) in a user's database is reserved the same way. A Field named `_id` or `_meta` is `UNSUPPORTED`.
 
 ### unquery decisions (Task U1, `docs/decisions.md` of unquery)
+
+Superseded on 2026-12-16 by crud D302: the translator lives in the provider (`src/filter.ts`), not in `@unquery/notion`; D61 to D64 below were never recorded in unquery.
+
 
 - **D61 `@unquery/notion` returns, exact or refuse (overrides D48 for Notion; D53 standard).** `toNotionFilter(filter, { properties, semantics })` returns a Notion filter equivalent to the UnQuery filter or throws `PROVIDER_EXACT_OR_FAIL`/`OPS_UNSUPPORTED_FAIL`/`SEC_LIMITS_FAIL`, from the filter and the property map alone. It starts from tag `translators-0.1.2` (leaf shapes, constant folding, depth check of NOTION1) and keeps its contract; `supportedOperators` lists exactly what it can translate. `not` is translated only where its complement is an exact Notion condition (De Morgan down to leaves with exact negations, P3); a filter needing a third level after normalization fails.
 - **D62 Semantics table.** A frozen table per (property type, operator) records whether Notion's condition equals the UnQuery one, from crud's probe results (Task 0); a leaf without an exact entry fails. Changing the table needs new probe results.
@@ -207,7 +210,7 @@ Each task test-first: failing test, implementation, commit (`feat(notion): ...`)
 ### Task 5: IDs and writes (D284, D286) (done 2026-12-15, `9901925`)
 - [ ] `unique_id` and page-ID Collections: insert, replace, remove, `findByIds`; Client IDs `NEGOTIATION`; trashed pages not found.
 
-### Task U1: `@unquery/notion` 0.2.0 (unquery repository; after Task 0) (after the collation ruling)
+### Task U1: `@unquery/notion` 0.2.0 (unquery repository; after Task 0) (after the collation ruling) (dropped 2026-12-16: D302, the translator lives in the provider)
 - [ ] Worktree `~/repos/lingodata/.worktrees/unquery-notion`, branch `feat/notion`; restore `packages/notion` from `translators-0.1.2`; update to the probe results (D61, D62) with D63's tests.
 
 ### Task 6: Translator integration (every filter `UNSUPPORTED` until U1 lands) (done 2026-12-15, `6704a3f`; filters all `UNSUPPORTED`, no live filter test until U1)
@@ -224,13 +227,20 @@ Each task test-first: failing test, implementation, commit (`feat(notion): ...`)
 
 ### Task 10: System Collections (D289) (done 2026-12-15, `aae0ef4`)
 
-### Task 11: Own schema (D290) (pending: `applySchema` is `UNSUPPORTED` in 0.1.0)
+### Task 11: Own schema (D290) (done 2026-12-16 as D305: `sourceUnchanged` hook, schema writes that would change the data source fail `UNSUPPORTED` with `SCHEMA_SOURCE_APPLY`)
 
 ### Task 12: Fake Notion (probe suite passes against it identically) (done 2026-12-15, `aae0ef4`)
 
 ### Task 13: Conformance kit (D294; smoke subset first, full run once) (done 2026-12-15, `52c4bea`: smoke 3 passed, 0 failed, 162 skipped, 116 of them `clientIds`; 22 requests, 0 retries, about 35 s. With `assignedIds` (D299, D301): smoke 41 passed, 0 failed, 124 skipped, 26 of them `assignedIds`; 230 requests, 0 retries, about 10 min)
 
 ### Task 14: HTTP notebooks (done 2026-12-15: `test/notebooks-provider.ts`, `--provider notion`, `EXPECTED_OUTCOMES.notion`; measured: 419 cases, 0 failed, 397 skipped for fixtures carrying `_id`, 22 expected skips. With assigned IDs (D300): the same 397 skip because an implicitly created database has no Field property (D281, D282), 22 expected skips, about 75 min)
+
+### Task 14b: Notebooks with provisioned databases (D307) (in progress 2026-12-16)
+
+Measured live, one notebook at a time: relationships (22 cases, all skipped, D306), schema (6 skipped here, D305), metadata (13 passed, 18 failed on `_meta.events` only, D288 and S113, 3 skipped). `EXPECTED_OUTCOMES.notion` lists them by case with their reasons.
+
+- [ ] Pending: views, async and base, still listed as of 2026-12-15 (`NOTION_UNMEASURED_CASES` in `scripts/run-notebooks.ts`); run each alone, then give each case its own reason or remove it.
+- [ ] Pending: the full kit (`NOTION_KIT=full`) and the smoke again after D302 to D307, then the README's Conformance table.
 
 ### Task 15: CI (`.github/workflows/notion.yml`) (done 2026-12-15, `ea75c8f`)
 

@@ -920,9 +920,9 @@ Format: rule, problem, interpretation adopted, proposal.
 
 - **Rule:** `FIELDS_MISSING_AS_NULL` (Base 2), `REPR_NATIVE_STORAGE`.
 - **Problem:** a Notion text property cannot tell an empty value from `""` (nor multi_select from `[]`, checkbox from `false`, status from its default option). `FIELDS_MISSING_AS_NULL` lets a missing Field read as `null` on a Data source with a fixed set of Fields; Notion cannot even read `null` there.
-- **Interpretation:** `@crud-api/notion` reads the type's empty value (D285) and refuses `null` on those types; a Resource written without the Field reads back with `""`. Open question 2 of the plan records the alternative: refusing the write as `INVALID_INPUT`.
+- **Interpretation:** `@crud-api/notion` reads the type's empty value (D285) and refuses `null` on those types; a Resource written without the Field reads back with `""`. Open question 2 of the plan recorded the alternative: refusing the write as `INVALID_INPUT`.
 - **Proposal:** extend `FIELDS_MISSING_AS_NULL` to "the Data source's empty value of the type", documented per provider.
-- **Status:** open (author's ruling pending).
+- **Status:** ruled by the author: a missing Field reads as the empty value of its type, a declared deviation of `@crud-api/notion` (README); the kit skips the two cases that depend on the Field being absent as `emptyIsPresent` (D307). The proposal stays open for the specs.
 
 ## S116 Edits made outside the API and `_meta`
 

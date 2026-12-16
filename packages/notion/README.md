@@ -49,7 +49,7 @@ The integration must be connected to the parent page (and so to every database u
 | `implicitCollections` | `false` | Databases created on the first `create`, under `parent`, with the ID and Metadata columns and no Field. |
 | `systemCollections` | `true` | `@schema`, `@operations` and `<slug>/@views` as databases under `parent` (D289). |
 | `sortFields` | `true` | Sorting by Fields, only where Notion's order is the spec's (D287). |
-| `operators` | none | UnQuery operators declared. Every filter is `UNSUPPORTED` until `@unquery/notion` lands (D287, D297). |
+| `operators` | the core set | UnQuery operators declared; each condition runs in Notion exactly or fails `UNSUPPORTED` (D302). |
 | `metadataColumns` | `true` | Databases the provider creates get the Metadata columns (D288). |
 | `autoSetup` | `false` | Add the columns a feature needs to an existing database on first use (D296). |
 | `testing` | `false` | The testing harness (`provider.testing`), for the conformance kit. |
@@ -67,7 +67,7 @@ Each property type holds one model type and receives only values of it; any othe
 | --- | --- | --- |
 | `title`, `rich_text` | string | Plain text objects, split every 2000 UTF-16 code units, at most 100 objects (200,000 characters); longer strings `UNSUPPORTED`. `\r`, control characters other than `\t` and `\n`, U+2028, U+2029 and lone surrogates `UNSUPPORTED` (Notion drops or rewrites them). Formatted text another tool wrote reads back as its plain text. |
 | `url`, `email`, `phone_number` | string or `null` | `""` is `UNSUPPORTED` (Notion refuses it); `null` round-trips. Lengths 2000, 200 and 200. |
-| `select`, `status` | string | An option of the data source, spelled exactly (Notion matches names case-insensitively and trimmed, so anything else is `UNSUPPORTED`). New options come through the schema, never a write. |
+| `select`, `status` | string | An option of the data source, spelled exactly (Notion matches names case-insensitively and trimmed, so anything else is `UNSUPPORTED`). New options are added in Notion, never by a write or a schema write (D305). |
 | `multi_select` | array of strings | Distinct option names, at most 100, order kept. |
 | `number` | number | Finite doubles other than `-0`. Integers beyond 2^53 are not held exactly. |
 | `checkbox` | boolean | |
@@ -75,13 +75,14 @@ Each property type holds one model type and receives only values of it; any othe
 | `created_time`, `last_edited_time` | `$date` | Read-only, used for `_meta` (below). |
 | `unique_id` | the Resource ID | See Resource IDs. |
 | `formula`, `rollup`, `button`, `created_by`, `last_edited_by` | never a Field | Computed or users; `created_by` and `last_edited_by` give `_meta` authors. |
-| `people`, `files`, `relation`, `place`, `verification` | never a Field | Not mapped in this version; a page holding a value there cannot be read. |
+| `relation` to a Collection of the provider | `$rel` | `{ collection, id }` (or `null`) when Notion limits it to one page, `{ collection, ids }` otherwise; see Relationships (D306). |
+| `people`, `files`, `place`, `verification`, a `relation` to another data source | never a Field | Not mapped in this version; a page holding a value there cannot be read. |
 
 The ECSON codec is the Server's (design 6.4): `$date` and `$plaindate` values are the codec's classes.
 
 ## Empty values
 
-Notion has no "missing" value for most types, so the provider reads what Notion stores (D285): empty text is `""`, an empty `multi_select` is `[]`, an unset `checkbox` is `false`, an unset `status` is its default option, and `number`, `select`, `date`, `url`, `email` and `phone_number` read `null` when empty (rule FIELDS_MISSING_AS_NULL). Writes follow: `null` is accepted only on the types that store it (`number`, `select`, `date`, `url`, `email`, `phone_number`); a `null` text, `multi_select`, `checkbox` or `status` is `UNSUPPORTED`, since it would read back as something else. A Resource written without a Field clears its property, which then reads back as the empty value of its type, as a PostgreSQL column left out reads `null` (D231). `""` round-trips on text (author ruling 5). The kit runs with `absentReadsAsNull` (D248).
+Notion has no "missing" value for most types, so the provider reads what Notion stores (D285): empty text is `""`, an empty `multi_select` is `[]`, an unset `checkbox` is `false`, an unset `status` is its default option, and `number`, `select`, `date`, `url`, `email` and `phone_number` read `null` when empty (rule FIELDS_MISSING_AS_NULL). Writes follow: `null` is accepted only on the types that store it (`number`, `select`, `date`, `url`, `email`, `phone_number`); a `null` text, `multi_select`, `checkbox` or `status` is `UNSUPPORTED`, since it would read back as something else. A Resource written without a Field clears its property, which then reads back as the empty value of its type, as a PostgreSQL column left out reads `null` (D231): a declared deviation, ruled by the author (S115), so a text Field is never missing. `""` round-trips on text (author ruling 5). The kit runs with `absentReadsAsNull` (D248).
 
 ## Resource IDs
 
@@ -99,7 +100,20 @@ Offset and cursor pages read Notion's pages (100 results each) in order and skip
 
 ## Filters
 
-Every filter is `UNSUPPORTED` (rule PROVIDER_EXACT_OR_FAIL) in this version: text comparisons in Notion ignore case and trailing spaces, which the spec's string comparisons do not, and the ruling that makes them exact (a `collation` keyword in the Schema extension, under which this provider declares the `notion` collation, D297) is being written into the specs. Once it lands, `@unquery/notion` 0.2.0 translates what Notion evaluates exactly (numbers, checkboxes, options, `_id` with a `unique_id` column, the native times, emptiness of text) and refuses the rest, statically; nothing is ever filtered in memory.
+Native or `UNSUPPORTED` (rule PROVIDER_EXACT_OR_FAIL, author ruling 2): `prepare` translates the filter into a Notion filter from the request and the catalog alone, or fails; nothing is ever filtered in memory (D302 to D304).
+
+| Property | What translates |
+| --- | --- |
+| `checkbox`, `select`, `status` | Any condition: it is decided on each possible value and becomes `equals` or `does_not_equal` the options it accepts (refused where Notion's loose option matching could confuse two options). |
+| `multi_select` | Conditions on its elements (`contains` each matching option); `size`, `elemMatch` and whole-array comparisons are `UNSUPPORTED`. |
+| `number` | `eq` (a number or `null`), the four orders, and their negations (`ne`, `nin`, `not`), where an empty number matches the complement. |
+| `title`, `rich_text`, `url`, `email`, `phone_number` | Under the collation `notion` only (Notion ignores case and trailing spaces): `eq`, `in`, `like` as equals, contains, starts with or ends with (no `_`, no text between two `%`); `""` under any collation but `case-accent-insensitive`. Orders are `UNSUPPORTED`. Declare the Field with `"collation": "notion"` in the schema (D303). |
+| `date` | `null` and not `null` only (Notion mixes date-only and datetime values). |
+| `_id` | `eq` with a `unique_id` column; nothing with page IDs (D304). |
+| relation | `exists` only (D306). |
+| `_meta` | `UNSUPPORTED`. |
+
+`not` is pushed down to the conditions and fails where Notion cannot state the complement exactly; a filter needing compound filters more than two levels deep, or more than 100 conditions in one, fails (Notion's limits). A Field the data source has no property for is missing in every Resource.
 
 ## Transactions
 
@@ -154,11 +168,15 @@ An internal integration with "Read content", "Update content" and "Insert conten
 
 ## Own schema and Views
 
-Every data source types its properties, so `ownSchema` is true, but changing the schema of a data source through `@schema` is `UNSUPPORTED` in this version (D290, planned). `viewFormats` is empty: the API has no query language worth a native View format, and the provider never saves a Notion view (D291). Relationships are not offered (D292).
+Every data source types its properties, so every data Collection has its own schema (`ownSchema`), derived from its properties: each Field with its `dbType` (the property type), the JSON type it reads as, its options as `enum`, its collation (`notion` for text, `exact` for options and `_id`), and no other Field. Notion has no transactions and `@schema` is a database of its own, so a schema write cannot change a data source together with the schema: it is accepted only when the data source already is what it describes (a derived schema always is), and changes nothing in Notion (D305). Add, remove or retype a property, or add an option, in Notion (or with the setup command), then derive the schema again. `viewFormats` is empty: the API has no query language worth a native View format, and the provider never saves a Notion view (D291).
+
+## Relationships
+
+A relation property whose related data source is a Collection of the provider is a `$rel` Field (D306): one reference (`id`, or `null` when empty) when the relation is limited to one page, a list (`ids`, `[]` when empty) otherwise. The provider translates between Resource IDs and the page IDs Notion stores, looking every referenced Resource up before writing anything, so a reference to a Resource that does not exist fails `INVALID_INPUT` (REL_VALIDATE), a declared deviation: Notion holds references to existing pages only, while the spec accepts them without `validate`. Relations are made in Notion (D305); filters on them are `UNSUPPORTED` but `exists`, and they never sort.
 
 ## Conformance
 
-The kit (`packages/notion/test/conformance.test.ts`, `NOTION_TOKEN` and `NOTION_TEST_DATABASE_ID` set) runs live against Notion, under one run page of the shared test database that is trashed at the end. By default it runs the smoke subset, the first case of every rule code; `NOTION_KIT=full` runs every case (an hour or more at the live rate; manual dispatch and releases). It runs with `assignedIds` (D299): the fixtures are seeded without their `_id` and the IDs Notion assigns stand for the vectors'. Measured on 2026-12-15, smoke subset of 165 cases: 41 passed, 0 failed, 124 skipped, 230 requests, 0 retries.
+The kit (`packages/notion/test/conformance.test.ts`, `NOTION_TOKEN` and `NOTION_TEST_DATABASE_ID` set) runs live against Notion, under one run page of the shared test database that is trashed at the end. By default it runs the smoke subset, the first case of every rule code; `NOTION_KIT=full` runs every case (an hour or more at the live rate; manual dispatch and releases). It runs with `assignedIds` (D299): the fixtures are seeded without their `_id` and the IDs Notion assigns stand for the vectors'. Measured on 2026-12-15, smoke subset of 165 cases: 41 passed, 0 failed, 124 skipped, 230 requests, 0 retries. These numbers predate the filters, the own schema and the relations (D302 to D307); a new run is pending, and the table below is the one of that run.
 
 A case is skipped only for a configuration or content Notion cannot honour, each with its reason (`SKIP_REASONS` in `test/kit-config.ts`); the run fails on any other skip:
 
@@ -167,7 +185,7 @@ A case is skipped only for a configuration or content Notion cannot honour, each
 | `nativeTypesIncluding`: a tag Notion has no property type for | 33 |
 | `assignedIds`: the case writes an ID of its own, names a View like a fixture, holds a `$rel` or a composite key, or depends on an ID's value (D299, D284) | 26 |
 | `schema`: the in-memory `dbType` vocabulary (D149) | 16 |
-| `operators`: a filter; every filter is `UNSUPPORTED` until the collation ruling lands (D287, D297) | 11 |
+| `operators`: a filter Notion could not run (on 2026-12-15 every filter; now only those D302 to D304 refuse) | 11 |
 | `nestedValue`: an object or a nested array (D282) | 7 |
 | `ownSchema: false`: every Notion data source types its properties (D290) | 6 |
 | `untypedValue`: a value no property holds exactly (D282) | 6 |
@@ -177,7 +195,7 @@ A case is skipped only for a configuration or content Notion cannot honour, each
 | `transactions: true` (D286) | 2 |
 | `idKinds` (D284), `lateWarnings: true`, `mixedTypes` (D282), `nativeTypes` (D282), `nonStringArray` (D282) | 1 each |
 
-The HTTP notebooks run against the reference Server on this provider with `bun run notebooks:notion` (same variables), with assigned IDs (D300). Measured on 2026-12-15: 419 cases, 0 failed, 397 skipped because they POST their fixtures into a Collection the Server creates implicitly, a database with no Field property, so the first Field written is `UNSUPPORTED` (D281, D282; listed in `EXPECTED_OUTCOMES.notion` of `scripts/run-notebooks.ts`), 22 skipped as on every provider (extension checks, the clock case). CI (`.github/workflows/notion.yml`) runs the offline tests on every change and the live probes, tests and smoke kit on dispatch and weekly (D293).
+The HTTP notebooks run against the reference Server on this provider with `bun run notebooks:notion` (same variables), with assigned IDs (D300). The Server provisions the database of a data Collection from the first POST of Resources into it, typed from those Resources, as a user would design it (D307). Measured on 2026-12-16, one notebook at a time: relationships 22 cases, all skipped (the shared fixture holds a URL reference and one to a missing Resource, which a relation property cannot hold, D306); schema 6 of 7 skipped (a schema write cannot create a data source, D305); metadata 34 cases, 13 passed, 18 failed only on `_meta.events` (the fixtures' past times against Notion's own, D288, S113), 3 skipped (a Client ID, an `exact` text filter). Views, async and base are not measured again yet. Each case is listed with its reason in `EXPECTED_OUTCOMES.notion` of `scripts/run-notebooks.ts`. CI (`.github/workflows/notion.yml`) runs the offline tests on every change and the live probes, tests and smoke kit on dispatch and weekly (D293).
 
 ## Probes
 
@@ -185,13 +203,13 @@ The HTTP notebooks run against the reference Server on this provider with `bun r
 
 ## Limitations
 
-- Every filter is `UNSUPPORTED` until the collation ruling lands (D297); sorting is native on a few types only (D287).
+- Filters run only where Notion evaluates them exactly: text under the `notion` collation, dates by emptiness only, relations and `_meta` not at all (D302 to D306); sorting is native on a few types only (D287).
 - No transactions, no atomic multi-Resource writes, no conditional writes; no locks, so a property changed in Notion between the catalog read and a write fails the write.
 - Rate limit: 3 requests per second per integration; a `count` or a large page costs one request per 100 results; a query reaching 10,000 results fails.
 - Values Notion would silently change are refused instead: `-0`, seconds in datetimes, `""` in `url`, `email` and `phone_number`, control characters in text, options spelled differently.
-- A missing text Field reads back as `""` (S115); edits made in Notion by hand do not move `_meta.version` or `_meta.hash` (S116).
-- People, files, relations, rollups, places and verification properties are not mapped; a page holding a value in one cannot be read.
-- Schema changes through `@schema`, Views and Relationships are not offered yet.
+- A missing text Field reads back as `""` (S115, a declared deviation); edits made in Notion by hand do not move `_meta.version` or `_meta.hash` (S116).
+- People, files, rollups, places, verification properties and relations to data sources outside the provider are not mapped; a page holding a value in one cannot be read.
+- A schema write never changes a data source (D305); a reference to a missing Resource fails even without `validate` (D306); Views have no native format.
 - Two databases with one title under `parent` make `collection()` fail as ambiguous.
 
 ## Conformance declaration
