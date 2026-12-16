@@ -62,6 +62,7 @@ Each table of the schema is a Collection; the provider never creates a column fo
 | `sortInMemoryLimit` | `10000` | Most matched Resources sorted in memory when a sort key has no native order; `0` never sorts in memory. |
 | `setup` | `true` | Create the composite types `crud_meta_event` and `crud_meta` in the schema when missing (`_meta` below). |
 | `metaColumn` | `true` | Tables the provider creates get a `_meta crud_meta` column. |
+| `autoSetup` | `false` | `collection()` adds the `_meta` column to a table that lacks it, as `crud-api-postgres setup <table> --metadata` would ([Setting up an existing schema](#setting-up-an-existing-schema)). |
 | `views` | `{}` (on) | Native SQL Views; `false` turns them off. Members below. |
 | `views.pool` | `pool` | The `pg.Pool` Views run on; it must reach the same database (`RangeError`). |
 | `views.timeoutMs` | `5000` (`DEFAULT_VIEW_TIMEOUT_MS`) | `statement_timeout` of a View's statements. |
@@ -179,33 +180,55 @@ CREATE TYPE crud_meta_event AS (name text COLLATE "C", "timestamp" timestamptz(3
 CREATE TYPE crud_meta AS (version float8, hash text COLLATE "C", status text COLLATE "C", events crud_meta_event[], ancestor jsonb, origin jsonb);
 ```
 
-Tables the provider creates get a nullable `_meta crud_meta` column (`metaColumn`). For a table you create, add it with (`shop` being the provider's schema):
+Tables the provider creates get a nullable `_meta crud_meta` column (`metaColumn`). For a table you create, run `crud-api-postgres setup books --schema shop --metadata` ([Setting up an existing schema](#setting-up-an-existing-schema)), turn on `autoSetup`, or run the SQL yourself (`shop` being the provider's schema):
 
 ```sql
 ALTER TABLE "shop"."books" ADD COLUMN "_meta" "shop".crud_meta;
 ```
 
-A `_meta` write to a table without the column fails `UNSUPPORTED`, and the error repeats that line. Members and events must not be `null`, an event's `timestamp` must be a native `$date` and `ancestor` and `origin` native `$rel` references: nothing inside `_meta` is downgraded. With `setup: false` and no types in the schema, Metadata is not stored.
+A `_meta` write to a table without the column fails `UNSUPPORTED`, and the error quotes the setup command. Members and events must not be `null`, an event's `timestamp` must be a native `$date` and `ancestor` and `origin` native `$rel` references: nothing inside `_meta` is downgraded. With `setup: false` and no types in the schema, Metadata is not stored.
 
 In short:
 
 - **Tables the provider creates** (implicit creation, `createCollection`, the system tables): `_meta` is added automatically (`metaColumn`, except `@operations`, which has no `_meta`).
-- **Tables created outside the provider:** a DBA adds the column with the `ALTER TABLE` line above; until then, a write carrying `_meta` fails `UNSUPPORTED` and Resources read without it.
+- **Tables created outside the provider:** the column is added by the setup command, by `autoSetup` or by a DBA with the `ALTER TABLE` line above, never silently; until then, a write carrying `_meta` fails `UNSUPPORTED` and Resources read without it.
 - **What is in it:** `version`, `hash`, `status`, the `events` (name, `timestamp`, `author`, `reason`, `comments`, in order) and the `ancestor` and `origin` references. Nothing else of the Resource.
 - **What it is not:** a Field of the Collection. `deriveSchema` never lists it, an own-schema change never touches it, and filters reach only `_meta.version`, `_meta.hash` and `_meta.status`.
+
+## Setting up an existing schema
+
+The provider never changes a table, type or role it did not create unless asked (D320, D321). What it needs in a schema it did not create, per feature:
+
+- **`metadata`:** the composite types `crud_meta_event` and `crud_meta` ([Where `_meta` lives](#where-_meta-lives)) and a `_meta crud_meta` column on each table that keeps Metadata.
+- **`views`:** a login role native SQL Views run as, `NOSUPERUSER NOBYPASSRLS`, with `USAGE` on the schema and `SELECT` on the tables Views may read ([Role setup](#role-setup)).
+
+The command adds exactly what is missing, in one transaction under an advisory lock (all or nothing; a concurrent run sees what the other added and adds nothing twice), and prints it:
+
+```sh
+export DATABASE_URL=postgresql://owner@localhost:5432/shop   # or the PG* variables of libpq
+npx crud-api-postgres setup books authors --schema shop --metadata --dry-run   # prints the SQL, changes nothing
+npx crud-api-postgres setup books authors --schema shop --metadata
+CRUD_VIEWS_PASSWORD=... npx crud-api-postgres setup orders customers --schema shop --views-role crud_views
+```
+
+Without `--metadata` or `--views-role`, `--metadata`. A new views role's password comes from `CRUD_VIEWS_PASSWORD` (never an argument) and prints as `'***'`. An item that exists with another shape is reported on stderr and left unchanged, and the command exits 1; the other items are still added: a `_meta` column of another type, `crud_meta` types of another shape (then no `_meta` column is added), a views role that is a superuser, bypasses row-level security or cannot log in, or that holds `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE` or ownership on a named table. A table that does not exist fails before anything is applied. Exit codes: 0 done, 1 conflict or error, 2 usage.
+
+The same from code, `setupPostgresCollections(pool, { schema, tables, features, viewsRole, viewsPassword, dryRun })`, returns `{ added, missing, conflicts }`; each item carries its SQL. `setupCommand(schema, tables, features)` gives the command line the errors quote. `autoSetup: true` runs it from `collection()` for the `_meta` column of the table asked, once per table that lacks it; a failure (for example, no ownership of the table) rethrows with the command appended. The views role is never set up automatically: it needs a name and the tables to expose. `setup: true` (the default) still creates the two types at provider creation, as before.
+
+What the role running the setup needs: `CREATE` on the schema for the types; ownership of each table for its `_meta` column; `CREATEROLE` to create the views role; and the right to grant (ownership of the schema and tables, or `WITH GRANT OPTION`) for `USAGE` and `SELECT`. Usually the schema owner, not the application's role. The SQL below stays the manual alternative.
 
 ## Database privileges
 
 What the provider's roles need, per feature. `shop` is the provider's schema, `crud_app` the role of the main pool and `crud_views` the role of `views.pool`. Neither role may be a superuser or bypass row-level security when Views are enabled (the main pool is also the views pool unless `views.pool` is set).
 
 - **Reads and writes of Resources:** `USAGE` on the schema; `SELECT`, `INSERT`, `UPDATE`, `DELETE` on the tables (the table locks the provider takes, `ACCESS SHARE` and `ROW EXCLUSIVE`, need nothing more). `USAGE` on the `crud_meta` types, which PostgreSQL grants to `PUBLIC` by default.
-- **`setup: true`** (creating the `_meta` types once): `CREATE` on the schema. With `setup: false`, a DBA runs the two `CREATE TYPE` lines of [Where `_meta` lives](#where-_meta-lives) instead.
+- **`setup: true`** (creating the `_meta` types once): `CREATE` on the schema. With `setup: false`, run `crud-api-postgres setup --metadata` once with a role that has it, or the two `CREATE TYPE` lines of [Where `_meta` lives](#where-_meta-lives).
 - **Creating tables** (implicit creation, `createCollection`, the system tables `@schema`, `@operations`, `<slug>/@views` on their first write): `CREATE` on the schema. The provider then owns them. Without `CREATE`, run the provider once with a role that has it, so the system tables exist, and grant `crud_app` DML on them.
 - **Own schema (`@schema` writes become `ALTER TABLE`), adding `_meta` to a table, `dropEmptyCollection`:** ownership of the table (PostgreSQL allows `ALTER TABLE` and `DROP TABLE` only to the owner or a member of the owning role).
 - **Views:** a separate `crud_views` role with `USAGE` on the schema and `SELECT` only on what the host wants exposed (see [Role setup](#role-setup)); no `INSERT`, `UPDATE`, `DELETE` or ownership.
 - **Nothing else:** advisory locks and catalog reads need no grant.
 
-The SQL a DBA runs for a schema `shop` where the application also manages the schema:
+`crud-api-postgres setup` ([Setting up an existing schema](#setting-up-an-existing-schema)) covers the `_meta` and views lines below. The SQL a DBA runs for a schema `shop` where the application also manages the schema:
 
 ```sql
 CREATE ROLE crud_app LOGIN PASSWORD '...' NOSUPERUSER NOBYPASSRLS;
@@ -261,7 +284,7 @@ Every data table has its own schema, its catalog (Schema extension, section 1.5)
 
 ### Role setup
 
-Access control is PostgreSQL's (author ruling, D243): a View reads what its role may read. Give Views a login role of their own, with `SELECT` only on what the host wants exposed, and pass a pool connected as that role in `views.pool`:
+Access control is PostgreSQL's (author ruling, D243): a View reads what its role may read. Give Views a login role of their own, with `SELECT` only on what the host wants exposed, and pass a pool connected as that role in `views.pool`. `crud-api-postgres setup orders customers --schema shop --views-role crud_views` creates and grants it (D321); the SQL it runs:
 
 ```sql
 CREATE ROLE crud_views LOGIN PASSWORD '...' NOSUPERUSER NOBYPASSRLS;

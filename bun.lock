@@ -137,7 +137,7 @@
     },
     "packages/mongodb": {
       "name": "@crud-api/mongodb",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@unquery/core": "^0.3.0",
@@ -177,7 +177,7 @@
     },
     "packages/postgres": {
       "name": "@crud-api/postgres",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@unquery/core": "^0.3.0",

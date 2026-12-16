@@ -155,6 +155,22 @@ On a replica set or `mongos`, `transaction(fn)` runs `fn` once in a session tran
 
 `@schema`, `@operations` and `<slug>/@views` are MongoDB collections of the same name in the same database. `listCollections` lists only regular collections (not views nor time series collections), never system Collections nor MongoDB's `system.*`. A system Collection never written reads as empty. With `systemCollections` (the default), the Server uses this provider as its system storage unless it is given another one (`system`).
 
+## Setup
+
+MongoDB needs almost nothing set up (D322): collections are created by the first insert, `_meta` is a plain subdocument, uniqueness comes from the `_id` index, and validators are written by the provider itself. What remains is one index: the async sweep reads `@operations` by `expiresAt`, so the first insert into `@operations` of each provider instance creates `{ expiresAt: 1 }` named `crud_expiresAt`, outside any session. It has no TTL: expiration belongs to the async module, and a pending operation never expires (ASYNC_RETENTION, S97). An existing index whose first key is `expiresAt` (a TTL index of your own included) counts as present. A failure to create it never fails the write; a missing privilege or an index already named `crud_expiresAt` with another key stops the attempts for that provider instance, any other failure is retried on the next insert.
+
+When the application's user cannot create indexes (no `createIndex` action on the database, for example the built-in `readWrite` role is enough but a custom one may not be), create it once with a user that can:
+
+```sh
+export MONGODB_URL=mongodb://admin@localhost:27017/shop   # the database from the path, or --db
+npx crud-api-mongodb setup --dry-run   # prints the createIndexes command, changes nothing
+npx crud-api-mongodb setup
+```
+
+The command also reports, without changing it, a collection whose `$jsonSchema` validator no longer is the one of the `@schema` Resource it keeps in its `$comment` ([Own schema](#own-schema-with-jsonschema)), for example after an edit by hand; validators without a `@schema` Resource are ignored. Exit codes: 0 done, 1 conflict or error, 2 usage. From code, `setupMongoDatabase(db, { dryRun })` returns `{ added, missing, conflicts }`; each item carries its command.
+
+There is no `autoSetup` option: nothing in a user's collection is ever needed, and the index on `@operations`, a collection the provider owns, is already created on first use.
+
 ## Own schema with `$jsonSchema`
 
 A Collection has a schema of its own (Schema extension, section 1.5) when its collection has a `$jsonSchema` validator or is listed in `ownSchema`. Its schema is written as a validator with `validationLevel: "strict"` and `validationAction: "error"`: each top-level property with a `dbType` (but `_id`) becomes `properties.<Field>.bsonType: [dbType, "null"]`, nothing else.

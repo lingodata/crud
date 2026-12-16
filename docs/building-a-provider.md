@@ -171,7 +171,7 @@ A provider often needs something in the user's Data source that the user's own s
 5. **Collections the provider creates** (explicit or implicit creation, system Collections) get everything their enabled features need automatically.
 6. **The README** lists, per feature, what the provider needs in the Data source, the setup command, and the permissions the setup itself needs.
 
-Existing providers without it, to be added separately: `@crud-api/postgres` (the `_meta` composite column and the read-only Views role are documented for a DBA, with no setup function or CLI) and `@crud-api/mongodb` (validators and indexes for its conventions are created only with the Collection).
+The three implementations: `@crud-api/notion` (`setupNotionCollection`, `crud-api-notion setup`, D296); `@crud-api/postgres` (`setupPostgresCollections`, `crud-api-postgres setup`: the `_meta` types and column, and the read-only role native SQL Views run as, in one transaction under an advisory lock; `autoSetup` covers the `_meta` column only, since the Views role needs a name and the tables to expose; D320, D321); `@crud-api/mongodb` (`setupMongoDatabase`, `crud-api-mongodb setup`: the index the async sweep reads on `@operations`, created automatically on the first write there, and a report of validators edited by hand; no `autoSetup`, since a user's collection needs nothing; D322). A provider whose setup touches several items reports the conflicting ones and still adds the others, and its CLI exits 1 when there is a conflict.
 
 ## 5. Pitfalls MongoDB and PostgreSQL revealed
 
