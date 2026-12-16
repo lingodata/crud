@@ -6,6 +6,8 @@ import { createMemoryProvider } from "@crud-api/memory";
 import { metadata } from "@crud-api/metadata";
 import { assert, harness } from "../../../test-support/harness.ts";
 import { OPERATIONS_COLLECTION } from "../src/index.ts";
+import { SWEEP_BATCH } from "../src/store.ts";
+import { and, condition, or } from "@unquery/core";
 import { DAY, failed, ITEMS, NOW, ok, plain, setup, UUID_V7 } from "./helpers.ts";
 
 const { describe, test } = harness(import.meta.url);
@@ -203,7 +205,9 @@ describe("retention (ASYNC_RETENTION)", () => {
       ["find", "remove"],
     );
     const find = sweep[0] as Extract<PrimitiveRequest, { kind: "find" }>;
-    assert.deepEqual(find.filter, { type: "condition", path: ["expiresAt"], op: "lte", operand: NOW + 1000 });
+    // Expired, and either completed or pending past its stall failure (D335): pending states never fill the batch.
+    assert.deepEqual(find.filter, and([condition(["expiresAt"], "lte", NOW + 1000), or([condition(["status"], "ne", "pending"), condition(["updatedAt"], "lte", NOW + 1000 - DAY - 1000)])]));
+    assert.deepEqual(find.page, { kind: "offset", offset: 0, limit: SWEEP_BATCH });
     assert.deepEqual((sweep[1] as Extract<PrimitiveRequest, { kind: "remove" }>).ids, [a.id]);
     // Nothing expired: no `remove`.
     seen.length = 0;
@@ -281,6 +285,32 @@ describe("retention (ASYNC_RETENTION)", () => {
     assert.equal(done.status, "succeeded");
     assert.equal(done.expiresAt, NOW + 2500);
     assert.equal(settled.length, 1);
+  });
+
+  test("a sweep removes at most SWEEP_BATCH (100) states; a backlog drains over the next accepts (D335)", async () => {
+    const s = setup({ system: {} });
+    const expired = Array.from({ length: 250 }, (_, i) => ({ _id: `e${String(i).padStart(3, "0")}`, status: "succeeded", operation: "list", collection: "items", createdAt: NOW - 10, updatedAt: NOW - 10, completedAt: NOW - 10, expiresAt: NOW - 1, pollInterval: 1000 }));
+    s.system.testing.seed(OPERATIONS_COLLECTION, expired as never);
+    const left = (): number => s.docs().filter((d) => String(d._id).startsWith("e")).length;
+    await s.accept({ operation: "list", collection: "items" });
+    assert.equal(SWEEP_BATCH, 100);
+    assert.equal(left(), 150);
+    await s.accept({ operation: "list", collection: "items" });
+    await s.accept({ operation: "list", collection: "items" });
+    assert.equal(left(), 0);
+  });
+
+  test("one sweep at a time: concurrent accepts share the sweep in flight (D335)", async () => {
+    const s = setup({ system: {}, options: { retention: 1000 } });
+    await s.accept({ operation: "list", collection: "items" });
+    await s.runner.settle();
+    s.advance(2000);
+    const seen = spy(s.system);
+    const accepted = await Promise.all([1, 2, 3, 4].map(() => s.accept({ operation: "list", collection: "items" })));
+    assert.equal(accepted.length, 4);
+    const sweeps = seen.filter((r) => r.collection === OPERATIONS_COLLECTION && r.kind === "find");
+    assert.equal(sweeps.length, 1);
+    assert.equal(seen.filter((r) => r.kind === "remove").length, 1);
   });
 
   test("a failing sweep never fails the accept", async () => {

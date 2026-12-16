@@ -3,7 +3,7 @@
 // source of truth; what is kept in memory serves only the writes of a running operation (coalescing).
 import { CrudError, ID_KEY, type ExecCtx, type OperationName, type OperationResult, type OperationState, type PrimitiveRequest, type PrimitiveResult, type Provider, type Resource, type ResultMeta } from "@crud-api/core";
 import type { Codec } from "@ecson/core";
-import { condition } from "@unquery/core";
+import { and, condition, or } from "@unquery/core";
 
 /** The system Collection of the operation states (design 6.10): never a CRUD Collection, reached through lookups only. */
 export const OPERATIONS_COLLECTION = "@operations";
@@ -64,6 +64,9 @@ export const stallsAt = (doc: OperationDocument, lifetimes: Lifetimes): number =
 export const pendingExpiresAt = (doc: OperationDocument, now: number, lifetimes: Lifetimes): number =>
   doc.expiresAt > now ? doc.expiresAt : now + lifetimes.retention;
 
+/** The most states one sweep removes (D169, amended by D335): a backlog drains over the next accepts. */
+export const SWEEP_BATCH = 100;
+
 const STATUSES: ReadonlySet<unknown> = new Set(["pending", "succeeded", "failed"]);
 const isTime = (value: unknown): value is number => Number.isSafeInteger(value);
 
@@ -116,26 +119,38 @@ export class OperationStore {
   }
 
   /**
-   * Removes the expired states (design 7.3: "removed by deleteByQuery on the retention limit"): one `find` with the
-   * UnQuery filter `expiresAt <= now`, then one `remove` by IDs. A pending state never expires (ASYNC_RETENTION, S97):
-   * among those found, a pending one is removed only when the failure it gets on stalling has expired too
-   * (`updatedAt + stallTimeout + retention <= now`, ASYNC_STALLED). Never throws: a failure leaves the states for the
-   * next sweep, and lookups refuse them anyway.
+   * Removes the expired states (design 7.3: "removed by deleteByQuery on the retention limit"): one `find` of at most
+   * `SWEEP_BATCH` states with `expiresAt <= now`, then one `remove` by IDs. A pending state never expires
+   * (ASYNC_RETENTION, S97): a pending one is removed only when the failure it gets on stalling has expired too
+   * (`updatedAt + stallTimeout + retention <= now`, ASYNC_STALLED), and the filter says so, so pending states never
+   * fill the batch. One sweep at a time (D335): a call while one runs waits for it instead of starting another. Never
+   * throws: a failure leaves the states for the next sweep, and lookups refuse them anyway.
    */
-  async sweep(now: number, lifetimes: Lifetimes): Promise<void> {
+  sweep(now: number, lifetimes: Lifetimes): Promise<void> {
+    if (this.#sweeping !== null) return this.#sweeping;
+    const run = this.#sweep(now, lifetimes).finally(() => {
+      this.#sweeping = null;
+    });
+    this.#sweeping = run;
+    return run;
+  }
+
+  #sweeping: Promise<void> | null = null;
+
+  async #sweep(now: number, lifetimes: Lifetimes): Promise<void> {
     try {
+      const stalledBefore = now - lifetimes.stallTimeout - lifetimes.retention;
       const found = await this.#run({
         kind: "find",
         collection: OPERATIONS_COLLECTION,
         key: ID_KEY,
-        filter: condition(["expiresAt"], "lte", now),
+        filter: and([condition(["expiresAt"], "lte", now), or([condition(["status"], "ne", "pending"), condition(["updatedAt"], "lte", stalledBefore)])]),
         sort: [],
         projection: null,
-        page: { kind: "offset", offset: 0, limit: null },
+        page: { kind: "offset", offset: 0, limit: SWEEP_BATCH },
         count: false,
       });
-      const expired = (r: Resource): boolean =>
-        r.status !== "pending" || (typeof r.updatedAt === "number" && r.updatedAt + lifetimes.stallTimeout + lifetimes.retention <= now);
+      const expired = (r: Resource): boolean => r.status !== "pending" || (typeof r.updatedAt === "number" && r.updatedAt <= stalledBefore);
       const ids = found.kind === "find" ? found.resources.filter(expired).map((r) => r._id).filter((id): id is string => typeof id === "string") : [];
       if (ids.length > 0) await this.#run({ kind: "remove", collection: OPERATIONS_COLLECTION, key: ID_KEY, ids });
     } catch {

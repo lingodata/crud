@@ -51,3 +51,4 @@
 - 2026-12-16: Async `ASYNC_RUNNING_LIMIT`: `asyncOperations` runs at most `maxRunning` (default 1000) operations at the same time and `maxRunningPerOwner` (default 100) per Client; past it a preference runs synchronously, a requirement fails with `NEGOTIATION` and an async-only operation with `UNSUPPORTED` (D332).
 - 2026-12-16: `@crud-api/mongodb` sends `maxTimeMS` (default 30 000 ms, `0` none) with every read of a `find`; past it the operation fails with `UNSUPPORTED`, `data.maxTimeMS` (D333).
 - 2026-12-16: `createCrudServer` caps pages by default: `limits.maxLimit` 1000 and `limits.defaultLimit` 100 (the provider's own default first); `null` sets none (D334).
+- 2026-12-16: `@crud-api/async` sweeps at most 100 expired operation states per accept, one sweep at a time (D335).
