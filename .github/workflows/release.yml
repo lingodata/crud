@@ -6,8 +6,14 @@
 # It needs `id-token: write`, npm >= 11.5.1 and no registry-url in setup-node.
 # Provenance only when the repository is public (npm does not generate it for private repositories).
 #
-# Every step is idempotent: versions already on npm are skipped. Packages whose dependencies on the other LingoData
-# repos are not on npm yet are left out of the run (see scripts/release.ts).
+# Every step is idempotent: versions already on npm are skipped.
+#
+# Hardening (D277): two jobs. `verify` runs the tests with `contents: read` only; `publish` runs after it and is the
+# only job with `id-token: write`, so the code of the dependencies and the tests never runs with it. Both install
+# with `--frozen-lockfile` and nothing else: a run whose packages depend on LingoData versions not on npm yet fails
+# instead of leaving them out and installing without the lockfile; publish those dependencies first. Actions are
+# pinned to commit SHAs (the tag in a comment) and tools to exact versions. This file differs from the siblings'
+# until they take the same changes.
 name: release
 
 on:
@@ -26,56 +32,80 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       PACKAGES: ${{ inputs.packages }}
       TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.2.19
 
       # verify runs the tests on Deno too.
-      - uses: denoland/setup-deno@v2
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
-          deno-version: v2.x
+          deno-version: 2.7.12
 
-      # No registry-url: it writes an .npmrc with a placeholder token that prevents the OIDC exchange.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 24
-
-      - name: npm >= 11.5.1 (trusted publishing)
-        run: npm install -g npm@^11.5.1 && npm --version
+          node-version: 24.19.0
 
       - name: Plan
         id: plan
         run: bun scripts/release.ts plan --packages "$PACKAGES" ${TAG:+--tag "$TAG"}
 
-      - name: Leave out packages whose LingoData dependencies are not on npm yet
+      - name: Every package installable from the lockfile
         if: steps.plan.outputs.full != 'true'
-        run: bun scripts/release.ts prepare --packages "$PACKAGES"
+        run: |
+          echo "::error::some packages depend on LingoData versions not on npm yet (see Plan); publish those first"
+          exit 1
 
       - name: Install
-        env:
-          FULL: ${{ steps.plan.outputs.full }}
-        run: |
-          if [ "$FULL" = "true" ] && bun install --frozen-lockfile; then exit 0; fi
-          echo "::warning::bun.lock does not match package.json (first publication or workspace left out); installing without --frozen-lockfile"
-          bun install
+        run: bun install --frozen-lockfile
 
       - name: Build, typecheck, tests, conformance
         run: bun scripts/release.ts verify --packages "$PACKAGES"
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PACKAGES: ${{ inputs.packages }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.2.19
+
+      # No registry-url: it writes an .npmrc with a placeholder token that prevents the OIDC exchange.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.19.0
+
+      - name: npm >= 11.5.1 (trusted publishing)
+        run: npm install -g npm@11.6.0 && npm --version
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      # publish packs dist/, so build again here: nothing is carried over from the verify job.
+      - name: Build
+        run: bun run build
 
       # Only for packages that do not exist on npm yet; without the secret, trusted publishing (OIDC) is used.
       - name: npm token for a first publication
