@@ -5,7 +5,8 @@ import { metadata } from "@crud-api/metadata";
 import { relationships } from "@crud-api/relationships";
 import { Rel } from "@ecson/core";
 import { assert, harness } from "../../../test-support/harness.ts";
-import { ajvValidator, schema } from "../src/index.ts";
+import { createCollectingConverter } from "../src/convert.ts";
+import { ajvValidator, defaultRegExp, schema } from "../src/index.ts";
 import { ownedValues, patternTest } from "../src/owned.ts";
 import { failed, many, merge, NOW, one, warnings } from "./helpers.ts";
 
@@ -455,5 +456,63 @@ describe("owned values (D138, D147.1)", () => {
     const e = await env({ ...objectSchema({ at: { $ref: "#/$defs/when" } }), $defs: { when: { estype: "date" } } });
     one(await create(e, { _id: "o1", at: { $date: ISO } }, JSON_INPUT));
     assert.deepEqual(bodies(e), [{ _id: "o1", at: new Date(ISO) }]);
+  });
+});
+
+describe("the conversion walk runs once per subschema, location and value (D276)", () => {
+  const matches = patternTest(defaultRegExp);
+  // Each level reaches the next one three times (properties, then two allOf branches): 3^depth walks before D276.
+  const branching = (leaf: Record<string, unknown>) => ({
+    $defs: { T: { type: "object", properties: { c: { $ref: "#/$defs/T" }, ...leaf }, allOf: [{ $ref: "#/$defs/A" }, { $ref: "#/$defs/A" }] }, A: { properties: { c: { $ref: "#/$defs/T" } } } },
+    $ref: "#/$defs/T",
+  });
+  const nest = (depth: number, at: (level: number) => Record<string, unknown>): Record<string, unknown> => {
+    let value = at(depth);
+    for (let level = depth - 1; level >= 0; level--) value = { ...at(level), c: value };
+    return value;
+  };
+  const timed = <T>(run: () => T): T => {
+    const start = Date.now();
+    const out = run();
+    assert.ok(Date.now() - start < 1000, `took ${Date.now() - start} ms`);
+    return out;
+  };
+
+  test("a $ref that branches twice per level is walked in linear time", () => {
+    const convert = createCollectingConverter(branching({}) as never, { matches });
+    const value = nest(60, () => ({}));
+    const { value: out, failures } = timed(() => convert(value));
+    assert.equal(out, value); // nothing to convert: the input itself
+    assert.deepEqual(failures, []);
+  });
+
+  test("values are converted and failures reported as when every walk ran", () => {
+    const convert = createCollectingConverter(branching({ t: { estype: "bigint" } }) as never, { matches });
+    const value = nest(40, (level) => ({ t: { $bigint: level % 2 === 1 ? "x" : String(level) } }));
+    const { value: out, failures } = timed(() => convert(value));
+    const expected = nest(40, (level) => ({ t: level % 2 === 1 ? { $bigint: "x" } : BigInt(level) }));
+    assert.deepEqual(out, expected);
+    assert.deepEqual(value, nest(40, (level) => ({ t: { $bigint: level % 2 === 1 ? "x" : String(level) } }))); // the input is not changed
+    const paths = [...new Set(failures.map((f) => JSON.stringify(f.path)))];
+    const odd = Array.from({ length: 20 }, (_, i) => 39 - 2 * i); // the deepest first, as before D276
+    assert.deepEqual(paths, odd.map((level) => JSON.stringify([...Array.from({ length: level }, () => "c"), "t"])));
+    for (const failure of failures) assert.equal(failure.error.code, "TYPEDEF_VALIDATE", failure.error.message);
+  });
+
+  test("a chain of subschemas that doubles at each step is walked once per subschema", () => {
+    const $defs: Record<string, unknown> = { D40: { properties: { x: { estype: "bigint" } } } };
+    for (let i = 0; i < 40; i++) $defs[`D${i}`] = { allOf: [{ $ref: `#/$defs/D${i + 1}` }, { $ref: `#/$defs/D${i + 1}` }] };
+    const convert = createCollectingConverter({ $defs, $ref: "#/$defs/D0" } as never, { matches });
+    const { value: out, failures } = timed(() => convert({ x: { $bigint: "7" } }));
+    assert.deepEqual(out, { x: 7n });
+    assert.deepEqual(failures, []);
+  });
+
+  test("a walk cut by the cycle guard is not reused where the guard would not cut it", () => {
+    // B at /a is first reached inside A at /a (where the guard cuts A again), then directly: the second walk must run.
+    const convert = createCollectingConverter({ $defs: { A: { allOf: [{ $ref: "#/$defs/B" }], properties: { n: { estype: "bigint" } } }, B: { $ref: "#/$defs/A" } }, properties: { a: { allOf: [{ $ref: "#/$defs/A" }, { $ref: "#/$defs/B" }] } } } as never, { matches });
+    const { value: out, failures } = convert({ a: { n: { $bigint: "1" } } });
+    assert.deepEqual(out, { a: { n: 1n } });
+    assert.deepEqual(failures, []);
   });
 });

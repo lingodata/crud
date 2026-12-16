@@ -38,10 +38,17 @@ interface Ctx {
   readonly index: SchemaIndex;
   readonly codec: EcsonCodec | undefined;
   readonly matches: PatternTest;
-  readonly active: Map<string, Set<unknown>>;
+  /** The subschemas being walked at each instance location, with the depth of their walk (the guard against cycles). */
+  readonly active: Map<string, Map<unknown, number>>;
   /** The value given to the converter: a value that fails is put back as it is here. */
   readonly root: unknown;
   readonly failures: ConversionFailure[];
+  /** The result of each walk already done, by subschema, base and instance location, then by the value walked (D276). */
+  readonly done: Map<unknown, Map<string, Map<unknown, unknown>>>;
+  /** How many walks are under way. */
+  depth: number;
+  /** The smallest depth of a walk cut by the cycle guard since the innermost walk started (Infinity: none). */
+  cut: number;
 }
 
 /**
@@ -56,7 +63,7 @@ export function createCollectingConverter(schema: Schema, options: { readonly co
   indexDocument(index, definitions, DEFINITIONS_ID);
   const base = indexDocument(index, schema);
   return (value) => {
-    const ctx: Ctx = { index, codec: options.codec, matches: options.matches, active: new Map(), root: value, failures: [] };
+    const ctx: Ctx = { index, codec: options.codec, matches: options.matches, active: new Map(), root: value, failures: [], done: new Map(), depth: 0, cut: Number.POSITIVE_INFINITY };
     return { value: walk(ctx, schema, base, value, []), failures: ctx.failures };
   };
 }
@@ -118,24 +125,55 @@ function resolve(ctx: Ctx, ref: string, base: string, path: Path): { schema: Sch
   return target;
 }
 
+/**
+ * D276: a walk is a function of the subschema, its base, the instance location and the value, except where the guard
+ * against cycles cuts it, so its result is kept and given back when the same walk comes again (a schema whose `$ref`s
+ * apply the same subschema to the same value more than once, through `allOf` for example, is walked once per value
+ * instead of once per way of reaching it, which grows exponentially with the depth of the value). A walk cut at an
+ * outer walk depends on where it was reached from and is not kept. The failures of a repeated walk are the ones its
+ * first run reported, at the same instance locations, which `convertEach` reports once per location: the units are
+ * the same as when every walk ran.
+ */
 function walk(ctx: Ctx, node: unknown, base: string, value: unknown, path: Path): unknown {
   if (typeof node === "boolean" || !isObject(node)) return value;
   const key = toPointer(path);
   let active = ctx.active.get(key);
-  if (active?.has(node)) return value;
-  if (active === undefined) ctx.active.set(key, (active = new Set()));
-  active.add(node);
+  const cutAt = active?.get(node);
+  if (cutAt !== undefined) {
+    ctx.cut = Math.min(ctx.cut, cutAt);
+    return value;
+  }
+  const at = `${base}\u0000${key}`;
+  const done = ctx.done.get(node)?.get(at);
+  if (done?.has(value)) return done.get(value);
+  if (active === undefined) ctx.active.set(key, (active = new Map()));
+  const depth = ++ctx.depth;
+  active.set(node, depth);
+  const outerCut = ctx.cut;
+  ctx.cut = Number.POSITIVE_INFINITY;
+  let result: unknown;
   try {
-    return apply(ctx, node as Node, ctx.index.baseOf.get(node) ?? base, value, path);
+    result = apply(ctx, node as Node, ctx.index.baseOf.get(node) ?? base, value, path);
   } catch (error) {
     if (!(error instanceof EstypeError) && !(error instanceof EcsonError)) throw error;
     // The value is left as received (S64) and the walk goes on with the next one.
     ctx.failures.push({ path: [...error.path], error });
     const received = valueAt(ctx.root, path);
-    return received === undefined ? value : received;
+    result = received === undefined ? value : received;
   } finally {
     active.delete(node);
+    ctx.depth--;
   }
+  // Kept unless the guard cut this walk at an outer one (a cut at this walk or an inner one is part of its result).
+  if (ctx.cut >= depth) {
+    let byLocation = ctx.done.get(node);
+    if (byLocation === undefined) ctx.done.set(node, (byLocation = new Map()));
+    let byValue = byLocation.get(at);
+    if (byValue === undefined) byLocation.set(at, (byValue = new Map()));
+    byValue.set(value, result);
+  }
+  ctx.cut = Math.min(outerCut, ctx.cut);
+  return result;
 }
 
 function apply(ctx: Ctx, node: Node, base: string, value: unknown, path: Path): unknown {
