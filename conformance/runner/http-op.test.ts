@@ -77,7 +77,7 @@ describe("http op", () => {
 describe("http steps of a sequence (D176): bodyText, callbacks, delays", () => {
   const ID = "0190a5f2-9a00-7c00-8000-00000000abcd";
   const HOOK = "https://hooks.example/crud";
-  const callbacks = { allowedHosts: ["hooks.example"], secret: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw" };
+  const callbacks = { allowedHosts: ["hooks.example"], secretKey: "whsk_nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=" };
   const options = (http: Record<string, unknown> = {}) => ({ server: { extensions: [{ extension: "async", options: { operationIds: [ID] } }] }, clock: "2026-12-05T12:00:00.000Z", http: { callbacks, ...http } });
   const accept = { op: "http", input: { method: "DELETE", target: "/orders/a", headers: { prefer: "respond-async", callback: HOOK } }, expect: { status: 202 } };
   const seq = (steps: unknown[], http?: Record<string, unknown>): Promise<void> =>

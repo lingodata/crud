@@ -73,6 +73,13 @@ const DEFAULT_MAX_RESPONSE_BYTES = 67_108_864;
 export interface OperationRef {
   id: string;
   location: string;
+  /**
+   * The `v2a` endpoint ID the Server signs the callbacks to `callback.url` and `callback.errorUrl` with
+   * (`Callback-Endpoint-Id`, `Callback-Error-Endpoint-Id`; HTTP_ASYNC_STANDARD_WEBHOOKS, D338): pass it to
+   * `verifyWebhook` at the receiver. Absent when the request named no such URL or the Server did not send it.
+   */
+  callbackEndpointId?: string;
+  callbackErrorEndpointId?: string;
 }
 
 export interface ClientResult<T> {
@@ -862,7 +869,9 @@ function operationOf(response: Response, url: string): OperationRef | undefined 
   }
   const id = response.headers.get("operation-id") ?? (location === undefined ? undefined : /\/@operations\/([^/?#]+)$/.exec(new URL(location).pathname)?.[1]);
   if (id === undefined || location === undefined) return undefined;
-  return { id, location };
+  const success = response.headers.get("callback-endpoint-id");
+  const failure = response.headers.get("callback-error-endpoint-id");
+  return { id, location, ...(success === null ? {} : { callbackEndpointId: success }), ...(failure === null ? {} : { callbackErrorEndpointId: failure }) };
 }
 
 /** The `425` of a pending operation: the body `{ status, progress?, expiresAt }` (read leniently) and `Retry-After` in seconds. */

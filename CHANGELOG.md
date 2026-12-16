@@ -54,3 +54,4 @@
 - 2026-12-16: `@crud-api/async` sweeps at most 100 expired operation states per accept, one sweep at a time (D335).
 - 2026-12-16: `server.operations.watch(id, listener, meta?)` checks the lookup as `get` does and resolves to `{ ok, unwatch }` or the failure; an unknown ID is `NOT_FOUND` (D336, breaking).
 - 2026-12-16: `@crud-api/mcp`: `resources/list` and `resources/read` carry the Client's principal to the reads of `@schema` (D337).
+- 2026-12-16: `@crud-api/http` callbacks sign with `v2a` only (`secret` is refused) over an endpoint ID bound to the callback URL and the Client's principal key, returned in the `202` as `Callback-Endpoint-Id` and `Callback-Error-Endpoint-Id`; HTTP 0.4.0 amends `HTTP_ASYNC_STANDARD_WEBHOOKS` (D338, breaking).

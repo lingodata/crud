@@ -18,7 +18,8 @@ const CORRELATION = "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90";
 const POLL = "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a91";
 const HOOK = "https://hooks.example/ok";
 const ERROR_HOOK = "https://hooks.example/failed";
-const SECRET = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
+// RFC 8032 section 7.1, test 1: the Ed25519 seed.
+const SECRET_KEY = "whsk_nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=";
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const OLD = { conditions: { status: "old" } };
 
@@ -62,7 +63,7 @@ function setup(options: SetupOptions = {}): Setup {
   const sleeps: number[] = [];
   const callbacks: HttpCallbackOptions = {
     allowedHosts: ["hooks.example"],
-    secret: SECRET,
+    secretKey: SECRET_KEY,
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       deliveries.push({ url: String(input), headers: new Headers(init?.headers), body: typeof init?.body === "string" ? init.body : "", at: NOW });
       return new Response(null, { status: 200 });
@@ -628,15 +629,18 @@ describe("callback receivers (verifyWebhook, WebhookVerificationError, D171, D17
   test("verifyWebhook verifies the callback the Server delivered, and its payload is what watch() yields", async () => {
     const keys = await generateWebhookKeys();
     const s = setup({ callbacks: { secretKey: keys.secretKey } });
-    const id = accepted(await s.client.deleteByQuery("orders", OLD, { async: "prefer", callback: { url: HOOK, errorUrl: ERROR_HOOK } }));
+    const result = await s.client.deleteByQuery("orders", OLD, { async: "prefer", callback: { url: HOOK, errorUrl: ERROR_HOOK } });
+    const id = accepted(result);
     await s.runner.settle();
     assert.equal(s.deliveries.length, 1);
     const [delivery] = s.deliveries as [Delivery];
     assert.equal(delivery.url, HOOK);
     const common = { headers: delivery.headers, body: delivery.body, now: () => delivery.at };
+    // D338: the client reports the endpoint IDs of the 202; without a principal they are those of the URLs alone.
     const endpointId = await webhookEndpointId(HOOK);
+    assert.equal(result.operation?.callbackEndpointId, endpointId);
+    assert.equal(result.operation?.callbackErrorEndpointId, await webhookEndpointId(ERROR_HOOK));
     const payload = (await verifyWebhook({ ...common, publicKeys: [await publicKeyOf(keys.secretKey)], endpointId })) as { type: string; data: Record<string, unknown> };
-    assert.deepEqual(await verifyWebhook({ ...common, secrets: [SECRET] }), payload);
     assert.equal(payload.type, "crud.operation.succeeded");
     const events: Record<string, unknown>[] = [];
     for await (const event of s.client.watch(id)) events.push(event);
@@ -647,16 +651,19 @@ describe("callback receivers (verifyWebhook, WebhookVerificationError, D171, D17
     // A receiver that checks the wrong key, or a tampered body, gets a WebhookVerificationError.
     const other = await generateWebhookKeys();
     await assert.rejects(verifyWebhook({ ...common, publicKeys: [other.publicKey], endpointId }), WebhookVerificationError);
-    await assert.rejects(verifyWebhook({ ...common, body: delivery.body.replace("succeeded", "failed"), secrets: [SECRET] }), WebhookVerificationError);
+    await assert.rejects(verifyWebhook({ ...common, body: delivery.body.replace("succeeded", "failed"), publicKeys: [await publicKeyOf(keys.secretKey)], endpointId }), WebhookVerificationError);
   });
 
   test("a failed operation is delivered to Callback-Error", async () => {
     const s = setup();
-    accepted(await s.client.create("orders", { _id: "o3" }, { async: "prefer", callback: { url: HOOK, errorUrl: ERROR_HOOK } }));
+    const result = await s.client.create("orders", { _id: "o3" }, { async: "prefer", callback: { url: HOOK, errorUrl: ERROR_HOOK } });
+    accepted(result);
     await s.runner.settle();
     const [delivery] = s.deliveries as [Delivery];
     assert.equal(delivery.url, ERROR_HOOK);
-    const payload = (await verifyWebhook({ headers: delivery.headers, body: delivery.body, secrets: [SECRET], now: () => delivery.at })) as { type: string; data: { status: number } };
+    const publicKeys = [await publicKeyOf(SECRET_KEY)];
+    const endpointId = result.operation?.callbackErrorEndpointId as string;
+    const payload = (await verifyWebhook({ headers: delivery.headers, body: delivery.body, publicKeys, endpointId, now: () => delivery.at })) as { type: string; data: { status: number } };
     assert.equal(payload.type, "crud.operation.failed");
     assert.equal(payload.data.status, 409);
   });

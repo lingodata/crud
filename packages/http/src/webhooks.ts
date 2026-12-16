@@ -147,14 +147,19 @@ const digestOf = async (endpointId: string, id: string, timestamp: string, body:
   new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(`${endpointId}.${id}.${timestamp}.${body}`)));
 
 /**
- * The endpoint ID the reference Server uses for a callback URL (HTTP_ASYNC_STANDARD_WEBHOOKS, S88): `ep_` and the
- * base64url, without padding, of the SHA-256 of the URL as the WHATWG URL parser serializes it (`new URL(url).href`).
- * Each URL has its own, so a delivery signed for one URL fails verification at another, and the receiver computes it
- * from its own URL with this function; it never holds a `.`.
+ * The endpoint ID the reference Server uses for a callback URL (HTTP_ASYNC_STANDARD_WEBHOOKS, S88, D338): `ep_` and the
+ * base64url, without padding, of a SHA-256. Without `principal`, of the URL as the WHATWG URL parser serializes it
+ * (`new URL(url).href`); with one, of `${principal}\n${href}`, so the ID binds the URL and the Client that named it
+ * (the parser never leaves a line feed in `href`, so the last `\n` splits the input without ambiguity, and an input
+ * with a principal never equals one without). A delivery signed for one URL, or for another Client naming the same
+ * URL, fails verification; the receiver computes it with this function from its own URL and principal key, or reads it
+ * from the `202` (`Callback-Endpoint-Id`). It never holds a `.`.
  */
-export const webhookEndpointId = async (url: string | URL): Promise<string> => {
+export const webhookEndpointId = async (url: string | URL, principal?: string): Promise<string> => {
   const href = new URL(url).href;
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(href)));
+  if (principal !== undefined && typeof principal !== "string") throw new TypeError("webhookEndpointId: the principal must be a string");
+  const input = principal === undefined ? href : `${principal}\n${href}`;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(input)));
   return ENDPOINT_PREFIX + toBase64(digest).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 };
 

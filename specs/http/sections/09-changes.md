@@ -14,6 +14,7 @@ Changes from 0.3.1. Requires Base `^0.4.0`; the Async and Relationships ranges m
 
 **Changed**
 
+- `HTTP_ASYNC_STANDARD_WEBHOOKS`: a `v1` secret that another receiver also holds is not used; the `v2a` endpoint ID depends on the Client that sent the request as well as on the callback URL, and the `202` returns it in `Callback-Endpoint-Id` and `Callback-Error-Endpoint-Id`.
 - `HTTP_SPEC_RANGES`: the new ranges.
 
 ## 9.2 Version 0.3.1

@@ -5,6 +5,7 @@ import { CrudError, negotiateSpecs } from "@crud-api/core";
 import type { CrudServer } from "@crud-api/core";
 import { supportsAsync } from "./async.ts";
 import { createCallbacks } from "./callbacks.ts";
+import type { CallbackEndpointIds } from "./callbacks.ts";
 import { correlationIdOf, encodeSpecs } from "./headers.ts";
 import { lookupFailure, operationResponse } from "./operations.ts";
 import { problemResponse } from "./problem.ts";
@@ -48,11 +49,16 @@ export function createFetchHandler(server: CrudServer, options: HttpOptions = {}
         response = operation.ok ? await operationResponse(server, request, operation.id, options) : lookupFailure(server, request, operation.error, operation.status, operation.allow === undefined ? {} : { Allow: operation.allow.join(", ") });
       } else {
         const mapping = await toOperationRequest(server, request, options);
+        let endpointIds: CallbackEndpointIds | undefined;
         if (mapping.kind === "operation" && mapping.callbacks !== undefined && callbacks !== undefined) {
           // D173 item 2: the core calls `onSettled` after storing the final state of an asynchronous run, inside the
           // task `waitUntil` covers; a synchronous run never calls it, so the callback URLs are then ignored (S92).
+          // D338: the endpoint IDs are computed before anything runs, so a failing `endpointId` is a 500 with nothing
+          // stored, and the `202` reports them.
+          const principal = mapping.operation.meta?.principal;
+          endpointIds = await callbacks.endpointIds(mapping.callbacks, principal);
           const host = mapping.operation.meta?.onSettled;
-          const deliver = callbacks.onSettled(server, options, mapping.url, mapping.callbacks, mapping.operation.meta?.principal);
+          const deliver = callbacks.onSettled(server, options, mapping.url, mapping.callbacks, endpointIds, principal);
           mapping.operation.meta = {
             ...mapping.operation.meta,
             onSettled: async (state) => {
@@ -65,6 +71,11 @@ export function createFetchHandler(server: CrudServer, options: HttpOptions = {}
           };
         }
         response = mapping.kind === "response" ? mapping.response : toResponse(server, mapping, await server.execute(mapping.operation), options);
+        // HTTP_ASYNC_STANDARD_WEBHOOKS (D338): the accepted operation reports the endpoint ID of each callback URL.
+        if (response.status === 202 && endpointIds !== undefined) {
+          if (endpointIds.success !== undefined) response.headers.set("Callback-Endpoint-Id", endpointIds.success);
+          if (endpointIds.failure !== undefined) response.headers.set("Callback-Error-Endpoint-Id", endpointIds.failure);
+        }
       }
     } catch {
       response = internalResponse(server, request);

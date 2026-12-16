@@ -126,30 +126,42 @@ function keyLength(key: unknown, prefix: string): number | undefined {
 const isDelay = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const isCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
+/** The `v2a` endpoint IDs of the callback URLs of a request (HTTP_ASYNC_STANDARD_WEBHOOKS, D338), as `CallbackTargets`. */
+export interface CallbackEndpointIds {
+  readonly success?: string;
+  readonly failure?: string;
+}
+
 /** The delivery of the callbacks of one fetch handler (D173). */
 export interface Callbacks {
   /**
-   * The `meta.onSettled` of an operation with callback URLs: delivers its completed state; never rejects. `principal` is
-   * the request's `meta.principal`, counted against `maxPendingPerPrincipal` (ASYNC_CALLBACK_LIMIT, D330).
+   * D338: the endpoint ID of each callback URL for the principal key of `principal` (the request's `meta.principal`).
+   * Rejects with a `TypeError` when `endpointId` throws or returns no non-empty string without `.`.
    */
-  onSettled(server: CrudServer, options: HttpOptions, url: URL, targets: CallbackTargets, principal?: unknown): OnSettled;
+  endpointIds(targets: CallbackTargets, principal?: unknown): Promise<CallbackEndpointIds>;
+  /**
+   * The `meta.onSettled` of an operation with callback URLs: delivers its completed state, signed for `endpointIds`;
+   * never rejects. `principal` is the request's `meta.principal`, counted against `maxPendingPerPrincipal`
+   * (ASYNC_CALLBACK_LIMIT, D330).
+   */
+  onSettled(server: CrudServer, options: HttpOptions, url: URL, targets: CallbackTargets, endpointIds: CallbackEndpointIds, principal?: unknown): OnSettled;
 }
 
 /**
- * D173: checks `options` (a `TypeError` at construction: no key, a key without its prefix, hosts that are no list of
+ * D173: checks `options` (a `TypeError` at construction: no `secretKey` or a `secret`, D338; a key without its prefix, hosts that are no list of
  * strings, a negative or non-finite size, delay or timeout) and returns the delivery. The URLs answered `410 Gone` are
  * remembered here, per handler and in memory: delivery state, not operation state.
  */
 export function createCallbacks(options: HttpCallbackOptions): Callbacks {
-  const { allowedHosts, secretKey, secret } = options;
+  const { allowedHosts, secretKey } = options;
   const endpointIdOf = options.endpointId ?? webhookEndpointId;
   if (!Array.isArray(allowedHosts) || !allowedHosts.every((host) => typeof host === "string")) throw new TypeError("callbacks.allowedHosts must be a list of host names");
-  if (secretKey === undefined && secret === undefined) throw new TypeError("callbacks need a secretKey (whsk_) or a secret (whsec_) to sign with");
-  if (secretKey !== undefined && keyLength(secretKey, "whsk_") !== 32) throw new TypeError('callbacks.secretKey must be "whsk_" followed by the base64 of a 32-byte Ed25519 seed');
-  if (secret !== undefined) {
-    const length = keyLength(secret, "whsec_");
-    if (length === undefined || length < 24 || length > 64) throw new TypeError('callbacks.secret must be "whsec_" followed by the base64 of 24 to 64 bytes');
+  // D338: `v1` with one secret for every receiver let each receiver forge callbacks to the others; the Server signs
+  // with `v2a` only, over an endpoint ID bound to the URL and the Client.
+  if ((options as { secret?: unknown }).secret !== undefined) {
+    throw new TypeError("callbacks.secret (v1) is no longer supported: give callbacks.secretKey (whsk_), the v2a key (D338)");
   }
+  if (keyLength(secretKey, "whsk_") !== 32) throw new TypeError('callbacks.secretKey must be "whsk_" followed by the base64 of a 32-byte Ed25519 seed');
   const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const retryDelays = options.retryDelays ?? DEFAULT_RETRY_DELAYS;
   const timeout = options.timeout ?? DEFAULT_TIMEOUT;
@@ -165,7 +177,6 @@ export function createCallbacks(options: HttpCallbackOptions): Callbacks {
   if (typeof principalKeyOf !== "function") throw new TypeError("callbacks.principalKey must be a function of the principal");
   const delays = [...retryDelays];
   const maxRetryAfter = Math.max(0, ...delays);
-  const keys = { ...(secretKey !== undefined ? { secretKey } : {}), ...(secret !== undefined ? { secret } : {}) };
   const send = options.fetch ?? ((input, init) => fetch(input, init));
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.min(MAX_DELAY, ms))));
   const clock = options.clock ?? Date.now;
@@ -203,17 +214,31 @@ export function createCallbacks(options: HttpCallbackOptions): Callbacks {
     }
   };
 
+  /** The principal key of a request's `meta.principal` (D330, D338); undefined when `principalKey` throws or gives no string. */
+  const keyOf = (principal: unknown): string | undefined => {
+    try {
+      const value: unknown = principalKeyOf(principal);
+      return typeof value === "string" ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  /** D338: one endpoint ID, checked here so a bad one fails the request rather than every delivery. */
+  const endpointIdFor = async (target: string, key: string | undefined): Promise<string> => {
+    const value: unknown = await (key === undefined ? endpointIdOf(target) : endpointIdOf(target, key));
+    if (typeof value !== "string" || value === "" || value.includes(".")) throw new TypeError('callbacks.endpointId must return a non-empty string without "."');
+    return value;
+  };
+
   /** D173 item 4 (HTTP_ASYNC_CALLBACK_RETRIES): the attempts until a `2xx`, a `410` or the end of the schedule. */
-  const deliver = async (target: string, id: string, body: string): Promise<void> => {
-    // HTTP_ASYNC_STANDARD_WEBHOOKS (S88): `v2a` signs over the endpoint ID of the callback URL; a function that fails or
-    // returns an ID with a `.` ends the delivery (signWebhook throws), as a malformed key does.
-    const endpointId = secretKey === undefined ? undefined : await endpointIdOf(target);
+  const deliver = async (target: string, endpointId: string, id: string, body: string): Promise<void> => {
     for (let n = 0; ; n += 1) {
       if (gone.has(target)) return;
       // HTTP_ASYNC_STANDARD_WEBHOOKS: a timestamp and signature per attempt. A signing failure (a malformed key) ends
       // the delivery: retrying cannot fix it.
       const timestamp = Math.floor(clock() / 1000);
-      const signature = await signWebhook({ id, timestamp, body, ...keys, ...(endpointId === undefined ? {} : { endpointId }) });
+      const signature = await signWebhook({ id, timestamp, body, secretKey, endpointId });
       const headers = { "Content-Type": "application/json", "webhook-id": id, "webhook-timestamp": String(timestamp), "webhook-signature": signature };
       let wait: number | undefined;
       try {
@@ -241,25 +266,28 @@ export function createCallbacks(options: HttpCallbackOptions): Callbacks {
   };
 
   return Object.freeze({
-    onSettled(server: CrudServer, httpOptions: HttpOptions, url: URL, targets: CallbackTargets, principal?: unknown): OnSettled {
+    async endpointIds(targets: CallbackTargets, principal?: unknown): Promise<CallbackEndpointIds> {
+      const key = keyOf(principal);
+      return {
+        ...(targets.success === undefined ? {} : { success: await endpointIdFor(targets.success, key) }),
+        ...(targets.failure === undefined ? {} : { failure: await endpointIdFor(targets.failure, key) }),
+      };
+    },
+    onSettled(server: CrudServer, httpOptions: HttpOptions, url: URL, targets: CallbackTargets, endpointIds: CallbackEndpointIds, principal?: unknown): OnSettled {
       return async (state: OperationState): Promise<void> => {
         // ASYNC_CALLBACK_URL, ASYNC_CALLBACK_ERROR_URL
+        const failure = state.status === "failed" && targets.failure !== undefined;
         const target = state.status === "succeeded" ? targets.success : state.status === "failed" ? (targets.failure ?? targets.success) : undefined;
-        if (target === undefined || gone.has(target)) return;
+        const endpointId = failure ? endpointIds.failure : endpointIds.success;
+        if (target === undefined || endpointId === undefined || gone.has(target)) return;
         // ASYNC_CALLBACK_LIMIT (D330): past either limit the callback is not sent; the state stays retrievable
         // (ASYNC_CALLBACK_POLL_FALLBACK). A key that throws or is no string counts only in the total.
-        let key: string | undefined;
-        try {
-          const value: unknown = principalKeyOf(principal);
-          key = typeof value === "string" ? value : undefined;
-        } catch {
-          key = undefined;
-        }
+        const key = keyOf(principal);
         if (pending >= maxPending || (key !== undefined && (pendingOf.get(key) ?? 0) >= maxPendingPerPrincipal)) return;
         pending += 1;
         if (key !== undefined) pendingOf.set(key, (pendingOf.get(key) ?? 0) + 1);
         try {
-          await deliver(target, state.id, await callbackPayload(server, state, httpOptions, url, maxBodyBytes));
+          await deliver(target, endpointId, state.id, await callbackPayload(server, state, httpOptions, url, maxBodyBytes));
         } catch {
           // D173: nothing of a failed delivery reaches the Client or the state
         } finally {

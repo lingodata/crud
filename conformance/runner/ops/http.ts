@@ -103,7 +103,7 @@ function recorderFor(testCase: Pick<VectorCase, "options">): CallbackRecorder {
 
 /**
  * `options.http`: the `HttpOptions` of the fetch handler. `callbacks` takes the JSON options of `HttpCallbackOptions`
- * (`allowedHosts`, `secretKey`, `secret`, `maxBodyBytes`, `retryDelays`, `timeout`) and the runner-only `responses`; the
+ * (`allowedHosts`, `secretKey`, `maxBodyBytes`, `retryDelays`, `timeout`) and the runner-only `responses`; the
  * runner injects a `fetch` that records each request and answers with the next of `responses` (then `200`), a `sleep`
  * that records its delay and returns at once, the case clock and the deterministic `random` (D176).
  */

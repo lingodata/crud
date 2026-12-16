@@ -56,16 +56,21 @@ export interface HttpCallbackOptions {
    * Any other host is `400 INVALID_INPUT`, rule ASYNC_CALLBACK_URL (S92).
    */
   allowedHosts: readonly string[];
-  /** The `v2a` (Ed25519) signing key, `whsk_…` (HTTP_ASYNC_STANDARD_WEBHOOKS prefers it); at least one of the two keys. */
-  secretKey?: string;
-  /** The `v1` (HMAC-SHA256) secret, `whsec_…`. With both keys every message carries both signatures, `v2a` first. */
-  secret?: string;
   /**
-   * The `v2a` endpoint ID of a callback URL (`URL.href`), non-empty and without `.`, the same for every delivery to that
-   * URL (S88). Default `webhookEndpointId` (`@crud-api/http/webhooks`): `ep_` and the base64url SHA-256 of the URL, which
-   * receivers compute from their own URL. A function of your own must be documented to Clients with the public key.
+   * The `v2a` (Ed25519) signing key, `whsk_…` (HTTP_ASYNC_STANDARD_WEBHOOKS). Required: the Server signs only with `v2a`
+   * (D338). A `v1` secret shared by every receiver let each of them forge callbacks to the others, so the former
+   * `secret` option is a `TypeError`; `verifyWebhook` still accepts `v1` from other producers.
    */
-  endpointId?: (url: string) => string | Promise<string>;
+  secretKey: string;
+  /**
+   * The `v2a` endpoint ID of a callback URL (`URL.href`) for the principal key of the request that named it
+   * (`principalKey`; undefined when the request has none), non-empty and without `.`, the same for every delivery to
+   * that URL for that key (S88, D338). It is sent in the `202` (`Callback-Endpoint-Id`, `Callback-Error-Endpoint-Id`).
+   * Default `webhookEndpointId` (`@crud-api/http/webhooks`): `ep_` and the base64url SHA-256 of the URL, preceded by the
+   * principal key and a line feed when there is one. A function that throws or returns another value fails the request
+   * with `500 INTERNAL` before anything runs.
+   */
+  endpointId?: (url: string, principal?: string) => string | Promise<string>;
   /** The largest payload, in UTF-8 bytes, that carries the body; a larger one is sent with `truncated: true` (HTTP_ASYNC_CALLBACK_LARGE). Default 65_536. */
   maxBodyBytes?: number;
   /**
@@ -91,8 +96,10 @@ export interface HttpCallbackOptions {
   /** The most deliveries in progress at once for one principal key (`principalKey`). Default 100. */
   maxPendingPerPrincipal?: number;
   /**
-   * The key `maxPendingPerPrincipal` counts by, from the request's `meta.principal` (D163); a non-string result counts
-   * only in `maxPending`. Default: the principal when it is a string, else none (as `@crud-api/async`'s `owner`).
+   * The key of the request's `meta.principal` (D163): `maxPendingPerPrincipal` counts by it, and the endpoint ID binds it
+   * (`endpointId`, D338). A non-string result counts only in `maxPending` and gives the endpoint ID of the URL alone.
+   * Default: the principal when it is a string, else none (as `@crud-api/async`'s `owner`); with principals of another
+   * type, give one, or every Client naming a URL gets the same endpoint ID.
    */
   principalKey?: (principal: unknown) => string | undefined;
 }

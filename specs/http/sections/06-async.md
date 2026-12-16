@@ -179,14 +179,22 @@ text: >
   SHOULD sign with the asymmetric scheme `v2a` (Ed25519 over the SHA-256 of
   `endpoint_id.msg_id.timestamp.payload`, keys `whsk_` and `whpk_`) and
   MAY also sign with the symmetric scheme `v1` (HMAC-SHA256, secrets
-  `whsec_`). Servers MUST NOT send the deprecated scheme `v1a`. With `v2a`,
-  each callback URL has its own endpoint ID, without `.`, the same for
-  every delivery to that URL; the Server MUST document how Clients obtain
-  the public keys and the endpoint ID of their callback URLs.
+  `whsec_`), but MUST NOT sign with a `v1` secret that another receiver
+  also holds. Servers MUST NOT send the deprecated scheme `v1a`. With
+  `v2a`, the endpoint ID, without `.`, MUST depend on the callback URL and,
+  when the Server identifies the Client that sent the request, on that
+  Client, and be the same for every delivery to that URL for that Client.
+  The `202 Accepted` response MUST carry the endpoint ID of the `Callback`
+  URL in the `Callback-Endpoint-Id` header field and that of the
+  `Callback-Error` URL in the `Callback-Error-Endpoint-Id` header field,
+  each when that URL was accepted; the Server MUST document how Clients
+  obtain the public keys.
 ```
 
 :::note[Endpoint IDs]
-In Standard Webhooks, the producer gives the consumer the endpoint ID together with the public key when the endpoint is created. Here the Client names its callback URL in each request, so the endpoint ID is a function of the URL the Server documents. A Server can, for example, use `ep_` followed by the base64url SHA-256 of the URL, which the receiver computes from its own URL; a delivery signed for one URL then fails verification at another, even when one key pair signs for every URL.
+In Standard Webhooks, the producer gives the consumer the endpoint ID together with the public key when the endpoint is created. Here the Client names its callback URL in each request, so the Server returns the endpoint ID in the `202` instead, and the receiver verifies with the one of the request that named its URL. Binding the URL makes a delivery signed for one URL fail verification at another, even when one key pair signs for every URL. Binding the Client makes a callback that another Client requested for the same URL fail too: without it, any Client could name someone else's URL and have the Server send there a genuinely signed message about an operation of its own. A Server can, for example, use `ep_` followed by the base64url SHA-256 of the URL, preceded by a key of the Client and a line feed when it has one. When the Server does not identify Clients, every Client can name every URL, and the endpoint ID binds only the URL.
+
+A `v1` secret is a shared key: whoever can verify can also sign. One secret for every receiver lets each receiver forge callbacks to the others, so a Server signs with `v1` only when each receiver has a secret of its own.
 :::
 
 ```yaml rule
@@ -240,5 +248,5 @@ webhook-signature: v2a,FPox/NNG7upFVVUaOEdEUFG/ZPF8AcE6th4eXvBHy9+p/aSc74c45XKaq
     "body": null
   } }
 ```
-The `headers` object is shortened here. The `v2a` signature is computed over the body as shown, with the endpoint ID `ep_3fp_Ofga3J5MAowAtqxAgkfKz-0apZD1TxNWceSg5q0` (`ep_` and the base64url SHA-256 of `https://client.example.com/hooks/crud`) and the key pair of [RFC 8032, section 7.1](https://www.rfc-editor.org/rfc/rfc8032#section-7.1), test 1.
+The `headers` object is shortened here. The `v2a` signature is computed over the body as shown, with the endpoint ID `ep_3fp_Ofga3J5MAowAtqxAgkfKz-0apZD1TxNWceSg5q0` (`ep_` and the base64url SHA-256 of `https://client.example.com/hooks/crud`, for a request without a Client identity; the `202` returned it in `Callback-Endpoint-Id`) and the key pair of [RFC 8032, section 7.1](https://www.rfc-editor.org/rfc/rfc8032#section-7.1), test 1.
 :::

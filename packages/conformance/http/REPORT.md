@@ -70,7 +70,7 @@ A case is left out when only the reference runner can reproduce it (D188). By re
 - `http/async.json` case 32, a stalled operation: the Server ends it as failed with INTERNAL and the callback is POSTed to Callback-Error: callbacks recorded by an injected `fetch` (`options.http.callbacks`)
 - `http/async.json` case 33, a stalled operation fails with the Warnings found before acceptance, in the callback and on the operation URL: callbacks recorded by an injected `fetch` (`options.http.callbacks`)
 - `http/async.json` case 34, Callback with a body: data.body is the body of the response the operation URL returns, as JSON: server configuration `options.server.limits`
-- `http/async.json` case 35, a Server with only a symmetric secret signs with v1 (HMAC-SHA256): callbacks recorded by an injected `fetch` (`options.http.callbacks`)
+- `http/async.json` case 35, the 202 reports the endpoint ID of each callback URL, and a callback carries only the v2a signature: callbacks recorded by an injected `fetch` (`options.http.callbacks`)
 - `http/async.json` case 36, Callback-Error: a failed operation is POSTed to the error URL, not to Callback: callbacks recorded by an injected `fetch` (`options.http.callbacks`)
 - `http/async.json` case 37, Callback-Error: a succeeded operation still goes to Callback: callbacks recorded by an injected `fetch` (`options.http.callbacks`)
 - `http/async.json` case 38, without Callback-Error, a failed operation goes to Callback: callbacks recorded by an injected `fetch` (`options.http.callbacks`)

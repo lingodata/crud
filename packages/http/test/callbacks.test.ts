@@ -15,7 +15,7 @@ const DAY = 86_400_000;
 const CORRELATION = "0190a5f2-7c3e-7b1a-9f4e-2d8c6b1e4a90";
 const HOOK = "https://hooks.example/crud";
 const ERROR_HOOK = "https://hooks.example/crud-errors";
-// RFC 8032 section 7.1, test 1: the Ed25519 seed; the Standard Webhooks `v1` example secret.
+// RFC 8032 section 7.1, test 1: the Ed25519 seed; the Standard Webhooks `v1` example secret (refused since D338).
 const SECRET_KEY = "whsk_" + btoa(String.fromCharCode(...(("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60".match(/../g) as string[]).map((h) => parseInt(h, 16)))));
 const SECRET = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
 const DEFAULT_DELAYS = [5_000, 300_000, 1_800_000, 7_200_000, 18_000_000, 36_000_000, 50_400_000, 72_000_000, 86_400_000];
@@ -98,7 +98,6 @@ function setup(options: SetupOptions = {}): Setup {
       : {
           allowedHosts: ["hooks.example"],
           secretKey: SECRET_KEY,
-          secret: SECRET,
           fetch: fetch as typeof globalThis.fetch,
           sleep: async (ms) => {
             sleeps.push(ms);
@@ -144,7 +143,7 @@ function headersOf(response: Response): Record<string, string> {
 const parse = (delivery: Delivery | undefined): Record<string, unknown> => JSON.parse((delivery as Delivery).body) as Record<string, unknown>;
 
 describe("callback delivery (HTTP_ASYNC_STANDARD_WEBHOOKS, HTTP_ASYNC_CALLBACK_PAYLOAD, D173)", () => {
-  test("a succeeded operation is POSTed to Callback, signed with v2a then v1, with the exact payload", async () => {
+  test("a succeeded operation is POSTed to Callback, signed with v2a only, with the exact payload", async () => {
     const s = setup();
     const accepted = await s.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK });
     const id = operationId(accepted);
@@ -161,14 +160,17 @@ describe("callback delivery (HTTP_ASYNC_STANDARD_WEBHOOKS, HTTP_ASYNC_CALLBACK_P
     assert.equal(delivery.headers.get("webhook-id"), id);
     assert.equal(delivery.headers.get("webhook-timestamp"), String(Math.floor(delivery.at / 1000)));
     const signature = delivery.headers.get("webhook-signature") as string;
-    assert.match(signature, /^v2a,[A-Za-z0-9+/]+=* v1,[A-Za-z0-9+/]+=*$/);
+    assert.match(signature, /^v2a,[A-Za-z0-9+/]+=*$/);
     const now = (): number => delivery.at;
-    // S88: v2a signs over the endpoint ID of the callback URL, which the receiver derives from its own URL.
+    // S88: v2a signs over the endpoint ID of the callback URL, which the receiver derives from its own URL (no
+    // principal here) or reads from the 202 (D338).
     const endpointId = await webhookEndpointId(HOOK);
+    assert.equal(accepted.headers.get("callback-endpoint-id"), endpointId);
+    assert.equal(accepted.headers.get("callback-error-endpoint-id"), null);
     const verified = await verifyWebhook({ headers: delivery.headers, body: delivery.body, publicKeys: [await publicKeyOf(SECRET_KEY)], endpointId, now });
     const elsewhere = { headers: delivery.headers, body: delivery.body, publicKeys: [await publicKeyOf(SECRET_KEY)], endpointId: await webhookEndpointId(ERROR_HOOK), now };
     await assert.rejects(verifyWebhook(elsewhere), /no matching signature/, "a delivery for one URL does not verify at another");
-    assert.deepEqual(await verifyWebhook({ headers: delivery.headers, body: delivery.body, secrets: [SECRET], now }), verified);
+    await assert.rejects(verifyWebhook({ headers: delivery.headers, body: delivery.body, secrets: [SECRET], now }), /no matching signature/, "no v1 (D338)");
     // The payload carries the response the operation URL returns (without a Correlation-ID of its own: the original's).
     const replay = await s.send("GET", `/@operations/${id}`);
     assert.equal(replay.status, 204);
@@ -183,17 +185,31 @@ describe("callback delivery (HTTP_ASYNC_STANDARD_WEBHOOKS, HTTP_ASYNC_CALLBACK_P
     assert.equal(headers.expires, formatHttpDate(NOW + DAY));
   });
 
-  test("only the configured signature: v2a alone, v1 alone", async () => {
-    const a = setup({ callbacks: { secret: undefined } });
-    await a.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK });
-    await a.runner.settle();
-    assert.match(a.deliveries[0]?.headers.get("webhook-signature") as string, /^v2a,[^ ]+$/);
-    const b = setup({ callbacks: { secretKey: undefined } });
-    await b.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK });
-    await b.runner.settle();
-    const delivery = b.deliveries[0] as Delivery;
-    assert.match(delivery.headers.get("webhook-signature") as string, /^v1,[^ ]+$/);
-    await verifyWebhook({ headers: delivery.headers, body: delivery.body, secrets: [SECRET], now: () => delivery.at });
+  test("the 202 reports the endpoint ID of Callback and of Callback-Error; each delivery is signed for its own URL", async () => {
+    const s = setup();
+    const accepted = await s.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK, "callback-error": ERROR_HOOK });
+    assert.equal(accepted.status, 202);
+    assert.equal(accepted.headers.get("callback-endpoint-id"), await webhookEndpointId(HOOK));
+    assert.equal(accepted.headers.get("callback-error-endpoint-id"), await webhookEndpointId(ERROR_HOOK));
+    const [method, target, headers, body] = CONFLICT;
+    const failed = await s.send(method, target, { ...headers, callback: HOOK, "callback-error": ERROR_HOOK }, body);
+    await s.runner.settle();
+    assert.deepEqual(
+      s.deliveries.map((d) => d.url),
+      [HOOK, ERROR_HOOK],
+    );
+    const publicKeys = [await publicKeyOf(SECRET_KEY)];
+    const ids = [accepted.headers.get("callback-endpoint-id"), failed.headers.get("callback-error-endpoint-id")] as string[];
+    for (const [i, d] of s.deliveries.entries()) {
+      await verifyWebhook({ headers: d.headers, body: d.body, publicKeys, endpointId: ids[i] as string, now: () => d.at });
+    }
+  });
+
+  test("a synchronous run reports no endpoint ID", async () => {
+    const s = setup();
+    const response = await s.send("DELETE", "/orders?status=new", { callback: HOOK });
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get("callback-endpoint-id"), null);
   });
 
   test("a failed operation goes to Callback-Error, with the Problem Details as body", async () => {
@@ -339,7 +355,9 @@ describe("retries (HTTP_ASYNC_CALLBACK_RETRIES, D173)", () => {
     assert.equal(new Set(timestamps).size, 3);
     assert.equal(new Set(s.deliveries.map((d) => d.body)).size, 1);
     assert.equal(new Set(s.deliveries.map((d) => d.headers.get("webhook-id"))).size, 1);
-    for (const d of s.deliveries) await verifyWebhook({ headers: d.headers, body: d.body, secrets: [SECRET], now: () => d.at });
+    const publicKeys = [await publicKeyOf(SECRET_KEY)];
+    const endpointId = await webhookEndpointId(HOOK);
+    for (const d of s.deliveries) await verifyWebhook({ headers: d.headers, body: d.body, publicKeys, endpointId, now: () => d.at });
   });
 
   test("the jitter factor lies in [0.8, 1.2), from random", async () => {
@@ -502,7 +520,7 @@ describe("callback URLs (ASYNC_CALLBACK_URL, HTTP_ASYNC_CALLBACK_HEADERS, S92)",
       assert.equal(s.provider.testing.snapshot(OPERATIONS_COLLECTION)?.length ?? 0, 0);
       assert.equal(s.provider.testing.snapshot("orders")?.length, 4);
       const mapping = await toOperationRequest(s.server, new Request(`${ORIGIN}${DELETE_OLD}`, { method: "DELETE", headers: { ...ASYNC, ...headers } }), {
-        callbacks: { allowedHosts: ["hooks.example"], secret: SECRET },
+        callbacks: { allowedHosts: ["hooks.example"], secretKey: SECRET_KEY },
       });
       assert.equal(mapping.kind, "response");
       if (mapping.kind === "response") assert.equal(mapping.error.rule, "ASYNC_CALLBACK_URL");
@@ -568,12 +586,14 @@ describe("callback URLs (ASYNC_CALLBACK_URL, HTTP_ASYNC_CALLBACK_HEADERS, S92)",
 });
 
 describe("callback options (D173)", () => {
-  test("neither secretKey nor secret: TypeError at construction", () => {
+  test("no secretKey, or a v1 secret (D338): TypeError at construction", () => {
     const server = createCrudServer({ provider: createMemoryProvider({ collections: { orders: {} } }), extensions: [asyncOperations({ runner: manualRunner() })] });
-    assert.throws(() => createFetchHandler(server, { callbacks: { allowedHosts: ["hooks.example"] } }), TypeError);
+    type Loose = HttpCallbackOptions & { secret?: string };
+    assert.throws(() => createFetchHandler(server, { callbacks: { allowedHosts: ["hooks.example"] } as unknown as Loose }), TypeError);
     assert.throws(() => createFetchHandler(server, { callbacks: { allowedHosts: ["hooks.example"], secretKey: "whsec_abc" } }), TypeError);
-    assert.throws(() => createFetchHandler(server, { callbacks: { allowedHosts: ["hooks.example"], secret: "whsk_abc" } }), TypeError);
-    assert.throws(() => createFetchHandler(server, { callbacks: { allowedHosts: "hooks.example" as unknown as string[], secret: SECRET } }), TypeError);
+    assert.throws(() => createFetchHandler(server, { callbacks: { allowedHosts: ["hooks.example"], secret: SECRET } as unknown as Loose }), /secretKey/);
+    assert.throws(() => createFetchHandler(server, { callbacks: { allowedHosts: ["hooks.example"], secretKey: SECRET_KEY, secret: SECRET } as Loose }), /no longer supported/);
+    assert.throws(() => createFetchHandler(server, { callbacks: { allowedHosts: "hooks.example" as unknown as string[], secretKey: SECRET_KEY } }), TypeError);
   });
 
   test("a key that signWebhook would refuse is a TypeError at construction: bad base64, wrong length", () => {
@@ -582,13 +602,8 @@ describe("callback options (D173)", () => {
     for (const secretKey of ["whsk_abc", "whsk_" + btoa("abc"), "whsk_" + btoa("x".repeat(31)), "whsk_" + btoa("x".repeat(33)), "whsk_!!!!"]) {
       assert.throws(() => createFetchHandler(server, { callbacks: { allowedHosts, secretKey } }), TypeError, secretKey);
     }
-    for (const secret of ["whsec_" + btoa("x".repeat(10)), "whsec_" + btoa("x".repeat(23)), "whsec_" + btoa("x".repeat(65)), "whsec_abc", "whsec_"]) {
-      assert.throws(() => createFetchHandler(server, { callbacks: { allowedHosts, secret } }), TypeError, secret);
-    }
-    // The limits themselves are accepted, as are the test keys.
-    createFetchHandler(server, { callbacks: { allowedHosts, secret: "whsec_" + btoa("x".repeat(24)) } });
-    createFetchHandler(server, { callbacks: { allowedHosts, secret: "whsec_" + btoa("x".repeat(64)) } });
-    createFetchHandler(server, { callbacks: { allowedHosts, secretKey: SECRET_KEY, secret: SECRET } });
+    // The test key is accepted.
+    createFetchHandler(server, { callbacks: { allowedHosts, secretKey: SECRET_KEY } });
   });
 });
 
@@ -664,5 +679,78 @@ describe("pending deliveries (ASYNC_CALLBACK_LIMIT, D330)", () => {
       assert.throws(() => createFetchHandler(server, { callbacks: { ...base, maxPendingPerPrincipal: bad } }), TypeError);
     }
     assert.throws(() => createFetchHandler(server, { callbacks: { ...base, principalKey: "user" as unknown as () => string } }), TypeError);
+  });
+});
+
+describe("endpoint IDs bound to the Client (HTTP_ASYNC_STANDARD_WEBHOOKS, D338)", () => {
+  const http: HttpOptions = { meta: (request) => ({ principal: request.headers.get("x-user") ?? undefined }) };
+
+  test("client A naming client B's URL: the delivery does not verify at B, whose endpoint ID binds B", async () => {
+    const s = setup({ http });
+    const publicKeys = [await publicKeyOf(SECRET_KEY)];
+    // B's own operation: the endpoint ID binds B and the URL; B keeps the one its 202 reported.
+    const own = await s.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK, "x-user": "bia" });
+    const bId = own.headers.get("callback-endpoint-id") as string;
+    assert.equal(bId, await webhookEndpointId(HOOK, "bia"));
+    assert.notEqual(bId, await webhookEndpointId(HOOK));
+    // A names B's URL.
+    const forged = await s.send("POST", "/orders", { ...ASYNC, "content-type": "application/json", callback: HOOK, "x-user": "ana" }, '{"_id":"a1"}');
+    assert.equal(forged.headers.get("callback-endpoint-id"), await webhookEndpointId(HOOK, "ana"));
+    await s.runner.settle();
+    assert.equal(s.deliveries.length, 2);
+    const [toB, fromA] = s.deliveries as [Delivery, Delivery];
+    await verifyWebhook({ headers: toB.headers, body: toB.body, publicKeys, endpointId: bId, now: () => toB.at });
+    await assert.rejects(verifyWebhook({ headers: fromA.headers, body: fromA.body, publicKeys, endpointId: bId, now: () => fromA.at }), /no matching signature/);
+    // A's endpoint ID verifies it: the delivery is genuine, only not for B.
+    await verifyWebhook({ headers: fromA.headers, body: fromA.body, publicKeys, endpointId: await webhookEndpointId(HOOK, "ana"), now: () => fromA.at });
+  });
+
+  test("without a principal key the endpoint ID is the URL's alone; principalKey maps other principals", async () => {
+    const anonymous = setup();
+    const plain = await anonymous.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK });
+    assert.equal(plain.headers.get("callback-endpoint-id"), await webhookEndpointId(HOOK));
+    const objects: HttpOptions = { meta: () => ({ principal: { user: "ana" } }) };
+    const unkeyed = setup({ http: objects });
+    const a = await unkeyed.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK });
+    assert.equal(a.headers.get("callback-endpoint-id"), await webhookEndpointId(HOOK));
+    const keyed = setup({ http: objects, callbacks: { principalKey: (p) => (p as { user: string }).user } });
+    const b = await keyed.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK });
+    assert.equal(b.headers.get("callback-endpoint-id"), await webhookEndpointId(HOOK, "ana"));
+  });
+
+  test("webhookEndpointId: a principal changes the ID; a line feed in the principal cannot shift it into the URL", async () => {
+    const plain = await webhookEndpointId(HOOK);
+    assert.notEqual(await webhookEndpointId(HOOK, ""), plain);
+    assert.notEqual(await webhookEndpointId(HOOK, "ana"), await webhookEndpointId(HOOK, "bia"));
+    assert.notEqual(await webhookEndpointId("https://hooks.example/b", "a\nhttps://hooks.example/x"), await webhookEndpointId("https://hooks.example/x", "a\nhttps://hooks.example/b"));
+    assert.doesNotMatch(await webhookEndpointId(HOOK, "ana"), /\./);
+    await assert.rejects(webhookEndpointId(HOOK, 1 as unknown as string), TypeError);
+  });
+
+  test("an endpointId that throws or returns an ID with a dot: 500 INTERNAL before anything runs", async () => {
+    for (const endpointId of [
+      () => {
+        throw new Error("down");
+      },
+      () => "ep.with.dots",
+      () => "",
+    ]) {
+      const s = setup({ callbacks: { endpointId } });
+      const response = await s.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK });
+      assert.equal(response.status, 500);
+      assert.equal(s.runner.size, 0);
+      assert.equal(s.provider.testing.snapshot("orders")?.length, 4);
+    }
+  });
+
+  test("a custom endpointId receives the URL and the principal key", async () => {
+    const seen: [string, string | undefined][] = [];
+    const s = setup({ http, callbacks: { endpointId: (url, principal) => (seen.push([url, principal]), `ep_${principal ?? "none"}`) } });
+    const response = await s.send("DELETE", DELETE_OLD, { ...ASYNC, callback: HOOK, "x-user": "ana" });
+    assert.equal(response.headers.get("callback-endpoint-id"), "ep_ana");
+    assert.deepEqual(seen, [[HOOK, "ana"]]);
+    await s.runner.settle();
+    const [d] = s.deliveries as [Delivery];
+    await verifyWebhook({ headers: d.headers, body: d.body, publicKeys: [await publicKeyOf(SECRET_KEY)], endpointId: "ep_ana", now: () => d.at });
   });
 });
