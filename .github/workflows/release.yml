@@ -6,14 +6,16 @@
 # It needs `id-token: write`, npm >= 11.5.1 and no registry-url in setup-node.
 # Provenance only when the repository is public (npm does not generate it for private repositories).
 #
-# Every step is idempotent: versions already on npm are skipped.
+# Every step is idempotent: versions already on npm are skipped. Packages whose dependencies on the other LingoData
+# repos are not on npm yet are left out of the run (see scripts/release.ts).
 #
 # Hardening (D277): two jobs. `verify` runs the tests with `contents: read` only; `publish` runs after it and is the
-# only job with `id-token: write`, so the code of the dependencies and the tests never runs with it. Both install
-# with `--frozen-lockfile` and nothing else: a run whose packages depend on LingoData versions not on npm yet fails
-# instead of leaving them out and installing without the lockfile; publish those dependencies first. Actions are
-# pinned to commit SHAs (the tag in a comment) and tools to exact versions. This file differs from the siblings'
-# until they take the same changes.
+# only job with `id-token: write`, so the tests never run with it. A full run installs exactly bun.lock with
+# `--frozen-lockfile` in both jobs. A run that left packages out installs without it in `verify` (their removal
+# changes the lock) and hands its package.json and bun.lock to `publish`, which leaves the same packages out, checks
+# that it got the same package.json and installs that bun.lock with `--frozen-lockfile`: the tree `verify` tested.
+# Actions are pinned by commit SHA (the version in the comment beside each one) and tools by exact version; Node's
+# bundled npm is the one used to publish, with no global npm install.
 name: release
 
 on:
@@ -45,6 +47,8 @@ jobs:
     env:
       PACKAGES: ${{ inputs.packages }}
       TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+    outputs:
+      full: ${{ steps.plan.outputs.full }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -65,26 +69,47 @@ jobs:
         id: plan
         run: bun scripts/release.ts plan --packages "$PACKAGES" ${TAG:+--tag "$TAG"}
 
-      - name: Every package installable from the lockfile
+      - name: Leave out packages whose LingoData dependencies are not on npm yet
         if: steps.plan.outputs.full != 'true'
-        run: |
-          echo "::error::some packages depend on LingoData versions not on npm yet (see Plan); publish those first"
-          exit 1
+        run: bun scripts/release.ts prepare --packages "$PACKAGES"
 
       - name: Install
-        run: bun install --frozen-lockfile
+        env:
+          FULL: ${{ steps.plan.outputs.full }}
+        # A full run installs exactly bun.lock and fails when it does not match package.json (update the lock in a
+        # pull request); only a run that left packages out installs without it, because their removal changes the lock.
+        run: |
+          if [ "$FULL" = "true" ]; then
+            bun install --frozen-lockfile
+          else
+            echo "::warning::packages left out of this run: installing without --frozen-lockfile"
+            bun install
+          fi
 
       - name: Build, typecheck, tests, conformance
         run: bun scripts/release.ts verify --packages "$PACKAGES"
+
+      # The tree this job tested, for the publish job of a run that left packages out.
+      - name: Keep the workspace and lock of this run
+        if: steps.plan.outputs.full != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-tree
+          path: |
+            package.json
+            bun.lock
+          retention-days: 1
+          if-no-files-found: error
 
   publish:
     needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
+      id-token: write # trusted publishing (OIDC), this job only
     env:
       PACKAGES: ${{ inputs.packages }}
+      FULL: ${{ needs.verify.outputs.full }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -93,19 +118,51 @@ jobs:
           bun-version: 1.2.19
 
       # No registry-url: it writes an .npmrc with a placeholder token that prevents the OIDC exchange.
+      # Exact version; it bundles npm 11.17.0.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.19.0
 
+      # The bundled npm is used as it is; publish also checks npm >= 11.5.1 (scripts/release.ts).
       - name: npm >= 11.5.1 (trusted publishing)
-        run: npm install -g npm@11.6.0 && npm --version
+        run: |
+          version="$(npm --version)"
+          echo "npm $version"
+          node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a * 1e6 + b * 1e3 + c >= 11005001 ? 0 : 1)' "$version" \
+            || { echo "::error::npm $version is older than 11.5.1, which trusted publishing needs"; exit 1; }
 
+      - name: Leave out the packages the verify job left out
+        if: env.FULL != 'true'
+        run: bun scripts/release.ts prepare --packages "$PACKAGES"
+
+      - name: Get the workspace and lock the verify job tested
+        if: env.FULL != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-tree
+          path: ${{ runner.temp }}/release-tree
+
+      # Full run: bun.lock as committed. Otherwise the verify job's lock, after checking that this job left out the
+      # same packages (npm may have changed between the two jobs).
       - name: Install
-        run: bun install --frozen-lockfile
+        env:
+          TREE: ${{ runner.temp }}/release-tree
+        run: |
+          if [ "$FULL" != "true" ]; then
+            cmp package.json "$TREE/package.json" || { echo "::error::the packages left out differ from the verify job's; run the release again"; exit 1; }
+            cp "$TREE/bun.lock" bun.lock
+          fi
+          bun install --frozen-lockfile
 
-      # publish packs dist/, so build again here: nothing is carried over from the verify job.
+      # publish packs dist/: build the packages of the workspace (all of them in a full run).
       - name: Build
-        run: bun run build
+        run: |
+          if [ "$FULL" = "true" ]; then bun run build; exit 0; fi
+          configs=()
+          for dir in $(node -p 'require("./package.json").workspaces.join(" ")'); do
+            if [ -f "$dir/tsconfig.build.json" ]; then configs+=("$dir/tsconfig.build.json"); fi
+          done
+          node_modules/.bin/tsc -b "${configs[@]}"
 
       # Only for packages that do not exist on npm yet; without the secret, trusted publishing (OIDC) is used.
       - name: npm token for a first publication
