@@ -59,6 +59,7 @@ The client is owned by the caller: connect it, choose its pool and timeouts, and
 | `sortNullsLowest` | `true` | `null` and missing sorted lowest. |
 | `operators` | every operator of `@unquery/mongodb` | UnQuery operators declared, a subset of `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `nin`, `exists`, `like`, `all`, `size`, `elemMatch`, `regex`; another one is a `RangeError`. |
 | `sortInMemoryLimit` | `10000` | Most matched Resources sorted in memory when MongoDB's order is not the spec's; `0` never sorts in memory. |
+| `maxTimeMS` | `30000` | Time MongoDB may spend on each read of a `list` and of the reads by Search Query, in ms, sent as `maxTimeMS` (D333); past it the operation fails with `UNSUPPORTED`, `data.maxTimeMS`; `0` sets none. Writes run without it, so a write never stops halfway. |
 | `collections` | none | Collections that exist from the start, each with an optional `key` and `idKinds`. |
 | `ownSchema` | none | Collections with a schema of their own even without a `$jsonSchema` validator yet. |
 | `viewStages` | `VIEW_STAGES` | Aggregation stages a View may use; never `$out` or `$merge` (`RangeError`). |
@@ -250,6 +251,7 @@ Without a topology, `up` and `url` mean `standalone`.
 - On a standalone server a `find` reads twice (statistics, page) without a snapshot, so writes made between the reads can make the Matched Count disagree with the page. Replica sets and `mongos` read one snapshot, whatever the `transactions` option says.
 - A `list` sorted only by `_id` trusts that `_id`s are strings (MongoDB sorts an `ObjectId` `_id` another tool wrote after every string). Documents another tool wrote that the provider cannot read (an `ObjectId` `_id`, a DBRef with `$db`) are counted in the Matched Count, and fail the `list` when they fall on the returned page, or on any page when the sort runs in memory (see Sorting: decimals, documents, more than 15 sort keys...), since every matched document is then read.
 - The in-memory sort fallback is bounded by `sortInMemoryLimit`.
+- Each read of a `find` is bounded in time by `maxTimeMS` (default 30 s), on top of any `timeoutMS` of the `MongoClient` the host passes and the server's `defaultMaxTimeMS`.
 - `bigint` values outside int64 are `UNSUPPORTED` (S98).
 - Filters: equality with `null` on multi-segment paths is `UNSUPPORTED`, and so are an array or object operand holding numbers inside `elemMatch` and a numeric, `like` or `regex` condition on a path of more than six segments (D224).
 - Views: items equal for MongoDB but distinct for the CRUD model (`1` and `1n`, an int and a double) tie, and their order may differ between the reads of one `list`, so offset pages over such ties may repeat or skip one; on a standalone server a tied `$sort` or `$limit` inside a View may also differ between reads; a parameter used as a Field name (`$getField: { field: {{f}} }`) lets Clients pick the Field read, which is the author's choice; each `list` by View costs one more round trip (`explain`).

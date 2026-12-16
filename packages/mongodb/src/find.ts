@@ -25,7 +25,7 @@ import { createCodec, type Codec } from "@ecson/core";
 import { UnQueryError } from "@unquery/core";
 import { collationOption, type MongoCollation } from "@unquery/mongodb";
 import type { ClientSession, Db, Document } from "mongodb";
-import { viewPipelineError } from "./errors.ts";
+import { timeLimitError, viewPipelineError } from "./errors.ts";
 import { translateFilter } from "./filter.ts";
 import { keyShape, toResource } from "./keys.ts";
 import { crossesArrayExpression, planSort, rankExpression, resolveExpression } from "./sort.ts";
@@ -41,6 +41,8 @@ export interface FindDeps {
   readonly capabilities: ProviderCapabilities;
   /** D195: the most matched documents sorted in memory. */
   readonly sortInMemoryLimit: number;
+  /** D333: the server-side time limit of each read of a `find`, in ms; 0 sets none. */
+  readonly maxTimeMS: number;
   /** D200: the stages a View may use. */
   readonly viewStages: ReadonlySet<string>;
 }
@@ -84,6 +86,7 @@ export interface FindPlan {
   /** The `$project` stage of the push-down, or none. */
   readonly project: readonly Document[];
   readonly sortInMemoryLimit: number;
+  readonly maxTimeMS: number;
 }
 
 const DEFAULT_CODEC: Codec = createCodec();
@@ -295,6 +298,7 @@ export function prepareFind(request: FindRequest, ctx: PrepareCtx, deps: FindDep
     projection: capabilities.projection ? request.projection : null,
     project: Object.freeze(pushedProjection(request, capabilities.projection)),
     sortInMemoryLimit: deps.sortInMemoryLimit,
+    maxTimeMS: deps.maxTimeMS,
   });
 }
 
@@ -322,6 +326,8 @@ export async function executeFind(plan: FindPlan, db: Db, session: ClientSession
   const own = session === undefined && readsSeveralTimes(plan) && (await snapshot()) ? db.client.startSession({ snapshot: true }) : undefined;
   try {
     return await executeIn(plan, db, session ?? own, ctx);
+  } catch (error) {
+    throw timeLimitError(error, plan.maxTimeMS);
   } finally {
     await own?.endSession();
   }
@@ -361,6 +367,7 @@ async function executeIn(plan: FindPlan, db: Db, session: ClientSession | undefi
     ...READ_OPTIONS,
     collation: plan.collation, // D270: one collation per query, the filter's and the sort's
     allowDiskUse: true,
+    ...(plan.maxTimeMS > 0 ? { maxTimeMS: plan.maxTimeMS } : {}), // D333: the Search Query is the Client's
     ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
     ...(session === undefined ? {} : { session }),
   };

@@ -9,6 +9,7 @@ export const IMMUTABLE_FIELD = 66;
 export const DUPLICATE_KEY = 11000;
 export const DOCUMENT_VALIDATION_FAILURE = 121;
 export const WRITE_CONFLICT = 112;
+export const MAX_TIME_MS_EXPIRED = 50;
 
 /** The driver's labels on transaction errors (D197). */
 export const TRANSIENT_TRANSACTION_ERROR = "TransientTransactionError";
@@ -86,6 +87,16 @@ export function transactionError(error: unknown): unknown {
     return new Error("mongodb provider: the data changed outside the transaction while it ran; rolled back", { cause: error });
   }
   return error;
+}
+
+/**
+ * D333: a read MongoDB ended at `maxTimeMS` is UNSUPPORTED with `data.maxTimeMS`, as the provider's other volume limits
+ * (`sortInMemoryLimit`, D195, D238): the request is valid and the Server declines its cost, and the Client narrows the
+ * Search Query and repeats. Any other error passes as it is.
+ */
+export function timeLimitError(error: unknown, maxTimeMS: number): unknown {
+  if (serverCode(error) !== MAX_TIME_MS_EXPIRED) return error;
+  return new CrudError("UNSUPPORTED", `the Search Query took more than the ${maxTimeMS} ms a read may run (maxTimeMS)`, { data: { maxTimeMS }, cause: error });
 }
 
 /**

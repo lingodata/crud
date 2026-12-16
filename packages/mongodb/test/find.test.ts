@@ -17,8 +17,10 @@ import {
 import * as ecson from "@ecson/bson";
 import { createCodec, Rel, type Codec } from "@ecson/core";
 import { condition, type Filter } from "@unquery/core";
-import { Decimal128, Double, Int32, Long, MongoClient, type CommandStartedEvent } from "mongodb";
+import { Decimal128, Double, Int32, Long, MongoClient, MongoServerError, type CommandStartedEvent } from "mongodb";
 import { createMongoProvider, type MongoProvider, type MongoProviderOptions } from "../src/index.ts";
+import { timeLimitError } from "../src/errors.ts";
+import { DEFAULT_MAX_TIME_MS } from "../src/options.ts";
 import { cleanup, connect, freshDatabase, mongoUrl, skipReason } from "./support.ts";
 
 const { test } = harness(import.meta.url);
@@ -514,6 +516,51 @@ integration(`D210: a find that reads several times does so in one snapshot sessi
       assert.equal(reads.length, 1);
       assert.equal(level(reads[0] as CommandStartedEvent), undefined);
     }
+  } finally {
+    await monitored.close();
+    await cleanup(shared);
+  }
+});
+
+test("D333: maxTimeMS is a non-negative integer, default 30 000; MaxTimeMSExpired is UNSUPPORTED with data.maxTimeMS", async () => {
+  assert.equal(DEFAULT_MAX_TIME_MS, 30_000);
+  for (const maxTimeMS of [-1, 1.5, Number.NaN]) {
+    await assert.rejects(createMongoProvider({ client: new MongoClient("mongodb://localhost:1"), database: "x", maxTimeMS }), RangeError);
+  }
+  const expired = new MongoServerError({ code: 50, codeName: "MaxTimeMSExpired", errmsg: "operation exceeded time limit" });
+  const mapped = timeLimitError(expired, 250);
+  assert.ok(mapped instanceof CrudError && mapped.code === "UNSUPPORTED" && mapped.rule === undefined);
+  assert.deepEqual(mapped.data, { maxTimeMS: 250 });
+  assert.equal(mapped.cause, expired);
+  const other = new MongoServerError({ code: 2, errmsg: "bad value" });
+  assert.equal(timeLimitError(other, 250), other);
+});
+
+integration(`D333: every read of a find carries maxTimeMS (none with 0), and a read past it fails with UNSUPPORTED${suffix}`, async () => {
+  const shared = await connect();
+  const database = freshDatabase(shared);
+  const monitored = await MongoClient.connect(mongoUrl() as string, { monitorCommands: true });
+  try {
+    const reads: CommandStartedEvent[] = [];
+    monitored.on("commandStarted", (event) => {
+      if (event.commandName === "aggregate") reads.push(event);
+    });
+    const sorted = { sort: sortKeys([{ path: ["v"], modifier: false }], ID_KEY), count: true } as const;
+    const provider = await createMongoProvider({ client: monitored, database });
+    await insert(provider, "s", [{ _id: "a", v: 2 }, { _id: "b", v: 1 }]);
+    await find(provider, "s", sorted);
+    assert.ok(reads.length >= 2);
+    assert.deepEqual(reads.map((event) => event.command.maxTimeMS), reads.map(() => 30_000));
+    reads.length = 0;
+    await find(await createMongoProvider({ client: monitored, database, maxTimeMS: 0 }), "s", sorted);
+    assert.ok(reads.length >= 2 && reads.every((event) => !("maxTimeMS" in event.command)));
+    // A real expiry: MongoDB checks the limit while it works, so a slow enough read over many documents passes 1 ms.
+    await shared.db(database).collection<{ _id: string }>("big").insertMany(Array.from({ length: 50_000 }, (_, i) => ({ _id: `r${i}`, v: i % 997, t: `text ${i}`.repeat(20) })));
+    const slow = await createMongoProvider({ client: shared, database, maxTimeMS: 1 });
+    await assert.rejects(
+      find(slow, "big", { ...sorted, filter: condition(["t"], "like", "%9999%") }),
+      (error: unknown) => error instanceof CrudError && error.code === "UNSUPPORTED" && (error.data as { maxTimeMS?: number }).maxTimeMS === 1,
+    );
   } finally {
     await monitored.close();
     await cleanup(shared);

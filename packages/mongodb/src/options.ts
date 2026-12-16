@@ -60,6 +60,11 @@ export interface MongoProviderOptions {
   readonly operators?: Iterable<Operator>;
   /** Most matched Resources sorted in memory when MongoDB's order is not exact (D195); default 10 000; 0 never sorts in memory. */
   readonly sortInMemoryLimit?: number;
+  /**
+   * The time MongoDB may spend on each read of a `list` (and of the reads by Search Query), in ms, sent as `maxTimeMS`
+   * (D333); default 30 000; 0 sets none. Past it the operation fails with UNSUPPORTED, `data.maxTimeMS`.
+   */
+  readonly maxTimeMS?: number;
   /** Collections that exist from the start, empty. */
   readonly collections?: Readonly<Record<string, MongoCollectionOptions>>;
   /** Collections with a schema of their own even without a `$jsonSchema` validator yet (D199). */
@@ -86,6 +91,7 @@ export interface Settings {
   readonly systemCollections: boolean;
   readonly projection: boolean;
   readonly sortInMemoryLimit: number;
+  readonly maxTimeMS: number;
   /** The UnQuery operators declared: `options.operators`, a subset of the translator's, or all of them. */
   readonly operators: ReadonlySet<Operator>;
   /** The declared Collections, each with its frozen info. */
@@ -101,6 +107,9 @@ const DEFAULT_KINDS: readonly IdKind[] = Object.freeze(["uuid-hex", "uuid-base64
 
 /** D195: the default of `sortInMemoryLimit`. */
 export const DEFAULT_SORT_IN_MEMORY_LIMIT = 10_000;
+
+/** D333: the default of `maxTimeMS`. */
+export const DEFAULT_MAX_TIME_MS = 30_000;
 
 function nonNegativeInteger(value: number | undefined, name: string): number | undefined {
   if (value !== undefined && !(Number.isSafeInteger(value) && value >= 0)) throw new RangeError(`${name} must be a non-negative integer`);
@@ -157,6 +166,7 @@ export function resolveOptions(options: MongoProviderOptions): Settings {
     systemCollections: options.systemCollections ?? true,
     projection: options.projection ?? true,
     sortInMemoryLimit: nonNegativeInteger(options.sortInMemoryLimit, "sortInMemoryLimit") ?? DEFAULT_SORT_IN_MEMORY_LIMIT,
+    maxTimeMS: nonNegativeInteger(options.maxTimeMS, "maxTimeMS") ?? DEFAULT_MAX_TIME_MS,
     operators: Object.freeze(operators),
     collections,
     viewStages: Object.freeze(viewStages),
