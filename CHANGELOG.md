@@ -47,3 +47,4 @@
 - 2026-12-16: `@crud-api/postgres` native SQL Views are off by default; `views: { pool }` turns them on with a restricted role (D328). Views 0.3.0 note under `VIEW_QUERY_FORMAT`.
 - 2026-12-16: writes by Search Query fail with `UNSUPPORTED` before writing when they match more than `limits.maxMatched` Resources (default 10 000), instead of holding any matched set in memory (`WRITE_QUERY_LIMIT`, Base 0.4.0, D329).
 - 2026-12-16: HTTP callbacks keep at most `maxPending` deliveries in progress (default 1 000) and `maxPendingPerPrincipal` per principal (default 100); a completed state past either is not sent and stays retrievable (`ASYNC_CALLBACK_LIMIT`, Async 0.3.0, D330).
+- 2026-12-16: the HTTP client reads at most `maxResponseBytes` of a response body (default 64 MiB) in `run()` calls, `operation()` and `wait()`, cancelling the stream past it (D331).

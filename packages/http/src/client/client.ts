@@ -54,7 +54,17 @@ export interface HttpClientOptions {
   requireAsyncWith?: "prefer" | "expect";
   /** New Correlation ID of a request (HTTP_CORRELATION_ID); default a UUIDv7 from `Date.now` and `crypto.getRandomValues`. */
   correlationId?: () => string;
+  /**
+   * The most bytes of a response body the client reads (D331), for every call, `operation()`, `wait()` and the error
+   * body of `watch()`: past it the body is cancelled and the call rejects with a `CrudError` `INTERNAL` whose
+   * `data.maxResponseBytes` says the limit. Default 67,108,864 (64 MiB). `watch()` events have their own
+   * `maxEventLength`.
+   */
+  maxResponseBytes?: number;
 }
+
+/** D331: the default `maxResponseBytes`. */
+const DEFAULT_MAX_RESPONSE_BYTES = 67_108_864;
 
 /**
  * An operation the Server accepted to run asynchronously (HTTP_ASYNC_202, D172): its Operation ID and the absolute URL
@@ -495,6 +505,36 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
   const codec = options.codec ?? createCodec();
   const newCorrelationId = options.correlationId ?? defaultCorrelationId();
   const accept = options.accept === "json" ? JSON_TYPE : ECSON_TYPE; // HTTP_ACCEPT, HTTP_ACCEPT_ECSON_DEFAULT
+  const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes <= 0) throw new TypeError("maxResponseBytes must be a positive integer");
+  /**
+   * D331: the body as text, read in chunks and given up past `maxResponseBytes` bytes (the stream is cancelled), so a
+   * Server cannot make the client hold a body of any size. A `Content-Length` above the limit fails before reading.
+   */
+  const textOf = async (response: Response): Promise<string> => {
+    const tooLarge = () => new CrudError("INTERNAL", `the response body exceeds maxResponseBytes (${maxResponseBytes} bytes)`, { data: { maxResponseBytes } });
+    const declared = Number(response.headers.get("content-length") ?? Number.NaN);
+    if (response.body === null) return "";
+    if (declared > maxResponseBytes) {
+      await response.body.cancel().catch(() => {});
+      throw tooLarge();
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let size = 0;
+    let text = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxResponseBytes) {
+        await reader.cancel().catch(() => {});
+        throw tooLarge();
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
+  };
   if (options.requireAsyncWith !== undefined && options.requireAsyncWith !== "prefer" && options.requireAsyncWith !== "expect") {
     throw new TypeError(`requireAsyncWith must be "prefer" or "expect", got ${JSON.stringify(options.requireAsyncWith)}`);
   }
@@ -569,7 +609,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
 
     const request = new Request(url, { method: call.method, headers, ...(call.body === undefined ? {} : { body: call.body.text }) });
     const response = await send(request);
-    const text = await response.text();
+    const text = await textOf(response);
     // The Link `next` of a cursor page carries the cursor of the next page (HTTP_PAGINATION_LINKS), on a list only.
     return read<T>(response, text, url, { ...(call.method === "GET" && call.id === undefined ? { cursor: opts.cursor !== undefined } : {}), ...(call.upsert === true ? { upsert: true } : {}) });
   }
@@ -622,7 +662,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     const url = operationUrl(idOrLocation);
     const headers = new Headers({ Accept: accept, "Correlation-ID": opts.correlationId ?? newCorrelationId() }); // HTTP_CORRELATION_ID
     const response = await send(new Request(url, { method: "GET", headers, ...(opts.signal === undefined ? {} : { signal: opts.signal }) }));
-    const text = await response.text();
+    const text = await textOf(response);
     if (response.status === 425) return pendingOf(response, text); // HTTP_ASYNC_POLL_425
     return read<T>(response, text, url, { cursor: false, ...(opts.as === undefined ? {} : { as: opts.as }) }); // HTTP_ASYNC_POLL_DONE
   }
@@ -650,7 +690,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
     const headers = new Headers({ Accept: `${EVENT_STREAM_TYPE}, ${accept};q=0.9`, "Correlation-ID": newCorrelationId() });
     const response = await send(new Request(url, { method: "GET", headers, ...(opts.signal === undefined ? {} : { signal: opts.signal }) }));
     if (!response.ok) {
-      const problem = problemOf(response, await response.text());
+      const problem = problemOf(response, await textOf(response));
       throw new CrudError(problem.code, problem.detail === "" ? problem.title : problem.detail, { ...(problem.target === undefined ? {} : { target: problem.target }) });
     }
     if (mediaTypeOf(response) !== EVENT_STREAM_TYPE || response.body === null) {

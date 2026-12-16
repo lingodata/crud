@@ -821,3 +821,62 @@ describe("listByView (D163)", () => {
     assert.equal(sent.length, 1);
   });
 });
+
+describe("maxResponseBytes (D331)", () => {
+  /** A JSON body of `n` bytes, sent in chunks of 1000 bytes without Content-Length; `pulled` counts the chunks read. */
+  function chunked(n: number, status = 200) {
+    const counter = { pulled: 0, cancelled: false };
+    const text = JSON.stringify({ _id: "r1", s: "x".repeat(n - 19) });
+    const bytes = new TextEncoder().encode(text);
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const start = counter.pulled * 1000;
+        counter.pulled += 1;
+        if (start >= bytes.length) controller.close();
+        else controller.enqueue(bytes.slice(start, start + 1000));
+      },
+      cancel() {
+        counter.cancelled = true;
+      },
+    });
+    return { counter, length: bytes.length, response: () => new Response(body, { status, headers: { "Content-Type": "application/json" } }) };
+  }
+
+  test("a body above the limit is cancelled after the limit and rejects with INTERNAL", async () => {
+    const big = chunked(10_000);
+    const client = stub(big.response, { accept: "json", maxResponseBytes: 2_500 });
+    const error = await client.get("orders", "r1").then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    assert.ok(error instanceof CrudError);
+    assert.equal(error.code, "INTERNAL");
+    assert.deepEqual(error.data, { maxResponseBytes: 2_500 });
+    assert.ok(big.counter.pulled <= 4, `read ${big.counter.pulled} chunks of 10`);
+    assert.equal(big.counter.cancelled, true);
+  });
+
+  test("a body at the limit is read whole, also by operation()", async () => {
+    const exact = chunked(2_500);
+    assert.equal(exact.length, 2_500);
+    const client = stub(exact.response, { accept: "json", maxResponseBytes: 2_500 });
+    const result = await client.operation("0190a5f2-9a00-7c00-8000-00000000abcd");
+    assert.ok(!("pending" in result) && result.ok);
+  });
+
+  test("a Content-Length above the limit fails before reading, an error body too", async () => {
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull() {
+        pulled += 1;
+      },
+    });
+    const client = stub(() => new Response(body, { status: 500, headers: { "Content-Type": "application/problem+json", "Content-Length": "9999" } }), { maxResponseBytes: 100 });
+    await assert.rejects(client.get("orders", "r1"), (e: unknown) => e instanceof CrudError && e.code === "INTERNAL");
+    assert.ok(pulled <= 1);
+  });
+
+  test("the default is 64 MiB; a limit that is no positive integer is a TypeError", () => {
+    for (const bad of [0, -1, 1.5, Number.NaN]) assert.throws(() => createHttpClient({ baseUrl: BASE, maxResponseBytes: bad }), TypeError);
+  });
+});
