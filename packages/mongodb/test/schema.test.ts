@@ -9,7 +9,7 @@ import * as ecson from "@ecson/bson";
 import { createCodec, UnknownTag, type Codec } from "@ecson/core";
 import { condition } from "@unquery/core";
 import { MongoClient, type Document } from "mongodb";
-import { createMongoProvider, type MongoProvider, type MongoProviderOptions } from "../src/index.ts";
+import { createMongoProvider, setupMongoDatabase, type MongoProvider, type MongoProviderOptions } from "../src/index.ts";
 import { acceptsDbType, convertValue, DB_TYPES, inferDbType, validatorSchema } from "../src/schema.ts";
 import { MONGO_NATIVE_TAGS } from "../src/values.ts";
 import { cleanup, close, connect, freshDatabase, skipReason } from "./support.ts";
@@ -301,6 +301,7 @@ onReplicaSet(`a schema write of an own-schema Collection sets the validator and 
     assert.equal(options?.validationAction, "error");
     assert.equal(options?.validator?.$comment?._id, "accounts");
     assert.equal(options?.validator?.$comment?.schema?.$$schema, SENT.$schema); // `$` names escaped (D204)
+    assert.deepEqual((await setupMongoDatabase(s.client.db(s.database))).conflicts, []); // D322: the provider's own validator never diverges
     assert.deepEqual(await s.stored(), []); // never in the @schema collection
 
     const got = one(await s.exec({ operation: "get", collection: "@schema", id: "accounts" }));
