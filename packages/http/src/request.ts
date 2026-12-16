@@ -83,6 +83,18 @@ export interface HttpCallbackOptions {
   random?: (bytes: Uint8Array<ArrayBuffer>) => Uint8Array;
   /** The time an attempt may take, in ms, before it is aborted and counted as failed. Default 15_000. */
   timeout?: number;
+  /**
+   * The most deliveries in progress at once (attempts and the waits between retries), in total (ASYNC_CALLBACK_LIMIT,
+   * D330). A completed state past it is not sent; the Client reads it from the operation URL. Default 1_000.
+   */
+  maxPending?: number;
+  /** The most deliveries in progress at once for one principal key (`principalKey`). Default 100. */
+  maxPendingPerPrincipal?: number;
+  /**
+   * The key `maxPendingPerPrincipal` counts by, from the request's `meta.principal` (D163); a non-string result counts
+   * only in `maxPending`. Default: the principal when it is a string, else none (as `@crud-api/async`'s `owner`).
+   */
+  principalKey?: (principal: unknown) => string | undefined;
 }
 
 /**

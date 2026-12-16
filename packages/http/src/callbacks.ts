@@ -22,6 +22,9 @@ export interface CallbackTargets {
 const DEFAULT_RETRY_DELAYS: readonly number[] = Object.freeze([5_000, 300_000, 1_800_000, 7_200_000, 18_000_000, 36_000_000, 50_400_000, 72_000_000, 86_400_000]);
 const DEFAULT_MAX_BODY_BYTES = 65_536;
 const DEFAULT_TIMEOUT = 15_000;
+/** ASYNC_CALLBACK_LIMIT (D330): the deliveries in progress at once, in total and for one principal. */
+const DEFAULT_MAX_PENDING = 1_000;
+const DEFAULT_MAX_PENDING_PER_PRINCIPAL = 100;
 /** The longest delay `setTimeout` takes (2^31 - 1 ms); a longer one fires at once on some runtimes. */
 const MAX_DELAY = 2_147_483_647;
 const PORT_ENTRY = /^(.+):([0-9]+)$/;
@@ -121,11 +124,15 @@ function keyLength(key: unknown, prefix: string): number | undefined {
 }
 
 const isDelay = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 /** The delivery of the callbacks of one fetch handler (D173). */
 export interface Callbacks {
-  /** The `meta.onSettled` of an operation with callback URLs: delivers its completed state; never rejects. */
-  onSettled(server: CrudServer, options: HttpOptions, url: URL, targets: CallbackTargets): OnSettled;
+  /**
+   * The `meta.onSettled` of an operation with callback URLs: delivers its completed state; never rejects. `principal` is
+   * the request's `meta.principal`, counted against `maxPendingPerPrincipal` (ASYNC_CALLBACK_LIMIT, D330).
+   */
+  onSettled(server: CrudServer, options: HttpOptions, url: URL, targets: CallbackTargets, principal?: unknown): OnSettled;
 }
 
 /**
@@ -150,6 +157,12 @@ export function createCallbacks(options: HttpCallbackOptions): Callbacks {
   if (!Array.isArray(retryDelays) || !retryDelays.every(isDelay)) throw new TypeError("callbacks.retryDelays must be a list of non-negative numbers");
   if (!isDelay(timeout) || timeout === 0) throw new TypeError("callbacks.timeout must be a positive number");
   if (typeof endpointIdOf !== "function") throw new TypeError("callbacks.endpointId must be a function of the callback URL");
+  const maxPending = options.maxPending ?? DEFAULT_MAX_PENDING;
+  const maxPendingPerPrincipal = options.maxPendingPerPrincipal ?? DEFAULT_MAX_PENDING_PER_PRINCIPAL;
+  if (!isCount(maxPending)) throw new TypeError("callbacks.maxPending must be a non-negative integer");
+  if (!isCount(maxPendingPerPrincipal)) throw new TypeError("callbacks.maxPendingPerPrincipal must be a non-negative integer");
+  const principalKeyOf = options.principalKey ?? ((principal: unknown) => (typeof principal === "string" ? principal : undefined));
+  if (typeof principalKeyOf !== "function") throw new TypeError("callbacks.principalKey must be a function of the principal");
   const delays = [...retryDelays];
   const maxRetryAfter = Math.max(0, ...delays);
   const keys = { ...(secretKey !== undefined ? { secretKey } : {}), ...(secret !== undefined ? { secret } : {}) };
@@ -158,6 +171,10 @@ export function createCallbacks(options: HttpCallbackOptions): Callbacks {
   const clock = options.clock ?? Date.now;
   const random = options.random ?? ((bytes: Uint8Array<ArrayBuffer>) => crypto.getRandomValues(bytes));
   const gone = new Set<string>();
+  // ASYNC_CALLBACK_LIMIT (D330): the deliveries in progress (attempts and the waits between them), in total and per
+  // principal key; an entry is removed when its count drops to 0, so the map holds only principals with deliveries.
+  let pending = 0;
+  const pendingOf = new Map<string, number>();
 
   /** A jitter factor in [0.8, 1.2): four random bytes, big-endian, over 2^32. */
   const jitter = (): number => {
@@ -224,15 +241,34 @@ export function createCallbacks(options: HttpCallbackOptions): Callbacks {
   };
 
   return Object.freeze({
-    onSettled(server: CrudServer, httpOptions: HttpOptions, url: URL, targets: CallbackTargets): OnSettled {
+    onSettled(server: CrudServer, httpOptions: HttpOptions, url: URL, targets: CallbackTargets, principal?: unknown): OnSettled {
       return async (state: OperationState): Promise<void> => {
         // ASYNC_CALLBACK_URL, ASYNC_CALLBACK_ERROR_URL
         const target = state.status === "succeeded" ? targets.success : state.status === "failed" ? (targets.failure ?? targets.success) : undefined;
         if (target === undefined || gone.has(target)) return;
+        // ASYNC_CALLBACK_LIMIT (D330): past either limit the callback is not sent; the state stays retrievable
+        // (ASYNC_CALLBACK_POLL_FALLBACK). A key that throws or is no string counts only in the total.
+        let key: string | undefined;
+        try {
+          const value: unknown = principalKeyOf(principal);
+          key = typeof value === "string" ? value : undefined;
+        } catch {
+          key = undefined;
+        }
+        if (pending >= maxPending || (key !== undefined && (pendingOf.get(key) ?? 0) >= maxPendingPerPrincipal)) return;
+        pending += 1;
+        if (key !== undefined) pendingOf.set(key, (pendingOf.get(key) ?? 0) + 1);
         try {
           await deliver(target, state.id, await callbackPayload(server, state, httpOptions, url, maxBodyBytes));
         } catch {
           // D173: nothing of a failed delivery reaches the Client or the state
+        } finally {
+          pending -= 1;
+          if (key !== undefined) {
+            const left = (pendingOf.get(key) ?? 1) - 1;
+            if (left === 0) pendingOf.delete(key);
+            else pendingOf.set(key, left);
+          }
         }
       };
     },

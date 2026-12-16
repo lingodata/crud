@@ -217,6 +217,18 @@ text: >
   of the operation retrievable by its Operation ID.
 ```
 
+```yaml rule
+code: ASYNC_CALLBACK_LIMIT
+requirement: MAY
+since: 0.3.0
+text: >
+  Servers MAY limit the callbacks they are delivering at the same time, in
+  total and for each Client, since each delivery may be retried for hours.
+  A callback past the limit is not sent, instead of `ASYNC_CALLBACK_URL`
+  and `ASYNC_CALLBACK_ERROR_URL`; the Client retrieves the state by its
+  Operation ID (`ASYNC_CALLBACK_POLL_FALLBACK`).
+```
+
 :::caution[Security]
 A callback URL makes the Server send requests to an address chosen by the Client, which can be abused to reach internal networks (server-side request forgery). Servers MAY restrict the hosts accepted as callback URLs; a refused URL fails the request as `ASYNC_CALLBACK_URL` defines.
 :::

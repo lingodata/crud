@@ -52,7 +52,7 @@ export function createFetchHandler(server: CrudServer, options: HttpOptions = {}
           // D173 item 2: the core calls `onSettled` after storing the final state of an asynchronous run, inside the
           // task `waitUntil` covers; a synchronous run never calls it, so the callback URLs are then ignored (S92).
           const host = mapping.operation.meta?.onSettled;
-          const deliver = callbacks.onSettled(server, options, mapping.url, mapping.callbacks);
+          const deliver = callbacks.onSettled(server, options, mapping.url, mapping.callbacks, mapping.operation.meta?.principal);
           mapping.operation.meta = {
             ...mapping.operation.meta,
             onSettled: async (state) => {

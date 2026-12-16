@@ -591,3 +591,78 @@ describe("callback options (D173)", () => {
     createFetchHandler(server, { callbacks: { allowedHosts, secretKey: SECRET_KEY, secret: SECRET } });
   });
 });
+
+describe("pending deliveries (ASYNC_CALLBACK_LIMIT, D330)", () => {
+  /** Holds every attempt until `open()`; the operations run at once (`inProcessRunner`), so deliveries overlap. */
+  function gated(callbacks: Partial<HttpCallbackOptions>, http: HttpOptions = {}) {
+    let open: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const s = setup({ async: { runner: inProcessRunner() }, callbacks, http });
+    const hold = async (): Promise<Response> => {
+      await gate;
+      return new Response(null, { status: 200 });
+    };
+    s.answer(hold, hold, hold, hold, hold);
+    return { s, open };
+  }
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
+
+  test("past maxPending the callback is not sent; the state stays retrievable", async () => {
+    const { s, open } = gated({ maxPending: 2 });
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push(operationId(await s.send("POST", "/orders", { ...ASYNC, "content-type": "application/json", callback: HOOK }, `{"_id":"n${i}"}`)));
+    await tick();
+    assert.equal(s.deliveries.length, 2);
+    open();
+    await tick();
+    assert.equal(s.deliveries.length, 2);
+    const state = await s.send("GET", `/@operations/${ids[2]}`);
+    assert.equal(state.status, 201);
+    // Once the deliveries end, the next one is sent again.
+    operationId(await s.send("POST", "/orders", { ...ASYNC, "content-type": "application/json", callback: HOOK }, '{"_id":"n9"}'));
+    await tick();
+    assert.equal(s.deliveries.length, 3);
+  });
+
+  test("maxPendingPerPrincipal counts by principal key: one principal is capped, another still receives", async () => {
+    const http: HttpOptions = { meta: (request) => ({ principal: request.headers.get("x-user") ?? undefined }) };
+    const { s, open } = gated({ maxPendingPerPrincipal: 1 }, http);
+    const post = (user: string, id: string) => s.send("POST", "/orders", { ...ASYNC, "content-type": "application/json", callback: HOOK, "x-user": user }, `{"_id":"${id}"}`);
+    operationId(await post("ana", "a1"));
+    operationId(await post("ana", "a2"));
+    operationId(await post("bia", "b1"));
+    await tick();
+    assert.equal(s.deliveries.length, 2);
+    assert.deepEqual(s.deliveries.map((d) => (JSON.parse(d.body) as { data: { body: { _id: string }[] } }).data.body[0]?._id).sort(), ["a1", "b1"]);
+    open();
+    await tick();
+  });
+
+  test("a principal that is not a string counts only in maxPending, unless principalKey maps it", async () => {
+    const http: HttpOptions = { meta: () => ({ principal: { user: "ana" } }) };
+    const plain = gated({ maxPendingPerPrincipal: 1 }, http);
+    for (const id of ["p1", "p2"]) operationId(await plain.s.send("POST", "/orders", { ...ASYNC, "content-type": "application/json", callback: HOOK }, `{"_id":"${id}"}`));
+    await tick();
+    assert.equal(plain.s.deliveries.length, 2);
+    plain.open();
+    await tick();
+    const keyed = gated({ maxPendingPerPrincipal: 1, principalKey: (p) => (p as { user: string }).user }, http);
+    for (const id of ["k1", "k2"]) operationId(await keyed.s.send("POST", "/orders", { ...ASYNC, "content-type": "application/json", callback: HOOK }, `{"_id":"${id}"}`));
+    await tick();
+    assert.equal(keyed.s.deliveries.length, 1);
+    keyed.open();
+    await tick();
+  });
+
+  test("the limits are non-negative integers, principalKey a function: TypeError at construction", () => {
+    const server = createCrudServer({ provider: createMemoryProvider({ collections: { orders: {} } }), extensions: [asyncOperations({ runner: manualRunner() })] });
+    const base = { allowedHosts: ["hooks.example"], secretKey: SECRET_KEY };
+    for (const bad of [-1, 1.5, Number.NaN, Infinity]) {
+      assert.throws(() => createFetchHandler(server, { callbacks: { ...base, maxPending: bad } }), TypeError);
+      assert.throws(() => createFetchHandler(server, { callbacks: { ...base, maxPendingPerPrincipal: bad } }), TypeError);
+    }
+    assert.throws(() => createFetchHandler(server, { callbacks: { ...base, principalKey: "user" as unknown as () => string } }), TypeError);
+  });
+});
