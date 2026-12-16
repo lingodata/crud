@@ -20,6 +20,8 @@ permissions:
 
 jobs:
   notify:
+    # Only main: the copy of this file on another branch, run by hand, does not get the secret through this job.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
