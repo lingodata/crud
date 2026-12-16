@@ -141,11 +141,11 @@ export function createJsonRpcHandler(tools: ToolLayer, serverInfo?: Implementati
       case "resources/list":
         // All the schema resources in one page, as the tools (D152): any cursor is invalid.
         if (Object.hasOwn(body, "cursor")) throw new JsonRpcError(INVALID_PARAMS, "Invalid params: invalid cursor (the resource list has a single page)");
-        return complete({ resources: await resourceLayer().list(), ttlMs: 0, cacheScope: "private" });
+        return complete({ resources: await resourceLayer().list(meta, context), ttlMs: 0, cacheScope: "private" });
       case "resources/read":
         // MCP_SCHEMA_RESOURCES: a missing, malformed or unknown `uri` and a missing Collection are -32602, the last with `{ uri }` in `data` (McpProtocolError).
         // ReadResourceResult is cacheable like the lists.
-        return complete({ ...(await resourceLayer().read(own(body, "uri"))), ttlMs: 0, cacheScope: "private" });
+        return complete({ ...(await resourceLayer().read(own(body, "uri"), meta, context)), ttlMs: 0, cacheScope: "private" });
       // D175 items 5 and 6: the request `_meta` carries the per-request Tasks capability the methods check.
       case "tasks/get":
         return complete({ ...(await taskLayer().get(own(body, "taskId"), meta, context)) });

@@ -634,6 +634,40 @@ describe("MCP resources (MCP_SCHEMA_RESOURCES, D152 item 5)", () => {
     await assert.rejects(createMcpTools(thrower).readResource(URI("customers")), (e: unknown) => (e as { code?: number }).code === -32603 && !(e as Error).message.includes("secret"));
   });
 
+  test("resources/* carry the principal: `authorize` that refuses `@schema` to a Client refuses its reads (D337)", async () => {
+    const provider = createMemoryProvider({ collections: { orders: {}, customers: {} } });
+    const asked: OperationRequest[] = [];
+    const authorize = (req: OperationRequest): boolean => (asked.push(req), !(req.collection === "@schema" && req.meta?.principal === "eve"));
+    const server = createCrudServer({ provider, authorize, extensions: [schema(), metadata()] });
+    const mcp = createMcpTools(server, { principal: ({ meta }) => (meta as { user?: string } | undefined)?.user });
+    const as = (user?: string): Record<string, unknown> => ({ ...META, ...(user === undefined ? {} : { user }) });
+    // Refused to eve, in process and over JSON-RPC.
+    await assert.rejects(mcp.readResource(URI("customers"), { user: "eve" }), (e: unknown) => (e as { code?: number }).code === -32603);
+    await assert.rejects(mcp.listResources({ user: "eve" }), (e: unknown) => (e as { code?: number }).code === -32603);
+    assert.equal((await rpc(mcp, "resources/read", { uri: URI("customers"), _meta: as("eve") })).error?.code, -32603);
+    assert.equal((await rpc(mcp, "resources/list", { _meta: as("eve") })).error?.code, -32603);
+    assert.ok(asked.length > 0 && asked.every((req) => req.meta?.principal === "eve"));
+    // Another Client, and a request without principal (as before D337), read the schemas.
+    asked.length = 0;
+    assert.equal((await rpc(mcp, "resources/read", { uri: URI("customers"), _meta: as("ana") })).error, undefined);
+    assert.deepEqual(
+      ((await rpc(mcp, "resources/list", { _meta: as("ana") })).result as { resources: { name: string }[] }).resources.map((r) => r.name).sort(),
+      ["customers", "orders"],
+    );
+    assert.ok(asked.every((req) => req.meta?.principal === "ana"));
+    asked.length = 0;
+    assert.deepEqual(JSON.parse((await mcp.readResource(URI("orders"))).contents[0]?.text ?? ""), JSON.parse((await createMcpTools(server).readResource(URI("orders"))).contents[0]?.text ?? ""));
+    assert.ok(asked.every((req) => req.meta?.principal === undefined));
+    // A principal function that throws is the JSON-RPC internal error, never its message.
+    const throwing = createMcpTools(server, {
+      principal: () => {
+        throw new Error("secret");
+      },
+    });
+    await assert.rejects(throwing.readResource(URI("orders")), (e: unknown) => (e as { code?: number }).code === -32603 && !(e as Error).message.includes("secret"));
+    await assert.rejects(throwing.listResources(), (e: unknown) => (e as { code?: number }).code === -32603);
+  });
+
   test("the JSON-RPC methods answer with the resources layer", async () => {
     const mcp = createMcpTools(stubbed(schemaEngine).server);
     const templates = await rpc(mcp, "resources/templates/list");

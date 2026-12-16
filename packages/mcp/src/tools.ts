@@ -100,14 +100,17 @@ export interface McpTools {
   listTools(): Promise<Tool[]>;
   /** The MCP resource templates (`resources/templates/list`): one with the Schema extension, none without it (MCP_SCHEMA_RESOURCES). */
   listResourceTemplates(): ResourceTemplate[];
-  /** The MCP resources (`resources/list`): one schema Resource per Collection with the Schema extension. Rejects with `McpProtocolError`. */
-  listResources(): Promise<McpResource[]>;
+  /**
+   * The MCP resources (`resources/list`): one schema Resource per Collection with the Schema extension. Rejects with
+   * `McpProtocolError`. `meta` (the request `_meta`) and `context` give the principal of the reads, as for `callTool` (D337).
+   */
+  listResources(meta?: Record<string, unknown>, context?: McpRequestContext): Promise<McpResource[]>;
   /**
    * The text of one resource (`resources/read`): the schema Resource of a Collection as plain JSON. Rejects with
    * `McpProtocolError`: -32602 for an unknown or malformed URI and for a Collection that does not exist (the last one with
    * `{ uri }` in `data`, as MCP `2026-07-28` requires).
    */
-  readResource(uri: string): Promise<ReadResourceResult>;
+  readResource(uri: string, meta?: Record<string, unknown>, context?: McpRequestContext): Promise<ReadResourceResult>;
   /**
    * Runs a tool (MCP sections 2 to 4). Failed operations, malformed arguments included, are tool results with
    * `isError: true`; it rejects with `McpProtocolError` only for an unknown tool or a malformed request
@@ -592,7 +595,7 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
   const tasks = Object.hasOwn(specs, "async") && server.operations !== null ? createTasks(server, principalOf) : undefined;
   const noTasks = (): Promise<never> => Promise.reject(new McpProtocolError(METHOD_NOT_FOUND, "Method not found"));
   const callTool = createCallTool(server, targets, viewToolCollections.length === 0 ? undefined : (name, principal) => resolveViewTool(server, viewToolCollections, name, features, suffixes, principal), principalOf);
-  const resources = schema ? createResources(server) : undefined;
+  const resources = schema ? createResources(server, principalOf) : undefined;
   const tools = {
     capabilities() {
       // The highest version of each specification the Server supports (MCP_SPEC_RANGES, META_CRUD_SPECS); MCP resources
@@ -629,11 +632,11 @@ export function createMcpTools(server: CrudServer, options: McpToolsOptions = {}
       return tools;
     },
     listResourceTemplates: () => resources?.listTemplates() ?? [],
-    listResources: async () => (resources === undefined ? [] : await resources.list()),
-    async readResource(uri: string) {
+    listResources: async (meta?: Record<string, unknown>, context?: McpRequestContext) => (resources === undefined ? [] : await resources.list(meta, context)),
+    async readResource(uri: string, meta?: Record<string, unknown>, context?: McpRequestContext) {
       // Without the Schema extension the Server exposes no resource: every URI is unknown (-32602).
       if (resources === undefined) throw new McpProtocolError(INVALID_PARAMS, "Invalid params: this Server exposes no resources");
-      return resources.read(uri);
+      return resources.read(uri, meta, context);
     },
     callTool,
     getTask: (taskId: unknown, meta: Record<string, unknown>, context?: McpRequestContext) => tasks?.get(taskId, meta, context) ?? noTasks(),

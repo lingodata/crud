@@ -53,3 +53,4 @@
 - 2026-12-16: `createCrudServer` caps pages by default: `limits.maxLimit` 1000 and `limits.defaultLimit` 100 (the provider's own default first); `null` sets none (D334).
 - 2026-12-16: `@crud-api/async` sweeps at most 100 expired operation states per accept, one sweep at a time (D335).
 - 2026-12-16: `server.operations.watch(id, listener, meta?)` checks the lookup as `get` does and resolves to `{ ok, unwatch }` or the failure; an unknown ID is `NOT_FOUND` (D336, breaking).
+- 2026-12-16: `@crud-api/mcp`: `resources/list` and `resources/read` carry the Client's principal to the reads of `@schema` (D337).

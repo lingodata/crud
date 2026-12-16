@@ -103,11 +103,14 @@ export function createSdkServer(tools: McpTools, info: Implementation): Server {
       noCursor(request.params, "resource template");
       return { resourceTemplates: tools.listResourceTemplates() };
     });
-    server.setRequestHandler("resources/list", (request) => {
+    // D337: the reads carry the principal, from the request `_meta` and the auth info, as `tools/call` does.
+    server.setRequestHandler("resources/list", (request, ctx) => {
       noCursor(request.params, "resource");
-      return guarded(async () => ({ resources: await tools.listResources() }));
+      return guarded(async () => ({ resources: await tools.listResources(requestMeta(request.params?._meta, ctx), requestContext(ctx)) }));
     });
-    server.setRequestHandler("resources/read", (request) => guarded(async () => ({ ...(await tools.readResource(request.params.uri)) })));
+    server.setRequestHandler("resources/read", (request, ctx) =>
+      guarded(async () => ({ ...(await tools.readResource(request.params.uri, requestMeta(request.params._meta, ctx), requestContext(ctx))) })),
+    );
   }
 
   server.setRequestHandler("tools/call", async (request, ctx) => {
