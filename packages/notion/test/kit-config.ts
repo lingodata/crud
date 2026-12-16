@@ -15,6 +15,8 @@ export interface KitEnv {
   readonly skips: Map<VectorCase, string>;
   /** The case pages created and not trashed yet. */
   readonly casePages: Set<string>;
+  /** The `fetch` of every case's provider (default: the global one): `NOTION_KIT_TRACE` passes one that logs each request. */
+  readonly fetch?: typeof fetch;
 }
 
 /**
@@ -30,7 +32,9 @@ export const SKIP_REASONS: Readonly<Record<string, string>> = Object.freeze({
   pipeline: "pipeline: the in-memory test format application/vnd.crud-api.memory-pipeline+json; Notion runs queries natively or not at all (D287)",
   nativeQuery: "nativeQuery: a native query format; the provider declares none until @unquery/notion exists (D287, Task U1)",
   queryFormats: "queryFormats: the provider declares no native query format yet (D287, Task U1)",
-  operators: "operators: the case needs filter operators; every filter is UNSUPPORTED until the text collation layer lands (D287, D297)",
+  filter:
+    "a filter Notion cannot run exactly: the provider translates every filter to a Notion query filter or fails UNSUPPORTED (SEARCH_QUERY_UNQUERY), never filtering in memory; text compares under the collation notion only, so the default exact collation and the named ones fail (D302, D303, D304)",
+  sort: "a sort Notion cannot run exactly (SORTING_TYPES): Notion orders text its own way and empties last (D287)",
   schema: "schema: the in-memory dbType vocabulary (D149); a Notion data source's own schema is its property types (D290)",
   ownSchema: "ownSchema: false: the case declares a Data source where no Collection has a schema of its own; every Notion data source types its properties (D290)",
   nativeTypes: "nativeTypes: the case declares native ECSON types other than Notion's ($date and $plaindate, both in a date property: D282)",
@@ -42,7 +46,15 @@ export const SKIP_REASONS: Readonly<Record<string, string>> = Object.freeze({
   projection: "projection: true: the provider reads every property and the core applies the Projection (D285)",
   conditionalWrite: "the case needs conditional writes (ifVersion); Notion has no compare-and-set (D286)",
   ...PROVISION_REASONS,
+  emptyIsPresent:
+    "the expected outcome depends on a text Field being absent where a Notion page has its property, read as \"\" (D279, S115): a JSON Patch that removes it",
 });
+
+/** The cases whose outcome depends on an absent text Field (`emptyIsPresent`), by name, and why (as PostgreSQL's `nullIsPresent`). */
+export const EMPTY_IS_PRESENT: ReadonlyMap<string, string> = new Map([
+  ["patchByQuery: a patch that fails on one matched Resource writes nothing", 'JSON Patch remove /tag succeeds on b, whose tag property reads "" (SUB_JSON_PATCH)'],
+  ["patchByQuery: without transactions, a patch that fails on one matched Resource still writes nothing", "the same, without transactions"],
+]);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -54,7 +66,6 @@ export function skipReasonOf(config: ProviderConfig): string | undefined {
   if (config.pipeline !== undefined) return "pipeline";
   if (config.nativeQuery !== undefined) return "nativeQuery";
   if (Array.isArray(config.queryFormats) && config.queryFormats.length > 0) return "queryFormats";
-  if (Array.isArray(config.operators) && config.operators.length > 0) return "operators";
   if (config.schema !== undefined) return "schema";
   if (config.ownSchema === false) return "ownSchema";
   // `nativeTypes` declares the Data source's set exactly (the kit compares it whole): only Notion's own set runs.
@@ -89,18 +100,13 @@ function expectsCoreId(value: unknown): boolean {
   return Object.values(value).some(expectsCoreId);
 }
 
-/** Whether a case expects a core ID, or a request (or a sequence step) carries a filter or a conditional write Notion cannot run yet. */
-function needs(testCase: VectorCase): "operators" | "conditionalWrite" | "generator" | undefined {
+/** Whether a case expects a core ID, or a request (or a sequence step) carries a conditional write Notion cannot run. */
+function needs(testCase: VectorCase): "conditionalWrite" | "generator" | undefined {
   if (expectsCoreId(testCase.expect) || expectsCoreId(testCase.error) || (testCase.op === "sequence" && expectsCoreId(testCase.input))) return "generator";
   const inputs: unknown[] = testCase.op === "sequence" && Array.isArray(testCase.input) ? testCase.input.map((step) => (isRecord(step) ? step.input : undefined)) : [testCase.input];
   for (const input of inputs) {
     if (!isRecord(input)) continue;
     if (input.ifVersion !== undefined) return "conditionalWrite";
-    const query = isRecord(input.query) ? input.query : input;
-    if (query.filter !== undefined && query.filter !== null) return "operators";
-    // A Search Query as text (`{ format, text }`): its filter needs operators too.
-    if (typeof query.text === "string" && query.text.trim() !== "") return "operators";
-    if (typeof input.query === "string" && input.query.trim() !== "") return "operators";
   }
   return undefined;
 }
@@ -149,6 +155,7 @@ export async function notionProviderFor(config: ProviderConfig, testCase: Vector
   if (configured !== undefined) return refuse(configured);
   const needed = needs(testCase);
   if (needed !== undefined) return refuse(needed);
+  if (EMPTY_IS_PRESENT.has(testCase.name)) return refuse("emptyIsPresent");
   const resources = caseResources(testCase);
   const infos = infosOf(config);
   for (const info of infos.values()) if (info.key !== undefined && info.key.kind !== "id") return refuse("compositeKey");
@@ -157,7 +164,6 @@ export async function notionProviderFor(config: ProviderConfig, testCase: Vector
     collections: _collections,
     nativeTypesIncluding: _including,
     queryFormats: _formats,
-    operators: _operators,
     integers: _integers,
     generator: _generator,
     transactions: _transactions,
@@ -175,6 +181,7 @@ export async function notionProviderFor(config: ProviderConfig, testCase: Vector
   const provider = await createNotionProvider({
     ...(options as Partial<NotionProviderOptions>),
     token: process.env.NOTION_TOKEN as string,
+    ...(env.fetch === undefined ? {} : { fetch: env.fetch }),
     parent,
     requestsPerSecond: 2.5,
     testing: true,

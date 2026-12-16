@@ -5,9 +5,9 @@
 // content reason instead when no database can hold the case's Resources exactly.
 
 import { compareResources, tagOf, type CollectionInfo, type Resource, type ResourceId, type TestHarness } from "@crud-api/core";
-import type { Codec } from "@ecson/core";
-import { catalogOf, loadCatalog, type Catalog, type DataSourceObject } from "./catalog.ts";
-import { createCollection, createdProperties, locate, TITLE_COLUMN, type CollectionsDeps } from "./collections.ts";
+import { Rel, type Codec } from "@ecson/core";
+import { loadCatalog, type Catalog } from "./catalog.ts";
+import { createCollection, createdProperties, loadDataCatalog, locate, TITLE_COLUMN, type CollectionsDeps } from "./collections.ts";
 import { fieldText } from "./errors.ts";
 import { executeFind, executeFindByIds, prepareFind } from "./find.ts";
 import { idOfPage } from "./ids.ts";
@@ -26,7 +26,8 @@ import { encodePayload, executeInsert, executeReplace, locatePage, type WriteDep
  * - `nonStringArray`: an array holding values other than strings (only multi_select holds arrays, of option names),
  *   or repeating a name (P7).
  * - `untypedValue`: a value no property type holds exactly: a `bigint`, a decimal, `NaN`, an infinity, `-0`, bytes,
- *   a `$date` with seconds, a Temporal value other than a plain date, a reference, any other ECSON tag (D282).
+ *   a `$date` with seconds, a Temporal value other than a plain date, a reference other than one to another Collection
+ *   whose database exists (D306), any other ECSON tag (D282).
  * - `longText`: a string longer than the 200,000 characters a text property holds (D283).
  * - `fieldName`: a Field name no property can have here: empty, `_meta.<member>`, `_id` as a Field.
  * - `compositeKey`: a composite key; Notion keys are its own IDs (D284).
@@ -79,7 +80,7 @@ const skip = (reason: ProvisionReason, message: string): ProvisionSkip => Object
 // Property types for provision (D282)
 
 /** What one stored value of a Field needs: a property type, or why none holds it. */
-type Need = { readonly type: string; readonly option?: string[] } | ProvisionSkip;
+type Need = { readonly type: string; readonly option?: string[]; readonly target?: string } | ProvisionSkip;
 
 function needOf(value: unknown, field: string, codec: Codec): Need | undefined {
   if (value === null || value === undefined) return undefined; // fits any property that stores null (decided with the others)
@@ -102,6 +103,11 @@ function needOf(value: unknown, field: string, codec: Codec): Need | undefined {
   const tag = tagOf(value, codec);
   if (tag === undefined) return skip("nestedValue", field);
   if (tag === "$plaindate") return { type: "date" };
+  if (tag === "$rel" && value instanceof Rel && value.kind === "collection") {
+    // D306: one reference (`id`) needs a relation limited to one page, a list (`ids`) one without a limit
+    const reference = value.value as { collection: string; id?: unknown };
+    return { type: Object.hasOwn(reference, "id") ? "relation:one" : "relation:many", target: reference.collection };
+  }
   if (tag === "$date") return value instanceof Date && !Number.isNaN(value.getTime()) && value.getTime() % 60_000 === 0 ? { type: "date" } : skip("untypedValue", `${field} holds a $date with seconds or milliseconds (P6)`);
   return skip("untypedValue", `${field} holds ${tag}`);
 }
@@ -115,6 +121,12 @@ function fieldConfig(name: string, values: readonly unknown[], codec: Codec): Re
   const types = new Set(needs.map((need) => (need as { type: string }).type));
   if (types.size > 1) return skip("mixedTypes", `${field} holds ${[...types].join(" and ")} values`);
   const type = [...types][0] ?? "number"; // only null or absent: a number property stores and reads null
+  if (type.startsWith("relation:")) {
+    // D306: the target's data source is looked up by `provision`, which has the provider's Collections
+    const targets = [...new Set(needs.map((need) => (need as { target?: string }).target))];
+    if (targets.length > 1) return skip("mixedTypes", `${field} refers to ${targets.join(" and ")}`);
+    return { type: "relation", relation: { collection: targets[0], ...(type === "relation:one" ? { limit: 1 } : {}) } };
+  }
   if (type === "multi_select") {
     const options = [...new Set(needs.flatMap((need) => (need as { option?: string[] }).option ?? []))];
     if (options.length > 1000) return skip("optionLimit", field);
@@ -148,7 +160,7 @@ export function createTestHarness(deps: TestingDeps): NotionTestHarness {
     if (isSystem(slug) && systemKind(slug) === undefined) return undefined;
     const location = await locate(collections, slug);
     if (location === null) return undefined;
-    return (await loadCatalog(client, slug, location.dataSourceId, isSystem(slug))) ?? undefined;
+    return (isSystem(slug) ? await loadCatalog(client, slug, location.dataSourceId, true) : await loadDataCatalog(collections, slug, location.dataSourceId)) ?? undefined;
   }
 
   const writeDeps = (codec: Codec): WriteDeps => ({ client, codec, fail: () => undefined });
@@ -184,7 +196,7 @@ export function createTestHarness(deps: TestingDeps): NotionTestHarness {
       const catalog = await existing(collection);
       if (catalog === undefined) return isSystem(collection) ? [] : undefined;
       const codec = deps.codec();
-      const plan = prepareFind({ kind: "find", collection, key: { kind: "id" }, filter: null, sort: [], projection: null, page: { kind: "offset", offset: 0, limit: null }, count: false }, catalog, deps.capabilities);
+      const plan = prepareFind({ kind: "find", collection, key: { kind: "id" }, filter: null, sort: [], projection: null, page: { kind: "offset", offset: 0, limit: null }, count: false }, catalog, deps.capabilities, codec);
       const result = await executeFind(catalog, plan, { warn: () => undefined }, { client, codec });
       const resources = (result as { resources: Resource[] }).resources;
       return resources.sort(compareResources([{ path: ["_id"], direction: "asc" }], { codec }));
@@ -225,6 +237,14 @@ export function createTestHarness(deps: TestingDeps): NotionTestHarness {
         if (name === "" || name === TITLE_COLUMN || isReservedPropertyName(name) || name.startsWith(META_PREFIX) || Object.hasOwn(properties, name)) return skip("fieldName", fieldText([name]));
         const config = fieldConfig(name, resources.map((resource) => resource[name]), codec);
         if ("reason" in config) return config as ProvisionSkip;
+        if (config.type === "relation") {
+          // D306: a relation to the data source of another Collection of the provider, which must exist already
+          const { collection: target, ...settings } = config.relation as { collection: string };
+          const location = target === collection ? null : await locate(collections, target);
+          if (location === null) return skip("untypedValue", `${fieldText([name])} refers to ${target}, which has no database yet`);
+          properties[name] = { type: "relation", relation: { data_source_id: location.dataSourceId, single_property: {}, ...settings } };
+          continue;
+        }
         properties[name] = config;
       }
       if (collections.parent === undefined) throw new TypeError("provision: the provider has no parent page to create databases under");
@@ -235,8 +255,8 @@ export function createTestHarness(deps: TestingDeps): NotionTestHarness {
       });
       const dataSourceId = database.data_sources?.[0]?.id as string;
       collections.locations.set(collection, { databaseId: database.id, dataSourceId });
-      const object = await client.request<DataSourceObject>("GET", `/data_sources/${dataSourceId}`);
-      collections.catalogs.set(collection, catalogOf(collection, object));
+      const catalog = await loadDataCatalog(collections, collection, dataSourceId); // relation targets resolved (D306)
+      if (catalog !== null) collections.catalogs.set(collection, catalog);
       return null;
     },
   };

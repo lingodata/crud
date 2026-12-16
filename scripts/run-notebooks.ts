@@ -230,10 +230,11 @@ const REGEXP_FIXTURE =
  * of a column a Resource does not set (D231, S105).
  */
 /**
- * The notebook cases whose fixtures cannot be created on Notion (measured on 2026-12-15, with assigned IDs, D300): each
- * POSTs its fixtures into a Collection the Server creates implicitly, a database with no Field property (D281, D282).
+ * The notebook cases listed on 2026-12-15, before the notebooks provisioned typed databases (crud D307), and not
+ * measured again since: each POSTed its fixtures into a database with no Field property (D281, D282). Pending a live
+ * run notebook by notebook; a case that now runs fails the run as unmet, so the list cannot outlive its reason.
  */
-const NOTION_UNTYPED_FIXTURE_CASES: readonly string[] = [
+const NOTION_UNMEASURED_CASES: readonly string[] = [
   "async_001",
   "async_002",
   "async_003",
@@ -523,68 +524,6 @@ const NOTION_UNTYPED_FIXTURE_CASES: readonly string[] = [
   "base_290",
   "base_292",
   "base_293",
-  "metadata_001",
-  "metadata_002",
-  "metadata_003",
-  "metadata_004",
-  "metadata_005",
-  "metadata_006",
-  "metadata_007",
-  "metadata_008",
-  "metadata_009",
-  "metadata_010",
-  "metadata_011",
-  "metadata_012",
-  "metadata_013",
-  "metadata_014",
-  "metadata_015",
-  "metadata_016",
-  "metadata_017",
-  "metadata_018",
-  "metadata_019",
-  "metadata_020",
-  "metadata_021",
-  "metadata_022",
-  "metadata_023",
-  "metadata_024",
-  "metadata_025",
-  "metadata_026",
-  "metadata_027",
-  "metadata_028",
-  "metadata_029",
-  "metadata_030",
-  "metadata_031",
-  "metadata_032",
-  "metadata_033",
-  "metadata_034",
-  "relationships_001",
-  "relationships_002",
-  "relationships_003",
-  "relationships_004",
-  "relationships_005",
-  "relationships_006",
-  "relationships_007",
-  "relationships_008",
-  "relationships_009",
-  "relationships_010",
-  "relationships_011",
-  "relationships_012",
-  "relationships_013",
-  "relationships_014",
-  "relationships_015",
-  "relationships_016",
-  "relationships_017",
-  "relationships_018",
-  "relationships_019",
-  "relationships_020",
-  "relationships_021",
-  "relationships_022",
-  "schema_002",
-  "schema_003",
-  "schema_004",
-  "schema_005",
-  "schema_006",
-  "schema_007",
   "views_001",
   "views_002",
   "views_003",
@@ -633,6 +572,16 @@ const NOTION_UNTYPED_FIXTURE_CASES: readonly string[] = [
   "views_046",
 ];
 
+/** The cases of `ids` with one outcome and reason, for EXPECTED_OUTCOMES. */
+const outcomes = (ids: readonly string[], outcome: ExpectedOutcome["outcome"], reason: string): Record<string, ExpectedOutcome> =>
+  Object.fromEntries(ids.map((id) => [id, { outcome, reason } satisfies ExpectedOutcome]));
+
+/** `<prefix>_<from>` to `<prefix>_<to>`, zero-padded to three digits, less `except`. */
+const caseRange = (prefix: string, from: number, to: number, except: readonly number[] = []): string[] =>
+  Array.from({ length: to - from + 1 }, (_, k) => from + k)
+    .filter((n) => !except.includes(n))
+    .map((n) => `${prefix}_${String(n).padStart(3, "0")}`);
+
 export const EXPECTED_OUTCOMES: Readonly<
   Record<ReferenceProvider, Readonly<Record<string, ExpectedOutcome>>>
 > = {
@@ -670,16 +619,43 @@ export const EXPECTED_OUTCOMES: Readonly<
     ),
   },
   notion: {
-    // Measured on 2026-12-15 against Notion with assigned IDs (D300): 419 cases, 397 skipped here, 22 skipped as EXPECTED_SKIPS allows, 0 failed.
-    ...Object.fromEntries(
-      NOTION_UNTYPED_FIXTURE_CASES.map((id) => [
-        id,
-        {
-          outcome: "skipped",
-          reason:
-            "the case POSTs its fixtures into a Collection the Server creates implicitly, a Notion database with the ID and Metadata columns and no Field property, and a write naming a Field the database has no property for is UNSUPPORTED (D281, D282): the runtime skips the case when its fixtures cannot be created",
-        } satisfies ExpectedOutcome,
-      ]),
+    // Measured on 2026-12-16 against Notion with assigned IDs (D300) and provisioned databases (D307), one notebook at a
+    // time: relationships 22 cases, 0 passed; schema 7 cases, 1 skipped as EXPECTED_SKIPS allows, 6 here; metadata 34
+    // cases, 13 passed, 18 failed here, 3 skipped here.
+    ...outcomes(
+      caseRange("relationships", 1, 21),
+      "skipped",
+      "the fixture's posts hold a reference to a URL (site) and one to a Resource that does not exist (zz): a Notion relation property holds only pages of one data source that exist (D306), so the notebook's provisioning leaves posts without its properties and the POST is UNSUPPORTED",
+    ),
+    ...outcomes(
+      ["relationships_022"],
+      "skipped",
+      "the fixture's author is a plain object (a reference read as application/json), which no Notion property type holds (D282)",
+    ),
+    ...outcomes(
+      caseRange("schema", 2, 7),
+      "skipped",
+      "the case writes @schema for a Collection that has no data source yet: a schema write cannot create or change a Notion data source, which has no transactions (D305), so it is UNSUPPORTED",
+    ),
+    ...outcomes(
+      [1, 6, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 23, 28, 31, 32].map((n) => `metadata_${String(n).padStart(3, "0")}`),
+      "failed",
+      "the fixtures carry _meta.events times in the past, but created and updated come from Notion's own page times and users (D288, S113): the read has the time of the run, at minute precision, and an author, and every other member matches",
+    ),
+    ...outcomes(
+      ["metadata_007", "metadata_008"],
+      "skipped",
+      "the case creates a Resource with an ID of its own, which a Notion Collection refuses with NEGOTIATION (D286)",
+    ),
+    ...outcomes(
+      ["metadata_016"],
+      "skipped",
+      "the case filters a text Field under the exact collation, which Notion cannot compare (D303)",
+    ),
+    ...outcomes(
+      NOTION_UNMEASURED_CASES,
+      "skipped",
+      "the case POSTs its fixtures into a Collection the Server creates implicitly; measured on 2026-12-15 before the notebooks provisioned typed databases (D307), when the database had no Field property and the write was UNSUPPORTED (D281, D282); not measured again yet",
     ),
   },
 };

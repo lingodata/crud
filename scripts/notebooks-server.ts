@@ -13,9 +13,10 @@
 // Server tells the runner the Collection prefix each notebook must use (`prefixOf`). The helper is
 // packages/postgres/test/notebooks-provider.ts, imported only then (the root never imports `pg`).
 //
-// With the `notion` provider, it stores them in databases created implicitly under a fresh run page of the shared
-// Notion test database (`NOTION_TOKEN`, `NOTION_TEST_DATABASE_ID`, D293), trashed when the Server closes. The helper is
-// packages/notion/test/notebooks-provider.ts, imported only then.
+// With the `notion` provider, it stores them in databases under a fresh run page of the shared Notion test database
+// (`NOTION_TOKEN`, `NOTION_TEST_DATABASE_ID`, D293), trashed when the Server closes: the first POST into a data
+// Collection provisions its database with a typed property per Field of the POSTed Resources (D294), as the user's
+// database design would. The helper is packages/notion/test/notebooks-provider.ts, imported only then.
 //
 //   node --conditions=@crud-api/source scripts/notebooks-server.ts [port] [--provider mongodb|postgres|notion]
 //     serves until stopped (0: a free port)
@@ -55,6 +56,8 @@ interface Storage {
   readonly options: Pick<CrudServerOptions, "provider" | "system" | "codec">;
   readonly prefixOf?: (notebook: string) => string;
   readonly variables?: readonly string[];
+  /** Called with every request before the Server handles it (the `notion` storage provisions databases, D294). */
+  readonly beforeRequest?: (request: Request) => Promise<void>;
   release(): Promise<void>;
 }
 
@@ -108,10 +111,12 @@ async function postgresStorage(): Promise<Storage> {
  */
 async function notionStorage(): Promise<Storage> {
   const { startNotionProvider } = await import("../packages/notion/test/notebooks-provider.ts");
-  const { provider, release } = await startNotionProvider();
+  const { provider, beforeRequest, release } = await startNotionProvider();
   // No `system`: the provider keeps the system Collections in databases of the run page (D289, D6's normal case).
   // D284: Notion assigns every Resource ID; the notebooks seed the fixtures without theirs and swap the assigned IDs in.
-  return { options: { provider }, variables: ["assignedIds=true"], release };
+  // D294: the first POST into a data Collection provisions its database with typed properties (the test plays the
+  // role of the user's database design).
+  return { options: { provider }, variables: ["assignedIds=true"], beforeRequest, release };
 }
 
 const STORAGES: Readonly<Record<ReferenceProvider, () => Storage | Promise<Storage>>> = { memory: memoryStorage, mongodb: mongoStorage, postgres: postgresStorage, notion: notionStorage };
@@ -124,7 +129,9 @@ export async function startReferenceServer(port = 0, options: { readonly provide
       ...storage.options,
       extensions: [schema(), views(), relationships(), metadata(), asyncOperations({ retention: RETENTION_MS })],
     });
-    const handle = createFetchHandler(server);
+    const serve = createFetchHandler(server);
+    const { beforeRequest } = storage;
+    const handle = beforeRequest === undefined ? serve : async (request: Request): Promise<Response> => (await beforeRequest(request), serve(request));
     const listener = (req: IncomingMessage, res: ServerResponse): void => {
       void answer(handle, req, res);
     };
