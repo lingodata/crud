@@ -149,7 +149,7 @@ test("encodeField: every Field type takes its model type only; empties per D285;
   assert.deepEqual(encodeField(null, prop("phone"), ["phone"], codec), { phone_number: null });
   unsupportedField(() => encodeField({ a: 1 }, prop("text"), ["text"], codec), "text");
   unsupportedField(() => encodeField([1], prop("n"), ["n"], codec), "n");
-  assert.deepEqual([...NOTION_NATIVE_TAGS].sort(), ["$date", "$plaindate"]);
+  assert.deepEqual([...NOTION_NATIVE_TAGS].sort(), ["$date", "$plaindate", "$rel"]);
 });
 
 test("encodeResource and decodePage round-trip a Resource; missing Fields clear or are refused (D285)", () => {

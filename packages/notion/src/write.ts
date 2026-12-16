@@ -11,6 +11,7 @@ import { filterPropertiesQuery, NotionClient } from "./client.ts";
 import { notFound, writeError } from "./errors.ts";
 import { parseId } from "./ids.ts";
 import { codeBlock, documentText, readDocument, systemProperties } from "./system.ts";
+import { readRelations, resolvePayload, type RelationCache } from "./relations.ts";
 import { decodePage, encodeResource, type PageObject, type PropertyPayload } from "./values.ts";
 
 /** A Resource as the `properties` of its page (data Collections), or its document text (system Collections, D289). */
@@ -39,14 +40,17 @@ export interface WriteDeps {
   readonly fail: (resource: Resource) => void;
   readonly progress?: (done: number, total: number) => void;
   readonly signal?: AbortSignal;
+  /** D306: the operation's translations of referenced Resource IDs and page IDs. */
+  readonly relations?: RelationCache;
 }
 
 /** The `filter_properties` of a read of `catalog`'s pages. */
 export const readQuery = (catalog: Catalog): string => filterPropertiesQuery(readProperties(catalog).map((property) => property.id));
 
-/** A page of `catalog` as a Resource: a system page's document (one more request), else its properties. */
-export async function pageToResource(page: PageObject, catalog: Catalog, deps: Pick<WriteDeps, "client" | "codec" | "signal">): Promise<Resource> {
-  return catalog.system ? readDocument(deps.client, page, catalog, deps.codec, deps.signal) : decodePage(page, catalog, deps.codec);
+/** A page of `catalog` as a Resource: a system page's document (one more request), else its properties, relations translated (D306). */
+export async function pageToResource(page: PageObject, catalog: Catalog, deps: Pick<WriteDeps, "client" | "codec" | "signal" | "relations">): Promise<Resource> {
+  if (catalog.system) return readDocument(deps.client, page, catalog, deps.codec, deps.signal);
+  return readRelations(decodePage(page, catalog, deps.codec), page, catalog, deps);
 }
 
 /** The ID condition of a lookup: by `unique_id` number, or by the system title (an exact check follows, P2). */
@@ -85,16 +89,21 @@ export async function locatePage(client: NotionClient, catalog: Catalog, id: Res
   return undefined;
 }
 
-/** D286: creates one page per payload, in order; a failed write stops the primitive (the core retries nothing). */
+/**
+ * D286: creates one page per payload, in order; a failed write stops the primitive (the core retries nothing). The
+ * references of every payload are looked up first (D306), so a reference to a missing Resource writes nothing.
+ */
 export async function executeInsert(catalog: Catalog, payloads: readonly Payload[], deps: WriteDeps): Promise<Resource[]> {
   const resources: Resource[] = [];
+  const properties: Record<string, unknown>[] = [];
+  for (const payload of payloads) properties.push(catalog.system ? payload.properties : await resolvePayload(payload.properties, catalog, deps));
   for (const [i, payload] of payloads.entries()) {
     let page: PageObject;
     try {
       page = await deps.client.request<PageObject>(
         "POST",
         "/pages",
-        { parent: { data_source_id: catalog.dataSourceId }, properties: payload.properties, ...(payload.document === undefined ? {} : { children: [codeBlock(payload.document)] }) },
+        { parent: { data_source_id: catalog.dataSourceId }, properties: properties[i], ...(payload.document === undefined ? {} : { children: [codeBlock(payload.document)] }) },
         deps.signal,
       );
     } catch (error) {
@@ -102,7 +111,7 @@ export async function executeInsert(catalog: Catalog, payloads: readonly Payload
     }
     let resource: Resource;
     try {
-      resource = catalog.system ? await systemWritten(page, payload, catalog, deps) : decodePage(page, catalog, deps.codec);
+      resource = catalog.system ? await systemWritten(page, payload, catalog, deps) : await pageToResource(page, catalog, deps);
       deps.fail(cloneValue(resource));
     } catch (error) {
       // The simulated failure (or an unreadable page) undoes the write: the page goes to the trash.
@@ -148,8 +157,9 @@ export async function executeReplace(catalog: Catalog, payload: Payload, resourc
       deps.fail(cloneValue(written));
       return written;
     }
-    const updated = await deps.client.request<PageObject>("PATCH", `/pages/${page.id}`, { properties: payload.properties }, deps.signal);
-    const written = decodePage(updated, catalog, deps.codec);
+    const properties = await resolvePayload(payload.properties, catalog, deps);
+    const updated = await deps.client.request<PageObject>("PATCH", `/pages/${page.id}`, { properties }, deps.signal);
+    const written = await pageToResource(updated, catalog, deps);
     deps.fail(cloneValue(written));
     return written;
   } catch (error) {

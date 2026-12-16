@@ -22,7 +22,12 @@ export interface FakeProperty {
   options: Option[];
   /** unique_id: the prefix, or null. */
   prefix: string | null;
+  /** relation: the related data source and the most pages a value holds (`limit`, read-only in Notion; null = no limit). */
+  relation?: { readonly dataSourceId: string; readonly limit: number | null };
 }
+
+/** A relation value as Notion returns it within a page: at most this many related pages, then `has_more`. */
+const RELATION_READ_LIMIT = 25;
 
 interface DataSource {
   readonly id: string;
@@ -189,6 +194,7 @@ export class FakeNotion {
     if (method === "POST" && path === "/pages") return this.#createPage(body);
     if (method === "GET" && (m = /^\/pages\/([^/]+)$/.exec(path))) return this.#page(this.#findPage(m[1] as string));
     if (method === "PATCH" && (m = /^\/pages\/([^/]+)$/.exec(path))) return this.#updatePage(m[1] as string, body);
+    if (method === "GET" && (m = /^\/pages\/([^/]+)\/properties\/([^/]+)$/.exec(path))) return this.#propertyItems(m[1] as string, decodeURIComponent(m[2] as string), params);
     if (method === "GET" && (m = /^\/blocks\/([^/]+)\/children$/.exec(path))) return this.#children(m[1] as string, params);
     if (method === "PATCH" && (m = /^\/blocks\/([^/]+)\/children$/.exec(path))) return this.#appendChildren(m[1] as string, body);
     if (method === "PATCH" && (m = /^\/blocks\/([^/]+)$/.exec(path))) return this.#updateBlock(m[1] as string, body);
@@ -242,6 +248,11 @@ export class FakeNotion {
     const property: FakeProperty = { id: shortId(), name, type, options: [], prefix: null };
     if (type === "select" || type === "multi_select") for (const option of (settings.options as Json[] | undefined) ?? []) property.options.push({ id: uuid(), name: String(option.name) });
     if (type === "status") for (const option of (settings.options as Json[] | undefined) ?? [{ name: "Not started" }, { name: "In progress" }, { name: "Done" }]) property.options.push({ id: uuid(), name: String(option.name) });
+    if (type === "relation") {
+      const target = this.dataSources.get(String(settings.data_source_id));
+      if (target === undefined) throw validation(`${name}.relation.data_source_id should be the ID of a data source`);
+      property.relation = { dataSourceId: target.id, limit: typeof settings.limit === "number" ? settings.limit : null };
+    }
     if (type === "unique_id") {
       const prefix = settings.prefix;
       if (prefix !== undefined && prefix !== null && !/^[A-Za-z][A-Za-z0-9-]{1,9}$/.test(String(prefix))) throw validation(`Unique ID prefix "${String(prefix)}" is invalid.`);
@@ -261,6 +272,10 @@ export class FakeNotion {
         return { ...base, status: { options: property.options.map((o) => ({ id: o.id, name: o.name, color: "default", description: null })), groups: [] } };
       case "unique_id":
         return { ...base, unique_id: { prefix: property.prefix } };
+      case "relation": {
+        const relation = property.relation as NonNullable<FakeProperty["relation"]>;
+        return { ...base, relation: { data_source_id: relation.dataSourceId, database_id: this.dataSources.get(relation.dataSourceId)?.databaseId, type: "single_property", single_property: {}, limit: relation.limit } };
+      }
       default:
         return { ...base, [property.type]: {} };
     }
@@ -384,6 +399,19 @@ export class FakeNotion {
         if (option === undefined) throw validation(`Invalid status option. Status option "${String((inner as Json).name)}" does not exist".`);
         return { status: { id: option.id, name: option.name, color: "default" } };
       }
+      case "relation": {
+        const relation = property.relation as NonNullable<FakeProperty["relation"]>;
+        if (!Array.isArray(inner)) throw validation(`${where}.relation should be an array`);
+        if (inner.length > 100) throw validation(`body.properties.${where}.relation.length should be ≤ \`100\``);
+        const ids: string[] = [];
+        for (const item of inner as Json[]) {
+          const related = this.pages.get(String(item.id).toLowerCase());
+          if (related === undefined || related.in_trash || !("data_source_id" in related.parent) || related.parent.data_source_id !== relation.dataSourceId) throw validation(`Could not find page with ID: ${String(item.id)}`);
+          if (!ids.includes(related.id)) ids.push(related.id);
+        }
+        if (relation.limit !== null && ids.length > relation.limit) throw validation(`${where} can only relate to ${relation.limit} page(s)`);
+        return { relation: ids };
+      }
       case "date": {
         if (inner === null) return { date: null };
         const date = inner as Json;
@@ -496,9 +524,33 @@ export class FakeNotion {
         return { last_edited_by: BOT_USER };
       case "unique_id":
         return stored ?? { unique_id: { prefix: property.prefix, number: null } };
+      case "relation": {
+        const ids = ((stored as { relation?: string[] } | undefined)?.relation ?? []).filter((id) => this.pages.get(id)?.in_trash === false);
+        return { relation: ids.slice(0, RELATION_READ_LIMIT).map((id) => ({ id })), has_more: ids.length > RELATION_READ_LIMIT };
+      }
       default:
         return stored ?? { [property.type]: null };
     }
+  }
+
+  /** `GET /pages/{id}/properties/{property}`: a relation's related pages, paginated (`page_size`, `start_cursor`). */
+  #propertyItems(pageId: string, key: string, params: URLSearchParams): Json {
+    const page = this.#findPage(pageId);
+    const property = [...(this.#dataSourceOf(page)?.properties.values() ?? [])].find((p) => p.id === key || p.name === key);
+    if (property === undefined) throw notFound(`property with ID: ${key}`);
+    if (property.type !== "relation") throw validation("the fake paginates relation properties only");
+    const ids = ((page.properties.get(property.id) as { relation?: string[] } | undefined)?.relation ?? []).filter((id) => this.pages.get(id)?.in_trash === false);
+    const pageSize = params.has("page_size") ? Number(params.get("page_size")) : 25;
+    const start = params.has("start_cursor") ? Number(String(params.get("start_cursor")).replace(/^c/, "")) : 0;
+    const hasMore = start + pageSize < ids.length;
+    return {
+      object: "list",
+      results: ids.slice(start, start + pageSize).map((id) => ({ object: "property_item", id: property.id, type: "relation", relation: { id } })),
+      next_cursor: hasMore ? `c${start + pageSize}` : null,
+      has_more: hasMore,
+      type: "property_item",
+      property_item: { id: property.id, next_url: null, type: "relation", relation: {} },
+    };
   }
 
   // ---- queries ----

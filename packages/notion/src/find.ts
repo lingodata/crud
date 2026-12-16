@@ -9,7 +9,9 @@ import { CrudError, type ExecCtx, type PrimitiveRequest, type PrimitiveResult, t
 import type { Codec } from "@ecson/core";
 import type { Catalog, Property } from "./catalog.ts";
 import { NotionClient, type Listing } from "./client.ts";
+import { translateFilter } from "./filter.ts";
 import { canonicalPageId, parseId } from "./ids.ts";
+import type { RelationCache } from "./relations.ts";
 import { locatePage, pageToResource, readQuery } from "./write.ts";
 import type { PageObject } from "./values.ts";
 
@@ -116,20 +118,27 @@ export interface FindPlan {
   readonly offset: number;
   readonly limit: number | null;
   readonly count: boolean;
+  /** D302: the filter matches no Resource; nothing is read. */
+  readonly empty: boolean;
   readonly body: { readonly filter?: Record<string, unknown>; readonly sorts: NotionSort[] };
 }
 
-/** The `find` of a request on the catalog snapshot (D287). Pure. */
-export function prepareFind(request: FindRequest, catalog: Catalog, capabilities: ProviderCapabilities): FindPlan {
+/** The `find` of a request on the catalog snapshot (D287, D302). Pure. */
+export function prepareFind(request: FindRequest, catalog: Catalog, capabilities: ProviderCapabilities, codec: Codec, implementation?: string): FindPlan {
   if (request.native !== undefined) throw new CrudError("UNSUPPORTED", `the Search Query format ${request.native.format} is not supported`, { rule: "SEARCH_QUERY_FORMATS" });
   if (request.view !== undefined) throw new CrudError("UNSUPPORTED", `the view query format ${request.view.format} is not supported`, { rule: "VIEW_QUERY_FORMAT" });
+  let filter: Record<string, unknown> | undefined;
+  let empty = false;
   if (request.filter !== null) {
-    // Task U1: `@unquery/notion` translates exactly or refuses; until it lands every filter is refused.
-    throw new CrudError("UNSUPPORTED", "filters are not supported yet by this provider (D287; @unquery/notion pending)", { rule: "PROVIDER_EXACT_OR_FAIL" });
+    // D289: a system database holds documents of a fixed shape; it is never filtered here.
+    if (catalog.system) throw new CrudError("UNSUPPORTED", `${catalog.slug}: filters on a system Collection are not supported by this provider (D289)`, { rule: "PROVIDER_EXACT_OR_FAIL" });
+    const translated = translateFilter(request.filter, { catalog, codec, operators: capabilities.operators, collation: request.collation, ...(implementation === undefined ? {} : { implementation }) });
+    if (translated.kind === "none") empty = true;
+    else if (translated.kind === "filter") filter = translated.filter;
   }
   const { offset, limit } = pageOf(request, capabilities);
   const sorts = sortsOf(request.sort, catalog, capabilities);
-  return Object.freeze({ request, offset, limit, count: request.count && capabilities.count, body: Object.freeze({ sorts }) });
+  return Object.freeze({ request, offset, limit, count: request.count && capabilities.count, empty, body: Object.freeze({ ...(filter === undefined ? {} : { filter }), sorts }) });
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -139,6 +148,8 @@ export interface FindDeps {
   readonly client: NotionClient;
   readonly codec: Codec;
   readonly signal?: AbortSignal;
+  /** D306: the operation's translations of related page IDs. */
+  readonly relations?: RelationCache;
 }
 
 /** D287: Notion's cap: a query whose result it cut off never answers with part of it. */
@@ -158,6 +169,7 @@ export function emptyFindResult(plan: FindPlan): PrimitiveResult {
 
 /** D287: reads Notion's pages in order, skips `offset` results, keeps `limit` (one more tells whether a next page exists), counts the rest when asked. */
 export async function executeFind(catalog: Catalog, plan: FindPlan, ctx: ExecCtx, deps: FindDeps): Promise<PrimitiveResult> {
+  if (plan.empty) return emptyFindResult(plan);
   const resources: Resource[] = [];
   let seen = 0;
   let hasMore = false;

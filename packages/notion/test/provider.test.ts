@@ -122,8 +122,8 @@ test("find: pages in ID order by default, native sorts only, offset and cursor p
   for (const sort of [[{ path: ["n"], direction: "asc" as const }], [{ path: ["s"], direction: "asc" as const }], [{ path: ["_id"], direction: "desc" as const }], [{ path: ["_id"], direction: "asc" as const }, { path: ["b"], direction: "asc" as const }], [{ path: ["d"], direction: "desc" as const }], [{ path: ["n", "x"], direction: "desc" as const }]]) {
     assert.throws(() => provider.prepare(find("items", { sort }), ctx), (error: unknown) => error instanceof CrudError && error.code === "UNSUPPORTED" && error.rule === "SORTING_TYPES");
   }
-  // Filters wait for @unquery/notion (Task U1).
-  assert.throws(() => provider.prepare(find("items", { filter: { type: "condition", path: ["n"], op: "eq", operand: 1 } }), ctx), (error: unknown) => error instanceof CrudError && error.rule === "PROVIDER_EXACT_OR_FAIL");
+  // D302: a date compares as null or not null only.
+  assert.throws(() => provider.prepare(find("items", { filter: { type: "condition", path: ["d"], op: "gt", operand: new Date("2026-01-01T00:00:00.000Z") } }), ctx), (error: unknown) => error instanceof CrudError && error.code === "UNSUPPORTED");
   // Pages: an offset page and cursor pages agree with the whole listing.
   const second = (await run(provider, find("items", { page: { kind: "offset", offset: 1, limit: 1 }, count: true }))) as Extract<PrimitiveResult, { kind: "find" }>;
   assert.deepEqual(second.resources.map((r) => r._id), ["2"]);

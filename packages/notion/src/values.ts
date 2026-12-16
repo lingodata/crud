@@ -13,9 +13,10 @@ import { idOfPage, type PageIdentity } from "./ids.ts";
 import { decodeMeta, encodeMeta, META_FIELD } from "./meta.ts";
 import { checkText, fromRichText, toRichText, type RichTextObject } from "./text.ts";
 import { clearedPayload, emptyReadsAs, storesNull } from "./nulls.ts";
+import { encodeRelation, relationValue } from "./relations.ts";
 
-/** ECSON tags Notion stores natively (D282): both in a date property. */
-export const NOTION_NATIVE_TAGS: ReadonlySet<string> = Object.freeze(new Set(["$date", "$plaindate"]));
+/** ECSON tags Notion stores natively: `$date` and `$plaindate` in a date property (D282), `$rel` in a relation (D306). */
+export const NOTION_NATIVE_TAGS: ReadonlySet<string> = Object.freeze(new Set(["$date", "$plaindate", "$rel"]));
 
 /** Notion's limits on url, email and phone_number values (characters). */
 const TEXT_LIMITS: Readonly<Record<string, number>> = { url: 2000, email: 200, phone_number: 200 };
@@ -35,7 +36,7 @@ const describe = (value: unknown, codec: Codec): string => {
 function optionName(value: unknown, property: Property, path: readonly string[], codec: Codec): string {
   if (typeof value !== "string") throw unsupported(path, `${describe(value, codec)} value cannot be stored in a ${property.type} property`);
   if (!property.options.includes(value)) {
-    const how = property.type === "status" ? "add it in Notion" : "add it through the schema (Schema extension) or in Notion";
+    const how = "add it in Notion"; // D305: a schema write never changes the data source
     throw unsupported(path, `${JSON.stringify(value)} is not an option of the ${property.type} property ${JSON.stringify(property.name)}: ${how} first (D282)`);
   }
   return value;
@@ -45,6 +46,7 @@ function optionName(value: unknown, property: Property, path: readonly string[],
 export function encodeField(value: unknown, property: Property, path: readonly string[], codec: Codec): PropertyPayload {
   const type = property.type;
   if (value === undefined) throw unsupported(path, "undefined has no stored form (leave the Field out instead)");
+  if (type === "relation") return encodeRelation(value, property, path); // D306: its IDs translated in execute
   if (value === null) {
     if (storesNull(property)) return { [type]: null };
     throw unsupported(path, `null cannot be stored in a ${type} property: it would read back as ${JSON.stringify(emptyReadsAs(property))} (D285)`);
@@ -181,6 +183,11 @@ export function decodeField(value: PropertyValue, property: Property, path: read
     case "email":
     case "phone_number":
       return typeof inner === "string" ? inner : null;
+    case "relation": {
+      // D306: page IDs; `readRelations` completes a list Notion cut off and gives the IDs of a target keyed by unique_id.
+      const pages = Array.isArray(inner) ? inner.map((item) => String((item as { id?: unknown }).id ?? "").toLowerCase()) : [];
+      return relationValue(property, property.relation?.target?.uniqueId === null && value.has_more !== true ? pages : [], id);
+    }
     default:
       throw unreadable(id, path, `holds a ${property.type} value, which this provider does not read`);
   }
@@ -203,7 +210,8 @@ function define(target: Record<string, unknown>, name: string, value: unknown): 
 /**
  * D282, D284, D288: a page as a Resource: `_id` (Notion's), one Field per Field property (every one, D285), `_meta`
  * when the Collection keeps it and the page has one. A value of a property this provider does not read fails naming
- * the Resource; an empty one is simply not a Field. Pure.
+ * the Resource; an empty one is simply not a Field. Pure: a relation Field (D306) is complete only after
+ * `readRelations`, which every read goes through (`pageToResource`).
  */
 export function decodePage(page: PageObject, catalog: Catalog, codec: Codec): Resource {
   const id = idOfPage(page, catalog);

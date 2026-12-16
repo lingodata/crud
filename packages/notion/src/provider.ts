@@ -25,11 +25,15 @@ import {
 import { createCodec, type Codec } from "@ecson/core";
 import { catalogOf, loadCatalog, type Catalog } from "./catalog.ts";
 import { NotionClient } from "./client.ts";
-import { collectionOf, createCollection, createdProperties, dropEmptyCollection, listCollections, locate, type CollectionsDeps } from "./collections.ts";
+import { collectionOf, createCollection, createdProperties, dropEmptyCollection, listCollections, loadDataCatalog, locate, type CollectionsDeps } from "./collections.ts";
 import { notFound } from "./errors.ts";
+import { NOTION_COLLATION } from "./filter.ts";
 import { emptyFindResult, executeFind, executeFindByIds, lookupIds, prepareFind, type FindPlan } from "./find.ts";
 import { assertKey } from "./ids.ts";
 import { capabilitiesOf, resolveOptions, type NotionProviderOptions, type WriteRequest } from "./options.ts";
+import { isSystemCollection } from "./names.ts";
+import { relationCache } from "./relations.ts";
+import { schemaHooks, sourceChangeError, sourceDifference } from "./schema.ts";
 import { missingColumns, setupNotionCollection, type Feature } from "./setup.ts";
 import { isSystemDatabase, systemCatalog, systemInfo } from "./system.ts";
 import { createTestHarness, type NotionTestHarness } from "./testing.ts";
@@ -106,14 +110,18 @@ export async function createNotionProvider(options: NotionProviderOptions): Prom
 
   function prepare(request: PrimitiveRequest, ctx: PrepareCtx): Prepared {
     const codec = codecOf(ctx);
-    // Task 11: the own schema of a data source (D290).
-    if (request.kind === "applySchema") throw new CrudError("UNSUPPORTED", "the schema of a Notion data source cannot be changed through this provider yet (D290)", { rule: "SCHEMA_SOURCE_APPLY" });
     const catalog = snapshotOf(request);
     const key = assertKey(request.key, catalog);
     const base = { [BRAND]: true as const, request, catalog };
     switch (request.kind) {
+      case "applySchema": {
+        // D305: the schema write is accepted only when the data source already is what it describes.
+        const reason = catalog.system ? "a system Collection has no schema of its own" : sourceDifference(catalog, request.schema);
+        if (reason !== undefined) throw sourceChangeError(request.collection, reason);
+        return Object.freeze(base);
+      }
       case "find":
-        return Object.freeze({ ...base, find: prepareFind(request, catalog, capabilities) });
+        return Object.freeze({ ...base, find: prepareFind(request, catalog, capabilities, codec, settings.name) });
       case "findByIds":
       case "remove":
         return Object.freeze({ ...base, ids: Object.freeze(lookupIds(request.ids, catalog)) });
@@ -181,9 +189,12 @@ export async function createNotionProvider(options: NotionProviderOptions): Prom
     const request = p.request;
     const catalog = await catalogFor(p, ctx);
     if (catalog === undefined) return absentResult(p);
+    const relations = relationCache(); // D306: once per operation
+    const findDeps = { client, codec, relations, ...(ctx.signal === undefined ? {} : { signal: ctx.signal }) };
     const writeDeps = (req: WriteRequest): WriteDeps => ({
       client,
       codec,
+      relations,
       fail: (resource: Resource) => {
         const error = failWrites?.(req, resource);
         if (error !== undefined) throw error;
@@ -192,10 +203,18 @@ export async function createNotionProvider(options: NotionProviderOptions): Prom
       ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
     });
     switch (request.kind) {
+      case "applySchema": {
+        // D305: Notion may have changed since the snapshot (no locks): then nothing is written.
+        const live = await loadDataCatalog(deps, catalog.slug, catalog.dataSourceId, ctx.signal);
+        if (live === null) throw new CrudError("NOT_FOUND", `Collection ${request.collection} not found`, { target: "collection", rule: "SCHEMA_COLLECTION_MISSING" });
+        if (live.fingerprint !== catalog.fingerprint) throw sourceChangeError(request.collection, "the data source changed since its schema was read; derive the schema again");
+        deps.catalogs.set(request.collection, live);
+        return { kind: "applySchema" };
+      }
       case "find":
-        return executeFind(catalog, p.find as FindPlan, ctx, { client, codec, ...(ctx.signal === undefined ? {} : { signal: ctx.signal }) });
+        return executeFind(catalog, p.find as FindPlan, ctx, findDeps);
       case "findByIds":
-        return { kind: "findByIds", resources: await executeFindByIds(catalog, p.ids ?? [], { client, codec, ...(ctx.signal === undefined ? {} : { signal: ctx.signal }) }) };
+        return { kind: "findByIds", resources: await executeFindByIds(catalog, p.ids ?? [], findDeps) };
       case "insert":
         return { kind: "insert", resources: await executeInsert(catalog, p.payloads ?? [], writeDeps(request)) };
       case "replace":
@@ -249,6 +268,14 @@ export async function createNotionProvider(options: NotionProviderOptions): Prom
 
     prepare,
     execute,
+
+    // D303: Notion compares text one way only, ignoring case and trailing spaces (P2): the native collation
+    // `notion`. Text conditions under any other collation are UNSUPPORTED, and Notion never sorts text as the spec
+    // does, so `exact` (the default) is the only other collation a Field can be declared with.
+    acceptsCollation: (name: string): boolean => name === NOTION_COLLATION,
+
+    // D305: every data source types its properties; a schema write never changes them.
+    schema: schemaHooks(deps, (slug) => !isSystemCollection(slug)),
   };
   if (options.testing === true) {
     (provider as { testing?: NotionTestHarness }).testing = createTestHarness({ collections: deps, capabilities, systemCollections: settings.systemCollections, codec: () => serverCodec });

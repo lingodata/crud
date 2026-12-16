@@ -6,9 +6,9 @@
 // created when it holds no page.
 
 import type { CollectionInfo } from "@crud-api/core";
-import { catalogOf, loadCatalog, titleOf, type Catalog, type DataSourceObject } from "./catalog.ts";
+import { catalogOf, loadCatalog, relationOf, titleOf, type Catalog, type DataSourceObject, type RelationTarget } from "./catalog.ts";
 import { NotionClient } from "./client.ts";
-import { ID_KEY } from "./ids.ts";
+import { canonicalPageId, ID_KEY } from "./ids.ts";
 import { checkCollectionName, isDataSourceName } from "./names.ts";
 import { columnsOf, propertyConfig, resolveDataSource, type Feature } from "./setup.ts";
 import { SYSTEM_PROPERTIES } from "./system.ts";
@@ -100,6 +100,79 @@ export async function locate(deps: CollectionsDeps, slug: string, signal?: Abort
   return location;
 }
 
+/** The data source of the first database (the one a Collection uses, as `locate`), cached as the location of `slug`. */
+async function locateDatabase(deps: CollectionsDeps, slug: string, databaseId: string, signal?: AbortSignal): Promise<Location | null> {
+  const database = await deps.client.request<{ data_sources?: { id: string }[] }>("GET", `/databases/${databaseId}`, undefined, signal);
+  const dataSourceId = database.data_sources?.[0]?.id;
+  if (dataSourceId === undefined) return null;
+  const location = { databaseId, dataSourceId };
+  deps.locations.set(slug, location);
+  return location;
+}
+
+const sameId = (a: string, b: string): boolean => (canonicalPageId(a) ?? a) === (canonicalPageId(b) ?? b);
+
+/**
+ * D306: the data Collection whose data source is `dataSourceId` (in the database `databaseId`), or undefined: the
+ * Collection `slug` itself, a Collection located before, a mapped one, or the one database of its title under the
+ * parent page.
+ */
+async function collectionOfDataSource(deps: CollectionsDeps, slug: string, self: string, dataSourceId: string, databaseId: string, discovered: { found?: Awaited<ReturnType<typeof discover>> }, signal?: AbortSignal): Promise<string | undefined> {
+  if (sameId(dataSourceId, self)) return slug;
+  const known = (): string | undefined => [...deps.locations].find(([name, location]) => isDataSourceName(name) && sameId(location.dataSourceId, dataSourceId))?.[0];
+  let found = known();
+  if (found !== undefined) return found;
+  for (const name of deps.mapped.keys()) if (!deps.locations.has(name) && isDataSourceName(name)) await locate(deps, name, signal);
+  found = known();
+  if (found !== undefined || databaseId === "") return found;
+  discovered.found ??= await discover(deps, signal);
+  for (const [title, entry] of discovered.found) {
+    if (entry.count !== 1 || !isDataSourceName(title) || deps.mapped.has(title) || !sameId(entry.databaseId, databaseId)) continue;
+    const location = await locateDatabase(deps, title, entry.databaseId, signal);
+    return location !== null && sameId(location.dataSourceId, dataSourceId) ? title : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * D306: the Collections the relation properties of `object` (the data source of `slug`) refer to, by related data
+ * source ID. A related data source is a Collection when it is `slug`'s own, a mapped one, or the data source of the one
+ * database of its title under the parent page; its data source is read for its `unique_id` property (the form of its
+ * Resource IDs, D284). A relation to anything else stays `unsupported`. No request without relations.
+ */
+export async function relationTargets(deps: CollectionsDeps, slug: string, object: DataSourceObject, signal?: AbortSignal): Promise<Map<string, RelationTarget>> {
+  const targets = new Map<string, RelationTarget>();
+  const related = new Map<string, string>();
+  for (const property of Object.values(object.properties)) {
+    const relation = relationOf(property);
+    if (relation !== undefined) related.set(relation.dataSourceId, relation.databaseId);
+  }
+  const discovered: { found?: Awaited<ReturnType<typeof discover>> } = {};
+  for (const [dataSourceId, databaseId] of related) {
+    const collection = await collectionOfDataSource(deps, slug, object.id, dataSourceId, databaseId, discovered, signal);
+    if (collection === undefined) continue;
+    let source: DataSourceObject = object;
+    if (!sameId(dataSourceId, object.id)) {
+      try {
+        source = await deps.client.request<DataSourceObject>("GET", `/data_sources/${dataSourceId}`, undefined, signal);
+      } catch (error) {
+        if ((error as { status?: unknown }).status === 404) continue;
+        throw error;
+      }
+      if (source.in_trash === true) continue;
+    }
+    const unique = Object.values(source.properties).find((property) => property.type === "unique_id");
+    const prefix = (unique?.unique_id as { prefix?: unknown } | undefined)?.prefix;
+    targets.set(dataSourceId, Object.freeze({ collection, uniqueId: unique === undefined ? null : Object.freeze({ id: unique.id, prefix: typeof prefix === "string" && prefix !== "" ? prefix : null }) }));
+  }
+  return targets;
+}
+
+/** The catalog of the data Collection `slug` (its relations resolved, D306), or null when Notion has no such data source. */
+export function loadDataCatalog(deps: CollectionsDeps, slug: string, dataSourceId: string, signal?: AbortSignal): Promise<Catalog | null> {
+  return loadCatalog(deps.client, slug, dataSourceId, false, signal, (object, inner) => relationTargets(deps, slug, object, inner));
+}
+
 /** The CollectionInfo of a Collection: keyed by Notion's ID (D284), writes on several Resources never atomic (D286). */
 export function infoOf(slug: string): CollectionInfo {
   return Object.freeze({ slug, key: ID_KEY, atomic: false });
@@ -108,7 +181,7 @@ export function infoOf(slug: string): CollectionInfo {
 /** The Collection `slug`, its catalog loaded into the cache, or null when there is no such database (COLLECTION_NOT_FOUND). */
 export async function collectionOf(deps: CollectionsDeps, slug: string, signal?: AbortSignal): Promise<CollectionInfo | null> {
   const location = await locate(deps, slug, signal);
-  const catalog = location === null ? null : await loadCatalog(deps.client, slug, location.dataSourceId, false, signal);
+  const catalog = location === null ? null : await loadDataCatalog(deps, slug, location.dataSourceId, signal);
   if (catalog === null) {
     deps.catalogs.delete(slug);
     deps.locations.delete(slug);
@@ -134,7 +207,7 @@ export async function createCollection(deps: CollectionsDeps, slug: string, syst
   checkCollectionName(slug);
   const existing = await locate(deps, slug, signal);
   if (existing !== null) {
-    const catalog = await loadCatalog(deps.client, slug, existing.dataSourceId, system, signal);
+    const catalog = system ? await loadCatalog(deps.client, slug, existing.dataSourceId, true, signal) : await loadDataCatalog(deps, slug, existing.dataSourceId, signal);
     if (catalog !== null) {
       deps.catalogs.set(slug, catalog);
       return infoOf(slug);

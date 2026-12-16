@@ -14,9 +14,9 @@ export const FIELD_TYPES: ReadonlySet<string> = new Set<FieldType>(["title", "ri
 
 /**
  * What a property is to the provider (D282, D284, D288):
- * - `field`: a Field of its name, of a type D282 maps.
- * - `unsupported`: a writable type D282 does not map (people, files, relation, place, verification): never a Field;
- *   a page holding a value there cannot be read.
+ * - `field`: a Field of its name, of a type D282 maps, or a relation to a Collection of the provider (D306).
+ * - `unsupported`: a writable type D282 does not map (people, files, place, verification, a relation to a data source
+ *   that is no Collection of the provider): never a Field; a page holding a value there cannot be read.
  * - `computed`: a read-only type Notion computes (formula, rollup, button, created_by, last_edited_by): never a Field.
  * - `id`: the `unique_id` property, the Resource ID (D284).
  * - `created_time`, `last_edited_time`: the native times, the `_meta` events (D288).
@@ -39,6 +39,25 @@ export interface Property {
   readonly prefix: string | null;
   /** meta: the member (`version`, `hash`, ...). */
   readonly member: string | null;
+  /** relation: the related data source and, when it is a Collection of the provider, that Collection (D306). */
+  readonly relation: Relation | null;
+}
+
+/** D306: the Collection a relation property refers to, as `collection()` resolved it. */
+export interface RelationTarget {
+  readonly collection: string;
+  /** The target's `unique_id` property, when it keys by it (its Resource IDs are numbers, D284); else page IDs. */
+  readonly uniqueId: { readonly id: string; readonly prefix: string | null } | null;
+}
+
+/** D306: a relation property's settings. */
+export interface Relation {
+  readonly dataSourceId: string;
+  readonly databaseId: string;
+  /** `limit` 1: a page relates to one page at most, so the Field holds one reference. */
+  readonly single: boolean;
+  /** The Collection of the related data source, or null when it is none of the provider's (then the property is `unsupported`). */
+  readonly target: RelationTarget | null;
 }
 
 /** D288: the `_meta` members and the property types that hold them. */
@@ -114,9 +133,23 @@ export function roleOf(name: string, type: string): Role {
   return "unsupported";
 }
 
-/** A property as the catalog keeps it. */
-export function propertyOf(name: string, object: PropertyObject): Property {
-  const role = roleOf(name, object.type);
+/** D306: the related data source of a relation property object, or undefined for another type. */
+export function relationOf(object: PropertyObject): { readonly dataSourceId: string; readonly databaseId: string; readonly single: boolean } | undefined {
+  if (object.type !== "relation") return undefined;
+  const settings = object.relation as { data_source_id?: unknown; database_id?: unknown; limit?: unknown } | undefined;
+  if (typeof settings?.data_source_id !== "string") return undefined;
+  return { dataSourceId: settings.data_source_id, databaseId: typeof settings.database_id === "string" ? settings.database_id : "", single: settings.limit === 1 };
+}
+
+/**
+ * A property as the catalog keeps it. `targets` (D306) gives the Collection of each related data source the provider
+ * resolved, by data source ID: a relation to one of them is a Field.
+ */
+export function propertyOf(name: string, object: PropertyObject, targets?: ReadonlyMap<string, RelationTarget>): Property {
+  const related = relationOf(object);
+  const target = related === undefined ? null : (targets?.get(related.dataSourceId) ?? null);
+  const named = roleOf(name, object.type);
+  const role = named === "unsupported" && target !== null ? "field" : named;
   const { options, defaultOption } = optionsOf(object);
   const unique = object.type === "unique_id" ? (object.unique_id as { prefix?: unknown } | undefined) : undefined;
   const prefix = typeof unique?.prefix === "string" && unique.prefix !== "" ? unique.prefix : null;
@@ -129,6 +162,7 @@ export function propertyOf(name: string, object: PropertyObject): Property {
     defaultOption,
     prefix,
     member: role === "meta" ? name.slice(META_PREFIX.length) : null,
+    relation: related === undefined ? null : Object.freeze({ ...related, target }),
   });
 }
 
@@ -137,10 +171,13 @@ export function titleOf(object: Pick<DataSourceObject, "title">): string {
   return (object.title ?? []).map((item) => item.plain_text ?? item.text?.content ?? "").join("");
 }
 
-/** The catalog of a data source object (D281). `slug` names the Collection (the data source's title, or the name the host mapped). */
-export function catalogOf(slug: string, object: DataSourceObject, system = false): Catalog {
+/**
+ * The catalog of a data source object (D281). `slug` names the Collection (the data source's title, or the name the
+ * host mapped); `targets` the Collections of its related data sources (D306).
+ */
+export function catalogOf(slug: string, object: DataSourceObject, system = false, targets?: ReadonlyMap<string, RelationTarget>): Catalog {
   const properties = Object.entries(object.properties)
-    .map(([name, property]) => propertyOf(property.name ?? name, property))
+    .map(([name, property]) => propertyOf(property.name ?? name, property, targets))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const title = properties.find((property) => property.type === "title");
   if (title === undefined) throw new Error(`notion provider: the data source of ${slug} has no title property`);
@@ -162,13 +199,20 @@ export function catalogOf(slug: string, object: DataSourceObject, system = false
     uniqueId: uniqueIds[0],
     native: Object.freeze(native),
     meta,
-    fingerprint: JSON.stringify(properties.map((property) => [property.id, property.name, property.type, property.options, property.prefix])),
+    fingerprint: JSON.stringify(properties.map((property) => [property.id, property.name, property.type, property.options, property.prefix, property.relation])),
     system,
   });
 }
 
-/** Loads the catalog of the data source `dataSourceId` as the Collection `slug`, or null when Notion has no such data source (or it is in the trash). */
-export async function loadCatalog(client: NotionClient, slug: string, dataSourceId: string, system = false, signal?: AbortSignal): Promise<Catalog | null> {
+/** D306: resolves the Collections of a data source's relations (by related data source ID). */
+export type TargetResolver = (object: DataSourceObject, signal?: AbortSignal) => Promise<ReadonlyMap<string, RelationTarget>>;
+
+/**
+ * Loads the catalog of the data source `dataSourceId` as the Collection `slug`, or null when Notion has no such data
+ * source (or it is in the trash). `resolve` finds the Collections its relations refer to (D306); without it every
+ * relation is `unsupported`.
+ */
+export async function loadCatalog(client: NotionClient, slug: string, dataSourceId: string, system = false, signal?: AbortSignal, resolve?: TargetResolver): Promise<Catalog | null> {
   let object: DataSourceObject;
   try {
     object = await client.request<DataSourceObject>("GET", `/data_sources/${dataSourceId}`, undefined, signal);
@@ -177,7 +221,7 @@ export async function loadCatalog(client: NotionClient, slug: string, dataSource
     throw error;
   }
   if (object.in_trash === true) return null;
-  return catalogOf(slug, object, system);
+  return catalogOf(slug, object, system, resolve === undefined || system ? undefined : await resolve(object, signal));
 }
 
 /** The Field properties of a catalog (role `field`), in ID order. */

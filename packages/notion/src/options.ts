@@ -1,7 +1,7 @@
 // The options of the Notion provider, their defaults and validation, and the capabilities they declare (D279).
 
 import type { CrudError, PrimitiveRequest, ProviderCapabilities, Resource } from "@crud-api/core";
-import type { Operator } from "@unquery/core";
+import { CORE_OPERATORS, type Operator } from "@unquery/core";
 import { DEFAULT_MAX_RETRIES, DEFAULT_REQUESTS_PER_SECOND, type Fetch } from "./client.ts";
 import { NOTION_NATIVE_TAGS } from "./values.ts";
 
@@ -44,7 +44,10 @@ export interface NotionProviderOptions {
   readonly systemCollections?: boolean;
   /** Sorting by Fields (PARAM_SORTING); default true. Only sorts Notion orders as the spec does are served (D287). */
   readonly sortFields?: boolean;
-  /** UnQuery operators declared; default none until `@unquery/notion` lands (D287, Task U1). */
+  /**
+   * UnQuery operators declared; default the core set (OPS_CORE). Each condition runs in Notion exactly or fails
+   * (D302); the Array set (`all`, `size`, `elemMatch`) translates on multi_select values in part.
+   */
   readonly operators?: Iterable<Operator>;
   /** D288, D296: databases the provider creates get the Metadata columns; default true. */
   readonly metadataColumns?: boolean;
@@ -105,7 +108,7 @@ export function resolveOptions(options: NotionProviderOptions): Settings {
     systemCollections: options.systemCollections ?? true,
     metadataColumns: options.metadataColumns ?? true,
     autoSetup: options.autoSetup ?? false,
-    operators: Object.freeze(new Set(options.operators ?? [])),
+    operators: Object.freeze(new Set(options.operators ?? CORE_OPERATORS)),
     failWrites: options.failWrites,
   });
 }
@@ -119,7 +122,7 @@ export function capabilitiesOf(options: NotionProviderOptions, settings: Setting
   if (options.maxLimit !== undefined) pagination.maxLimit = options.maxLimit;
   if (options.defaultLimit !== undefined) pagination.defaultLimit = options.defaultLimit;
   return Object.freeze({
-    // D287: filters run in Notion exactly or fail; the operators come with `@unquery/notion` (Task U1).
+    // D287, D302: filters run in Notion exactly or fail.
     operators: settings.operators,
     queryFormats: Object.freeze([]),
     pagination: Object.freeze(pagination),

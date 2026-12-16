@@ -12,6 +12,7 @@
 //   under the author's ruling for `null` (open question 2 records the alternative, refusing the write).
 
 import type { Property } from "./catalog.ts";
+import { emptyRelation } from "./relations.ts";
 
 /** D285: the value an empty property of `property` reads as. */
 export function emptyReadsAs(property: Property): unknown {
@@ -25,6 +26,8 @@ export function emptyReadsAs(property: Property): unknown {
       return false;
     case "status":
       return property.defaultOption;
+    case "relation":
+      return emptyRelation(property); // D306
     default:
       return null;
   }
@@ -57,6 +60,8 @@ export function clearedPayload(property: Property): Record<string, unknown> {
       return { checkbox: false };
     case "status":
       return { status: null }; // P8: reset to the default option
+    case "relation":
+      return { relation: [] };
     default:
       return { [property.type]: null };
   }
