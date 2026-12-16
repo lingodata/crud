@@ -216,6 +216,13 @@ export interface ProviderSchemaHooks {
   convertValue(dbType: string, value: unknown): unknown;
   /** SCHEMA_DERIVE: the schema built from the Data source, or null when it cannot derive one. */
   deriveSchema?(collection: string, ctx: Ctx): Promise<Record<string, unknown> | null>;
+  /**
+   * SCHEMA_SOURCE_APPLY without a shared transaction (D305): whether the Data source's own schema already is what
+   * `schema` (its `dbType`s inferred) describes, so that writing it changes nothing in the Data source and the schema
+   * write alone meets the rule; `applySchema` then checks it again and changes nothing. Optional: without it, a schema
+   * write that cannot share a transaction with the Data source fails with `UNSUPPORTED`.
+   */
+  sourceUnchanged?(collection: string, schema: Readonly<Record<string, unknown>> | boolean, ctx: Ctx): Promise<boolean>;
 }
 
 export interface Provider {

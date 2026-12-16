@@ -177,7 +177,14 @@ export async function writeSchema(env: SchemaEnv, validator: SchemaValidator, in
   // D148: Data sources with their own schema.
   const hooks = provider.schema;
   const own = hooks !== undefined && (await hooks.ownSchema(id, {}));
-  if (own && (env.system !== provider || !env.system.capabilities().transactions || env.system.transaction === undefined)) {
+  const atomic = env.system === provider && env.system.capabilities().transactions && env.system.transaction !== undefined;
+  // D305: without a shared transaction, a write that leaves the Data source's schema as it is changes one thing only.
+  const unchanged = async (): Promise<boolean> => {
+    if (hooks?.sourceUnchanged === undefined || schema === undefined) return false;
+    const inferred = isPlainObject(schema) ? inferDbTypes(schema, (field) => hooks.inferDbType(field)) : schema;
+    return hooks.sourceUnchanged(id, inferred as Readonly<Record<string, unknown>> | boolean, {});
+  };
+  if (own && !atomic && !(await unchanged())) {
     throw new CrudError("UNSUPPORTED", `the schema of ${id} and the schema of its Data source cannot change together atomically`, { rule: "SCHEMA_SOURCE_APPLY" });
   }
   for (const node of subschemas(schema)) {
