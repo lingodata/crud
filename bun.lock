@@ -4,11 +4,11 @@
     "": {
       "name": "crud-monorepo",
       "devDependencies": {
-        "@ecson/bson": "^0.2.0",
-        "@ecson/core": "^0.2.0",
+        "@ecson/bson": "^0.3.0",
+        "@ecson/core": "^0.3.0",
         "@types/node": "^24",
         "@types/semver": "^7.8.0",
-        "@unquery/core": "^0.3.0",
+        "@unquery/core": "^0.4.0",
         "httpyac": "6.16.7",
         "structured-headers": "^2.1.1",
         "typescript": "^7.0.2",
@@ -16,22 +16,22 @@
     },
     "packages/async": {
       "name": "@crud-api/async",
-      "version": "0.3.1",
+      "version": "0.4.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
-        "@unquery/core": "^0.3.0",
+        "@unquery/core": "^0.4.0",
       },
       "devDependencies": {
         "@crud-api/memory": "workspace:^",
         "@crud-api/metadata": "workspace:^",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.2.0",
+        "@ecson/core": "^0.3.0",
       },
     },
     "packages/conformance": {
       "name": "@crud-api/conformance",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "bin": {
         "crud-api-conformance": "bin/crud-api-conformance.mjs",
       },
@@ -42,13 +42,13 @@
         "@crud-api/relationships": "workspace:^",
         "@crud-api/schema": "workspace:^",
         "@crud-api/views": "workspace:^",
-        "@unquery/core": "^0.3.0",
+        "@unquery/core": "^0.4.0",
       },
       "devDependencies": {
         "@crud-api/memory": "workspace:^",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.2.0",
+        "@ecson/core": "^0.3.0",
         "httpyac": "^6.16.7",
       },
       "optionalPeers": [
@@ -57,21 +57,21 @@
     },
     "packages/core": {
       "name": "@crud-api/core",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "dependencies": {
-        "@unquery/core": "^0.3.0",
+        "@unquery/core": "^0.4.0",
         "semver": "^7.8.6",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.2.0",
+        "@ecson/core": "^0.3.0",
       },
     },
     "packages/http": {
       "name": "@crud-api/http",
-      "version": "0.9.1",
+      "version": "0.10.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
-        "@unquery/core": "^0.3.0",
+        "@unquery/core": "^0.4.0",
         "structured-headers": "^2.1.1",
       },
       "devDependencies": {
@@ -83,12 +83,12 @@
         "@crud-api/views": "workspace:^",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.2.0",
+        "@ecson/core": "^0.3.0",
       },
     },
     "packages/mcp": {
       "name": "@crud-api/mcp",
-      "version": "0.8.1",
+      "version": "0.9.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
       },
@@ -103,7 +103,7 @@
         "@modelcontextprotocol/server": "2.4.0",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.2.0",
+        "@ecson/core": "^0.3.0",
         "@modelcontextprotocol/server": "^2.4.0",
       },
       "optionalPeers": [
@@ -112,76 +112,82 @@
     },
     "packages/memory": {
       "name": "@crud-api/memory",
-      "version": "0.12.0",
+      "version": "0.13.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
-        "@unquery/core": "^0.3.0",
+        "@unquery/core": "^0.4.0",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.2.0",
+        "@ecson/core": "^0.3.0",
       },
     },
     "packages/metadata": {
       "name": "@crud-api/metadata",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "dependencies": {
         "@crud-api/core": "workspace:^",
       },
       "devDependencies": {
         "@crud-api/memory": "workspace:^",
-        "@unquery/core": "^0.3.0",
+        "@unquery/core": "^0.4.0",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.2.0",
+        "@ecson/core": "^0.3.0",
       },
     },
     "packages/mongodb": {
       "name": "@crud-api/mongodb",
-      "version": "0.6.0",
+      "version": "0.7.0",
+      "bin": {
+        "crud-api-mongodb": "bin/crud-api-mongodb.mjs",
+      },
       "dependencies": {
         "@crud-api/core": "workspace:^",
-        "@unquery/core": "^0.3.0",
-        "@unquery/mongodb": "^0.4.0",
+        "@unquery/core": "^0.4.0",
+        "@unquery/mongodb": "^0.5.0",
       },
       "devDependencies": {
         "@crud-api/conformance": "workspace:^",
         "@crud-api/metadata": "workspace:^",
         "@crud-api/schema": "workspace:^",
         "@crud-api/views": "workspace:^",
-        "@ecson/bson": "^0.2.0",
+        "@ecson/bson": "^0.3.0",
         "mongodb": "^7.10.0",
       },
       "peerDependencies": {
-        "@ecson/bson": "^0.2.0",
-        "@ecson/core": "^0.2.0",
+        "@ecson/bson": "^0.3.0",
+        "@ecson/core": "^0.3.0",
         "mongodb": "^7.10.0",
       },
     },
     "packages/notion": {
       "name": "@crud-api/notion",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "bin": {
         "crud-api-notion": "bin/crud-api-notion.mjs",
       },
       "dependencies": {
         "@crud-api/core": "workspace:^",
-        "@unquery/core": "^0.3.0",
+        "@unquery/core": "^0.4.0",
       },
       "devDependencies": {
         "@crud-api/metadata": "workspace:^",
         "@crud-api/schema": "workspace:^",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.2.0",
+        "@ecson/core": "^0.3.0",
       },
     },
     "packages/postgres": {
       "name": "@crud-api/postgres",
-      "version": "0.5.0",
+      "version": "0.6.0",
+      "bin": {
+        "crud-api-postgres": "bin/crud-api-postgres.mjs",
+      },
       "dependencies": {
         "@crud-api/core": "workspace:^",
-        "@unquery/core": "^0.3.0",
-        "@unquery/postgres": "^0.3.0",
+        "@unquery/core": "^0.4.0",
+        "@unquery/postgres": "^0.4.0",
         "libpg-query": "^18.3.0",
       },
       "devDependencies": {
@@ -192,13 +198,13 @@
         "pg": "^8.23.0",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.2.0",
+        "@ecson/core": "^0.3.0",
         "pg": "^8.23.0",
       },
     },
     "packages/relationships": {
       "name": "@crud-api/relationships",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
       },
@@ -207,17 +213,17 @@
         "@crud-api/metadata": "workspace:^",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.2.0",
+        "@ecson/core": "^0.3.0",
       },
     },
     "packages/schema": {
       "name": "@crud-api/schema",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
-        "@estype/ajv": "^0.2.0",
-        "@estype/core": "^0.2.0",
-        "@unquery/core": "^0.3.0",
+        "@estype/ajv": "^0.3.0",
+        "@estype/core": "^0.3.0",
+        "@unquery/core": "^0.4.0",
         "ajv": "^8.20.0",
       },
       "devDependencies": {
@@ -226,24 +232,24 @@
         "@crud-api/relationships": "workspace:^",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.2.0",
+        "@ecson/core": "^0.3.0",
       },
     },
     "packages/views": {
       "name": "@crud-api/views",
-      "version": "0.5.1",
+      "version": "0.6.0",
       "dependencies": {
         "@crud-api/core": "workspace:^",
         "@crud-api/schema": "workspace:^",
-        "@estype/core": "^0.2.0",
-        "@unquery/core": "^0.3.0",
+        "@estype/core": "^0.3.0",
+        "@unquery/core": "^0.4.0",
       },
       "devDependencies": {
         "@crud-api/memory": "workspace:^",
         "@crud-api/metadata": "workspace:^",
       },
       "peerDependencies": {
-        "@ecson/core": "^0.2.0",
+        "@ecson/core": "^0.3.0",
       },
     },
   },
@@ -278,13 +284,13 @@
 
     "@crud-api/views": ["@crud-api/views@workspace:packages/views"],
 
-    "@ecson/bson": ["@ecson/bson@0.2.0", "", { "dependencies": { "@ecson/core": "^0.2.0" } }, "sha512-TW/B+ZvSwTT30z0LUp88LvI7JoGNZ85Jc5HUxGN05pwA9yJLZoOH62RE5boF3FIx2IIENdptwj6f7ZJiTD++PQ=="],
+    "@ecson/bson": ["@ecson/bson@0.3.0", "", { "dependencies": { "@ecson/core": "^0.3.0" } }, "sha512-fTbCfpY0ttA5GEkubquEMBGsVZzBhMb+raLZeVSylYMyeJdGrVeoDTRXRUjLb0CKMaA5qPigTKRvdq62K6f9rw=="],
 
-    "@ecson/core": ["@ecson/core@0.2.0", "", {}, "sha512-a1npPdPZSM9XH47YnhaWOzts8P0VVDWnMikPpxe0/5w+TtkQaqkPVXPiK/riADVvQ6Dldjf0lK6olv3rp7aDXA=="],
+    "@ecson/core": ["@ecson/core@0.3.0", "", {}, "sha512-7VNBVDt/WaOALgrKRtW0pktLiwjJS3Wunc3mfMdE5lxirlXz3SyuUp/e3ojCVeLDtscEnLh+SlwqgwsaFNy/Zg=="],
 
-    "@estype/ajv": ["@estype/ajv@0.2.0", "", { "dependencies": { "@estype/core": "^0.2.0" }, "peerDependencies": { "ajv": "^8.17.0" } }, "sha512-b+hJYUkQcVOLyPKQgNqbJfSdVTotrx1O35vsBULSbPs88IEbYbbb/ngOJ1fXra8N1yJkI6ZvFrTweAz21FzRdA=="],
+    "@estype/ajv": ["@estype/ajv@0.3.0", "", { "dependencies": { "@estype/core": "^0.3.0" }, "peerDependencies": { "ajv": "^8.17.0" } }, "sha512-rsxm/xVHRkKxpPEQa/IJf67UlFRYA81MI2VfHuZmXUwepqyp9BZzD99/es+6jQ/St80y4lMZVLt9l07J4me9PA=="],
 
-    "@estype/core": ["@estype/core@0.2.0", "", { "peerDependencies": { "@ecson/core": "^0.2.0" } }, "sha512-6736Cmr0lbUkLVMq/HkksMilo2gLCOgoSDz/+4AHh0xuDNVj31T8LtvcfPpu1Wcx18o3LmbOv7K8g3Hrnftsfg=="],
+    "@estype/core": ["@estype/core@0.3.0", "", { "peerDependencies": { "@ecson/core": "^0.3.0" } }, "sha512-o6bDWtA279IigcWNdCBqXIK58O6lGTTdWgm3SNDjdRTQCXlc7wc02P4OjM/RI+ud9b4uVu05c9eC+MLmnKsLpw=="],
 
     "@grpc/grpc-js": ["@grpc/grpc-js@1.14.7", "", { "dependencies": { "@grpc/proto-loader": "^0.8.0", "@js-sdsl/ordered-map": "^4.4.2" } }, "sha512-W4W/fcBMGRVtG6dW2c7cw2mnpS3hvbBd+oQXjh2iYFTZDk1JJmcNqkM5KSaPubQpamlUUurrlb7G1s9NJeERmQ=="],
 
@@ -426,11 +432,11 @@
 
     "@typescript/typescript-win32-x64": ["@typescript/typescript-win32-x64@7.0.2", "", { "os": "win32", "cpu": "x64" }, "sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g=="],
 
-    "@unquery/core": ["@unquery/core@0.3.0", "", { "dependencies": { "@ecson/core": "^0.2.0" } }, "sha512-Z/zzHvmH4jYzPKDT9UlM5UZiVOiylCz1KhLw3hZs8v9YIO8OfXPqoeJJS/6gcJxSEuBWYqMahRiRGEIxESvElA=="],
+    "@unquery/core": ["@unquery/core@0.4.0", "", { "dependencies": { "@ecson/core": "^0.3.0" } }, "sha512-3EsuQSN4bTpFWideqEo7k97XxPUa7BWAoFSRMM/jwr83rET1JJdshKXnUVP87goWFzGQp962+LnsAhiSuVCHnw=="],
 
-    "@unquery/mongodb": ["@unquery/mongodb@0.4.0", "", { "dependencies": { "@ecson/bson": "^0.2.0", "@ecson/core": "^0.2.0", "@unquery/core": "^0.3.0" } }, "sha512-SieT5khe66SPd0NleSINNm2NCDeoHMO1qOA0KUzOZPClNwDuvkCbBGuNaAXkmg6XXqXVbHNk/ht7q3VvCQegyQ=="],
+    "@unquery/mongodb": ["@unquery/mongodb@0.5.0", "", { "dependencies": { "@ecson/bson": "^0.3.0", "@ecson/core": "^0.3.0", "@unquery/core": "^0.4.0" } }, "sha512-2How2NJ67BtdjsDQMX1tQa1e6jB06UpDGdLRyBeRlDHj9GPJ+dH1DgQIrxtstp2EguCgWIQ0Wy2cRI+C4d53ew=="],
 
-    "@unquery/postgres": ["@unquery/postgres@0.3.0", "", { "dependencies": { "@ecson/core": "^0.2.0", "@unquery/core": "^0.3.0" } }, "sha512-2fnhAXcvW7+VpxHhg9wxtJ6NzvTxsgqBUqA9akvAzGKYc27mbImTDA2qDleVmPRBuj6KiH9jEeFzq4iJAbQfNg=="],
+    "@unquery/postgres": ["@unquery/postgres@0.4.0", "", { "dependencies": { "@ecson/core": "^0.3.0", "@unquery/core": "^0.4.0" } }, "sha512-/WTLtIkloubTBa+kBLs4pEurF488fo85SX4o1mA4SDZyE5XZsdfgMbaIzTyqxSmYl9ucHQ/NqLcRZUCpMWSMrw=="],
 
     "@xmldom/xmldom": ["@xmldom/xmldom@0.9.12", "", {}, "sha512-5AXjrcMClTryPe9LgZrygpB1lj7s0S9E0+W+AHaVKAVyHanafK86iPSvG5xHVSp/jC+VH1UXu0TAEmY279xH7A=="],
 

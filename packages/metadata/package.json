@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/metadata",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Metadata extension of the CRUD API reference implementation: _meta with version, content hash, events, status and provenance, and conditional writes",
   "keywords": [
     "crud",
@@ -47,10 +47,10 @@
     "@crud-api/core": "workspace:^"
   },
   "peerDependencies": {
-    "@ecson/core": "^0.2.0"
+    "@ecson/core": "^0.3.0"
   },
   "devDependencies": {
     "@crud-api/memory": "workspace:^",
-    "@unquery/core": "^0.3.0"
+    "@unquery/core": "^0.4.0"
   }
 }

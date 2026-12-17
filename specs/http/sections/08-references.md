@@ -24,7 +24,7 @@ reviewed: 2026-11-30
 - [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/3d65b1824b6697f05a5a4584e7062bd23512fc8e/spec/standard-webhooks.md) 1.0, revision of 2026-11-18 (`v2a`)
 - [JSON Schema 2020-12](https://json-schema.org/draft/2020-12/json-schema-core): `describedby` and `application/schema+json` (section 7)
 - [IANA Link Relations](https://www.iana.org/assignments/link-relations/link-relations.xhtml): `describedby`
-- [ESType](https://github.com/lingodata/estype) `^0.1.0`: schema compilation (sections 2 and 7)
+- [ESType](https://github.com/lingodata/estype) `^0.2.0`: schema compilation (sections 2 and 7)
 - [UnQuery](https://github.com/lingodata/unquery), [ECSON](https://github.com/lingodata/ecson) and the CRUD API Base Specification and extensions (LingoData)
 
 ## 8.2 Informative references

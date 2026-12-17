@@ -15,5 +15,5 @@ reviewed: 2026-11-30
 - [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457): Problem Details for HTTP APIs
 - [W3C Trace Context](https://www.w3.org/TR/trace-context/)
 - [JSON Schema 2020-12](https://json-schema.org/draft/2020-12/json-schema-core): `inputSchema`, `outputSchema` and the Schema extension (section 6)
-- [ESType](https://github.com/lingodata/estype) `^0.1.0`: schema compilation (section 6)
+- [ESType](https://github.com/lingodata/estype) `^0.2.0`: schema compilation (section 6)
 - [UnQuery](https://github.com/lingodata/unquery), [ECSON](https://github.com/lingodata/ecson) and the CRUD API Base Specification and extensions (LingoData)

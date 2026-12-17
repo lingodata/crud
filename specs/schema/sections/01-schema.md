@@ -343,7 +343,7 @@ requirement: MUST
 text: >
   Servers MUST support the keywords of the table above, identified by the
   vocabulary URI `https://lingodata.dev/crud/schema/vocab/0.1`, and the
-  `estype` keyword of the [ESType](https://github.com/lingodata/estype) vocabulary `^0.1.0`.
+  `estype` keyword of the [ESType](https://github.com/lingodata/estype) vocabulary `^0.2.0`.
   The `collation` keyword (section 1.4.1) belongs to this vocabulary since
   version 0.3.0 of this extension.
 ```

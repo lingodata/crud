@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/mongodb",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "MongoDB provider for the CRUD API: a Data source over a database of a MongoDB server",
   "keywords": [
     "crud",
@@ -48,20 +48,20 @@
   },
   "dependencies": {
     "@crud-api/core": "workspace:^",
-    "@unquery/core": "^0.3.0",
-    "@unquery/mongodb": "^0.4.0"
+    "@unquery/core": "^0.4.0",
+    "@unquery/mongodb": "^0.5.0"
   },
   "devDependencies": {
     "@crud-api/conformance": "workspace:^",
     "@crud-api/metadata": "workspace:^",
     "@crud-api/schema": "workspace:^",
     "@crud-api/views": "workspace:^",
-    "@ecson/bson": "^0.2.0",
+    "@ecson/bson": "^0.3.0",
     "mongodb": "^7.10.0"
   },
   "peerDependencies": {
-    "@ecson/bson": "^0.2.0",
-    "@ecson/core": "^0.2.0",
+    "@ecson/bson": "^0.3.0",
+    "@ecson/core": "^0.3.0",
     "mongodb": "^7.10.0"
   }
 }

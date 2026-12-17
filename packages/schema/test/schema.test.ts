@@ -107,7 +107,7 @@ describe("list on @schema (SCHEMA_COLLECTION, SCHEMA_LIST_ALL, SCHEMA_NULL, D140
 
   test("refuses regex, which would backtrack in the Server's process; other operators still filter (D324)", async () => {
     const s = await registered();
-    const error = failed(await s.exec({ operation: "list", collection: "@schema", query: { text: '{"_id":{"@regex":"^(a+)+$"}}' } }), "UNSUPPORTED");
+    const error = failed(await s.exec({ operation: "list", collection: "@schema", query: { text: '{"_id":{"@regex":"^u"}}' } }), "UNSUPPORTED");
     assert.equal((error.data as { unqueryCode?: string } | undefined)?.unqueryCode, "OPS_UNSUPPORTED_FAIL");
     const like = many(await s.exec({ operation: "list", collection: "@schema", query: { text: '{"_id":{"@like":"u%"}}' } }));
     assert.deepEqual(like.resources.map((r) => r._id), ["users"]);

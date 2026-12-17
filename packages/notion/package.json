@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/notion",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Notion provider for the CRUD API: a Data source over Notion databases, one data source per Collection and one typed property per Field",
   "keywords": [
     "crud",
@@ -48,10 +48,10 @@
   },
   "dependencies": {
     "@crud-api/core": "workspace:^",
-    "@unquery/core": "^0.3.0"
+    "@unquery/core": "^0.4.0"
   },
   "peerDependencies": {
-    "@ecson/core": "^0.2.0"
+    "@ecson/core": "^0.3.0"
   },
   "devDependencies": {
     "@crud-api/metadata": "workspace:^",

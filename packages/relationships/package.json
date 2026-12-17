@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/relationships",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Relationships extension of the CRUD API reference implementation: $rel references stored as references, integrity checks and expansion of internal relationships",
   "keywords": [
     "crud",
@@ -47,7 +47,7 @@
     "@crud-api/core": "workspace:^"
   },
   "peerDependencies": {
-    "@ecson/core": "^0.2.0"
+    "@ecson/core": "^0.3.0"
   },
   "devDependencies": {
     "@crud-api/memory": "workspace:^",

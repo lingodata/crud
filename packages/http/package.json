@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/http",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "HTTP Protocol of the CRUD API reference implementation: a fetch handler for any CrudServer, an HTTP client on top of fetch (@crud-api/http/client) and the header codecs they share",
   "keywords": [
     "crud",
@@ -63,11 +63,11 @@
   },
   "dependencies": {
     "@crud-api/core": "workspace:^",
-    "@unquery/core": "^0.3.0",
+    "@unquery/core": "^0.4.0",
     "structured-headers": "^2.1.1"
   },
   "peerDependencies": {
-    "@ecson/core": "^0.2.0"
+    "@ecson/core": "^0.3.0"
   },
   "devDependencies": {
     "@crud-api/async": "workspace:^",

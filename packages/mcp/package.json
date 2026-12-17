@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/mcp",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "MCP Protocol adapter of the CRUD API reference implementation: a dependency-free tool layer for any CrudServer (tool definitions, capabilities, calls)",
   "keywords": [
     "crud",
@@ -53,7 +53,7 @@
     "@crud-api/core": "workspace:^"
   },
   "peerDependencies": {
-    "@ecson/core": "^0.2.0",
+    "@ecson/core": "^0.3.0",
     "@modelcontextprotocol/server": "^2.4.0"
   },
   "peerDependenciesMeta": {

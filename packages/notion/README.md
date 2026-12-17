@@ -214,7 +214,7 @@ The HTTP notebooks run against the reference Server on this provider with `bun r
 
 ## Conformance declaration
 
-`conformance` declares the CRUD Base specification `0.3.0` with the ten Base operations and no extension.
+`conformance` declares the CRUD Base specification `0.4.0` with the ten Base operations and no extension.
 
 ```ts
 import { conformance } from "@crud-api/notion";

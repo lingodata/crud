@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/memory",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "In-memory provider for the CRUD API reference implementation. Only for tests, examples and prototypes: no persistence",
   "keywords": [
     "crud",
@@ -45,9 +45,9 @@
   },
   "dependencies": {
     "@crud-api/core": "workspace:^",
-    "@unquery/core": "^0.3.0"
+    "@unquery/core": "^0.4.0"
   },
   "peerDependencies": {
-    "@ecson/core": "^0.2.0"
+    "@ecson/core": "^0.3.0"
   }
 }

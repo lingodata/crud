@@ -58,7 +58,7 @@ describe("CRUD on <slug>/@views (VIEW_COLLECTION, VIEW_READ)", () => {
   test("refuses regex, which would backtrack in the Server's process; other operators still filter (D324)", async () => {
     const s = setup();
     ok(await createView(s, [{ _id: "a", description: "one" }, { _id: "b", description: "two" }]));
-    const regex = { format: UNQUERY_JSON, text: '{"description":{"@regex":"^(a+)+$"}}' };
+    const regex = { format: UNQUERY_JSON, text: '{"description":{"@regex":"^t"}}' };
     const error = failed(await s.exec({ operation: "list", collection: "orders/@views", query: regex }), "UNSUPPORTED");
     assert.equal((error.data as { unqueryCode?: string } | undefined)?.unqueryCode, "OPS_UNSUPPORTED_FAIL");
     const like = many(await s.exec({ operation: "list", collection: "orders/@views", query: { format: UNQUERY_JSON, text: '{"description":{"@like":"t%"}}' } }));

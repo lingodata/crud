@@ -1,6 +1,6 @@
 {
   "name": "@crud-api/postgres",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "PostgreSQL provider for the CRUD API: a Data source over the tables of a PostgreSQL schema, one typed column per Field",
   "keywords": [
     "crud",
@@ -49,12 +49,12 @@
   },
   "dependencies": {
     "@crud-api/core": "workspace:^",
-    "@unquery/core": "^0.3.0",
-    "@unquery/postgres": "^0.3.0",
+    "@unquery/core": "^0.4.0",
+    "@unquery/postgres": "^0.4.0",
     "libpg-query": "^18.3.0"
   },
   "peerDependencies": {
-    "@ecson/core": "^0.2.0",
+    "@ecson/core": "^0.3.0",
     "pg": "^8.23.0"
   },
   "devDependencies": {
